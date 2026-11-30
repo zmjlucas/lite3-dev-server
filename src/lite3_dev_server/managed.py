@@ -12,7 +12,8 @@ from types import TracebackType
 from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union, cast
 
 from . import _responses
-from .api import ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName, SimulatedArmOperation
+from .api import ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind, ControlStatus, DogActionName, DogPostureName, SimulatedArmOperation
+from .camera import CameraClient, CameraFrame
 from .client import DevClient, DevClientError
 from .validation import _validate_parameters, validate_arm_jog, validate_dog_action
 
@@ -296,6 +297,7 @@ class ManagedClient:
         if lease_policy not in ('fail', 'wait'):
             raise ValueError('lease_policy must be fail or wait')
         self._client = DevClient(url, timeout=request_timeout)
+        self._camera = CameraClient(url)
         self._url = url
         self._owner = owner
         self._request_timeout = request_timeout
@@ -304,6 +306,7 @@ class ManagedClient:
         self._lease_policy = lease_policy
         self._condition = threading.Condition()
         self._active: Optional[_Execution] = None
+        self._camera_active = 0
         self._closed = False
 
     def _request(self, execution: _Execution, path: str,
@@ -330,6 +333,19 @@ class ManagedClient:
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
+
+    def get_camera_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
+        """Read a named camera; selection is shared with every camera viewer."""
+        with self._condition:
+            if self._closed:
+                raise RuntimeError('Managed client is closed')
+            self._camera_active += 1
+        try:
+            return self._camera.get_frame(kind, timeout=timeout)
+        finally:
+            with self._condition:
+                self._camera_active -= 1
+                self._condition.notify_all()
 
     def standUp(self, *, timeout: float = 30.0) -> ActionResult:
         return self.run(DogPosture('standUp'), timeout=timeout)
@@ -679,12 +695,12 @@ class ManagedClient:
                 self._active.cancelled.set()
 
     def close(self) -> None:
-        """Cancel an active call and wait for its renewal worker and cleanup."""
+        """Cancel active motion and wait for its cleanup and camera requests."""
         with self._condition:
             self._closed = True
             if self._active is not None:
                 self._active.cancelled.set()
-            while self._active is not None:
+            while self._active is not None or self._camera_active:
                 self._condition.wait()
 
     def __enter__(self) -> 'ManagedClient':

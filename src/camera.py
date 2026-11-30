@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import hashlib
+import math
 import os
 from pathlib import Path
 import sys
@@ -19,12 +20,15 @@ else:
 class LatestFrame:
     """Share the latest frame between the capture thread and all viewer requests."""
 
-    def __init__(self, source, stale_after=2.0, source_id=None):
+    def __init__(self, source, stale_after=2.0, source_id=None, kind=None):
         self.source = source
         self.source_id = source_id
+        self.kind = kind
         self.stale_after = stale_after
         self._changed = threading.Condition()
         self._frame = None
+        self._image = None
+        self._depth = None
         self._captured_at = None
         self._sequence = 0
         self._generation = 0
@@ -36,7 +40,7 @@ class LatestFrame:
             return time.monotonic() - self._captured_at
         return None
 
-    def publish(self, jpeg):
+    def publish(self, jpeg, image=None, depth=None):
         with self._changed:
             if self._retired:
                 return
@@ -44,6 +48,8 @@ class LatestFrame:
             if self._error or (age is not None and age >= self.stale_after):
                 self._generation += 1
             self._frame = jpeg
+            self._image = jpeg if image is None else image
+            self._depth = depth
             self._captured_at = time.monotonic()
             self._error = None
             self._sequence += 1
@@ -63,15 +69,19 @@ class LatestFrame:
         with self._changed:
             self._retired = True
             self._frame = None
+            self._image = None
+            self._depth = None
             self._error = message
             self._generation += 1
             self._changed.notify_all()
 
-    def identify(self, source_id):
+    def identify(self, source_id, kind=None):
         """Bind SDK-discovered identity before the first frame is published."""
         with self._changed:
             if not self._retired and self._sequence == 0:
                 self.source_id = source_id
+                if kind is not None:
+                    self.kind = kind
 
     def snapshot(self):
         with self._changed:
@@ -95,6 +105,14 @@ class LatestFrame:
                 "generation": self._generation,
             }
             return health, self._frame if status == "live" else None, self._sequence
+
+    def frame_data(self):
+        """Take one consistent snapshot of the source identity and paired images."""
+        with self._changed:
+            health, preview, _ = self.snapshot()
+            if preview is None:
+                return health, None, None, None
+            return health, self.kind, self._image, self._depth
 
     def wait_for_frame(self, sequence, generation):
         with self._changed:
@@ -168,46 +186,75 @@ def realsense_frames(options, frames, stop):
     if serial:
         config.enable_device(serial)
     config.enable_stream(rs.stream.color, options.width, options.height, rs.format.bgr8, options.fps)
-    if options.depth:
-        config.enable_stream(rs.stream.depth, options.width, options.height, rs.format.z16, options.fps)
-        colorizer = rs.colorizer()
+    # The RGB sensor can support resolutions that the depth sensor does not.
+    # Let librealsense choose a Z16 depth resolution for the requested frame rate.
+    config.enable_stream(rs.stream.depth, 0, 0, rs.format.z16, options.fps)
 
     pipeline = rs.pipeline()
+    depth_enabled = True
     try:
         profile = pipeline.start(config)
     except RuntimeError as error:
-        raise RuntimeError(
-            "Cannot start RealSense. Check the device connection, other camera users, and stream profile. "
-            "{}".format(error)
-        ) from error
+        if options.depth:
+            raise RuntimeError(
+                "Cannot start RealSense. Check the device connection, other camera users, and stream profile. "
+                "{}".format(error)
+            ) from error
+        # Preserve the existing RGB viewer when this device cannot stream depth
+        # alongside the configured color profile. Named depth reads report this.
+        config.disable_stream(rs.stream.depth)
+        try:
+            profile = pipeline.start(config)
+        except RuntimeError as fallback_error:
+            raise RuntimeError(
+                "Cannot start RealSense. Check the device connection, other camera users, and stream profile. "
+                "{}".format(fallback_error)
+            ) from fallback_error
+        depth_enabled = False
+        print("RealSense depth unavailable; using RGB only: {}".format(error), file=sys.stderr, flush=True)
     try:
+        if depth_enabled:
+            depth_scale = profile.get_device().first_depth_sensor().get_depth_scale()
+            if not math.isfinite(depth_scale) or depth_scale <= 0:
+                raise RuntimeError("The RealSense depth scale is invalid")
+            align = rs.align(rs.stream.color)
+            colorizer = rs.colorizer() if options.depth else None
         physical_port = _realsense_physical_port(rs, profile.get_device())
         if usb_path and not _physical_port_matches(physical_port, usb_path):
             raise RuntimeError("The RealSense SDK started a different physical camera; capture was stopped.")
         matching = [entry["id"] for entry in getattr(options, "camera_sources", [])
                     if entry["kind"] == "d435i" and _physical_port_matches(physical_port, entry["usb_path"])]
-        frames.identify(matching[0] if len(matching) == 1 else None)
+        frames.identify(matching[0] if len(matching) == 1 else None, "depth")
         while not stop.is_set():
             try:
                 captured = pipeline.wait_for_frames(1000)
+                if depth_enabled:
+                    captured = align.process(captured)
                 color = captured.get_color_frame()
                 if not color:
                     raise RuntimeError("The camera returned no RGB frame")
                 image = np.asanyarray(color.get_data())
-                if options.depth:
+                raw_depth = None
+                if depth_enabled:
                     depth = captured.get_depth_frame()
                     if not depth:
                         raise RuntimeError("The camera returned no depth frame")
+                    depth_array = np.asanyarray(depth.get_data()).astype("<u2", copy=False)
+                    height, width = depth_array.shape
+                    raw_depth = (depth_array.tobytes(), width, height, depth_scale)
+                color_jpeg = encode_jpeg(cv2, image, options.quality)
+                if options.depth:
                     depth_rgb = np.asanyarray(colorizer.colorize(depth).get_data())
                     depth_bgr = cv2.cvtColor(depth_rgb, cv2.COLOR_RGB2BGR)
-                    image = np.hstack((image, depth_bgr))
-                jpeg = encode_jpeg(cv2, image, options.quality)
+                    jpeg = encode_jpeg(cv2, np.hstack((image, depth_bgr)), options.quality)
+                else:
+                    jpeg = color_jpeg
             except Exception as error:
                 _report_capture_error(frames, "Cannot read the RealSense frame: {}".format(error))
                 stop.wait(0.25)
                 continue
             if not stop.is_set():
-                yield jpeg
+                yield jpeg, color_jpeg, raw_depth
     finally:
         pipeline.stop()
 
@@ -257,7 +304,7 @@ def capture(options, frames, stop):
                             if os.path.realpath(entry["device"]) == os.path.realpath(options.device)]
                 if len(matching) == 1:
                     options.pixel_format = matching[0]["pixel_format"]
-                    frames.identify(matching[0]["id"])
+                    frames.identify(matching[0]["id"], CaptureController._kind(matching[0]))
             if options.source == "rtsp":
                 source = wide_angle.capture_frames(options.wide_angle_host, options.quality, stop,
                                                    lambda message: _report_capture_error(frames, message))
@@ -266,8 +313,11 @@ def capture(options, frames, stop):
             else:
                 source = realsense_frames(options, frames, stop)
             with contextlib.closing(source):
-                for jpeg in source:
-                    frames.publish(jpeg)
+                for frame in source:
+                    if isinstance(frame, tuple):
+                        frames.publish(*frame)
+                    else:
+                        frames.publish(frame)
         except Exception as error:
             _report_capture_error(frames, str(error) or type(error).__name__)
         # A boot service can start before USB enumeration finishes. Keep HTTP available
@@ -295,10 +345,14 @@ class CaptureController:
         for entry in detected:
             public.append({"id": entry["id"], "label": entry["label"], "device": entry["device"],
                            "backend": self._backend(entry), "available": entry["available"],
-                           "error": entry["error"]})
+                           "error": entry["error"], "kind": self._kind(entry)})
         source_id = self.frames.snapshot()[0]["source_id"]
         selected = source_id if any(entry["id"] == source_id for entry in detected) else None
         return {"sources": public, "selected": selected}
+
+    @staticmethod
+    def _kind(entry):
+        return {"d435i": "depth", "sxw": "arm", "rtsp": "wide_angle"}[entry["kind"]]
 
     def _backend(self, entry):
         if entry["kind"] == "rtsp":
@@ -338,7 +392,9 @@ class CaptureController:
     def _launch(self, options, selected, detected):
         options = argparse.Namespace(**vars(options))
         options.camera_sources = detected
-        self.frames = LatestFrame(options.source, source_id=selected)
+        entry = next((item for item in detected if item["id"] == selected), None)
+        kind = self._kind(entry) if entry else ("depth" if options.source == "realsense" else None)
+        self.frames = LatestFrame(options.source, source_id=selected, kind=kind)
         self._stop = threading.Event()
         # The RTSP owner must finish reaping its child even if shutdown times out.
         producer = threading.Thread(target=self.capture_fn,

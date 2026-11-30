@@ -4,7 +4,7 @@ from typing import Callable, List, Mapping, Optional, cast, get_args
 
 from .api import (
     AcquireResponse, ArmFeedbackJoint, ArmJoint, ArmOperation, ArmReconnectResponse,
-    ArmState, CameraBackend, CameraHealth, CameraHealthStatus, CameraSourceCatalog,
+    ArmState, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind, CameraSourceCatalog,
     ControlMode, ControlStatus, DogActionName, DogActionStatus, DogCapabilities, DogPhase,
     Environment, ErrorResponse, VelocityAxis, VelocityLimit,
 )
@@ -138,7 +138,7 @@ _CAMERA_SOURCE = _shape({
     'id': _lease, 'label': _string, 'device': _string,
     'backend': _choice(*get_args(CameraBackend)), 'available': _boolean,
     'error': _nullable(_string),
-})
+}, {'kind': _choice(*get_args(CameraKind))})
 _CAMERA_CATALOG = _shape({'sources': _list(_CAMERA_SOURCE), 'selected': _nullable(_string)})
 _CAMERA_HEALTH = _shape({
     'source': _choice(*get_args(CameraBackend)), 'source_id': _nullable(_string),

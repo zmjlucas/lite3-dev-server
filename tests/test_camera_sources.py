@@ -101,7 +101,7 @@ class CaptureControllerTests(unittest.TestCase):
         with patch.object(wide_angle, "probe") as probe:
             entry = controller.catalog()["sources"][-1]
             self.assertEqual(entry, {"id": entry["id"], "label": "Lite3 wide-angle camera", "device": MOTION_HOST,
-                                     "backend": "rtsp", "available": True, "error": None})
+                                     "backend": "rtsp", "available": True, "error": None, "kind": "wide_angle"})
             self.assertRegex(entry["id"], r"^camera-[0-9a-f]{24}$")
             front, selected = controller.frames, {}
             for camera_id, backend in ((entry["id"], "rtsp"), ("arm", "v4l2"), ("front", "realsense")):

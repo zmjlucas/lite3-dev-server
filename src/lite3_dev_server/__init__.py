@@ -7,7 +7,7 @@ from .api import (
     ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
     ArmJogRequest, ArmJoint, ArmObservationStatus, ArmOperation, ArmOperationRequest,
     ArmReconnectResponse, ArmSample, ArmState, ArmStatus, CAMERA_PROTOCOL_HEADER,
-    CAMERA_PROTOCOL_VERSION, CameraBackend, CameraHealth, CameraHealthStatus,
+    CAMERA_PROTOCOL_VERSION, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind,
     CameraSource, CameraSourceCatalog, ControlMode, ControlStatus, DogActionCapability,
     DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogCapabilities,
     DogFeedback, DogPhase, DogPostureName, DogPostureStatus, Posture, DogStatus, Environment, ErrorResponse, LeaseRequest, MotionOperation,
@@ -15,7 +15,7 @@ from .api import (
     PROTOCOL_VERSION, ResetRequest, SimulatedArmOperation, StopRequest, TargetTransport,
     UnobservedArmState, VelocityAxis, VelocityLimit, VelocityRequest,
 )
-from .camera import CameraClient, CameraClientError, CameraFrameUnavailable, CameraStream
+from .camera import CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame
 from .client import DevClient, DevClientError, DevClientTimeout, PreflightError
 from .managed import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, LeasePolicy, ManagedAction, ManagedClient, ManagedPhase,
@@ -35,9 +35,9 @@ __all__ = [
     'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJogRequest', 'ArmJoint', 'ArmObservationStatus',
     'ArmOperation', 'ArmOperationRequest', 'ArmReconnectResponse', 'ArmSample', 'ArmState',
     'ArmStatus', 'AsyncManagedClient', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',
-    'CameraClient', 'CameraClientError', 'CameraFrameUnavailable', 'CameraHealth',
+    'CameraClient', 'CameraClientError', 'CameraFrame', 'CameraFrameUnavailable', 'CameraHealth', 'CameraKind',
     'CameraHealthStatus', 'CameraSource', 'CameraSourceCatalog', 'CameraStream', 'ControlMode',
-    'ControlStatus', 'DevClient', 'DevClientError', 'DevClientTimeout', 'DogAction',
+    'ControlStatus', 'DepthFrame', 'DevClient', 'DevClientError', 'DevClientTimeout', 'DogAction',
     'DogActionCapability', 'DogActionName', 'DogActionRequest', 'DogActionStatus',
     'DogActionStatusRequest', 'DogCapabilities', 'DogFeedback', 'DogPhase', 'DogStatus',
     'DogPosture', 'DogPostureName', 'DogPostureStatus', 'Posture',

@@ -114,7 +114,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             page = template.replace("__SOURCE_LABEL__", source_label).encode()
             self._respond(200, "text/html; charset=utf-8", page)
             return
-        if path not in ("/healthz", "/snapshot.jpg", "/stream.mjpg", "/sources"):
+        if path not in ("/healthz", "/snapshot.jpg", "/stream.mjpg", "/sources", "/frame"):
             self._respond(404, "text/plain; charset=utf-8", b"Not found\n")
             return
 
@@ -127,6 +127,10 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
                 self._json(503, {"error": "Cannot discover camera sources: " + str(error)})
             return
 
+        if path == "/frame":
+            self._camera_frame(frames)
+            return
+
         health, frame, sequence = frames.snapshot()
         if path == "/healthz" or frame is None:
             status = 200 if frame is not None else 503
@@ -135,6 +139,24 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             self._respond(200, "image/jpeg", frame)
         else:
             self._stream(frames, frame, sequence, health["generation"])
+
+    def _camera_frame(self, frames):
+        health, kind, image, depth = frames.frame_data()
+        if image is None:
+            self._json(503, health)
+            return
+        body = image + (depth[0] if depth is not None else b"")
+        self._headers(200, "application/x-lite3-camera-frame")
+        self.send_header("X-Camera-Kind", kind or "")
+        self.send_header("X-Camera-Source-Id", health["source_id"] or "")
+        self.send_header("X-Camera-Image-Length", str(len(image)))
+        if depth is not None:
+            self.send_header("X-Camera-Depth-Width", str(depth[1]))
+            self.send_header("X-Camera-Depth-Height", str(depth[2]))
+            self.send_header("X-Camera-Depth-Scale", repr(depth[3]))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _same_origin(self):
         origins = self.headers.get_all("Origin", [])

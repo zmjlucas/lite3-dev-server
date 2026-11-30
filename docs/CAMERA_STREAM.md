@@ -134,7 +134,7 @@ python3 src/launcher.py view ysc@192.168.1.103 --backend realsense
 
 The `deploy` command uploads the server, control modules, fixed arm helper and viewer pages to `~/lite3-dev-server/` and its `web/` and `remote/` subdirectories on the perception host, then runs a remote installer to enable the [systemd boot service](#boot-service). It rejects symlinked source paths and does not copy unrelated files or Git-ignored content. Defaults are 640 x 480 pixels, 15 fps, and JPEG quality 70. Use `deploy --width`, `--height`, `--fps`, and `--quality` to save boot settings. If multiple RealSense cameras are connected, use `deploy --serial` to select one. Matching options on `view` apply only if it starts a new detached server.
 
-To show a depth preview beside RGB, add `--depth`. The preview uses false colors. Do not use these colors as distance measurements.
+The RealSense backend captures RGB and depth together, choosing a supported native depth resolution at the configured frame rate and aligning the result to RGB. To show a depth preview beside RGB, add `--depth`. The preview uses false colors; use the SDK's depth data for measurements. If the selected RGB configuration cannot run alongside depth and `--depth` is absent, the server logs the failure and keeps an RGB-only preview; named depth requests report that depth is unavailable.
 
 ### Read RGB through V4L2
 
@@ -183,6 +183,46 @@ If a selection fails, read the source error and check the connection, permission
 
 Install the SDK from this checkout with `python -m pip install .` (Python 3.8+). `CameraClient` uses the existing camera HTTP endpoints and standard-library networking. It connects directly to the configured HTTP(S) origin, with redirects and environment proxies disabled. You can use the LAN address below or an existing tunnel at `http://127.0.0.1:18080`.
 
+The managed clients provide the same named frame call for each camera:
+
+```python
+import asyncio
+from io import BytesIO
+from PIL import Image  # Optional: pip install Pillow
+from lite3_dev_server import AsyncManagedClient
+
+async def main():
+    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
+        wide = await robot.get_camera_frame("wide_angle")
+        arm = await robot.get_camera_frame("arm")
+        front = await robot.get_camera_frame("depth")
+
+        wide_image = Image.open(BytesIO(wide.image))
+        arm_image = Image.open(BytesIO(arm.image))
+        front_image = Image.open(BytesIO(front.image))
+        depth = front.depth
+        assert depth is not None
+        print(depth.width, depth.height, depth.distance_m(100, 100))
+
+asyncio.run(main())
+```
+
+`frame.image` is JPEG `bytes`. The depth frame's `data` contains row-major, little-endian unsigned 16-bit samples, aligned to the RGB image; `width` and `height` give its dimensions and `scale` gives meters per sample unit. The samples represent RealSense depth along the sensor's optical axis. Zero means no depth measurement. `distance_m(x, y)` returns `None` for zero and raises `IndexError` for an out-of-bounds pixel. The measurements come from the camera and remain subject to its calibration, range and environmental limits.
+
+For NumPy processing, install NumPy on the client and use:
+
+```python
+import numpy as np
+
+raw = np.frombuffer(depth.data, dtype="<u2").reshape(depth.height, depth.width)
+valid = raw != 0
+meters = raw.astype(np.float32) * depth.scale
+```
+
+`ManagedClient.get_camera_frame(...)` and `CameraClient.get_frame(...)` offer the same frame contract for synchronous code. The SDK itself needs neither Pillow nor NumPy. `timeout` on these calls bounds the wait for a selected camera to start (default 10 seconds); the camera client's socket timeout also applies. The asynchronous client runs camera requests in a worker and waits for the worker when a request is cancelled or the client closes.
+
+Named calls select a source when necessary, wait for its first frame, and report unavailable or ambiguous cameras through `CameraClientError`. **The server captures one camera at a time, so changing sources affects every connected viewer.** Concurrent source changes can interrupt a request, which raises an error instead of returning an image from the wrong camera. A depth request requires the RealSense backend; V4L2 supplies RGB only. Wide-angle capture requires the server's `--wide-angle-host` option. Update both the server and SDK to use named frame calls. On RealSense, depth capture is enabled even without `--depth`; that option controls the browser's false-color preview.
+
 ```python
 from pathlib import Path
 from lite3_dev_server import CameraClient, CameraFrameUnavailable
@@ -216,7 +256,7 @@ except CameraFrameUnavailable as error:
 
 `CameraStream` yields each JPEG as `bytes`. Exiting `with` releases the response connection, including early breaks and application exceptions. Explicit `close()` is also available. A server multipart terminator ends iteration and closes the stream; capture failure, frame expiry, and source switching can each cause this. Inspect `health()` afterward and open another stream when your application is ready. Truncated/malformed streams raise `CameraClientError` and close the response. The SDK leaves retry timing to the application.
 
-`timeout` defaults to 5 seconds and accepts finite values above zero through 10 seconds. It bounds individual blocking socket operations, including stream reads. `max_frame_bytes` defaults to 16 MiB and limits both snapshots and each MJPEG frame. JSON replies and per-frame headers are also bounded. The SDK returns the original JPEG bytes and requires no image-decoding dependency.
+`timeout` defaults to 5 seconds and accepts finite values above zero through 10 seconds. It bounds individual blocking socket operations, including stream reads. `max_frame_bytes` limits each JPEG, and `max_depth_bytes` independently limits raw depth; both default to 16 MiB. JSON replies and per-frame headers are also bounded. The SDK returns the original JPEG bytes and requires no image-decoding dependency.
 
 Source selection is a separate, explicit request:
 

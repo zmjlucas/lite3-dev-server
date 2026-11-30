@@ -40,7 +40,7 @@ Use `DevClient.dog_action_status(action_id)` to read an active or retained actio
 
 `arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `commanded_unverified` after submitting the targets. See [arm actions and waiting](docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
 
-`CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. [Python camera examples](docs/CAMERA_STREAM.md#python-camera-sdk)
+`CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](docs/CAMERA_STREAM.md#python-camera-sdk)
 
 The launcher, simulation and tests use the Python standard library. The same distribution includes `lite3-sim`, `lite3-launcher`, and the `lite3_dev_server_tools.testing` module. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
 
@@ -185,6 +185,7 @@ The camera endpoints below and the [control API](docs/DEV_SERVER.md#http-contrac
 | `/` | Camera page. It hides the last frame and reconnects when the stream stops. |
 | `/stream.mjpg` | MJPEG stream |
 | `/snapshot.jpg` | The latest valid JPEG frame |
+| `/frame` | The latest RGB JPEG and paired raw depth, when available, for SDK clients |
 | `/healthz` | JSON status and frame age at the server. Returns HTTP 503 when no valid frame is available. |
 | `/sources` | JSON catalog of supported detected cameras and the selected source ID. |
 | `/source` | POST with JSON `{"id": "<catalog source ID>"}` to switch capture. Returns the updated catalog. |
@@ -232,7 +233,7 @@ The distribution check runs SDK and simulation-context typing checks, builds a s
 
 ## Camera limitations
 
-- RealSense `--depth` does not give calibrated distance measurements.
+- RealSense `--depth` shows a false-color preview. The SDK exposes raw depth samples and the sensor's scale; measurements depend on the camera and conditions.
 - The separate `native-depth` helper backend is not implemented.
 - The ROS page can keep the last frame after the publisher stops. Check the ROS topic frequency to confirm that new frames arrive.
 

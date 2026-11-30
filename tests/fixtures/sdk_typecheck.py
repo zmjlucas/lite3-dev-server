@@ -6,8 +6,8 @@ from lite3_dev_server import (
     Environment, ActionResult, ArmJog, AsyncManagedClient, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
-    ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrameUnavailable,
-    CameraHealth, CameraHealthStatus, CameraSource, CameraSourceCatalog, CameraStream,
+    ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
+    CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
 )
 from lite3_dev_server_tools.testing import simulated_server
 
@@ -239,3 +239,19 @@ def select_camera(camera: CameraClient, source: CameraSource) -> CameraSourceCat
         if status == 409:
             return camera.sources()
         raise
+
+
+def read_depth(camera: CameraClient, robot: ManagedClient) -> Optional[float]:
+    kind: CameraKind = 'depth'
+    frame: CameraFrame = camera.get_frame(kind)
+    image: bytes = frame.image
+    assert image
+    other: CameraFrame = robot.get_camera_frame('arm')
+    assert other.image
+    depth: Optional[DepthFrame] = frame.depth
+    return None if depth is None else depth.distance_m(0, 0)
+
+
+async def read_async_camera(robot: AsyncManagedClient) -> bytes:
+    frame: CameraFrame = await robot.get_camera_frame('wide_angle')
+    return frame.image

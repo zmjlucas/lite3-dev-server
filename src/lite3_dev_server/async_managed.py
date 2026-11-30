@@ -1,16 +1,21 @@
 """Awaitable managed actions backed by the shared bounded execution engine."""
 import asyncio
+from functools import partial
 import sys
 from types import TracebackType
-from typing import TYPE_CHECKING, Callable, Literal, Optional, Sequence, Type
+from typing import TYPE_CHECKING, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
 from .managed import ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy, SequenceResult
+from .api import CameraKind
+from .camera import CameraFrame
 
 
 if TYPE_CHECKING:
     _Future = asyncio.Future[None]
 else:
     _Future = asyncio.Future  # Python 3.8 futures have no runtime generic subscription.
+
+_Result = TypeVar('_Result')
 
 
 class _RunWaiter(_Future):
@@ -32,11 +37,11 @@ class _RunWaiter(_Future):
             self.set_result(None)
 
 
-async def _drain(pending: 'asyncio.Future[SequenceResult]') -> bool:
+async def _drain(pending: 'asyncio.Future[_Result]') -> bool:
     """Wait through repeated caller cancellation; the run owns its result/error."""
     settled: 'asyncio.Future[None]' = asyncio.get_running_loop().create_future()
 
-    def completed(worker: 'asyncio.Future[SequenceResult]') -> None:
+    def completed(worker: 'asyncio.Future[_Result]') -> None:
         if not settled.done():
             settled.set_result(None)
 
@@ -74,6 +79,7 @@ class AsyncManagedClient:
                                       lease_policy=lease_policy)
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending: Optional['asyncio.Future[SequenceResult]'] = None
+        self._camera_pending: Set['asyncio.Future[CameraFrame]'] = set()
         self._closed = False
 
     def _event_loop(self) -> asyncio.AbstractEventLoop:
@@ -90,6 +96,22 @@ class AsyncManagedClient:
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
+
+    async def get_camera_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
+        """Read a named camera without blocking the event loop."""
+        loop = self._event_loop()
+        if self._closed:
+            raise RuntimeError('Async managed client is closed')
+        pending = loop.run_in_executor(None, partial(self._managed.get_camera_frame, kind, timeout=timeout))
+        self._camera_pending.add(pending)
+        try:
+            try:
+                return await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                await _drain(pending)
+                raise
+        finally:
+            self._camera_pending.discard(pending)
 
     async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                            timeout: float = 60.0) -> SequenceResult:
@@ -130,6 +152,8 @@ class AsyncManagedClient:
         self.cancel()
         pending = self._pending
         cancelled = await _drain(pending) if pending is not None else False
+        for camera in tuple(self._camera_pending):
+            cancelled = await _drain(camera) or cancelled
         if cancelled:
             raise asyncio.CancelledError()
 

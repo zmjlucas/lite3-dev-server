@@ -10,9 +10,14 @@ CAMERA_PROTOCOL_VERSION = '1'
 
 CameraBackend = Literal['realsense', 'v4l2', 'rtsp', 'none']
 CameraHealthStatus = Literal['starting', 'live', 'stale', 'error']
+CameraKind = Literal['wide_angle', 'arm', 'depth']
 
 
-class CameraSource(TypedDict):
+class _OptionalCameraSource(TypedDict, total=False):
+    kind: CameraKind
+
+
+class CameraSource(_OptionalCameraSource):
     id: str
     label: str
     device: str

@@ -1,9 +1,12 @@
 """Synchronous camera HTTP v1 client; Python 3.8+, standard library only."""
 from email.message import Message
+from dataclasses import dataclass
 from http.client import HTTPException, HTTPMessage, HTTPResponse
 import json
 import math
 import re
+import struct
+import time
 from types import TracebackType
 from typing import Callable, Iterator, Literal, Mapping, NoReturn, Optional, Type, TypeVar, Union, cast
 from urllib.error import HTTPError, URLError
@@ -11,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from . import _responses
-from .api import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, CameraHealth, CameraSourceCatalog
+from .api import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, CameraHealth, CameraKind, CameraSourceCatalog
 from .client import _NoRedirect, _parse_json_float, _unique_json_object
 
 
@@ -20,6 +23,10 @@ _HTTPResponse = Union[HTTPResponse, HTTPError]
 _FAILURES = (URLError, OSError, HTTPException, ValueError, RecursionError)
 _MAX_JSON = 65536
 _MAX_HEADERS = 8192
+
+
+class _CameraKindMismatch(Exception):
+    """The current capture belongs to another named camera."""
 
 
 def _response_status(response: _HTTPResponse) -> int:
@@ -45,6 +52,34 @@ class CameraFrameUnavailable(CameraClientError):
     def __init__(self, health: CameraHealth) -> None:
         super().__init__(health['error'] or 'Camera frame unavailable: ' + health['status'], 503)
         self.health = health
+
+
+@dataclass(frozen=True)
+class DepthFrame:
+    """Color-aligned little-endian Z16 samples and their scale in meters per unit."""
+
+    data: bytes
+    width: int
+    height: int
+    scale: float
+
+    def distance_m(self, x: int, y: int) -> Optional[float]:
+        """Return depth in meters, or None when this pixel has no measurement."""
+        if (isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or
+                not isinstance(y, int) or not 0 <= x < self.width or not 0 <= y < self.height):
+            raise IndexError('Depth pixel is outside the image')
+        value = struct.unpack_from('<H', self.data, 2 * (y * self.width + x))[0]
+        return value * self.scale if value else None
+
+
+@dataclass(frozen=True)
+class CameraFrame:
+    """One camera image, with paired depth when the source is a depth camera."""
+
+    image: bytes
+    kind: Optional[CameraKind]
+    source_id: Optional[str]
+    depth: Optional[DepthFrame] = None
 
 
 def _single_header(headers: Message, name: str) -> str:
@@ -183,11 +218,13 @@ class CameraClient:
     """Explicit camera calls, independent of robot control ownership.
 
     timeout bounds blocking socket operations, including stream reads. It is
-    finite, positive and at most 10 seconds. max_frame_bytes bounds each JPEG
-    (default 16 MiB). JPEG bytes are delivered directly for application decoding.
+    finite, positive and at most 10 seconds. max_frame_bytes bounds each JPEG;
+    max_depth_bytes independently bounds raw depth (both default to 16 MiB).
+    JPEG bytes are delivered directly for application decoding.
     """
 
-    def __init__(self, url: str, timeout: float = 5.0, max_frame_bytes: int = 16 * 1024 * 1024) -> None:
+    def __init__(self, url: str, timeout: float = 5.0, max_frame_bytes: int = 16 * 1024 * 1024,
+                 max_depth_bytes: int = 16 * 1024 * 1024) -> None:
         parsed = urlsplit(url)
         if (parsed.scheme not in ('http', 'https') or not parsed.hostname or
                 parsed.username is not None or parsed.password is not None or
@@ -198,13 +235,17 @@ class CameraClient:
             raise ValueError('timeout must be finite, positive and at most 10 seconds')
         if isinstance(max_frame_bytes, bool) or not isinstance(max_frame_bytes, int) or max_frame_bytes <= 0:
             raise ValueError('max_frame_bytes must be a positive integer')
+        if isinstance(max_depth_bytes, bool) or not isinstance(max_depth_bytes, int) or max_depth_bytes <= 0:
+            raise ValueError('max_depth_bytes must be a positive integer')
         self.url = url.rstrip('/')
         self.timeout = float(timeout)
         self.max_frame_bytes = max_frame_bytes
+        self.max_depth_bytes = max_depth_bytes
         self._opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     def _open(self, path: str, accept: str,
-              body: Optional[Mapping[str, object]] = None) -> _HTTPResponse:
+              body: Optional[Mapping[str, object]] = None,
+              request_timeout: Optional[float] = None) -> _HTTPResponse:
         response: Optional[_HTTPResponse] = None
         try:
             headers = {'Accept': accept}
@@ -214,7 +255,8 @@ class CameraClient:
                 data = json.dumps(body, allow_nan=False).encode('utf-8')
             request = Request(self.url + path, data=data, headers=headers)
             try:
-                response = cast(HTTPResponse, self._opener.open(request, timeout=self.timeout))
+                response = cast(HTTPResponse, self._opener.open(
+                    request, timeout=self.timeout if request_timeout is None else request_timeout))
             except HTTPError as rejected:
                 response = rejected
             if _single_header(response.headers, CAMERA_PROTOCOL_HEADER) != CAMERA_PROTOCOL_VERSION:
@@ -260,9 +302,12 @@ class CameraClient:
             raise ValueError('Select a camera id from the current source list (1 to 128 characters)')
         return self._json('/source', _responses.camera_sources, {'id': source_id})
 
-    def _image_response(self, path: str, content_type: str) -> _HTTPResponse:
-        response = self._open(path, content_type)
+    def _image_response(self, path: str, content_type: str,
+                        request_timeout: Optional[float] = None) -> _HTTPResponse:
+        response = self._open(path, content_type, request_timeout=request_timeout)
         try:
+            if path == '/frame' and _response_status(response) == 404:
+                raise CameraClientError('Named camera frames require a server update', 404)
             if _response_status(response) != 200:
                 _raise_rejection(_read_json(response), _response_status(response), frame=True)
             _content_type(response.headers, content_type)
@@ -285,6 +330,111 @@ class CameraClient:
             except _FAILURES as error:
                 raise CameraClientError('Camera snapshot failed: ' + str(error),
                                         _response_status(response)) from None
+
+    def _frame(self, expected_kind: CameraKind, request_timeout: Optional[float] = None) -> CameraFrame:
+        with self._image_response('/frame', 'application/x-lite3-camera-frame', request_timeout) as response:
+            try:
+                kind_text = _single_header(response.headers, 'X-Camera-Kind')
+                if kind_text not in ('', 'wide_angle', 'arm', 'depth'):
+                    raise ValueError('Unknown camera kind')
+                if kind_text != expected_kind:
+                    raise _CameraKindMismatch()
+                kind = cast(Optional[CameraKind], kind_text or None)
+                source_id = _single_header(response.headers, 'X-Camera-Source-Id') or None
+                length = _single_header(response.headers, 'X-Camera-Image-Length')
+                if not re.fullmatch(r'[0-9]{1,10}', length):
+                    raise ValueError('Invalid image length')
+                image_length = int(length)
+                if not 0 < image_length <= self.max_frame_bytes:
+                    raise ValueError('Invalid or oversized image')
+                data = _read_bounded(response, self.max_frame_bytes + self.max_depth_bytes)
+                if len(data) < image_length:
+                    raise ValueError('Truncated image')
+                raw_depth = data[image_length:]
+                names = ('X-Camera-Depth-Width', 'X-Camera-Depth-Height', 'X-Camera-Depth-Scale')
+                present = [response.headers.get_all(name) is not None for name in names]
+                depth = None
+                if any(present):
+                    width_text, height_text, scale_text = (_single_header(response.headers, name) for name in names)
+                    if not re.fullmatch(r'[0-9]{1,8}', width_text) or not re.fullmatch(r'[0-9]{1,8}', height_text):
+                        raise ValueError('Invalid depth dimensions')
+                    width, height, scale = int(width_text), int(height_text), float(scale_text)
+                    if (not width or not height or not math.isfinite(scale) or scale <= 0 or
+                            width * height * 2 != len(raw_depth) or len(raw_depth) > self.max_depth_bytes):
+                        raise ValueError('Invalid depth frame')
+                    depth = DepthFrame(raw_depth, width, height, scale)
+                elif raw_depth:
+                    raise ValueError('Unexpected bytes after camera image')
+                return CameraFrame(data[:image_length], kind, source_id, depth)
+            except _FAILURES as error:
+                raise CameraClientError('Invalid camera frame: ' + str(error),
+                                        _response_status(response)) from None
+
+    @staticmethod
+    def _require_depth(frame: CameraFrame) -> CameraFrame:
+        if frame.kind == 'depth' and frame.depth is None:
+            raise CameraClientError('Depth data is unavailable; check the RealSense configuration and server logs')
+        return frame
+
+    def get_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
+        """Get a named camera frame, switching the shared capture if needed.
+
+        timeout bounds the wait for a newly selected camera to start. Socket
+        operations retain this client's own timeout. Other viewers see switches.
+        """
+        if kind not in ('wide_angle', 'arm', 'depth'):
+            raise ValueError('Camera kind must be wide_angle, arm, or depth')
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or
+                not math.isfinite(timeout) or not 0 < timeout <= 60):
+            raise ValueError('Camera startup timeout must be finite, positive and at most 60 seconds')
+        try:
+            frame = self._frame(kind)
+        except (CameraFrameUnavailable, _CameraKindMismatch):
+            frame = None
+        if frame is not None and frame.kind == kind:
+            return self._require_depth(frame)
+
+        catalog = self.sources()
+        matches = [source for source in catalog['sources'] if source.get('kind') == kind]
+        available = [source for source in matches if source['available']]
+        if len(available) > 1:
+            raise CameraClientError('Multiple {} cameras found; select one explicitly'.format(kind))
+        if not available:
+            reason = next((source['error'] for source in matches if source['error']), None)
+            raise CameraClientError(reason or 'No available {} camera was found'.format(kind))
+        source = available[0]
+        if kind == 'depth' and source['backend'] != 'realsense':
+            raise CameraClientError('Depth data requires the RealSense backend on the server')
+        source_id = source['id']
+        self.select_source(source_id)
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind))
+            try:
+                frame = self._frame(kind, request_timeout=min(self.timeout, remaining))
+            except _CameraKindMismatch:
+                raise CameraClientError('The selected camera changed while waiting for a frame') from None
+            except CameraFrameUnavailable as error:
+                if error.health['source_id'] != source_id:
+                    raise CameraClientError('The selected camera changed while waiting for a frame') from None
+                if error.health['status'] != 'starting':
+                    raise
+            except CameraClientError:
+                if time.monotonic() >= deadline:
+                    raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind)) from None
+                raise
+            else:
+                if time.monotonic() >= deadline:
+                    raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind))
+                if frame.source_id != source_id or frame.kind != kind:
+                    raise CameraClientError('The selected camera changed while waiting for a frame')
+                return self._require_depth(frame)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind))
+            time.sleep(min(.05, remaining))
 
     def stream(self) -> CameraStream:
         """Open an MJPEG iterator. Use ``with camera.stream() as frames: ...``."""
