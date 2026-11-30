@@ -1,6 +1,7 @@
 """Exercise cancellation and the R5 worker protocol with synthetic transports."""
 import io
 import json
+import math
 import threading
 import time
 import unittest
@@ -11,6 +12,120 @@ from src.arm_motion import ArmMotionGateway
 from src.remote import arm_worker
 from tests.test_arm_gateway import FakeProcess, STATE
 from tests.test_r5_full_control import FakeTransport, finish
+
+
+class ManualClock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+class TimedTransport(FakeTransport):
+    def __init__(self, clock):
+        super().__init__()
+        self.clock = clock
+        self.samples = []
+
+    def write_targets(self, targets, speed, acceleration=10):
+        timestamp = self.clock()
+        super().write_targets(targets, speed, acceleration)
+        self.samples.append((timestamp, dict(targets)))
+
+
+def wait_for_targets(transport, count):
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        if len(transport.targets) >= count:
+            return
+        time.sleep(.005)
+    raise AssertionError('target was not submitted')
+
+
+def wait_for_sample(transport, timestamp):
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        for recorded_at, targets in transport.samples:
+            if recorded_at == timestamp:
+                return targets
+        time.sleep(.005)
+    raise AssertionError('target was not submitted at the requested time')
+
+
+class SmoothTargetTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = ManualClock()
+        self.transport = TimedTransport(self.clock)
+        self.gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=self.transport)
+        self.addCleanup(self.gateway.close)
+        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=12), .05, 1000)
+        wait_for_targets(self.transport, 1)
+        self.clock.now += .06
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
+        self.transport.targets.clear()
+        self.transport.samples.clear()
+
+    def test_action_eases_targets_at_both_ends_and_preserves_other_joints(self):
+        operation = self.gateway.action({'b': 10}, 2, 1000, speed=10, acceleration=100)
+        positions = [wait_for_sample(self.transport, self.clock.now)]
+        for _ in range(4):
+            self.clock.now += .5
+            positions.append(wait_for_sample(self.transport, self.clock.now))
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
+        self.assertAlmostEqual(positions[1]['b'], 1.03515625)
+        self.assertAlmostEqual(positions[2]['b'], 5)
+        self.assertAlmostEqual(positions[3]['b'], 8.96484375)
+        self.assertEqual(positions[4], dict(b=10, s=0, e=0, w=0, h=12))
+        self.assertEqual(self.gateway.operation(operation['operation_id']).get('planned_duration'), 2)
+
+    def test_planned_duration_respects_jog_speed_and_acceleration(self):
+        operation = self.gateway.jog('s', 10, 5, 1000, acceleration=2)
+        wait_for_targets(self.transport, 1)
+        state = self.gateway.operation(operation['operation_id'])
+        # Quintic ease has a peak normalized acceleration of 10/sqrt(3).
+        self.assertAlmostEqual(state.get('planned_duration', 0), math.sqrt(50 / math.sqrt(3)))
+        self.assertEqual(state['speed_deg_s'], 5)
+        self.gateway.stop()
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'cancelled')
+
+    def test_planned_duration_respects_requested_speed(self):
+        operation = self.gateway.jog('s', 10, 5, 1000, acceleration=1000)
+        wait_for_targets(self.transport, 1)
+        state = self.gateway.operation(operation['operation_id'])
+        self.assertEqual(state['duration'], 2)
+        self.assertAlmostEqual(state['planned_duration'], 3.75)
+        self.gateway.stop()
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'cancelled')
+
+    def test_unspecified_action_speed_supports_the_planned_peak(self):
+        operation = self.gateway.action({'b': 10}, 2, 1000, acceleration=100)
+        wait_for_targets(self.transport, 1)
+        state = self.gateway.operation(operation['operation_id'])
+        self.assertEqual(state['planned_duration'], 2)
+        self.assertAlmostEqual(state['controller_speed'], 9.375)
+        self.assertAlmostEqual(self.transport.targets[0][1], 9.375)
+        self.gateway.stop()
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'cancelled')
+
+    def test_unrepresentable_planned_duration_faults_before_submitting_targets(self):
+        operation = self.gateway.action({'b': 1e308}, 1, 1000, speed=1e-308)
+        result = finish(self.gateway, operation)
+        self.assertEqual(result['phase'], 'fault')
+        self.assertEqual(result['writes'], 0)
+        self.assertEqual(self.transport.targets, [])
+
+    def test_cancel_during_stream_admits_no_more_targets(self):
+        operation = self.gateway.action({'b': 10}, 2, 1000, speed=10, acceleration=100)
+        wait_for_sample(self.transport, self.clock.now)
+        self.clock.now += .5
+        wait_for_sample(self.transport, self.clock.now)
+        self.gateway.stop()
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'cancelled')
+        count = len(self.transport.targets)
+        self.clock.now += 10
+        time.sleep(.12)
+        self.assertEqual(len(self.transport.targets), count)
 
 
 class MotionRaceTests(unittest.TestCase):

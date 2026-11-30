@@ -83,7 +83,7 @@ class R5HardwareTests(unittest.TestCase):
         self.assertEqual(self.transport.targets[0][1:], (55, 23))
         self.transport.position.update(b=165, s=-96, e=124, w=-118)
         self.assertIsNone(self.gateway.read_state()['gripper_position_deg'])
-        operation = self.gateway.jog('s', 25, 500, time.monotonic() + 2)
+        operation = self.gateway.jog('s', 25, 500, time.monotonic() + 2, acceleration=10000)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
         self.assertEqual(self.transport.targets[-1][0]['s'], -75)
         self.assertEqual(self.transport.targets[-1][0]['h'], -30)
@@ -114,8 +114,9 @@ class R5HardwareTests(unittest.TestCase):
     def test_hardware_interpolates_extreme_finite_targets_with_explicit_speed(self):
         initial = self.gateway.action(dict(b=1e308, s=0, e=0, w=0, h=0), .05, time.monotonic() + 2)
         self.assertEqual(finish(self.gateway, initial)['phase'], 'commanded_unverified')
-        operation = self.gateway.action({'b': -1e308}, .05, time.monotonic() + 2, speed=10)
-        self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
+        operation = self.gateway.action({'b': -1e308}, .05, time.monotonic() + 10,
+                                        speed=1e308, acceleration=1e308)
+        self.assertEqual(finish(self.gateway, operation, timeout=5)['phase'], 'commanded_unverified')
         self.assertEqual(self.transport.targets[-1][0]['b'], -1e308)
 
     def test_failed_write_requires_reconnect_and_new_gripper_target(self):

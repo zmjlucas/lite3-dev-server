@@ -4,7 +4,9 @@ The default `dist` server in `hardware` mode exposes R5 control alongside the do
 
 R5 uses full five-joint `T=122` target messages. The controller's `T=1051` feedback provides `b`, `s`, `e` and `w`; it does not provide the gripper angle `h`. Feedback angles can also differ from command coordinates. The first hardware `arm/action` must therefore specify all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Motion does not require a feedback query; hardware feedback remains a separate observation. Restarting, reconnecting, or a transport error clears the remembered targets, requiring another complete action.
 
-Absolute targets, relative jogs, requested speed, acceleration and duration accept finite values without the former commissioning envelope or software joint limits. The initial command uses controller speed 10°/s and acceleration 10°/s² by default. Pass `speed` and `acceleration` to choose other positive values. The initial action's duration is a local waiting interval; the controller receives the full initial target once. For later actions, the server interpolates from the last submitted targets over the requested duration. If no speed is supplied for a later action, the server derives one from the target differences and duration. Actual firmware behavior and timing require hardware verification.
+Absolute targets, relative jogs, requested speed, acceleration and duration accept finite values without the former commissioning envelope or software joint limits. The initial command uses controller speed 10°/s and acceleration 10°/s² by default. Pass `speed` and `acceleration` to choose other positive values. The initial action's duration is a local waiting interval; the controller receives the full initial target once.
+
+For later actions and jogs, the server streams coordinated joint targets at up to 20 updates per second using a smooth start and finish. The trajectory begins at the last submitted targets, which may differ from the physical arm's current pose. The requested duration is a minimum: the server extends its planned duration as needed to keep the continuous reference trajectory within the requested speed and acceleration. The serial commands sample that trajectory. When an action omits speed, the server derives the controller speed from the trajectory. The operation keeps the submitted `duration` and reports `planned_duration` separately once planning begins. A lease must remain active throughout the planned interval. Serial timing, firmware tracking, and actual physical motion require hardware verification.
 
 The former `--arm-motion-profile` option has been removed. When updating an existing deployment, regenerate its service configuration and remove this option from any local systemd overrides before restarting.
 
@@ -26,7 +28,7 @@ with DevClient('http://127.0.0.1:8080', target='hardware') as robot:
     print(robot.wait_arm_operation(accepted['arm']['operation']['operation_id'], timeout=10))
 ```
 
-The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. In the browser, acquire control, enter all five absolute targets and send the action. The command-line interface provides the same operations:
+The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration for long actions. In the browser, acquire control, enter all five absolute targets and send the action. The command-line interface provides the same operations:
 
 ```bash
 lite3-control --transport real arm action --b 0 --s 0 --e 0 --w 0 --h 45 \
@@ -34,11 +36,11 @@ lite3-control --transport real arm action --b 0 --s 0 --e 0 --w 0 --h 45 \
 lite3-control --transport real arm jog s --delta 5 --speed 2 --acceleration 10 --dry-run
 ```
 
-Replace `--dry-run` with `--execute` only when intending to send hardware motion. Operation polling renews the lease while the CLI waits. `arm/reconnect` clears the transport latch and remembered targets.
+Replace `--dry-run` with `--execute` only when intending to send hardware motion. Operation polling renews the lease while the CLI waits. Increase `--wait-timeout` for a longer planned duration; its default is 15 seconds. `arm/reconnect` clears the transport latch and remembered targets.
 
 ## Operation lifecycle
 
-Hardware operations return an ID immediately and then pass through `preflight` and `moving`. A successful submission ends in `commanded_unverified`, with `commanded_position_deg`, `writes`, `gripper_position_deg: null` and `stop_verified: false`. This result does not establish that the arm reached the target. The firmware may still pursue its last command after the local operation has ended.
+Hardware operations return an ID immediately and then pass through `preflight` and `moving`. `planned_duration` is `null` during preflight and is measured in seconds when available. A successful submission ends in `commanded_unverified`, with `commanded_position_deg`, `writes`, `gripper_position_deg: null` and `stop_verified: false`. This result does not establish that the arm reached the target. The firmware may still pursue its last command after the local operation has ended.
 
 The server stops admitting additional target writes after cancellation, lease expiry or shutdown. A target already admitted to the local or SSH transport can still arrive after the stop request. The service does not have a verified physical stop or hold command for this controller and reports `hold_status: unavailable` once a target has been sent. Use an independent physical stop procedure. A partial write, timeout or failed worker leaves command history uncertain, faults the operation and requires explicit reconnect and fresh five-joint targets. There is no automatic motion retry.
 

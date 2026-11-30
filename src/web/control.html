@@ -144,13 +144,13 @@
           <label>e<input id="arm-target-e" type="number" step="any" placeholder="保持"></label>
           <label>w<input id="arm-target-w" type="number" step="any" placeholder="保持"></label>
           <label>h<input id="arm-target-h" type="number" step="any" placeholder="夹爪"></label>
-          <label>时长 (秒)<input id="arm-duration" type="number" min="0" step="any" value="1" required></label>
+          <label>最短时长 (秒)<input id="arm-duration" type="number" min="0" step="any" value="1" required></label>
           <label>目标速度 (°/s)<input id="arm-action-speed" type="number" min="0" step="any" placeholder="默认"></label>
           <label>加速度 (°/s²)<input id="arm-acceleration" type="number" min="0" step="any" value="10" required></label>
           <label>点动速度 (°/s)<input id="arm-jog-speed" type="number" min="0" step="any" value="2" required></label>
           <button id="arm-action-start" class="primary" disabled>发送目标</button>
         </div>
-        <p class="warning">硬件首次动作请填写五个关节目标。后续留空的关节沿用上次发送的目标。夹爪实测位置和实体停止状态未知。</p>
+        <p class="warning">硬件首次动作请填写五个关节目标。后续留空的关节沿用上次发送的目标；计划时长会根据速度和加速度调整。夹爪实测位置和实体停止状态未知。</p>
       </div>
     </section>
   </div>
@@ -241,7 +241,7 @@ function render() {
     $('arm-mode').textContent = '等待状态';
     $('arm-reason').textContent = '确认服务端环境后可读取机械臂状态。';
   }
-  $('arm-operation').textContent = operation ? `动作 ${operation.phase}${operation.simulated ? ' · 模拟目标' : ' · 已发送 ' + (operation.writes ?? 0) + ' 次 · 实体停止未验证'}${operation.reason ? ' · ' + operation.reason : ''}` : '当前无动作。';
+  $('arm-operation').textContent = operation ? `动作 ${operation.phase}${operation.simulated ? ' · 模拟目标' : ' · 已发送 ' + (operation.writes ?? 0) + ' 次' + (Number.isFinite(operation.planned_duration) ? ' · 计划发送 ' + operation.planned_duration.toFixed(2) + ' 秒' : '') + ' · 实体停止未验证'}${operation.reason ? ' · ' + operation.reason : ''}` : '当前无动作。';
   if (armDiagnostics && arm.simulated) renderArm(arm);
 }
 function updateState(value) {

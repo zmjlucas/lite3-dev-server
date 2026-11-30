@@ -2,6 +2,7 @@
 import copy
 import math
 import secrets
+import sys
 import threading
 import time
 
@@ -14,8 +15,11 @@ except ImportError:  # Direct src/server.py deployment.
 
 
 JOINTS = frozenset('bsewh')
-UPDATE_INTERVAL = 0.1
+UPDATE_INTERVAL = 0.05
 INITIAL_CONTROLLER_SPEED = 10.0
+PEAK_PROFILE_SPEED = 1.875
+PEAK_PROFILE_ACCELERATION = 10.0 / math.sqrt(3.0)
+MAX_FLOAT_LOG = math.log(sys.float_info.max)
 
 
 def _number(value, name):
@@ -25,14 +29,54 @@ def _number(value, name):
         raise ValueError('{} must be a finite number'.format(name)) from None
 
 
-def _derived_speed(start, goal, duration):
-    rates = []
+def _largest_distance_log(start, goal):
+    """Return the logarithm of the largest distance, including overflow-sized differences."""
+    distances = []
     for joint in JOINTS:
-        difference = goal[joint] - start[joint]
-        rate = (abs(difference) / duration if math.isfinite(difference) else
-                abs(goal[joint] / duration - start[joint] / duration))
-        rates.append(_number(rate, 'speed'))
-    return max(rates)
+        difference = abs(goal[joint] - start[joint])
+        if difference == 0:
+            continue
+        if math.isfinite(difference):
+            distances.append(math.log(difference))
+        else:
+            larger, smaller = sorted((abs(start[joint]), abs(goal[joint])), reverse=True)
+            distances.append(math.log(larger) + math.log1p(smaller / larger))
+    return max(distances) if distances else None
+
+
+def _finite_exp(value, name):
+    if value > MAX_FLOAT_LOG:
+        raise ValueError('{} cannot be represented'.format(name))
+    try:
+        return _number(math.exp(value), name)
+    except OverflowError:
+        raise ValueError('{} cannot be represented'.format(name)) from None
+
+
+def _motion_profile(start, goal, duration, speed, acceleration):
+    distance_log = _largest_distance_log(start, goal)
+    if distance_log is None:
+        return duration, speed if speed is not None else 1.0
+    acceleration_duration = _finite_exp(
+        (math.log(PEAK_PROFILE_ACCELERATION) + distance_log - math.log(acceleration)) / 2.0,
+        'planned duration')
+    duration = max(duration, acceleration_duration)
+    if speed is not None:
+        speed_duration = _finite_exp(
+            math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(speed), 'planned duration')
+        duration = max(duration, speed_duration)
+    else:
+        speed = _finite_exp(math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(duration), 'speed')
+        if speed == 0:
+            speed = 1.0
+    return duration, speed
+
+
+def _smooth_fraction(fraction):
+    # The quintic has zero velocity and acceleration at both endpoints.
+    if fraction > 0.5:
+        return 1.0 - _smooth_fraction(1.0 - fraction)
+    return fraction ** 3 * (10.0 + fraction * (-15.0 + 6.0 * fraction))
 
 
 class _Cancelled(Exception):
@@ -52,7 +96,7 @@ class _Operation:
         self.writing = False
         self.state = {'operation_id': secrets.token_hex(12), 'kind': 'hardware_targets',
                       'simulated': False, 'phase': 'preflight', 'reason': None,
-                      'duration': duration, 'requested_targets': dict(requested),
+                      'duration': duration, 'planned_duration': None, 'requested_targets': dict(requested),
                       'acceleration_deg_s2': acceleration, 'target_position_deg': None,
                       'commanded_position_deg': None, 'writes': 0,
                       'hold_status': 'not_needed', 'stop_verified': False,
@@ -274,13 +318,14 @@ class ArmMotionGateway:
                         goal.update(operation.requested)
                 duration = operation.state['duration']
                 if not initial:
-                    speed = (operation.speed if operation.speed is not None else
-                             _derived_speed(start, goal, duration))
+                    duration, speed = _motion_profile(start, goal, duration, operation.speed,
+                                                      operation.acceleration)
                 if not math.isfinite(speed):
                     raise ValueError('Arm speed must be finite')
                 if speed <= 0:
                     speed = 1.0
-                operation.state.update(phase='moving', target_position_deg=dict(goal), controller_speed=speed)
+                operation.state.update(phase='moving', target_position_deg=dict(goal), controller_speed=speed,
+                                       planned_duration=duration)
             started = self._clock()
             if initial:
                 self._write(operation, goal, speed)
@@ -290,6 +335,7 @@ class ArmMotionGateway:
                     elapsed = max(0.0, self._clock() - started)
                     fraction = 1.0 if duration <= 0 else min(1.0, elapsed / duration)
                     if not initial:
+                        fraction = _smooth_fraction(fraction)
                         targets = {j: _number((1.0 - fraction) * start[j] + fraction * goal[j], 'target')
                                    for j in JOINTS}
                         if fraction >= 1.0:

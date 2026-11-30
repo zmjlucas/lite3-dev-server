@@ -219,6 +219,7 @@ class _OptionalArmHardwareJog(TypedDict, total=False):
     delta_deg: float
     speed_deg_s: float
     controller_speed: float
+    planned_duration: Optional[float]
 
 
 class ArmHardwareOperation(_OptionalArmHardwareJog):

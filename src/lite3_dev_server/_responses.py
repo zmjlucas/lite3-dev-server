@@ -208,7 +208,7 @@ _HARDWARE_ARM_OPERATION = _shape({
     'writes': _nonnegative_integer, 'hold_status': _choice('not_needed', 'unavailable'),
     'stop_verified': _literal(False), 'gripper_position_deg': _literal(None),
 }, {'joint': _choice(*get_args(ArmJoint)), 'delta_deg': _number, 'speed_deg_s': _number,
-    'controller_speed': _number})
+    'controller_speed': _number, 'planned_duration': _nullable(_nonnegative_number)})
 
 
 def _arm_operation(value: object, path: str) -> None:
