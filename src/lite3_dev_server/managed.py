@@ -1,8 +1,8 @@
 """Opt-in, bounded action execution over the v1 HTTP transport.
 
-Each step has a private lease and a renewal worker. Motion is submitted once;
-uncertain results end execution. Software completion retains server evidence
-about simulation, observations and unverified physical stopping.
+Single actions use a private lease. Multi-step sequences retain one lease and
+schedule adjacent dog actions together. Uncertain results end execution.
+Software completion retains evidence about unverified physical stopping.
 """
 from dataclasses import dataclass, replace
 import math
@@ -12,7 +12,10 @@ from types import TracebackType
 from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union, cast
 
 from . import _responses
-from .api import ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind, ControlStatus, DogActionName, DogPostureName, SimulatedArmOperation
+from .api import (
+    ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
+    ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation,
+)
 from .camera import CameraClient, CameraFrame
 from .client import DevClient, DevClientError
 from .validation import _validate_parameters, validate_arm_jog, validate_dog_action
@@ -155,9 +158,12 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                 if 'posture_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support posture operations')
                 continue
-            axis: Literal['vx', 'yaw'] = 'vx' if action.name in ('forward', 'backward') else 'yaw'
-            if action.speed > state['dog']['limits'][axis]:
-                raise _Abort('fault', 'Dog speed exceeds the target capability')
+            try:
+                validate_dog_action(action.name, action.speed, action.duration,
+                                    capabilities=state['dog'].get('capabilities'),
+                                    limits=state['dog']['limits'])
+            except ValueError as error:
+                raise _Abort('fault', str(error)) from None
         else:
             arm = state['arm']
             if not arm['motion_enabled']:
@@ -214,7 +220,7 @@ class _Lease:
     """One immutable capability; worker lifetime ends before cleanup or reacquisition."""
 
     def __init__(self, client: DevClient, token: str, execution: _Execution,
-                 interval: float, request_timeout: float) -> None:
+                 interval: float, request_timeout: float, interrupt_release: bool = False) -> None:
         self.token = token
         self.sequence = 0
         self._client = client
@@ -224,13 +230,25 @@ class _Lease:
         self._stop = threading.Event()
         self._error_lock = threading.Lock()
         self._error: Optional[DevClientError] = None
+        self._interrupt_lock = threading.Lock()
+        self._interrupt_status: Optional[ControlStatus] = None
         self._thread = threading.Thread(target=self._renew, name='lite3-managed-renewal', daemon=True)
         self._thread.start()
+        self._interrupt_thread: Optional[threading.Thread] = None
+        if interrupt_release:
+            self._interrupt_thread = threading.Thread(target=self._release_on_interrupt,
+                                                      name='lite3-managed-interrupt', daemon=True)
+            self._interrupt_thread.start()
 
     @property
     def error(self) -> Optional[DevClientError]:
         with self._error_lock:
             return self._error
+
+    @property
+    def interrupt_status(self) -> Optional[ControlStatus]:
+        with self._interrupt_lock:
+            return self._interrupt_status
 
     def _renew(self) -> None:
         while not self._stop.wait(self._interval):
@@ -245,9 +263,39 @@ class _Lease:
                     self._error = error
                 return
 
+    def _release_on_interrupt(self) -> None:
+        while not self._stop.is_set():
+            remaining = self._execution.deadline - time.monotonic()
+            if remaining <= 0 or self._execution.cancelled.is_set() or self.error is not None:
+                if not self._stop.is_set():
+                    try:
+                        status = self._client._request('control/release', _responses.control_status,
+                                                       {'lease': self.token}, timeout=self._request_timeout)
+                        with self._interrupt_lock:
+                            self._interrupt_status = status
+                    except DevClientError:
+                        pass
+                return
+            self._execution.cancelled.wait(min(.01, remaining))
+
     def stop(self) -> None:
+        self.request_stop()
+        self.join()
+
+    def request_stop(self) -> None:
         self._stop.set()
-        self._thread.join()
+
+    def join(self, timeout: Optional[float] = None) -> None:
+        self._thread.join(timeout)
+        if self._interrupt_thread is not None and (timeout is None or not self._thread.is_alive()):
+            self._interrupt_thread.join(timeout)
+
+    def is_alive(self) -> bool:
+        return self._thread.is_alive() or (self._interrupt_thread is not None and self._interrupt_thread.is_alive())
+
+    def join_interrupt(self) -> None:
+        if self._interrupt_thread is not None:
+            self._interrupt_thread.join()
 
 
 class _Step:
@@ -258,6 +306,9 @@ class _Step:
         self.action_id: Optional[str] = None
         self.status: Optional[ControlStatus] = None
         self.operation: Optional[ArmOperation] = None
+        self.batch_id: Optional[str] = None
+        self.batch_ids: Optional[Tuple[str, ...]] = None
+        self.batch_status: Optional[ControlStatus] = None
 
     def check(self, execution: _Execution) -> None:
         execution.check()
@@ -278,7 +329,7 @@ class _Step:
 class ManagedClient:
     """Run explicitly requested actions with bounded preparation, renewal and cleanup.
 
-    `run_sequence` requires policy='completed_only'. Each step gets a fresh lease.
+    `run_sequence` requires policy='completed_only' and retains one lease.
     lease_policy='fail' rejects another owner; 'wait' waits within the call deadline.
     cancel() signals the current call, and close() waits for its scoped cleanup.
     Use one active call per client. A new explicit call can start a new execution;
@@ -397,6 +448,8 @@ class ManagedClient:
             state = self._request(execution, 'status', _responses.control_status)
             execution.check()
             _capabilities(steps, state)
+            if len(steps) > 1:
+                return self._execute_shared(steps, execution, state)
             for action in steps:
                 execution.check()
                 result = self._run_step(action, execution)
@@ -411,7 +464,337 @@ class ManagedClient:
         finally:
             self._end(execution)
 
-    def _acquire(self, step: _Step, execution: _Execution) -> None:
+    @staticmethod
+    def _batch_limit(steps: Sequence[ManagedAction], state: ControlStatus) -> int:
+        if not any(isinstance(action, DogAction) for action in steps):
+            return 0
+        capabilities = state['dog'].get('capabilities')
+        maximum = capabilities.get('max_sequence_actions') if capabilities else None
+        if maximum is None or maximum < 1 or state.get('server_monotonic') is None:
+            raise _Abort('fault', 'Target does not support continuous dog action sequences')
+        return min(maximum, 128)
+
+    def _stationary(self, step: _Step, execution: _Execution, after: Optional[float] = None) -> None:
+        """Wait for fresh stationary feedback before a non-dog step or new start."""
+        while True:
+            step.check(execution)
+            assert step.status is not None
+            dog = step.status['dog']
+            feedback = dog['feedback']
+            if not step.status['lease_active'] or dog['phase'] != 'ready':
+                raise _Abort('fault', 'Dog lost readiness or ownership')
+            if not feedback['fresh'] or not feedback['motion_ready']:
+                raise _Abort('fault', feedback['reason'] or 'Fresh dog motion feedback is required')
+            sample_at = feedback.get('sample_monotonic')
+            if feedback['standing'] and (after is None or (sample_at is not None and sample_at > after)):
+                return
+            execution.pause(self._poll_interval)
+            step.status = self._request(execution, 'status', _responses.control_status)
+
+    def _ready_for_batch(self, step: _Step, execution: _Execution, continuing: bool) -> None:
+        assert step.status is not None
+        dog = step.status['dog']
+        if dog['phase'] != 'ready':
+            self._prepare_dog(step, execution)
+        elif continuing:
+            feedback = dog['feedback']
+            if (not step.status['lease_active'] or not feedback['fresh'] or
+                    not feedback['motion_ready']):
+                raise _Abort('fault', feedback['reason'] or 'Fresh dog motion feedback is required')
+        else:
+            self._stationary(step, execution)
+
+    @staticmethod
+    def _batch_evidence(step: _Step, actions: Sequence[DogAction],
+                        batch_id: Optional[str], action_ids: Optional[Tuple[str, ...]]) -> DogSequenceStatus:
+        assert step.status is not None
+        sequence = step.status['dog'].get('sequence')
+        if sequence is None or (batch_id is not None and sequence['id'] != batch_id):
+            raise _Abort('unknown', 'Acknowledged dog sequence is missing or superseded')
+        entries = sequence['actions']
+        ids = tuple(entry['id'] for entry in entries)
+        if (len(entries) != len(actions) or len(set(ids)) != len(ids) or
+                (action_ids is not None and ids != action_ids)):
+            raise _Abort('unknown', 'Dog sequence acknowledgement has unexpected action IDs')
+        for entry, action in zip(entries, actions):
+            if (entry['name'], entry['speed'], entry['duration']) != (action.name, action.speed, action.duration):
+                raise _Abort('unknown', 'Dog sequence acknowledgement has unexpected actions')
+        phases = [entry['phase'] for entry in entries]
+        completed = 0
+        while completed < len(phases) and phases[completed] == 'completed':
+            completed += 1
+        remaining = phases[completed:]
+        if sequence['phase'] == 'completed':
+            valid = not remaining and sequence['zeroed_at'] is not None
+        else:
+            valid = (bool(remaining) and remaining[0] == sequence['phase'] and
+                     all(phase == 'queued' for phase in remaining[1:]) and sequence['zeroed_at'] is None)
+        if not valid:
+            raise _Abort('unknown', 'Dog sequence acknowledgement has inconsistent progress')
+        return sequence
+
+    @staticmethod
+    def _batch_results(step: _Step, sequence: DogSequenceStatus,
+                       interrupted: Optional[Tuple[ManagedPhase, str]] = None) -> List[ActionResult]:
+        results: List[ActionResult] = []
+        for entry in sequence['actions']:
+            phase = entry['phase']
+            if phase == 'queued':
+                break
+            if phase in ('running', 'cancelled') and interrupted is not None:
+                results.append(ActionResult(interrupted[0], entry['id'], interrupted[1], step.status))
+                break
+            if phase == 'running':
+                break
+            if phase == 'fault' and entry['reason'] == 'sequence_deadline_elapsed':
+                results.append(ActionResult('timed_out', entry['id'], entry['reason'], step.status))
+                break
+            results.append(ActionResult(cast(ManagedPhase, phase), entry['id'], entry['reason'], step.status))
+        return results
+
+    def _run_batch(self, step: _Step, execution: _Execution, actions: Sequence[DogAction],
+                   continue_from: Optional[str] = None) -> List[ActionResult]:
+        assert step.status is not None
+        _capabilities(actions, step.status)
+        previous = step.status['dog'].get('sequence')
+        payload = [{'name': action.name, 'speed': action.speed, 'duration': action.duration} for action in actions]
+        server_time = step.status.get('server_monotonic')
+        if server_time is None:
+            raise _Abort('fault', 'Target does not expose its monotonic clock')
+        execution.check()
+        deadline = server_time + min(3600.0, execution.deadline - time.monotonic())
+        values: Dict[str, object] = {'actions': payload, 'deadline_monotonic': deadline}
+        if continue_from is not None:
+            values['continue_from'] = continue_from
+        step.status = self._motion(step, execution, 'dog/action/sequence', values)
+        sequence = self._batch_evidence(step, actions, None, None)
+        if previous is not None and sequence['id'] == previous['id']:
+            raise _Abort('unknown', 'Dog sequence submission did not acknowledge a new operation')
+        batch_id = sequence['id']
+        ids = tuple(entry['id'] for entry in sequence['actions'])
+        step.action_id = sequence['actions'][0]['id']
+        step.batch_id, step.batch_ids, step.batch_status = batch_id, ids, step.status
+        step.check(execution)
+        while sequence['phase'] == 'running':
+            execution.pause(self._poll_interval)
+            step.check(execution)
+            step.status = self._request(execution, 'status', _responses.control_status)
+            sequence = self._batch_evidence(step, actions, batch_id, ids)
+            step.batch_status = step.status
+            step.check(execution)
+        return self._batch_results(step, sequence)
+
+    def _wait_shared_stop(self, status: ControlStatus, execution: _Execution,
+                          sequence_id: Optional[str], sequence_ids: Optional[Tuple[str, ...]],
+                          zeroed_at: Optional[float]) -> ControlStatus:
+        stop_revision = status['dog'].get('stop_revision')
+        while True:
+            execution.check()
+            dog = status['dog']
+            if dog['error'] or dog['phase'] == 'error' or status['estop']:
+                raise _Abort('fault', dog['error'] or 'Dog stop recovery failed or was interrupted')
+            sequence = dog.get('sequence')
+            if (status['lease_active'] or
+                    (stop_revision is not None and dog.get('stop_revision') != stop_revision) or
+                    (sequence_id is not None and
+                     (sequence is None or sequence['id'] != sequence_id or sequence['phase'] != 'completed' or
+                      tuple(item['id'] for item in sequence['actions']) != sequence_ids or
+                      sequence['zeroed_at'] != zeroed_at))):
+                raise _Abort('unknown', 'Dog stop recovery was superseded by another controller')
+            if dog['phase'] == 'disarmed':
+                return status
+            if dog['phase'] != 'stopping':
+                raise _Abort('unknown', 'Dog stop recovery was superseded by another controller')
+            execution.pause(self._poll_interval)
+            status = self._request(execution, 'status', _responses.control_status)
+
+    def _execute_shared(self, actions: Sequence[ManagedAction], execution: _Execution,
+                        state: ControlStatus) -> SequenceResult:
+        """Run multiple steps under one scoped lease and one renewal worker."""
+        limit = self._batch_limit(actions, state)
+        results: List[ActionResult] = []
+        step = _Step(actions[0])
+        active_batch: Optional[Tuple[DogAction, ...]] = None
+        batch_offset = 0
+        outcome: Optional[SequenceResult] = None
+        previous_dog = False
+        last_zeroed_at: Optional[float] = None
+        last_sequence_id: Optional[str] = None
+        last_sequence_ids: Optional[Tuple[str, ...]] = None
+        try:
+            self._acquire(step, execution, interrupt_release=True)
+            lease, token = step.lease, step.token
+            index = 0
+            while index < len(actions):
+                action = actions[index]
+                step = _Step(action)
+                step.lease, step.token, step.status = lease, token, state
+                step.check(execution)
+                # A prior step can change posture, capability or stop state.
+                step.status = self._request(execution, 'status', _responses.control_status)
+                _capabilities((action,), step.status)
+                if isinstance(action, DogAction):
+                    batch: List[DogAction] = []
+                    while index < len(actions) and isinstance(actions[index], DogAction) and len(batch) < limit:
+                        batch.append(cast(DogAction, actions[index]))
+                        index += 1
+                    active_batch = tuple(batch)
+                    batch_offset = len(results)
+                    server_time = step.status.get('server_monotonic') if step.status is not None else None
+                    continuing = bool(previous_dog and last_sequence_id is not None and last_zeroed_at is not None
+                                      and server_time is not None and 0 <= server_time - last_zeroed_at <= 2.0)
+                    if previous_dog and not continuing:
+                        self._stationary(step, execution, after=last_zeroed_at)
+                    else:
+                        self._ready_for_batch(step, execution, continuing)
+                    batch_results = self._run_batch(step, execution, active_batch,
+                                                    last_sequence_id if continuing else None)
+                    results.extend(batch_results)
+                    active_batch = None
+                    if not batch_results or batch_results[-1].phase != 'completed':
+                        phase = batch_results[-1].phase if batch_results else 'unknown'
+                        reason = batch_results[-1].reason if batch_results else 'Dog sequence returned no results'
+                        outcome = SequenceResult(phase, tuple(results), reason)
+                        break
+                    assert step.status is not None
+                    last_sequence = step.status['dog'].get('sequence')
+                    assert last_sequence is not None
+                    last_zeroed_at = last_sequence['zeroed_at']
+                    last_sequence_id = last_sequence['id']
+                    last_sequence_ids = tuple(item['id'] for item in last_sequence['actions'])
+                    previous_dog = True
+                else:
+                    if previous_dog:
+                        self._stationary(step, execution, after=last_zeroed_at)
+                    result = self._submit(step, execution)
+                    while result is None:
+                        execution.pause(self._poll_interval)
+                        step.check(execution)
+                        result = self._read(step, execution)
+                    results.append(result)
+                    index += 1
+                    previous_dog = False
+                    if result.phase != 'completed':
+                        outcome = SequenceResult(result.phase, tuple(results), result.reason)
+                        break
+                assert step.status is not None
+                state = step.status
+            if outcome is None:
+                outcome = SequenceResult('completed', tuple(results))
+        except _HeartbeatFailure as failure:
+            outcome = self._shared_failure(step, active_batch, results, 'unknown',
+                                           'Lease renewal failed: {}'.format(failure.error))
+        except _Abort as error:
+            outcome = self._shared_failure(step, active_batch, results, error.phase, error.reason)
+        except DevClientError as error:
+            try:
+                execution.check()
+            except _Abort as interrupted:
+                outcome = self._shared_failure(step, active_batch, results, interrupted.phase, interrupted.reason)
+            else:
+                error_phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
+                outcome = self._shared_failure(step, active_batch, results, error_phase, str(error))
+        finally:
+            if step.lease is not None:
+                step.lease.request_stop()
+            try:
+                if step.lease is not None:
+                    while outcome is not None and outcome.phase == 'completed' and step.lease.is_alive():
+                        try:
+                            execution.check()
+                        except _Abort as error:
+                            if results:
+                                results[-1] = replace(results[-1], phase=error.phase, reason=error.reason)
+                            outcome = SequenceResult(error.phase, tuple(results), error.reason)
+                            break
+                        step.lease.join(.01)
+                    if outcome is not None and outcome.phase == 'completed':
+                        renewal_error = step.lease.error
+                        if renewal_error is not None:
+                            reason = 'Lease renewal failed: {}'.format(renewal_error)
+                            if results:
+                                results[-1] = replace(results[-1], phase='unknown', reason=reason)
+                            outcome = SequenceResult('unknown', tuple(results), reason)
+            finally:
+                try:
+                    if step.token is not None:
+                        try:
+                            released = self._client._request('control/release', _responses.control_status,
+                                                             {'lease': step.token}, timeout=self._request_timeout)
+                            if outcome is not None and outcome.phase != 'completed' and active_batch is not None:
+                                self._reconcile_shared_batch(step, active_batch, released, results, batch_offset, outcome)
+                                outcome = SequenceResult(outcome.phase, tuple(results), outcome.reason)
+                            if outcome is not None and outcome.phase == 'completed':
+                                released = self._wait_shared_stop(released, execution, last_sequence_id,
+                                                                  last_sequence_ids, last_zeroed_at)
+                                if results:
+                                    results[-1] = replace(results[-1], status=released)
+                                outcome = SequenceResult('completed', tuple(results))
+                        except _Abort as error:
+                            if outcome is not None and outcome.phase == 'completed':
+                                outcome = self._shared_cleanup_failure(results, error.phase, error.reason)
+                        except DevClientError as error:
+                            if (error.status == 409 and outcome is not None and outcome.phase != 'completed'
+                                    and active_batch is not None and step.batch_id is not None):
+                                try:
+                                    if step.lease is not None:
+                                        step.lease.join_interrupt()
+                                    observed = step.lease.interrupt_status if step.lease is not None else None
+                                    if observed is None:
+                                        observed = self._client._request('status', _responses.control_status,
+                                                                         timeout=self._request_timeout)
+                                    self._reconcile_shared_batch(step, active_batch, observed, results,
+                                                                 batch_offset, outcome)
+                                    outcome = SequenceResult(outcome.phase, tuple(results), outcome.reason)
+                                except DevClientError:
+                                    pass
+                            if outcome is not None and outcome.phase == 'completed':
+                                outcome = self._shared_cleanup_failure(results, 'unknown', str(error))
+                            elif outcome is not None and error.status != 409:
+                                if results:
+                                    results[-1] = replace(results[-1], cleanup_error=str(error))
+                                outcome = SequenceResult(outcome.phase, tuple(results), outcome.reason)
+                finally:
+                    if step.lease is not None:
+                        step.lease.join()
+        assert outcome is not None
+        return outcome
+
+    def _shared_failure(self, step: _Step, actions: Optional[Tuple[DogAction, ...]],
+                        results: List[ActionResult], phase: ManagedPhase, reason: str) -> SequenceResult:
+        if actions is not None and step.batch_id is not None and step.batch_status is not None:
+            try:
+                step.status = step.batch_status
+                sequence = self._batch_evidence(step, actions, step.batch_id, step.batch_ids)
+                results.extend(self._batch_results(step, sequence, (phase, reason)))
+            except _Abort:
+                results.append(step.result(phase, reason))
+        else:
+            results.append(step.result(phase, reason))
+        return SequenceResult(phase, tuple(results), reason)
+
+    def _reconcile_shared_batch(self, step: _Step, actions: Tuple[DogAction, ...],
+                                observed: ControlStatus, results: List[ActionResult],
+                                offset: int, outcome: SequenceResult) -> None:
+        if step.batch_id is None or step.batch_ids is None:
+            return
+        step.status = observed
+        try:
+            sequence = self._batch_evidence(step, actions, step.batch_id, step.batch_ids)
+        except _Abort:
+            step.status = step.batch_status
+            return
+        reconciled = self._batch_results(step, sequence, (outcome.phase, outcome.reason or 'Execution interrupted'))
+        if reconciled:
+            results[offset:] = reconciled
+
+    @staticmethod
+    def _shared_cleanup_failure(results: List[ActionResult], phase: ManagedPhase, reason: str) -> SequenceResult:
+        if results:
+            results[-1] = replace(results[-1], phase=phase, reason=reason, cleanup_error=reason)
+        return SequenceResult(phase, tuple(results), reason)
+
+    def _acquire(self, step: _Step, execution: _Execution, interrupt_release: bool = False) -> None:
         while True:
             step.status = self._request(execution, 'status', _responses.control_status)
             execution.check()
@@ -436,7 +819,7 @@ class ManagedClient:
                     execution.check()
                     _capabilities((step.action,), step.status)
                     step.lease = _Lease(self._client, step.token, execution,
-                                        self._heartbeat_interval, self._request_timeout)
+                                        self._heartbeat_interval, self._request_timeout, interrupt_release)
                     return
             execution.pause(self._poll_interval)
 

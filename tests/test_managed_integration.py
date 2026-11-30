@@ -73,7 +73,7 @@ class ManagedDogIntegrationTests(unittest.TestCase):
         self.managed = ManagedClient(self.url)
         self.addCleanup(self.managed.close)
 
-    def test_two_dog_actions_renew_prepare_and_reacquire_through_http(self):
+    def test_two_dog_actions_share_a_lease_and_preparation_through_http(self):
         result = self.managed.run_sequence(
             [DogAction('forward', speed=.1, duration=.1),
              DogAction('turn_left', speed=.2, duration=.1)],
@@ -86,24 +86,25 @@ class ManagedDogIntegrationTests(unittest.TestCase):
         self.assertEqual(len({item.action_id for item in result.results}), 2)
         for item in result.results:
             self.assertTrue(item.action_id)
-            self.assertEqual(item.status['dog']['action']['id'], item.action_id)
-            self.assertEqual(item.status['dog']['action']['phase'], 'completed')
-            self.assertFalse(item.status['lease_active'])
+            evidence = item.status['dog']['sequence']['actions']
+            self.assertEqual(next(action['phase'] for action in evidence if action['id'] == item.action_id),
+                             'completed')
             self.assertFalse(item.status['dog']['stop_verified'])
+        self.assertFalse(result.results[-1].status['lease_active'])
 
-        self.assertEqual(len(self.audit.leases), 2)
-        self.assertEqual(len(set(self.audit.leases)), 2)
+        self.assertEqual(len(self.audit.leases), 1)
         stands = self.audit.calls('dog/stand-up-if-not')
-        submissions = self.audit.calls('dog/action')
-        self.assertEqual(len(stands), 2)
-        self.assertEqual(len(submissions), 2)
-        for lease, (_, stand), (_, action) in zip(self.audit.leases, stands, submissions):
-            self.assertEqual(stand['lease'], lease)
-            self.assertEqual(action['lease'], lease)
-            self.assertLess(stand['seq'], action['seq'])
-            renewed = [body for _, body in self.audit.calls('control/heartbeat')
-                       if body['lease'] == lease]
-            self.assertGreaterEqual(len(renewed), 1)
+        submissions = self.audit.calls('dog/action/sequence')
+        self.assertEqual(len(stands), 1)
+        self.assertEqual(len(submissions), 1)
+        lease = self.audit.leases[0]
+        stand, action = stands[0][1], submissions[0][1]
+        self.assertEqual(stand['lease'], lease)
+        self.assertEqual(action['lease'], lease)
+        self.assertLess(stand['seq'], action['seq'])
+        self.assertEqual([entry['name'] for entry in action['actions']], ['forward', 'turn_left'])
+        renewed = [body for _, body in self.audit.calls('control/heartbeat') if body['lease'] == lease]
+        self.assertGreaterEqual(len(renewed), 1)
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
         self.assertFalse(self.control.status()['lease_active'])
         self.assertIsNone(self.control._socket)
@@ -120,6 +121,33 @@ class ManagedDogIntegrationTests(unittest.TestCase):
         self.assertFalse(self.control.status()['lease_active'])
         self.assertFalse(result.status['dog']['stop_verified'])
         self.assertGreaterEqual(len(self.audit.calls('control/heartbeat')), 2)
+
+    def test_async_sequence_cancel_releases_the_http_lease(self):
+        with self.control._lock:
+            self.control._simulated_posture = 'standing'
+
+        async def run():
+            async with AsyncManagedClient(self.url, poll_interval=.01, heartbeat_interval=.1) as managed:
+                pending = asyncio.create_task(managed.run_sequence(
+                    [DogAction('forward', duration=1), DogAction('backward', duration=1)],
+                    policy='completed_only', timeout=5))
+                deadline = asyncio.get_running_loop().time() + 3
+                while True:
+                    sequence = self.control.status()['dog']['sequence']
+                    if sequence is not None and sequence['phase'] == 'running':
+                        break
+                    self.assertLess(asyncio.get_running_loop().time(), deadline)
+                    await asyncio.sleep(.01)
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
+
+        asyncio.run(run())
+        state = self.control.status()
+        self.assertFalse(state['lease_active'])
+        self.assertEqual(state['dog']['sequence']['phase'], 'cancelled')
+        self.assertEqual([entry['phase'] for entry in state['dog']['sequence']['actions']],
+                         ['cancelled', 'queued'])
 
     def test_managed_absolute_targets_work_in_simulation(self):
         result = self.managed.run(ArmAction({'e': 20}, duration=.05), timeout=5)

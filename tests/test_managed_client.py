@@ -5,9 +5,12 @@ import json
 from pathlib import Path
 import sys
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
+
+from src.dog_actions import action_capabilities
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from lite3_dev_server import DogAction, ManagedClient
@@ -47,13 +50,35 @@ class ManagedEndpoint:
         body = json.loads(request.data) if request.data else None
         with self.lock:
             self.calls.append((path, body, threading.current_thread()))
+            dog = self.state['dog']
+            dog.setdefault('capabilities', action_capabilities(dog['limits']))
+            self.state['server_monotonic'] = time.monotonic()
             if path == 'status':
-                action = self.state['dog']['action']
+                action = dog['action']
                 if self.complete and action is not None and action['phase'] == 'running':
                     action.update(phase=self.terminal_phase, remaining_s=0.0, reason='injected terminal state')
-                    self.state['dog']['phase'] = 'disarmed'
-                    self.state['lease_active'] = False
-                    self.lease = None
+                    sequence = dog.get('sequence')
+                    if sequence is not None and sequence['phase'] == 'running':
+                        current = next(item for item in sequence['actions'] if item['id'] == action['id'])
+                        current.update(action)
+                        queued = next((item for item in sequence['actions'] if item['phase'] == 'queued'), None)
+                        if self.terminal_phase == 'completed' and queued is not None:
+                            queued['phase'] = 'running'
+                            dog['action'] = dict(queued)
+                            self.submissions += 1
+                        elif self.terminal_phase == 'completed':
+                            sequence['phase'] = 'completed'
+                            sequence['zeroed_at'] = time.monotonic()
+                            dog.update(phase='ready', actions_enabled=True)
+                        else:
+                            sequence['phase'] = self.terminal_phase
+                            dog['phase'] = 'disarmed'
+                            self.state['lease_active'] = False
+                            self.lease = None
+                    else:
+                        dog['phase'] = 'disarmed'
+                        self.state['lease_active'] = False
+                        self.lease = None
                 value = self.state
             elif path == 'control/acquire':
                 if self.lease is not None:
@@ -83,6 +108,20 @@ class ManagedEndpoint:
                     id='action-{}'.format(self.submissions), name=body['name'],
                     speed=body['speed'], duration=body['duration'], phase='running',
                     reason=None, remaining_s=body['duration'])
+                self.submitted.set()
+                if self.lose_reply:
+                    raise URLError('command reply was lost')
+                value = self.state
+            elif path == 'dog/action/sequence':
+                self.submissions += 1
+                actions = [dict(id='action-{}'.format(self.submissions + index), name=entry['name'],
+                                speed=entry['speed'], duration=entry['duration'],
+                                phase='running' if index == 0 else 'queued', reason=None,
+                                remaining_s=entry['duration'])
+                           for index, entry in enumerate(body['actions'])]
+                dog.update(phase='moving', actions_enabled=False, action=dict(actions[0]),
+                           sequence=dict(id='sequence-{}'.format(self.submissions), phase='running',
+                                         actions=actions, zeroed_at=None))
                 self.submitted.set()
                 if self.lose_reply:
                     raise URLError('command reply was lost')
@@ -140,7 +179,7 @@ class ManagedClientTests(unittest.TestCase):
                                             policy='completed_only', timeout=.3)
         self.assertEqual(result.phase, 'unknown')
         self.assertEqual(len(result.results), 1)
-        self.assertEqual(self.endpoint.count('dog/action'), 1)
+        self.assertEqual(self.endpoint.count('dog/action/sequence'), 1)
         self.assertEqual(self.endpoint.bodies('control/release'), [{'lease': 'lease-1'}])
         self.assert_scoped_cleanup()
 
@@ -154,7 +193,7 @@ class ManagedClientTests(unittest.TestCase):
                                                     policy='completed_only', timeout=.2)
                 self.assertEqual(result.phase, phase)
                 self.assertEqual(len(result.results), 1)
-                self.assertEqual(self.endpoint.count('dog/action'), 1)
+                self.assertEqual(self.endpoint.count('dog/action/sequence'), 1)
                 self.assertTrue(result.results[0].reason)
 
     def test_cancel_signals_running_sequence_and_joins_renewal_worker(self):
@@ -168,9 +207,136 @@ class ManagedClientTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(outcome[0].phase, 'cancelled')
         self.assertEqual(len(outcome[0].results), 1)
-        self.assertEqual(self.endpoint.count('dog/action'), 1)
+        self.assertEqual(self.endpoint.count('dog/action/sequence'), 1)
         self.assert_renewal_stopped()
         self.assert_scoped_cleanup()
+
+    def test_sequence_does_not_report_success_after_late_heartbeat_failure(self):
+        heartbeat_started = threading.Event()
+        allow_failure = threading.Event()
+        heartbeat_failed = threading.Event()
+        original = self.endpoint.open
+
+        def open(request, timeout):
+            path = request.full_url.split('/api/', 1)[1]
+            if path == 'control/heartbeat':
+                heartbeat_started.set()
+                if not allow_failure.wait(.5):
+                    raise AssertionError('test did not unblock the heartbeat')
+                heartbeat_failed.set()
+                raise URLError('late heartbeat failure')
+            if path == 'status' and self.endpoint.submitted.is_set():
+                if not heartbeat_started.wait(.5):
+                    raise AssertionError('test did not start the heartbeat')
+                reply = original(request, timeout)
+                state = json.loads(reply.getvalue())
+                if state['dog'].get('sequence', {}).get('phase') == 'completed':
+                    allow_failure.set()
+                    if not heartbeat_failed.wait(.5):
+                        raise AssertionError('heartbeat failure did not occur')
+                return reply
+            return original(request, timeout)
+
+        self.endpoint.open = open
+        self.addCleanup(allow_failure.set)
+        result = self.client().run_sequence([DogAction('forward'), DogAction('backward')],
+                                            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'unknown')
+        self.assertIn('heartbeat', result.reason.lower())
+        self.assertIsNone(self.endpoint.lease)
+
+    def test_sequence_cancellation_preserves_phase_when_release_reply_fails(self):
+        self.endpoint.complete = False
+        original = self.endpoint.open
+
+        def open(request, timeout):
+            if request.full_url.endswith('/api/control/release'):
+                raise URLError('release unavailable')
+            return original(request, timeout)
+
+        self.endpoint.open = open
+        client = self.client()
+        worker, outcomes = self.start_run(client)
+        self.assertTrue(self.endpoint.submitted.wait(.3))
+        client.cancel()
+        worker.join(.5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(outcomes[0].phase, 'cancelled')
+        self.assertIn('release unavailable', outcomes[0].results[-1].cleanup_error)
+
+    def test_superseded_batch_evidence_never_publishes_foreign_action_ids(self):
+        self.endpoint.complete = False
+        original = self.endpoint.open
+
+        def open(request, timeout):
+            reply = original(request, timeout)
+            if request.full_url.endswith('/api/status') and self.endpoint.submitted.is_set():
+                state = json.loads(reply.getvalue())
+                sequence = state['dog']['sequence']
+                sequence.update(id='foreign-sequence', phase='completed', zeroed_at=time.monotonic())
+                for index, action in enumerate(sequence['actions']):
+                    action.update(id='foreign-{}'.format(index), phase='completed', remaining_s=0)
+                state['dog'].update(action=dict(sequence['actions'][-1]), phase='ready')
+                return Response(state)
+            return reply
+
+        self.endpoint.open = open
+        result = self.client().run_sequence([DogAction('forward'), DogAction('backward')],
+                                            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'unknown')
+        self.assertEqual(len(result.results), 1)
+        self.assertEqual(result.results[0].phase, 'unknown')
+        self.assertEqual(result.results[0].action_id, 'action-1')
+
+    def test_stop_wait_rejects_a_superseding_sequence(self):
+        original = self.endpoint.open
+        released = threading.Event()
+
+        def open(request, timeout):
+            reply = original(request, timeout)
+            path = request.full_url.split('/api/', 1)[1]
+            if path == 'control/release':
+                state = json.loads(reply.getvalue())
+                state['dog'].update(phase='stopping', stop_revision='first-stop')
+                released.set()
+                return Response(state)
+            if path == 'status' and released.is_set():
+                state = json.loads(reply.getvalue())
+                state['dog']['sequence']['id'] = 'foreign-sequence'
+                state['dog']['stop_revision'] = 'foreign-stop'
+                return Response(state)
+            return reply
+
+        self.endpoint.open = open
+        result = self.client().run_sequence([DogAction('forward'), DogAction('backward')],
+                                            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'unknown')
+        self.assertNotEqual(result.results[-1].status['dog']['sequence']['id'], 'foreign-sequence')
+
+    def test_stop_wait_rejects_changed_action_ids_under_the_same_sequence(self):
+        original = self.endpoint.open
+        released = threading.Event()
+
+        def open(request, timeout):
+            reply = original(request, timeout)
+            path = request.full_url.split('/api/', 1)[1]
+            if path == 'control/release':
+                state = json.loads(reply.getvalue())
+                state['dog'].update(phase='stopping', stop_revision='first-stop')
+                released.set()
+                return Response(state)
+            if path == 'status' and released.is_set():
+                state = json.loads(reply.getvalue())
+                state['dog']['sequence']['actions'][-1]['id'] = 'foreign-action'
+                state['dog']['stop_revision'] = 'first-stop'
+                return Response(state)
+            return reply
+
+        self.endpoint.open = open
+        result = self.client().run_sequence([DogAction('forward'), DogAction('backward')],
+                                            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'unknown')
+        self.assertNotEqual(result.results[-1].status['dog']['sequence']['actions'][-1]['id'], 'foreign-action')
 
     def stop_endpoint(self, error=None):
         """Expose the server's completed action while its stop writer is active."""
