@@ -92,26 +92,28 @@ def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: floa
 def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = 2., *,
                      capabilities: Optional[ArmCapabilities] = None,
                      position_deg: Optional[Mapping[ArmJoint, float]] = None) -> None:
-    """Validate a bounded jog, optionally using diagnostic limits/current position."""
+    """Validate finite jog values and any limits advertised by an older server."""
     if not isinstance(joint, str) or joint not in _JOINT_LIMITS:
         raise ValueError('Unsupported arm joint')
-    max_delta, max_speed = 2., 5.
+    delta = _finite(delta, 'delta')
+    speed = _maximum(speed, 'speed')
     if capabilities is not None:
         _responses._ARM_CAPABILITIES(capabilities, 'capabilities')
         if joint not in capabilities['joints']:
             raise ValueError('Arm joint is unavailable: ' + joint)
-        diagnostic_joint = cast(Literal['b', 'e', 'h'], joint)
-        max_delta = min(max_delta, _maximum(capabilities['max_delta_deg'][diagnostic_joint], 'delta limit'))
-        max_speed = min(max_speed, _maximum(capabilities['max_speed_deg_s'], 'speed limit'))
-    delta = _range(delta, 'delta', -max_delta, max_delta)
-    speed = _range(speed, 'speed', 0., max_speed, positive=True)
-    if capabilities is not None and (abs(delta) < .1 or abs(delta) > 5. * speed):
-        raise ValueError('Diagnostic jog requires at least 0.1 degrees and at most 5 seconds of travel')
+        limits = capabilities.get('max_delta_deg')
+        if limits is not None and (joint not in limits or abs(delta) > _maximum(limits[joint], 'delta limit')):
+            raise ValueError('Arm jog exceeds the advertised delta limit')
+        max_speed = capabilities.get('max_speed_deg_s')
+        if max_speed is not None and speed > _maximum(max_speed, 'speed limit'):
+            raise ValueError('Arm jog exceeds the advertised speed limit')
+        if limits is not None and (abs(delta) < .1 or abs(delta) > 5. * speed):
+            raise ValueError('Arm jog exceeds the advertised diagnostic duration')
     if position_deg is not None:
         if joint not in position_deg:
             raise ValueError('Missing current joint position')
         target = _finite(position_deg[joint], 'joint position') + delta
-        _range(target, 'joint target', -_JOINT_LIMITS[joint], _JOINT_LIMITS[joint])
+        _finite(target, 'joint target')
 
 
 def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, object],
@@ -122,8 +124,14 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         'dog/action': ('name', 'speed', 'duration'), 'arm/jog': ('joint', 'delta', 'speed'),
         'arm/action': ('targets', 'duration'),
     }
-    if set(parameters) != set(fields[operation]):
+    required = set(fields[operation])
+    optional = ({'acceleration'} if operation == 'arm/jog' else
+                {'speed', 'acceleration'} if operation == 'arm/action' else set())
+    if not required.issubset(parameters) or set(parameters) - required - optional:
         raise ValueError('Unexpected or missing motion parameters')
+    for field in optional:
+        if field in parameters:
+            _maximum(parameters[field], field)
     if operation == 'dog/action':
         validate_dog_action(cast(DogActionName, parameters['name']),
                             cast(float, parameters['speed']), cast(float, parameters['duration']),
@@ -142,6 +150,6 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         targets = parameters['targets']
         if not isinstance(targets, dict) or not targets or set(targets) - set(_JOINT_LIMITS):
             raise ValueError('targets must contain supported arm joints')
-        _range(parameters['duration'], 'duration', 0., 10., positive=True)
+        _maximum(parameters['duration'], 'duration')
         for joint, value in cast(Dict[ArmJoint, object], targets).items():
-            _range(value, joint, -_JOINT_LIMITS[joint], _JOINT_LIMITS[joint])
+            _finite(value, joint)

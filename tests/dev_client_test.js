@@ -51,6 +51,28 @@ async function checkConsoleResponseShapes() {
     assert.equal(page.elements.get('joint-b').textContent, expected,
       'arm observations use the endpoint response directly');
   }
+  let finishReconnect, finishOldStatus;
+  const reconnectReply = new Promise(resolve => { finishReconnect = resolve; });
+  const oldStatus = new Promise(resolve => { finishOldStatus = resolve; });
+  const reconnect = browserPage('control', {armReconnect: () => reconnectReply, status: () => oldStatus});
+  reconnect.context.updateState({mode: 'hardware', environment: 'dist', lease_active: false,
+    dog: {phase: 'disarmed', motion_enabled: true},
+    arm: {simulated: false, motion_enabled: true, targets_initialized: true,
+      hardware_capabilities: {joints: ['b', 's', 'e', 'w', 'h']}}});
+  vm.runInContext("lease = 'owned'; render()", reconnect.context);
+  const reconnecting = reconnect.context.readArm('armReconnect');
+  assert.equal(reconnect.elements.get('arm-action-start').disabled, true,
+    'arm actions stay disabled while reconnect is pending');
+  finishReconnect({connected: false});
+  await reconnecting;
+  finishOldStatus({mode: 'hardware', environment: 'dist', lease_active: true,
+    dog: {phase: 'disarmed', motion_enabled: true},
+    arm: {simulated: false, motion_enabled: true, targets_initialized: true,
+      hardware_capabilities: {joints: ['b', 's', 'e', 'w', 'h']}}});
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(vm.runInContext('state.arm.targets_initialized', reconnect.context), false,
+    'reconnect clears target history even when an earlier status arrives late');
 }
 
 async function checkCameraCatalogShape() {
@@ -90,6 +112,9 @@ async function main() {
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 7, vx: 0.1, vy: 0, yaw: 0, ttl: 0.4});
   await client.armJog('owned', 8, {joint: 'e', delta: 1, speed: 2});
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 8, joint: 'e', delta: 1, speed: 2});
+  await client.armAction('owned', 9, {targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
+  assert.equal(calls.at(-1).url, '/api/arm/action');
+  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
   for (const [name, speed] of [['forward', 0.1], ['backward', 0.1], ['turn_left', 0.2], ['turn_right', 0.2]]) {
     await client.dogAction('owned', 9, {name, speed, duration: 1});
     assert.equal(calls.at(-1).url, '/api/dog/action');

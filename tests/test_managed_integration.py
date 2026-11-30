@@ -10,7 +10,7 @@ import test_arm_integration as arm_integration
 from src.camera import LatestFrame
 from src.control import ControlService
 from src.http_server import CameraHTTPServer
-from src.lite3_dev_server import ArmJog, AsyncManagedClient, DogAction, ManagedClient
+from src.lite3_dev_server import ArmAction, ArmJog, AsyncManagedClient, DogAction, ManagedClient
 
 
 class DispatchAudit:
@@ -121,6 +121,11 @@ class ManagedDogIntegrationTests(unittest.TestCase):
         self.assertFalse(result.status['dog']['stop_verified'])
         self.assertGreaterEqual(len(self.audit.calls('control/heartbeat')), 2)
 
+    def test_managed_absolute_targets_work_in_simulation(self):
+        result = self.managed.run(ArmAction({'e': 20}, duration=.05), timeout=5)
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual(result.operation['target_position_deg']['e'], 20)
+
 
 @unittest.skipUnless(os.name == 'posix', 'Bounded synthetic serial writes require POSIX')
 class ManagedArmIntegrationTests(unittest.TestCase):
@@ -128,54 +133,53 @@ class ManagedArmIntegrationTests(unittest.TestCase):
         forbid_udp(self)
         # Reuse the loopback/pipe setup without inheriting the low-level SDK tests.
         arm_integration.ArmIntegrationTests.setUp(self)
+        arm_integration.ArmIntegrationTests.initialize_gripper(self)
         self.audit = DispatchAudit(self.control)
         self.managed = ManagedClient('http://127.0.0.1:{}'.format(self.server.server_port))
         self.addCleanup(self.managed.close)
 
-    def test_arm_completion_and_unverified_gripper_stop_sequence(self):
+    def test_arm_submission_is_unverified_and_stops_sequence(self):
         result = self.managed.run_sequence(
-            [ArmJog('e', 2., speed=1.), ArmJog('h', .5, speed=1.), ArmJog('b', .5, speed=1.)],
+            [ArmJog('e', 2., speed=20.), ArmJog('h', .5, speed=1.)],
             policy='completed_only', timeout=20)
 
         self.assertEqual(result.phase, 'commanded_unverified', result)
-        self.assertEqual([item.phase for item in result.results], ['completed', 'commanded_unverified'])
-        self.assertEqual(len({item.action_id for item in result.results}), 2)
+        self.assertEqual([item.phase for item in result.results], ['commanded_unverified'])
         for item in result.results:
             self.assertEqual(item.operation['operation_id'], item.action_id)
             self.assertEqual(item.operation['phase'], item.phase)
-            self.assertTrue(item.operation['observed_stationary'])
             self.assertFalse(item.operation['stop_verified'])
             self.assertIsNone(item.operation['gripper_position_deg'])
-        self.assertEqual(len(result.results[1].operation['targets_written']), 1)
-        self.assertEqual([body['joint'] for _, body in self.audit.calls('arm/jog')], ['e', 'h'])
-        self.assertEqual(len(self.audit.leases), 2)
-        self.assertEqual(len(set(self.audit.leases)), 2)
-        self.assertGreaterEqual(len(self.audit.calls('control/heartbeat')), 2)
-        self.board.drain()
-        self.assertGreater(len(self.board.motions), 2)
-        self.assertEqual(self.board.motions[-1]['e'], 10.)
-        self.assertEqual(self.board.motions[-1]['h'], -15.5)
-        for packet in self.board.motions:
-            self.assertEqual({axis: packet[axis] for axis in ('b', 's', 'w')},
-                             {'b': 10., 's': -4., 'w': 6.})
+        self.assertEqual([body['joint'] for _, body in self.audit.calls('arm/jog')], ['e'])
+        self.assertEqual(len(self.audit.leases), 1)
+        self.assertEqual(self.transport.targets[-1][0]['e'], 32.)
+        self.assertEqual(self.transport.targets[-1][0]['h'], -16.)
         self.assertFalse(self.control.status()['lease_active'])
         self.assertIsNone(self.control._socket)
 
-    def test_async_arm_preserves_observed_and_unverified_results(self):
+    def test_managed_absolute_action_initializes_hardware_targets(self):
+        self.gateway.reconnect()
+        result = self.managed.run(ArmAction(dict(b=10, s=20, e=30, w=40, h=-16), duration=.05,
+                                            speed=55, acceleration=23), timeout=5)
+        self.assertEqual(result.phase, 'commanded_unverified', result)
+        self.assertEqual(result.operation['commanded_position_deg']['h'], -16)
+        self.assertEqual(self.transport.targets[-1][1:], (55, 23))
+        self.assertTrue(self.control.status()['arm']['targets_initialized'])
+
+    def test_async_arm_preserves_unverified_result(self):
         async def run():
             url = 'http://127.0.0.1:{}'.format(self.server.server_port)
             async with AsyncManagedClient(url) as managed:
                 return await managed.run_sequence(
-                    [ArmJog('e', 2., speed=1.), ArmJog('h', .5, speed=1.), ArmJog('b', .5)],
+                    [ArmJog('e', 2., speed=20.), ArmJog('h', .5, speed=1.)],
                     policy='completed_only', timeout=20)
 
         result = asyncio.run(run())
         self.assertEqual(result.phase, 'commanded_unverified', result)
-        self.assertEqual([item.phase for item in result.results], ['completed', 'commanded_unverified'])
+        self.assertEqual([item.phase for item in result.results], ['commanded_unverified'])
         for item in result.results:
-            self.assertTrue(item.operation['observed_stationary'])
             self.assertFalse(item.operation['stop_verified'])
-        self.assertEqual([body['joint'] for _, body in self.audit.calls('arm/jog')], ['e', 'h'])
+        self.assertEqual([body['joint'] for _, body in self.audit.calls('arm/jog')], ['e'])
         self.assertFalse(self.control.status()['lease_active'])
 
 

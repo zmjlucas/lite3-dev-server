@@ -4,7 +4,7 @@ from pathlib import Path as _Path
 from ._build_info import BuildInfo, sdk_build_info as _sdk_build_info
 from .api import (
     AcquireRequest, AcquireResponse, ArmActionRequest, ArmCachedFeedback, ArmCapabilities,
-    ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect,
+    ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
     ArmJogRequest, ArmJoint, ArmObservationStatus, ArmOperation, ArmOperationRequest,
     ArmReconnectResponse, ArmSample, ArmState, ArmStatus, CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION, CameraBackend, CameraHealth, CameraHealthStatus,
@@ -18,7 +18,7 @@ from .api import (
 from .camera import CameraClient, CameraClientError, CameraFrameUnavailable, CameraStream
 from .client import DevClient, DevClientError, DevClientTimeout, PreflightError
 from .managed import (
-    ActionResult, ArmJog, DogAction, DogPosture, LeasePolicy, ManagedAction, ManagedClient, ManagedPhase,
+    ActionResult, ArmAction, ArmJog, DogAction, DogPosture, LeasePolicy, ManagedAction, ManagedClient, ManagedPhase,
     SequencePolicy, SequenceResult,
 )
 from .async_managed import AsyncManagedClient
@@ -30,9 +30,9 @@ __version__ = BUILD_INFO.version
 
 __all__ = [
     'BUILD_INFO', 'BuildInfo', '__version__',
-    'AcquireRequest', 'AcquireResponse', 'ActionResult', 'ArmActionRequest', 'ArmCachedFeedback',
+    'AcquireRequest', 'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmActionRequest', 'ArmCachedFeedback',
     'ArmCapabilities', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmFeedbackJoint',
-    'ArmGatewayReconnect', 'ArmJog', 'ArmJogRequest', 'ArmJoint', 'ArmObservationStatus',
+    'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJogRequest', 'ArmJoint', 'ArmObservationStatus',
     'ArmOperation', 'ArmOperationRequest', 'ArmReconnectResponse', 'ArmSample', 'ArmState',
     'ArmStatus', 'AsyncManagedClient', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',
     'CameraClient', 'CameraClientError', 'CameraFrameUnavailable', 'CameraHealth',

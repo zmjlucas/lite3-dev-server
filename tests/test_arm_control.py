@@ -23,7 +23,7 @@ class ArmOwner:
                 'commissioning': {'state': 'ready', 'profile_loaded': True, 'nonce_consumed': True},
                 'cached_feedback': None}
 
-    def jog(self, joint, delta, speed, lease_deadline):
+    def jog(self, joint, delta, speed, lease_deadline, acceleration=10):
         if self.active:
             raise RuntimeError('Arm is busy')
         self.admitted += 1
@@ -66,7 +66,7 @@ class ArmControlTests(unittest.TestCase):
             self.service.start()
             lease = self.acquire()
             result = self.jog(lease)
-            self.assertEqual(result['arm']['operation']['phase'], 'preflight')
+            self.assertEqual(result['arm']['hardware_operation']['phase'], 'preflight')
             self.assertIsNone(result['arm']['position_deg'])
             self.assertFalse(result['dog']['motion_enabled'])
             for action, body in [('dog/stand', {'lease': lease, 'seq': 2}),
@@ -91,7 +91,7 @@ class ArmControlTests(unittest.TestCase):
         self.service._tick()
         state = self.service.status()
         self.assertFalse(state['lease_active'])
-        self.assertEqual(state['arm']['operation']['phase'], 'stopping')
+        self.assertEqual(state['arm']['hardware_operation']['phase'], 'stopping')
 
 
 if __name__ == '__main__':

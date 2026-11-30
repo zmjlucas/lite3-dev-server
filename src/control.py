@@ -2,7 +2,7 @@
 
 Dev simulation opens no motion socket. Hardware UDP has no acknowledgement, so neither
 successful preparation nor successful stop writes establish a physical state.
-R5 diagnostics require a commissioned local gateway and isolated dog output.
+The dog and R5 share ownership and stop handling.
 """
 import ipaddress
 import math
@@ -14,10 +14,10 @@ import time
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
-    from arm_actions import MAX_DURATION as ARM_MAX_DURATION, SimulatedArmActions
+    from arm_actions import SimulatedArmActions
     from dog_actions import DogActions, action_capabilities, action_velocity, feedback_status
 else:
-    from .arm_actions import MAX_DURATION as ARM_MAX_DURATION, SimulatedArmActions
+    from .arm_actions import SimulatedArmActions
     from .dog_actions import DogActions, action_capabilities, action_velocity, feedback_status
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ AUTONOMOUS = 0x21010C03
 AXES: 'Tuple[Tuple[VelocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
 LIMITS: 'Dict[VelocityLimit, float]' = {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
 JOINT_LIMITS: 'Dict[ArmJoint, float]' = {'b': 180.0, 's': 90.0, 'e': 90.0, 'w': 90.0, 'h': 45.0}
-ARM_BLOCK_REASON = 'Hardware arm motion is disabled.'
+ARM_BLOCK_REASON = 'Arm motion is unavailable.'
 PERIOD = 0.05
 LEASE_SECONDS = 2.0
 SEND_TIMEOUT = 0.01
@@ -90,8 +90,8 @@ class ControlService:
             raise ValueError('Simulation requires dev environment and hardware control mode')
         if type(dog_enabled) is not bool:
             raise ValueError('dog_enabled must be boolean')
-        if arm_gateway is not None and (environment != 'dev' or simulate or mode != 'hardware' or dog_enabled):
-            raise ValueError('Arm diagnostics require dev hardware control with simulation and dog output disabled')
+        if arm_gateway is not None and (simulate or mode != 'hardware'):
+            raise ValueError('A hardware arm gateway requires hardware control without simulation')
         self._arm_gateway = arm_gateway
         self._gateway_to_close = arm_gateway
         self._dog_enabled = dog_enabled
@@ -246,9 +246,6 @@ class ControlService:
                 'simulated': simulated,
                 'connected': False,
                 'reconnect_required': False,
-                'commissioning': {'state': ('closed' if self._closed else
-                                             'simulated' if simulated else 'unavailable'),
-                                  'profile_loaded': False, 'nonce_consumed': False},
                 'cached_feedback': None,
             },
         }
@@ -262,13 +259,13 @@ class ControlService:
                 'reason': arm['reason'],
                 'connected': arm['connected'],
                 'reconnect_required': arm['reconnect_required'],
-                'commissioning': arm['commissioning'],
                 'cached_feedback': arm['cached_feedback'],
-                'operation': arm['active_operation'] or arm['last_operation'],
-                'capabilities': {'joints': ['b', 'e', 'h'], 'max_delta_deg': {'b': .5, 'e': 2., 'h': .5},
-                                 'max_speed_deg_s': 1., 'max_travel_deg': 3.,
-                                 'asynchronous': True, 'stop_verified': False,
-                                 'gripper_feedback': False},
+                'targets_initialized': arm.get('targets_initialized', False),
+                'gripper_initialized': arm.get('gripper_initialized', False),
+                'hardware_operation': arm['active_operation'] or arm['last_operation'],
+                'hardware_capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
+                                          'asynchronous': True, 'stop_verified': False,
+                                          'gripper_feedback': False},
             })
         return result
 
@@ -282,8 +279,12 @@ class ControlService:
     @staticmethod
     def _number(body, name, low, high):
         value = body.get(name)
-        if (isinstance(value, bool) or not isinstance(value, (float, int))
-                or not low <= value <= high or not math.isfinite(value)):
+        try:
+            valid = (not isinstance(value, bool) and isinstance(value, (float, int))
+                     and low <= value <= high and math.isfinite(value))
+        except OverflowError:
+            valid = False
+        if not valid:
             raise ControlError('invalid_request', '{} is outside the permitted range'.format(name))
         return float(value)
 
@@ -390,7 +391,7 @@ class ControlService:
                 self._stop_locked(action)
             elif action in POSTURE_ROUTES:
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled during arm diagnostics')
+                    raise ControlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq'), ('lease', 'seq'))
                 sequence = self._motion_locked(body)
                 posture_name, destination, conditional = POSTURE_ROUTES[action]
@@ -423,7 +424,7 @@ class ControlService:
                     self._phase = 'preparing'
             elif action == 'dog/action':
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled during arm diagnostics')
+                    raise ControlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq', 'name', 'speed', 'duration'),
                              ('lease', 'seq', 'name', 'speed', 'duration'))
                 sequence = self._motion_locked(body)
@@ -445,7 +446,7 @@ class ControlService:
                 self._next_cycle = self._clock()
             elif action == 'dog/velocity':
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled during arm diagnostics')
+                    raise ControlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl'),
                              ('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl'))
                 sequence = self._motion_locked(body)
@@ -464,28 +465,41 @@ class ControlService:
                 self._velocity_deadline = self._clock() + ttl
                 self._phase = 'moving'
             elif action == 'arm/action':
-                if not self.simulate or self.environment != 'dev':
-                    raise ControlError('locked', 'Arm target actions require dev simulation')
-                self._fields(body, ('lease', 'seq', 'targets', 'duration'),
+                if not self.simulate and self._arm_gateway is None:
+                    raise ControlError('locked', ARM_BLOCK_REASON)
+                self._fields(body, ('lease', 'seq', 'targets', 'duration', 'speed', 'acceleration'),
                              ('lease', 'seq', 'targets', 'duration'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_LIMITS):
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
-                checked = dict((joint, self._number(targets, joint, -JOINT_LIMITS[joint], JOINT_LIMITS[joint]))
+                checked = dict((joint, self._number(targets, joint, -float('inf'), float('inf')))
                                for joint in targets)
-                duration = self._number(body, 'duration', 0.0, ARM_MAX_DURATION)
+                duration = self._number(body, 'duration', 0.0, float('inf'))
                 if duration <= 0:
                     raise ControlError('invalid_request', 'duration must be greater than zero')
+                speed = self._number(body, 'speed', 0.0, float('inf')) if 'speed' in body else None
+                acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
+                if (speed is not None and speed <= 0) or acceleration <= 0:
+                    raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
                 if self._arm_actions.running:
                     raise ControlError('conflict', 'Stop the current arm action before submitting another')
-                self._arm_actions.start(self._positions, checked, duration)
+                if self._arm_gateway is not None:
+                    try:
+                        self._arm_gateway.action(checked, duration, self._lease_deadline,
+                                                 speed=speed, acceleration=acceleration)
+                    except ValueError as error:
+                        raise ControlError('invalid_request', str(error)) from None
+                    except RuntimeError as error:
+                        raise ControlError('locked', str(error)) from None
+                else:
+                    self._arm_actions.start(self._positions, checked, duration)
                 self._sequence = sequence
             elif action == 'arm/jog':
                 # Capability check precedes lease handling and any possible IO.
                 if not self.simulate and self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed'),
+                self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
                 if self._arm_actions.running:
@@ -494,13 +508,15 @@ class ControlService:
                 if not isinstance(name, str) or name not in JOINT_LIMITS:
                     raise ControlError('invalid_request', 'Unsupported arm joint')
                 joint = cast('ArmJoint', name)
-                delta = self._number(body, 'delta', -2.0, 2.0)
-                speed = self._number(body, 'speed', 0.0, 5.0)
-                if speed <= 0:
-                    raise ControlError('invalid_request', 'speed must be greater than zero')
+                delta = self._number(body, 'delta', -float('inf'), float('inf'))
+                speed = self._number(body, 'speed', 0.0, float('inf'))
+                acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
+                if speed <= 0 or acceleration <= 0:
+                    raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
                 if self._arm_gateway is not None:
                     try:
-                        self._arm_gateway.jog(joint, delta, speed, self._lease_deadline)
+                        self._arm_gateway.jog(joint, delta, speed, self._lease_deadline,
+                                              acceleration=acceleration)
                     except ValueError as error:
                         raise ControlError('invalid_request', str(error)) from None
                     except RuntimeError as error:
@@ -508,8 +524,8 @@ class ControlService:
                     self._sequence = sequence
                     return self._status_locked()
                 target = self._positions[joint] + delta
-                if abs(target) > JOINT_LIMITS[joint]:
-                    raise ControlError('invalid_request', 'Simulated joint target exceeds its limit')
+                if not math.isfinite(target):
+                    raise ControlError('invalid_request', 'Simulated joint target must be finite')
                 self._sequence = sequence
                 self._positions[joint] = target
             else:

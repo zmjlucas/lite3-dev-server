@@ -48,33 +48,18 @@ class DiagnosticHTTPTests(unittest.TestCase):
         self.assertEqual(self.request(service, frames, method='GET')['control'], before)
         self.assertFalse(service.status()['lease_active'])
 
-    @unittest.skipUnless(os.name == 'posix', 'Commissioning requires POSIX identity')
-    def test_diagnostic_read_preserves_unspent_commissioning_profile(self):
+    def test_diagnostic_read_does_not_open_arm_transport(self):
         from src.arm_motion import ArmMotionGateway
-        from src.remote.arm_worker import SerialSession
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'profile.json'
-            profile = {'version': 1, 'machine_id': 'test-host', 'boot_id': 'test-boot',
-                       'nonce': 'unused-profile', 'device': '/dev/testR5',
-                       'targets_deg': dict(b=0, s=0, e=0, w=0, h=0),
-                       'observed_deg': dict(b=0, s=0, e=0, w=0),
-                       'gripper_reference': 'Offline fixture'}
-            path.write_text(json.dumps(profile))
-            path.chmod(0o600)
-            original = path.read_bytes()
-            gateway = ArmMotionGateway('/dev/testR5', path,
-                                       identity_reader=lambda: ('test-host', 'test-boot'))
-            service = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
-            try:
-                with patch.object(SerialSession, '_open', side_effect=AssertionError('serial opened')):
-                    before = gateway.status()
-                    result = self.request(service, LatestFrame('none'), gateway)
-                    self.assertTrue(result['control']['arm']['motion_enabled'])
-                    self.assertEqual(gateway.status(), before)
-                    self.assertEqual(list(Path(directory).iterdir()), [path])
-                    self.assertEqual(path.read_bytes(), original)
-            finally:
-                service.close()
+        gateway = ArmMotionGateway('/dev/testR5')
+        service = ControlService(dog_enabled=False, arm_gateway=gateway)
+        try:
+            with patch('src.arm_gateway.subprocess.Popen', side_effect=AssertionError('worker opened')):
+                before = gateway.status()
+                result = self.request(service, LatestFrame('none'), gateway)
+                self.assertTrue(result['control']['arm']['motion_enabled'])
+                self.assertEqual(gateway.status(), before)
+        finally:
+            service.close()
 
 
 class DoctorTransportTests(unittest.TestCase):

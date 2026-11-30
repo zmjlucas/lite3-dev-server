@@ -55,8 +55,7 @@ class CameraServiceTests(unittest.TestCase):
                                  (['--dog-state-interface=eth0'], True),
                                  (['--dog-state-interface=eth0', '--simulate'], False),
                                  (['--dog-state-interface=eth0', '--control-mode', 'readonly'], False),
-                                 (['--dog-state-interface=eth0', '--control-mode=disabled'], False),
-                                 (['--dog-state-interface=eth0', '--arm-motion-profile', '/tmp/profile'], False)):
+                                 (['--dog-state-interface=eth0', '--control-mode=disabled'], False)):
             with self.subTest(options=options), \
                     patch.object(install_service.subprocess, 'run', side_effect=self.run_command), \
                     patch.object(install_service.os, 'getuid', return_value=1000):

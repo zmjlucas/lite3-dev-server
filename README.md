@@ -5,7 +5,7 @@
 
 Share cameras and bounded robot communications through one development service. The browser console and Python SDK offer Lite3 UDP control, simulation and R5 serial feedback. RealSense/V4L2 camera streaming and existing SSH workflows remain supported; ROS mode remains camera-only.
 
-Native deployment defaults to `dist` with hardware control, including real Lite3 commands and read-only R5 feedback. `--env dev --simulate` enables offline development. Commissioned R5 motion diagnostics require `dev` and a local profile that disables dog output. Physical motion and stopping remain unverified. [Dev Server guide](docs/DEV_SERVER.md) · [R5 diagnostics guide](docs/R5_DIAGNOSTICS.md)
+Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. `--env dev --simulate` enables offline development. R5 feedback omits the gripper angle, and hardware motion and stopping remain unverified. [Dev Server guide](docs/DEV_SERVER.md) · [R5 hardware control](docs/R5_DIAGNOSTICS.md)
 
 Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later and uses the standard library at runtime. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](docs/DEV_SERVER.md#release-and-build-identity)
 
@@ -38,11 +38,11 @@ Use `standUp()` and `lieDown()` for strict posture changes, or explicitly call `
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-In `dev + simulate`, `arm_action(targets, duration)` advances multiple absolute joint targets over time. Use `wait_arm_operation(id)` to poll the accepted operation and renew an existing lease while waiting; it also supports commissioned diagnostics. See [simulated arm actions and waiting](docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
+`arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `commanded_unverified` after submitting the targets. See [arm actions and waiting](docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. [Python camera examples](docs/CAMERA_STREAM.md#python-camera-sdk)
 
-The launcher, simulation and tests use the Python standard library. The same distribution includes `lite3-sim`, `lite3-launcher`, and the `lite3_dev_server_tools.testing` module. R5 hardware feedback additionally needs pySerial on its host. The client does not need ROS.
+The launcher, simulation and tests use the Python standard library. The same distribution includes `lite3-sim`, `lite3-launcher`, and the `lite3_dev_server_tools.testing` module. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
 
 The RealSense/V4L2 viewer has a **Source** dropdown for the Lite3's D435i RGB camera and arm-mounted **SXW USB Camera**. It discovers their usable `/dev/videoN` capture nodes and labels each camera. Add `--wide-angle-host IPV4` to enable the motion host's vendor RTSP stream as a third source. Switching stops the previous capture and briefly interrupts video. All viewers of that server share the selected source. See [camera selection](docs/CAMERA_STREAM.md#switch-camera-sources) and [wide-angle setup](docs/CAMERA_STREAM.md#enable-the-lite3-wide-angle-camera).
 
@@ -67,7 +67,7 @@ The wheel includes the server modules, remote scripts and browser assets. The `t
 
 | Install from this checkout | Packages selected |
 | --- | --- |
-| `python -m pip install '.[arm]'` | pySerial for R5 serial feedback |
+| `python -m pip install '.[arm]'` | pySerial for R5 serial control and feedback |
 | `python -m pip install '.[camera]'` | NumPy and OpenCV for V4L2 capture |
 | `python -m pip install '.[realsense]'` | NumPy, OpenCV and pyrealsense2 for RealSense capture |
 
@@ -160,7 +160,7 @@ On Windows with robot Wi-Fi and a phone USB hotspot connected together, select t
 
 The native RealSense/V4L2 server trusts the local network and listens on `0.0.0.0:8080` by default. Open `http://192.168.1.103:8080/` directly from any reachable LAN device, or use `view` for an SSH tunnel at `http://127.0.0.1:18080/`. All camera and control endpoints are available to clients on the trusted LAN. The local tunnel still binds to `127.0.0.1`.
 
-Multiple clients can run `view` against the same native server and remote port. Clients reuse a control-capable listener when its environment, simulation setting, control mode and R5 diagnostics setting match the request. If no server is listening, the first client starts a detached shared server. **Ctrl+C closes that client's tunnel. The native server keeps running**, even after all clients disconnect. All viewers share the selected camera and capture settings. Options such as `--depth`, `--device`, and resolution on `view` only apply when starting a new detached server. On one computer, use different `--local-port` values for separate launcher processes, or open multiple tabs on one tunnel.
+Multiple clients can run `view` against the same native server and remote port. Clients reuse a control-capable listener when its environment, simulation setting, control mode and arm capability match the request. If no server is listening, the first client starts a detached shared server. **Ctrl+C closes that client's tunnel. The native server keeps running**, even after all clients disconnect. All viewers share the selected camera and capture settings. Options such as `--depth`, `--device`, and resolution on `view` only apply when starting a new detached server. On one computer, use different `--local-port` values for separate launcher processes, or open multiple tabs on one tunnel.
 
 To connect to an existing service, including one managed by systemd, use `--existing-only`:
 
@@ -245,8 +245,8 @@ src/application.py  Control and arm observation orchestration
 src/camera.py    Frame lifecycle, capture backends and camera controller
 src/camera_sources.py  Camera discovery and labels
 src/control.py   Control ownership, watchdog and UDP writer
-src/arm_gateway.py  Read-only serial gateway
-src/arm_motion.py   Commissioned arm operations
+src/arm_gateway.py  Local/SSH serial transport
+src/arm_motion.py   R5 hardware operations
 src/arm_actions.py  Timed simulated arm targets
 src/launcher.py  SSH deployment, diagnosis and viewing CLI
 src/simulation.py  Installed loopback simulation command

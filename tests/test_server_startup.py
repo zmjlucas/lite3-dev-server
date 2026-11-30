@@ -10,13 +10,11 @@ from src import server
 
 class StartupTests(unittest.TestCase):
     def test_normal_and_partial_startup_release_each_gateway_once(self):
-        for profile in ((False, True) if os.name == 'posix' else (False,)):
+        for profile in (False, True):
             for failure in ('bind', 'capture', None):
                 with self.subTest(commissioning=profile, failure=failure):
                     args = ['--control-mode', 'hardware' if profile else 'readonly']
                     gateway_type = 'src.arm_motion.ArmMotionGateway' if profile else 'src.arm_gateway.ArmGateway'
-                    if profile:
-                        args += ['--env', 'dev', '--arm-motion-profile', 'local-profile']
                     gateway = MagicMock()
                     http = MagicMock()
                     if failure == 'bind':
@@ -29,6 +27,7 @@ class StartupTests(unittest.TestCase):
                     with patch(gateway_type, return_value=gateway), patch.object(server.signal, 'signal') as signal_handler, \
                             patch.object(server, 'CameraHTTPServer', http), \
                             patch.object(server, 'CaptureController') as controller, \
+                            patch('src.control.ControlService.start'), \
                             contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
                         if failure == 'bind':
                             self.assertEqual(server.main(args), 1)

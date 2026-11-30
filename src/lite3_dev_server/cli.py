@@ -33,7 +33,7 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
     parser.add_argument('--timeout', type=float, metavar='SECONDS', default=2. if root else argparse.SUPPRESS,
                         help='per-request timeout, at most 10 s (default: 2)')
     parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=15. if root else argparse.SUPPRESS,
-                        help='per-stage wait limit, at most 60 s (default: 15)')
+                        help='per-stage wait limit in seconds (default: 15)')
     parser.add_argument('--execute', action='store_true', default=False if root else argparse.SUPPRESS,
                         help='explicitly authorize motion or reset')
     parser.add_argument('--dry-run', action='store_true', default=False if root else argparse.SUPPRESS,
@@ -54,7 +54,7 @@ def _parser() -> argparse.ArgumentParser:
         parent = commands.add_parser(group, allow_abbrev=False, help=help_text)
         _common(parent)
         children = parent.add_subparsers(required=True)
-        names = _DOG_ACTIONS + ('stop',) if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'stop')
+        names = _DOG_ACTIONS + ('stop',) if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
         for name in names:
             child = children.add_parser(name, allow_abbrev=False)
             _common(child)
@@ -66,8 +66,15 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('joint', choices=('b', 's', 'e', 'w', 'h'))
                 child.add_argument('--delta', type=float, required=True, help='relative degrees')
                 child.add_argument('--speed', type=float, required=True, help='degrees per second')
+                child.add_argument('--acceleration', type=float, help='degrees per second squared')
             if group == 'arm' and name == 'operation':
                 child.add_argument('operation_id')
+            if group == 'arm' and name == 'action':
+                for joint in ('b', 's', 'e', 'w', 'h'):
+                    child.add_argument('--' + joint, type=float, help='absolute {} target in degrees'.format(joint))
+                child.add_argument('--duration', type=float, required=True, help='requested duration in seconds')
+                child.add_argument('--speed', type=float, help='controller speed in degrees per second')
+                child.add_argument('--acceleration', type=float, help='degrees per second squared')
     for name in ('estop', 'reset'):
         child = commands.add_parser(name, allow_abbrev=False)
         _common(child)
@@ -78,11 +85,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _is_motion(args: argparse.Namespace) -> bool:
-    return args.command in tuple('dog.' + name for name in _DOG_ACTIONS) + ('arm.jog',)
+    return args.command in tuple('dog.' + name for name in _DOG_ACTIONS) + ('arm.jog', 'arm.action')
 
 
 def _positive(value: float, maximum: float, name: str) -> None:
     if not math.isfinite(value) or not 0 < value <= maximum:
+        if math.isinf(maximum):
+            raise ValueError('{} must be finite and greater than zero'.format(name))
         raise ValueError('{} must be finite, greater than zero and at most {}'.format(name, maximum))
 
 
@@ -96,7 +105,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
     if port is not None and not 1 <= port <= 65535:
         raise ValueError('--url port must be between 1 and 65535')
     client = DevClient(args.url, timeout=args.timeout)
-    _positive(args.wait_timeout, 60., '--wait-timeout')
+    _positive(args.wait_timeout, float('inf'), '--wait-timeout')
     if _is_motion(args) or args.command == 'reset':
         if args.transport is None:
             raise ValueError('Motion and reset require explicit --transport simulated or real')
@@ -108,15 +117,18 @@ def _validate(args: argparse.Namespace) -> DevClient:
         validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed)
         if args.delta == 0:
             raise ValueError('absolute --delta must be greater than zero')
-        if args.transport == 'real':
-            if args.joint not in ('b', 'e', 'h'):
-                raise ValueError('Real R5 diagnostics support only b, e and h')
-            maximum = 2. if args.joint == 'e' else .5
-            if not .1 <= abs(args.delta) <= maximum:
-                raise ValueError('Real R5 absolute --delta must be between 0.1 and {}'.format(maximum))
-            _positive(args.speed, 1., 'real R5 --speed')
-            if 3. + abs(args.delta) / args.speed > 8.:
-                raise ValueError('Real R5 operation budget (3 + abs(delta) / speed) must be at most 8 s')
+        if args.acceleration is not None:
+            _positive(args.acceleration, float('inf'), '--acceleration')
+    if args.command == 'arm.action':
+        args.targets = {joint: getattr(args, joint) for joint in ('b', 's', 'e', 'w', 'h')
+                        if getattr(args, joint) is not None}
+        if not args.targets or not all(math.isfinite(value) for value in args.targets.values()):
+            raise ValueError('Provide at least one finite arm target')
+        _positive(args.duration, float('inf'), '--duration')
+        if args.speed is not None:
+            _positive(args.speed, float('inf'), '--speed')
+        if args.acceleration is not None:
+            _positive(args.acceleration, float('inf'), '--acceleration')
     if args.command == 'arm.operation' and not 1 <= len(args.operation_id) <= 128:
         raise ValueError('operation ID must contain 1 to 128 characters')
     if args.command == 'reset' and (not 1 <= len(args.revision) <= 128 or not args.revision.isascii()):
@@ -139,20 +151,32 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
                                 'name': args.command.split('.')[1], 'speed': args.speed, 'duration': args.duration})
             post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='while action is running')
         else:
-            post('arm/jog', {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                             'joint': args.joint, 'delta': args.delta, 'speed': args.speed})
-            if args.transport == 'real':
+            if args.command == 'arm.action':
+                body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
+                        'targets': args.targets, 'duration': args.duration}
+                if args.speed is not None:
+                    body['speed'] = args.speed
+                if args.acceleration is not None:
+                    body['acceleration'] = args.acceleration
+                post('arm/action', body)
+            else:
+                body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
+                        'joint': args.joint, 'delta': args.delta, 'speed': args.speed}
+                if args.acceleration is not None:
+                    body['acceleration'] = args.acceleration
+                post('arm/jog', body)
+            if args.transport == 'real' or args.command == 'arm.action':
                 post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='while operation runs and lease is held')
                 post('arm/operation', {'id': '<acknowledged operation ID>'}, repeat='until terminal phase')
         post('control/release', {'lease': '<SDK lease>'}, when='SDK still holds this lease on exit')
     elif args.command != 'status':
         path = args.command.replace('.', '/') if '.' in args.command else 'control/' + args.command
-        body: Dict[str, object] = {}
+        query_body: Dict[str, object] = {}
         if args.command == 'arm.operation':
-            body['id'] = args.operation_id
+            query_body['id'] = args.operation_id
         if args.command == 'reset':
-            body['revision'] = args.revision
-        post(path, body)
+            query_body['revision'] = args.revision
+        post(path, query_body)
     return dict(dry_run=True, url=client.url, transport=args.transport, requests=requests,
                 timeout=args.timeout, wait_timeout=args.wait_timeout)
 
@@ -230,15 +254,19 @@ def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
             raise DevClientError('Dog motion is unavailable')
     else:
         arm = state['arm']
-        if state['environment'] != 'dev' or not arm['motion_enabled']:
-            raise DevClientError('Arm motion is unavailable: ' + (arm['reason'] or 'dev mode is required'))
+        if not arm['motion_enabled']:
+            raise DevClientError('Arm motion is unavailable: ' + (arm['reason'] or 'control is disabled'))
         if not arm['simulated']:
             capabilities = arm.get('capabilities')
-            joint = cast(Literal['b', 'e', 'h'], args.joint)
-            if (capabilities is None or joint not in capabilities['joints'] or
-                    abs(args.delta) > capabilities['max_delta_deg'][joint] or
-                    args.speed > capabilities['max_speed_deg_s'] or state['dog']['motion_enabled']):
-                raise DevClientError('Arm motion requires compatible commissioned diagnostic capabilities')
+            if capabilities is None:
+                raise DevClientError('Arm capabilities are unavailable')
+            if arm.get('targets_initialized') is False and (args.command != 'arm.action' or set(args.targets) != set('bsewh')):
+                raise DevClientError('Set all five joint targets with arm action first')
+            if args.command == 'arm.jog':
+                try:
+                    validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed, capabilities=capabilities)
+                except ValueError as error:
+                    raise DevClientError(str(error)) from None
 
 
 def _check_deadline(cancellation: _Cancellation, deadline: float, stage: str) -> None:
@@ -297,8 +325,13 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
 
 
 def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
-    state = cancellation.call(client.arm_jog, cast(ArmJoint, args.joint), args.delta, args.speed)
-    if state['arm']['simulated']:
+    if args.command == 'arm.action':
+        state = cancellation.call(lambda: client.arm_action(args.targets, args.duration,
+                                                           speed=args.speed, acceleration=args.acceleration))
+    else:
+        state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.delta,
+                                                        args.speed, acceleration=args.acceleration))
+    if state['arm']['simulated'] and args.command == 'arm.jog':
         return state
     operation = state['arm'].get('operation')
     if operation is None:

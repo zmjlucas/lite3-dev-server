@@ -157,9 +157,10 @@ except URLError as error:
         sys.exit(0)
     raise
 
-arm_operation = (status.get('arm') or {}).get('operation') or {}
+arm = status.get('arm') or {}
+arm_operations = (arm.get('hardware_operation') or {}, arm.get('operation') or {})
 if (status.get('lease_active') is not False or status.get('dog', {}).get('phase') != 'disarmed'
-        or arm_operation.get('phase') in ('preflight', 'moving', 'stopping')):
+        or any(operation.get('phase') in ('preflight', 'moving', 'stopping') for operation in arm_operations)):
     sys.exit('Deployment stopped: robot control is active or not disarmed.')
 print('Robot control is idle.')
 PY

@@ -24,19 +24,16 @@ class DevDeployTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 server.parse_args(['--dog-state-interface', 'bad/name'])
 
-    def test_local_arm_profile_path_reaches_native_detached_and_installed_server(self):
-        profile = "/etc/lite3/commissioned arm.json"
+    def test_arm_host_reaches_native_detached_and_installed_server(self):
+        host = "ysc@192.168.1.103"
         for action in ("view", "deploy"):
             with self.subTest(action=action), contextlib.redirect_stdout(io.StringIO()):
                 with patch.object(client, "show_command") as printed:
                     self.assertEqual(client.main([action, "robot", "--backend", "none", "--direct", "--dry-run",
                                                   "--env", "dev", "--control-mode", "hardware",
-                                                  "--arm-motion-profile", profile]), 0)
+                                                  "--arm-host", host]), 0)
                 remote = shlex.split(printed.call_args[0][0][-1])
-                self.assertEqual(remote[-4:], ["--control-mode", "hardware", "--arm-motion-profile", profile])
-                for command in printed.call_args_list:
-                    if command[0][0][0] == "scp":
-                        self.assertNotIn(profile, command[0][0])
+                self.assertEqual(remote[-4:], ["--control-mode", "hardware", "--arm-host", host])
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
-"""Bounded, serialized local/SSH access to the fixed read-only R5 worker."""
+"""Serialized local/SSH access to the R5 serial worker."""
+import json
 import math
 import os
 import re
@@ -18,16 +19,16 @@ if TYPE_CHECKING:
 
 if TYPE_CHECKING or not __package__:  # Direct src/server.py deployment.
     from remote.arm_worker import (LIMITS_DEG, MAX_LINE, MOTION_BLOCK_REASON,
-                                  decode_json, finite_angle, observed_state,
+                                  decode_json, finite_angle, finite_number, motion_targets, observed_state,
                                   validate_device)
 else:
     from .remote.arm_worker import (LIMITS_DEG, MAX_LINE, MOTION_BLOCK_REASON,
-                                    decode_json, finite_angle, observed_state,
+                                    decode_json, finite_angle, finite_number, motion_targets, observed_state,
                                     validate_device)
 
 
 class ArmGatewayError(RuntimeError):
-    """An arm operation failed; no hardware movement is implemented."""
+    """An arm transport or operation failed."""
 
 
 def cached_feedback(sample: 'Optional[ArmSample]', source: 'Literal["local_serial", "ssh_serial"]',
@@ -116,9 +117,10 @@ class ArmGateway:
             if not selector.select(remaining):
                 raise ArmGatewayError("Arm read timed out; explicit reconnect required.")
 
-    def _exchange(self, deadline) -> 'ObservedArmState':
+    def _exchange(self, deadline, action="read_state", **values):
         self._request_id += 1
-        request = ('{"id":%d,"action":"read_state"}\n' % self._request_id).encode("ascii")
+        data = dict(values, id=self._request_id, action=action)
+        request = (json.dumps(data, allow_nan=False, separators=(",", ":")) + "\n").encode("ascii")
         sent = 0
         while sent < len(request):
             self._wait(self._process.stdin, selectors.EVENT_WRITE, deadline)
@@ -145,7 +147,10 @@ class ArmGateway:
                 if response.count(b"\n") != 1 or not response.endswith(b"\n"):
                     raise ValueError("Unsolicited arm worker output.")
                 value = decode_json(bytes(response))
-                return self._validate_reply(value)
+                if (not isinstance(value, dict) or type(value.get("id")) is not int or
+                        value["id"] != self._request_id or value.get("ok") is not True):
+                    raise ArmGatewayError("Arm worker request failed; explicit reconnect required.")
+                return self._validate_reply(value) if action == "read_state" else None
 
     def _validate_reply(self, reply: 'Any') -> 'ObservedArmState':
         if (not isinstance(reply, dict) or type(reply.get("id")) is not int or
@@ -159,8 +164,7 @@ class ArmGateway:
         position = state.get("position_deg")
         if not isinstance(position, dict) or set(position) != set(LIMITS_DEG):
             raise ValueError("Invalid arm position fields.")
-        return observed_state({axis: finite_angle(position[axis], limit)
-                               for axis, limit in LIMITS_DEG.items()})
+        return observed_state({axis: finite_number(position[axis]) for axis in LIMITS_DEG})
 
     def read_state(self) -> 'ObservedArmState':
         if os.name == "nt":
@@ -187,6 +191,29 @@ class ArmGateway:
                     self._failed = True
                 self._stop_process()
                 raise ArmGatewayError("Arm read failed; explicit reconnect required.") from None
+        finally:
+            self._lock.release()
+
+    def write_targets(self, targets, speed, acceleration=10.0):
+        targets, speed, acceleration = motion_targets(targets, speed, acceleration)
+        deadline = time.monotonic() + self.timeout
+        if not self._lock.acquire(timeout=self.timeout):
+            raise ArmGatewayError("Arm gateway is busy; write timed out.")
+        try:
+            if self._closed or self._failed:
+                raise ArmGatewayError("Arm gateway unavailable; explicit reconnect required.")
+            try:
+                if self._process is None:
+                    self._start()
+                self._exchange(deadline, "write_targets", targets=targets, speed=speed,
+                               acceleration=acceleration)
+                with self._state_lock:
+                    self._connected = True
+            except Exception:
+                with self._state_lock:
+                    self._failed = True
+                self._stop_process()
+                raise ArmGatewayError("Arm write failed; explicit reconnect required.") from None
         finally:
             self._lock.release()
 

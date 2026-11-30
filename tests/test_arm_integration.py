@@ -1,45 +1,20 @@
-"""Run SDK/HTTP/ownership/serial framing together against an offline controller."""
-import json
-import os
-from pathlib import Path
-import tempfile
+"""Run SDK, HTTP, lease and fake R5 transport together without a robot."""
 import threading
 import unittest
 
 from src.arm_motion import ArmMotionGateway
-from src.control import ControlService
-from src.lite3_dev_server import DevClient
-from src.remote.arm_worker import SerialSession
 from src.camera import LatestFrame
+from src.control import ControlService
 from src.http_server import CameraHTTPServer
-from test_arm_motion import Controller
+from src.lite3_dev_server import DevClient
+from tests.test_r5_full_control import FakeTransport
 
 
-@unittest.skipUnless(os.name == 'posix', 'Bounded serial writes require POSIX')
 class ArmIntegrationTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        targets = {'b': 10., 's': -4., 'e': 8., 'w': 6., 'h': -16.}
-        observed = {'b': 10.1, 's': -4.2, 'e': 11.69, 'w': 6.05}
-        record = {'version': 1, 'machine_id': 'offline-host', 'boot_id': 'offline-boot',
-                  'nonce': 'offline-integration', 'device': '/dev/testR5',
-                  'targets_deg': targets, 'observed_deg': observed,
-                  'gripper_reference': 'Synthetic controller; never use on hardware'}
-        path = Path(temp.name) / 'commission.json'
-        path.write_text(json.dumps(record))
-        path.chmod(0o600)
-        self.profile_path = path
-        self.board = Controller(targets, observed)
-        self.addCleanup(self.board.cleanup)
-        def factory(device):
-            session = SerialSession(device, timeout=.05)
-            session._open = lambda: setattr(session, '_port', self.board)
-            return session
-        self.gateway = ArmMotionGateway('/dev/testR5', str(path), session_factory=factory,
-                                         identity_reader=lambda: ('offline-host', 'offline-boot'))
-        self.addCleanup(self.gateway.close)
-        self.control = ControlService(mode='hardware', environment='dev', dog_host='127.0.0.1',
+        self.transport = FakeTransport()
+        self.gateway = ArmMotionGateway('/dev/testR5', transport=self.transport)
+        self.control = ControlService(mode='hardware', environment='dist', dog_host='127.0.0.1',
                                       arm_gateway=self.gateway, dog_enabled=False)
         self.addCleanup(self.control.close)
         self.server = CameraHTTPServer(0, LatestFrame('none'), bind='127.0.0.1',
@@ -50,30 +25,33 @@ class ArmIntegrationTests(unittest.TestCase):
         self.addCleanup(worker.join, 2)
         self.addCleanup(self.server.shutdown)
         self.control.start()
-        self.client = DevClient('http://127.0.0.1:{}'.format(self.server.server_port), timeout=.5)
+        self.client = DevClient('http://127.0.0.1:{}'.format(self.server.server_port),
+                                timeout=1, target='hardware')
         self.addCleanup(self.client.close)
 
-    def test_status_is_passive_before_and_after_first_live_sample(self):
-        for _ in range(3):
-            arm = self.client.status()['arm']
-            self.assertIn('connected', arm)
-            self.assertFalse(arm['connected'])
-            self.assertFalse(arm['reconnect_required'])
-            self.assertEqual(arm['commissioning']['state'], 'pending_preflight')
-            self.assertFalse(arm['commissioning']['nonce_consumed'])
-            self.assertIsNone(arm['cached_feedback'])
-            self.assertIsNone(arm['position_deg'])
-        self.assertEqual(list(self.profile_path.parent.glob('.r5-used-*')), [])
-        self.assertEqual(self.board.requests, [])
-        observed = self.client.arm_state()
-        arm = self.client.status()['arm']
-        self.assertTrue(arm['connected'])
-        self.assertTrue(arm['commissioning']['nonce_consumed'])
-        self.assertEqual(arm['cached_feedback']['position_deg'], observed['position_deg'])
-        self.assertEqual(arm['cached_feedback']['source'], 'local_serial')
-        self.assertIsNone(arm['position_deg'])
-        self.assertEqual(self.board.requests, [b'{"T":105}\n'])
-        self.assertEqual(len(list(self.profile_path.parent.glob('.r5-used-*'))), 1)
+    def initialize_gripper(self):
+        self.client.acquire('initial-target')
+        accepted = self.client.arm_action(dict(b=10, s=20, e=30, w=40, h=-16), .05)
+        result = self.client.wait_arm_operation(accepted['arm']['operation']['operation_id'], timeout=3)
+        self.assertEqual(result['phase'], 'commanded_unverified')
+        self.client.release()
+
+    def test_sdk_initializes_gripper_and_controls_all_axes(self):
+        self.assertFalse(self.client.status()['arm']['gripper_initialized'])
+        self.client.acquire('integration')
+        accepted = self.client.arm_action(dict(b=150, s=-30, e=30, w=40, h=-16), .05,
+                                          speed=45, acceleration=20)
+        operation = self.client.wait_arm_operation(accepted['arm']['operation']['operation_id'], timeout=3)
+        self.assertEqual(operation['phase'], 'commanded_unverified')
+        self.assertEqual(operation['commanded_position_deg']['b'], 150)
+        self.assertIsNone(operation['gripper_position_deg'])
+        self.assertEqual(self.transport.targets[-1][1:], (45, 20))
+        accepted = self.client.arm_jog('w', 25, 500, acceleration=30)
+        operation = self.client.wait_arm_operation(accepted['arm']['operation']['operation_id'], timeout=3)
+        self.assertEqual(operation['commanded_position_deg']['w'], 65)
+        self.assertEqual(operation['commanded_position_deg']['h'], -16)
+        self.assertEqual(self.transport.targets[-1][1:], (500, 30))
+        self.assertTrue(self.client.status()['arm']['gripper_initialized'])
 
 
 if __name__ == '__main__':

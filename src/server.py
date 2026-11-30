@@ -2,7 +2,6 @@
 """Lite3 development server: shared cameras and bounded robot communications."""
 import argparse
 from contextlib import ExitStack
-import os
 import re
 import signal
 import sys
@@ -49,20 +48,12 @@ def parse_args(argv):
     parser.add_argument("--dog-state-interface", type=validate_interface, metavar="IFACE",
                         help="passively capture dog state on this Linux interface, preserving ROS UDP ownership (requires CAP_NET_RAW)")
     parser.add_argument("--arm-device", default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")
-    parser.add_argument("--arm-host", help="optional SSH host for the read-only serial gateway")
-    parser.add_argument("--arm-motion-profile", metavar="PATH",
-                        help="one-use local R5 commissioning record; disables dog output")
+    parser.add_argument("--arm-host", help="optional SSH host for the R5 serial gateway")
     options = parser.parse_args(argv)
     if not 1 <= options.dog_state_port <= 65535:
         parser.error("--dog-state-port must be between 1 and 65535")
     if options.simulate and (options.env != "dev" or options.control_mode != "hardware"):
         parser.error("--simulate requires --env dev and hardware control mode")
-    if options.arm_motion_profile is not None:
-        if (options.env != "dev" or options.simulate or options.control_mode != "hardware"
-                or options.arm_host is not None):
-            parser.error("--arm-motion-profile requires --env dev, hardware mode and a local arm without --simulate")
-        if not options.arm_motion_profile or any(ord(char) < 32 for char in options.arm_motion_profile):
-            parser.error("--arm-motion-profile must be a local record path")
     if options.wide_angle_host is not None:
         try:
             wide_angle.validate_host(options.wide_angle_host)
@@ -87,7 +78,7 @@ def parse_args(argv):
 
 
 def development_services(options):
-    """Construct lazy gateways; commissioning selects an arm-only control service."""
+    """Construct lazy dog and arm gateways for the selected control mode."""
     if __package__:
         from .control import ControlService
         from .arm_gateway import ArmGateway
@@ -97,24 +88,21 @@ def development_services(options):
         from arm_gateway import ArmGateway
         from dog_state import DogStateReceiver
     arm_gateway = None
-    profile = options.arm_motion_profile
     try:
-        if profile:
-            if os.name != "posix":
-                raise ValueError("Hardware arm diagnostics require a POSIX service host")
+        if not options.simulate and options.control_mode == "hardware":
             if __package__:
                 from .arm_motion import ArmMotionGateway
             else:
                 from arm_motion import ArmMotionGateway
-            arm_gateway = ArmMotionGateway(options.arm_device, profile)
-        elif not options.simulate and options.control_mode in ("hardware", "readonly"):
+            arm_gateway = ArmMotionGateway(options.arm_device, host=options.arm_host)
+        elif not options.simulate and options.control_mode == "readonly":
             arm_gateway = ArmGateway(device=options.arm_device, host=options.arm_host)
         dog_state = (DogStateReceiver(options.dog_host, options.dog_state_port,
                                      interface=options.dog_state_interface)
-                     if not profile and not options.simulate and options.control_mode == "hardware" else None)
+                     if not options.simulate and options.control_mode == "hardware" else None)
         control = ControlService(mode=options.control_mode, dog_host=options.dog_host,
-                                 arm_gateway=arm_gateway if profile else None,
-                                 dog_enabled=not bool(profile), environment=options.env,
+                                 arm_gateway=arm_gateway if options.control_mode == "hardware" else None,
+                                 environment=options.env,
                                  simulate=options.simulate, dog_state=dog_state)
         return control, arm_gateway
     except Exception:
@@ -141,8 +129,7 @@ def main(argv=None):
     with ExitStack() as listener:
         try:
             with ExitStack() as services:
-                # A commissioning gateway belongs to ControlService once construction succeeds.
-                if arm_gateway is not None and not options.arm_motion_profile:
+                if arm_gateway is not None and not control.arm_diagnostics:
                     services.callback(arm_gateway.close)
                 services.callback(control.close)
                 controller = CaptureController(options) if options.source != "none" else None

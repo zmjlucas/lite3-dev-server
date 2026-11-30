@@ -192,23 +192,36 @@ _SIMULATED_ARM_OPERATION = _shape({
     'position_deg': _ARM_POSITION,
     'stop_verified': _literal(False),
 })
+_HARDWARE_ARM_OPERATION = _shape({
+    'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
+    'phase': _choice('preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified'),
+    'reason': _nullable(_string), 'duration': _number,
+    'requested_targets': _shape({}, dict.fromkeys(get_args(ArmJoint), _number)),
+    'acceleration_deg_s2': _positive,
+    'target_position_deg': _nullable(_ARM_POSITION), 'commanded_position_deg': _nullable(_ARM_POSITION),
+    'writes': _nonnegative_integer, 'hold_status': _choice('not_needed', 'unavailable'),
+    'stop_verified': _literal(False), 'gripper_position_deg': _literal(None),
+}, {'joint': _choice(*get_args(ArmJoint)), 'delta_deg': _number, 'speed_deg_s': _number,
+    'controller_speed': _number})
 
 
 def _arm_operation(value: object, path: str) -> None:
     fields = _object(value, path)
-    check = _SIMULATED_ARM_OPERATION if 'kind' in fields else _ARM_DIAGNOSTIC_OPERATION
+    kind = fields.get('kind')
+    if kind is not None and kind not in ('simulated_targets', 'hardware_targets'):
+        raise ValueError(path + '.kind has an unsupported value')
+    check = (_SIMULATED_ARM_OPERATION if kind == 'simulated_targets' else
+             _HARDWARE_ARM_OPERATION if kind == 'hardware_targets' else _ARM_DIAGNOSTIC_OPERATION)
     check(value, path)
 
 
 _ARM_CAPABILITIES = _shape({
-    'joints': _list(_choice(*_ARM_DIAGNOSTIC_AXES)),
-    'max_delta_deg': _shape(dict.fromkeys(_ARM_DIAGNOSTIC_AXES, _number)),
-    'max_speed_deg_s': _number,
-    'max_travel_deg': _number,
+    'joints': _list(_choice(*get_args(ArmJoint))),
     'asynchronous': _literal(True),
     'stop_verified': _literal(False),
     'gripper_feedback': _literal(False),
-})
+}, {'max_delta_deg': _shape({}, dict.fromkeys(get_args(ArmJoint), _number)),
+    'max_speed_deg_s': _number, 'max_travel_deg': _number})
 _ARM_FIELDS: _Fields = {
     'motion_enabled': _boolean,
     'reason': _nullable(_string),
@@ -222,6 +235,10 @@ _ARM_OPTIONAL: _Fields = {
     'cached_feedback': _nullable(_ARM_CACHED_FEEDBACK),
     'operation': _nullable(_arm_operation),
     'capabilities': _ARM_CAPABILITIES,
+    'hardware_capabilities': _ARM_CAPABILITIES,
+    'hardware_operation': _nullable(_HARDWARE_ARM_OPERATION),
+    'targets_initialized': _boolean,
+    'gripper_initialized': _boolean,
 }
 _DOG_FEEDBACK = _shape({
     'observed': _boolean,
@@ -289,6 +306,11 @@ _ERROR = _shape({'error': _string}, {'code': _string})
 
 def control_status(value: object) -> ControlStatus:
     _CONTROL_STATUS(value, 'response')
+    arm = cast(ControlStatus, value)['arm']
+    if 'hardware_capabilities' in arm:
+        arm['capabilities'] = arm['hardware_capabilities']
+    if 'hardware_operation' in arm:
+        arm['operation'] = arm['hardware_operation']
     return cast(ControlStatus, value)
 
 
@@ -299,6 +321,7 @@ def dog_capabilities(value: object) -> DogCapabilities:
 
 def acquire(value: object) -> AcquireResponse:
     _ACQUIRE(value, 'response')
+    control_status(cast(AcquireResponse, value)['status'])
     return cast(AcquireResponse, value)
 
 

@@ -95,9 +95,7 @@ def feedback_report(control):
     if not isinstance(control, dict):
         return {'state': 'unverified', 'reason': 'No compatible running service snapshot'}
     dog = control.get('dog') if isinstance(control.get('dog'), dict) else {}
-    arm = control.get('arm') if isinstance(control.get('arm'), dict) else {}
-    if (control.get('mode') in ('disabled', 'readonly') or dog.get('simulated') is True
-            or arm.get('capabilities')):
+    if control.get('mode') in ('disabled', 'readonly') or dog.get('simulated') is True:
         return {'state': 'not_applicable', 'reason': 'This control mode has no hardware dog receiver'}
     feedback = dog.get('feedback') if isinstance(dog.get('feedback'), dict) else {}
     reason = feedback.get('reason') if isinstance(feedback.get('reason'), str) else ''

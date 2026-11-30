@@ -136,6 +136,22 @@
         <tr><td>腕 w</td><td id="joint-w" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="w" data-delta="-1" disabled aria-label="腕减一度">−</button><button data-joint="w" data-delta="1" disabled aria-label="腕加一度">+</button></td></tr>
         <tr><td>夹爪 h</td><td id="joint-h" class="mono">未知</td><td data-arm-diagnostics hidden><button data-joint="h" data-delta="-1" disabled aria-label="夹爪减一度">−</button><button data-joint="h" data-delta="1" disabled aria-label="夹爪加一度">+</button></td></tr>
       </tbody></table>
+      <div data-arm-diagnostics hidden>
+        <h3>绝对目标 (°)</h3>
+        <div class="row action-controls">
+          <label>b<input id="arm-target-b" type="number" step="any" placeholder="保持"></label>
+          <label>s<input id="arm-target-s" type="number" step="any" placeholder="保持"></label>
+          <label>e<input id="arm-target-e" type="number" step="any" placeholder="保持"></label>
+          <label>w<input id="arm-target-w" type="number" step="any" placeholder="保持"></label>
+          <label>h<input id="arm-target-h" type="number" step="any" placeholder="夹爪"></label>
+          <label>时长 (秒)<input id="arm-duration" type="number" min="0" step="any" value="1" required></label>
+          <label>目标速度 (°/s)<input id="arm-action-speed" type="number" min="0" step="any" placeholder="默认"></label>
+          <label>加速度 (°/s²)<input id="arm-acceleration" type="number" min="0" step="any" value="10" required></label>
+          <label>点动速度 (°/s)<input id="arm-jog-speed" type="number" min="0" step="any" value="2" required></label>
+          <button id="arm-action-start" class="primary" disabled>发送目标</button>
+        </div>
+        <p class="warning">硬件首次动作请填写五个关节目标。后续留空的关节沿用上次发送的目标。夹爪实测位置和实体停止状态未知。</p>
+      </div>
     </section>
   </div>
   <footer><span>Lite3 Dev Server</span><span>Trusted LAN access · Acquire control before motion</span></footer>
@@ -164,8 +180,9 @@ function hasEnvironment() { return state?.environment === 'dev' || state?.enviro
 function canControl() { return connected && hasEnvironment() && state.mode === 'hardware' && !state.estop; }
 function render() {
   const dog = state?.dog || {}, arm = state?.arm || {};
-  const armDiagnostics = state?.environment === 'dev' && Boolean(arm.simulated || arm.capabilities);
-  const operation = armDiagnostics ? arm.operation : null;
+  const capabilities = arm.hardware_capabilities || arm.capabilities;
+  const armDiagnostics = Boolean(arm.simulated || capabilities);
+  const operation = armDiagnostics ? (arm.hardware_operation || arm.operation) : null;
   const armActive = Boolean(operation && ['preflight', 'moving', 'stopping'].includes(operation.phase));
   const dogActionActive = dog.action?.phase === 'running';
   const usable = canControl();
@@ -197,22 +214,23 @@ function render() {
   $('dog-feedback').textContent = feedback ? `${feedbackSource} · ${feedback.fresh ? '新鲜' : feedback.observed ? '已过期' : '等待上报'}${Number.isFinite(feedback.age_s) ? ' · ' + feedback.age_s.toFixed(2) + ' 秒前' : ''} · 基本 / 步态 / 运动：${feedback.basic_state ?? '—'} / ${feedback.gait_state ?? '—'} / ${feedback.motion_state ?? '—'} · ${feedbackState}${feedback.fresh && feedback.standing && dog.actions_enabled ? ' · 可开始动作' : ''}${feedback.reason ? ' · ' + feedback.reason : ''}` : '机器狗反馈：等待状态';
   for (const element of armDiagnosticsElements) element.hidden = !armDiagnostics;
   for (const button of jointButtons) {
-    const supported = arm.simulated || arm.capabilities?.joints?.includes(button.dataset.joint);
-    button.disabled = !armDiagnostics || !usable || !lease || motionBusy || dogActionActive || armActive || Boolean(hold) || !arm.motion_enabled || !supported;
-    const increment = !arm.simulated && ['b', 'h'].includes(button.dataset.joint) ? .5 : 1;
+    const supported = arm.simulated || capabilities?.joints?.includes(button.dataset.joint);
+    button.disabled = !armDiagnostics || !usable || !lease || motionBusy || armBusy || armActive || Boolean(hold) || !arm.motion_enabled || !supported || (!arm.simulated && arm.targets_initialized === false);
+    const increment = 1;
     button.setAttribute('aria-label', `${button.dataset.joint} ${Number(button.dataset.delta) > 0 ? '+' : '−'}${increment}°`);
   }
   $('arm-state').disabled = !hasEnvironment() || state.mode === 'disabled' || armBusy || armActive;
   $('arm-reconnect').disabled = $('arm-state').disabled;
   $('arm-stop').disabled = !armDiagnostics || !connected || state?.mode !== 'hardware';
+  $('arm-action-start').disabled = !armDiagnostics || !usable || !lease || motionBusy || armBusy || armActive || Boolean(hold) || !arm.motion_enabled;
   const limits = dog.limits || {};
   if (state) $('dog-limits').textContent = `服务端速度上限：|vx| ≤ ${limits.vx ?? '—'} m/s · |vy| ≤ ${limits.vy ?? '—'} m/s · |yaw| ≤ ${limits.yaw ?? '—'} rad/s`;
   const velocity = dog.velocity || {};
   $('dog-velocity').textContent = `最后接受的速度指令：vx ${velocity.vx ?? '—'} · vy ${velocity.vy ?? '—'} · yaw ${velocity.yaw ?? '—'}`;
   if (armDiagnostics) {
-    $('arm-mode').textContent = arm.simulated ? '模拟目标角度' : '受限硬件诊断';
-    $('arm-reason').textContent = arm.simulated ? '点动仅更新模拟目标。' : arm.motion_enabled ? '当前会话标定已载入，累计目标限于初始参考 ±3°。机器狗输出已禁用。' : '硬件动作锁定 · ' + (arm.reason || '需要当前会话的已验证标定记录。');
-    $('arm-jog-mode').textContent = arm.simulated ? '模拟点动 1° · 2°/s' : '受限点动 · b/h 0.5°，e 1° · 1°/s';
+    $('arm-mode').textContent = arm.simulated ? '模拟目标角度' : '硬件控制';
+    $('arm-reason').textContent = arm.simulated ? '点动更新模拟目标。' : !arm.motion_enabled ? '硬件动作不可用 · ' + (arm.reason || '检查连接状态。') : arm.targets_initialized === false ? '首次发送目标时请填写全部五个关节；重连后需要重新填写。' : '五个关节均可操作；夹爪实际位置未知。';
+    $('arm-jog-mode').textContent = '点动 1°';
   } else if (state?.mode === 'disabled') {
     $('arm-mode').textContent = '控制已禁用';
     $('arm-reason').textContent = '当前服务未启用机械臂反馈。';
@@ -223,7 +241,7 @@ function render() {
     $('arm-mode').textContent = '等待状态';
     $('arm-reason').textContent = '确认服务端环境后可读取机械臂状态。';
   }
-  $('arm-operation').textContent = operation ? `动作 ${operation.phase} · 保持 ${operation.hold_status} · 实体停止未验证${operation.reason ? ' · ' + operation.reason : ''}` : '当前无动作。';
+  $('arm-operation').textContent = operation ? `动作 ${operation.phase}${operation.simulated ? ' · 模拟目标' : ' · 已发送 ' + (operation.writes ?? 0) + ' 次 · 实体停止未验证'}${operation.reason ? ' · ' + operation.reason : ''}` : '当前无动作。';
   if (armDiagnostics && arm.simulated) renderArm(arm);
 }
 function updateState(value) {
@@ -330,13 +348,14 @@ async function acquire() {
     const instructions = ['已获取控制权。'];
     if (state.dog?.motion_enabled) instructions.push('移动前请点击「按需起立 / 准备」。');
     if (state.arm?.simulated) instructions.push('模拟机械臂可直接点动。');
-    else if (state.arm?.capabilities) instructions.push('请查看机械臂诊断状态。');
+    else if (state.arm?.hardware_capabilities || state.arm?.capabilities) instructions.push('机械臂首次动作请填写五个关节目标。');
     notice(instructions.join(''));
   } catch (error) { if (stamp === epoch) fail(error); }
   finally { if (stamp === epoch) { acquiring = false; render(); } }
 }
 async function owned(action, values = {}) {
-  if (!canControl() || !lease || motionBusy || hold || state?.dog?.action?.phase === 'running') return;
+  if (!canControl() || !lease || motionBusy || hold ||
+      (state?.dog?.action?.phase === 'running' && !['armJog', 'armAction'].includes(action))) return;
   const stamp = epoch;
   let request;
   motionBusy = true; render();
@@ -422,17 +441,47 @@ $('dog-action-start').addEventListener('click', () => {
     duration: Number($('dog-action-duration').value)});
 });
 for (const button of jointButtons) button.addEventListener('click', () => {
-  const simulated = state?.arm?.simulated;
-  const scale = !simulated && ['b', 'h'].includes(button.dataset.joint) ? .5 : 1;
-  owned('armJog', {joint: button.dataset.joint, delta: Number(button.dataset.delta) * scale, speed: simulated ? 2 : 1});
+  const speed = $('arm-jog-speed'), acceleration = $('arm-acceleration');
+  if (!speed.reportValidity() || !acceleration.reportValidity() || Number(speed.value) <= 0 || Number(acceleration.value) <= 0) return;
+  owned('armJog', {joint: button.dataset.joint, delta: Number(button.dataset.delta),
+    speed: Number(speed.value), acceleration: Number(acceleration.value)});
+});
+$('arm-action-start').addEventListener('click', () => {
+  if ($('arm-action-start').disabled) return;
+  const targets = {};
+  for (const joint of ['b', 's', 'e', 'w', 'h']) {
+    const input = $('arm-target-' + joint);
+    if (input.value !== '') {
+      if (!input.reportValidity() || !Number.isFinite(Number(input.value))) return;
+      targets[joint] = Number(input.value);
+    }
+  }
+  const duration = $('arm-duration');
+  if (!Object.keys(targets).length || !duration.reportValidity() || Number(duration.value) <= 0) {
+    notice('请输入至少一个目标和有效时长。'); return;
+  }
+  if (!state.arm.simulated && state.arm.targets_initialized === false && Object.keys(targets).length !== 5) {
+    notice('首次硬件动作请填写全部五个关节目标。'); return;
+  }
+  const speed = $('arm-action-speed'), acceleration = $('arm-acceleration');
+  if (!speed.reportValidity() || !acceleration.reportValidity() || Number(acceleration.value) <= 0 ||
+      (speed.value !== '' && Number(speed.value) <= 0)) return;
+  owned('armAction', {targets, duration: Number(duration.value),
+    speed: speed.value === '' ? undefined : Number(speed.value), acceleration: Number(acceleration.value)});
 });
 async function readArm(action) {
   if (armBusy) return;
+  if (action === 'armReconnect') armRevision++;
   const stamp = epoch, requestedLease = lease, revision = armRevision;
   armBusy = true; render();
   try {
     const data = await apiClient[action]();
     if (stamp !== epoch || requestedLease !== lease || revision !== armRevision) return;
+    if (action === 'armReconnect' && state?.arm && !state.arm.simulated) {
+      armRevision++;
+      state.arm.targets_initialized = false;
+      state.arm.gripper_initialized = false;
+    }
     renderArm(data);
     notice(action === 'armState' ? '机械臂状态已读取。' : '机械臂已显式重连；请手动读取反馈。');
   } catch (error) {
@@ -445,18 +494,18 @@ async function readArm(action) {
 $('arm-state').addEventListener('click', () => readArm('armState'));
 $('arm-reconnect').addEventListener('click', () => readArm('armReconnect'));
 async function pollStatus() {
-  const stamp = epoch, requestedLease = lease;
+  const stamp = epoch, requestedLease = lease, revision = armRevision;
   try {
     const data = await apiClient.status();
     // A snapshot begun before acquire/release describes the previous session.
-    if (stamp !== epoch || requestedLease !== lease) return;
+    if (stamp !== epoch || requestedLease !== lease || revision !== armRevision) return;
     updateState(data);
     if (lease && (!data.lease_active || data.estop)) {
       await refreshDogAction(stamp);
       if (stamp === epoch && lease && (!state.lease_active || state.estop)) fail(new Error('服务端控制权已失效'));
     }
   } catch (error) {
-    if (stamp !== epoch || requestedLease !== lease) return;
+    if (stamp !== epoch || requestedLease !== lease || revision !== armRevision) return;
     connected = false;
     if (lease || acquiring) fail(error);
     render();

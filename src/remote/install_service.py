@@ -35,10 +35,9 @@ def install_service(home, options):
     capture_options.add_argument('--dog-state-interface')
     capture_options.add_argument('--control-mode', default='hardware')
     capture_options.add_argument('--simulate', action='store_true')
-    capture_options.add_argument('--arm-motion-profile')
     capture, _ = capture_options.parse_known_args(options)
     passive_capture = (capture.dog_state_interface and capture.control_mode == 'hardware'
-                       and not capture.simulate and not capture.arm_motion_profile)
+                       and not capture.simulate)
     capabilities = (["AmbientCapabilities=CAP_NET_RAW", "CapabilityBoundingSet=CAP_NET_RAW",
                      "NoNewPrivileges=true"] if passive_capture else [])
     unit = "\n".join([

@@ -97,16 +97,22 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                     or feedback['observed'] != (target == 'hardware')):
                 block('feedback_unavailable', feedback['reason'] or 'Fresh stable standing feedback is required')
     else:
-        if status['environment'] != 'dev':
-            block('environment_mismatch', 'Arm motion requires the dev environment')
         if operation == 'arm/action':
-            if target != 'simulation' or not arm['motion_enabled']:
-                block('capability_unavailable', arm['reason'] or 'Arm target actions require simulation')
+            if not arm['motion_enabled'] or (target == 'hardware' and arm.get('capabilities') is None):
+                block('capability_unavailable', arm['reason'] or 'Arm target actions are unavailable')
+            action_caps = arm.get('capabilities')
+            if target == 'hardware' and action_caps is not None and 'max_delta_deg' in action_caps:
+                block('capability_unavailable', 'This server only supports arm diagnostics')
         else:
             arm_caps = arm.get('capabilities')
             if (not arm['motion_enabled'] or (target == 'hardware' and arm_caps is None)
                     or (arm_caps is not None and not arm_caps['joints'])):
                 block('capability_unavailable', arm['reason'] or 'Arm jog capability is unavailable')
+        if target == 'hardware' and arm.get('targets_initialized') is False:
+            targets = parameters.get('targets') if parameters is not None else None
+            if operation == 'arm/jog' or (parameters is not None and
+                    (not isinstance(targets, dict) or set(targets) != set('bsewh'))):
+                block('initial_targets_required', 'Set all five joint targets with arm/action first')
         if arm_busy:
             block('arm_busy', 'An arm operation is still active')
 

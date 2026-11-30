@@ -130,20 +130,29 @@ OBSERVER = r"""
     assert($('joint-e').textContent === '12.5', 'ordinary hardware status polls preserve the last explicit read');
 
     await armEnvironment('commissioned');
-    await until(() => $('environment').textContent.includes('dev'), 'development hardware environment');
-    assert($('mode').textContent.includes('硬件') && $('arm-mode').textContent.includes('诊断'),
-      'commissioned hardware keeps hardware mode and exposes its diagnostic state');
+    await until(() => $('arm-mode').textContent.includes('硬件控制'), 'hardware arm environment');
+    assert($('mode').textContent.includes('硬件') && $('environment').textContent.includes('dist'),
+      'hardware arm is available in the normal distribution environment');
     assert(visible(joint('e')) && visible($('arm-stop')) && visible($('arm-operation')),
-      'commissioned development must expose arm diagnostics');
+      'hardware arm controls are visible');
     $('acquire').click();
-    await until(() => !joint('h').disabled, 'commissioned gripper available');
-    assert(joint('s').disabled && $('stand').disabled, 'commissioned arm restricts joints and disables dog output');
-    assert($('notice').textContent.includes('诊断') && !$('notice').textContent.includes('站立准备'),
-      'commissioned acquisition directs the operator to arm diagnostics');
-    joint('h').click();
-    await until(async () => await count('arm/jog') === 1, 'commissioned jog');
-    const commissionedJog = (await calls()).find(row => row.action === 'arm/jog').body;
-    assert(commissionedJog.delta === 0.5 && commissionedJog.speed === 1, 'commissioned gripper bounds');
+    await until(() => !$('arm-action-start').disabled, 'hardware target action available');
+    assert(joint('s').disabled && !$('stand').disabled, 'initial targets are required and dog remains enabled');
+    for (const [jointName, value] of Object.entries({b: 10, s: 20, e: 30, w: 40, h: 30})) {
+      $('arm-target-' + jointName).value = String(value);
+    }
+    $('arm-action-speed').value = '12';
+    $('arm-acceleration').value = '8';
+    $('arm-action-start').click();
+    await until(async () => await count('arm/action') === 1 && !joint('s').disabled, 'initial gripper target');
+    const initialTarget = (await calls()).find(row => row.action === 'arm/action').body;
+    assert(initialTarget.targets.h === 30 && initialTarget.targets.s === 20 && initialTarget.speed === 12 && initialTarget.acceleration === 8,
+      'initial action carries all targets, speed and acceleration');
+    joint('s').click();
+    await until(async () => await count('arm/jog') === 1, 'hardware shoulder jog');
+    const hardwareJog = (await calls()).find(row => row.action === 'arm/jog').body;
+    assert(hardwareJog.joint === 's' && hardwareJog.delta === 1 && hardwareJog.speed === 2 && hardwareJog.acceleration === 8,
+      'hardware shoulder jog');
     $('release').click();
     await until(() => !$('acquire').disabled, 'released before simulation');
 
@@ -318,7 +327,7 @@ def main():
                'camera': True, 'dog_error': None, 'delay_status': False, 'delay_arm_failure': False,
                'status_offline': False, 'arm_environment': 'distribution',
                'dog_action': None, 'dog_feedback': 'measured', 'completion_heartbeat': False,
-               'delay_action': None, 'posture': 'lying', 'posture_action': None}
+               'delay_action': None, 'posture': 'lying', 'posture_action': None, 'targets_initialized': False}
 
     def status():
         simulated = fixture['arm_environment'] == 'simulated'
@@ -334,21 +343,20 @@ def main():
                'reason': 'Fixture arm state', 'simulated': simulated,
                'position_deg': dict.fromkeys('bsewh', 0) if simulated else None}
         if commissioned:
-            arm.update(operation=None, capabilities={
-                'joints': ['b', 'e', 'h'], 'max_delta_deg': {'b': .5, 'e': 2, 'h': .5},
-                'max_speed_deg_s': 1, 'max_travel_deg': 3, 'asynchronous': True,
+            arm.update(hardware_operation=None, targets_initialized=fixture['targets_initialized'], hardware_capabilities={
+                'joints': ['b', 's', 'e', 'w', 'h'], 'asynchronous': True,
                 'stop_verified': False, 'gripper_feedback': False,
             })
         result = {'mode': 'hardware', 'estop': False, 'safety_revision': 'fixture-current-latch',
                   'lease_active': fixture['lease'] is not None,
                   'dog': {'phase': fixture['phase'], 'velocity': {'vx': 0, 'vy': 0, 'yaw': 0},
                           'limits': {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3}, 'error': fixture['dog_error'],
-                          'stop_verified': False, 'simulated': simulated, 'motion_enabled': not commissioned,
+                          'stop_verified': False, 'simulated': simulated, 'motion_enabled': True,
                           'feedback': feedback, 'action': fixture['dog_action'], 'posture_action': fixture['posture_action'],
-                          'actions_enabled': not commissioned and fixture['phase'] == 'ready' and feedback['motion_ready']},
+                          'actions_enabled': fixture['phase'] == 'ready' and feedback['motion_ready']},
                   'arm': arm}
         if fixture['arm_environment'] != 'legacy':
-            result['environment'] = 'dev' if simulated or commissioned else 'dist'
+            result['environment'] = 'dev' if simulated else 'dist'
         return result
 
     class Handler(BaseHTTPRequestHandler):
@@ -481,6 +489,8 @@ def main():
                 fixture['completion_heartbeat'] = False
                 self.reply(409, {'error': 'Lease expired after action completion'})
                 return
+            elif action == 'arm/action':
+                fixture['targets_initialized'] = set(body['targets']) == set('bsewh') or fixture['targets_initialized']
             elif action == 'arm/state' and fixture['delay_arm_failure']:
                 fixture['delay_arm_failure'] = False
                 time.sleep(0.6)
@@ -532,7 +542,7 @@ def main():
                 browser.wait()
             server.shutdown()
     assert result['ok'], result.get('error', 'Browser checks failed')
-    print('PASS: Chrome control lifecycle, dog actions and feedback, stale camera clearing, dev diagnostics, and simulation.')
+    print('PASS: Chrome control lifecycle, dog actions, R5 hardware controls, and simulation.')
 
 
 if __name__ == '__main__':

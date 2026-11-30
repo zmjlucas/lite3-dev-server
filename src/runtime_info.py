@@ -23,7 +23,8 @@ def runtime_identity(options, directory=None):
         'source', 'device', 'control_mode', 'env', 'simulate', 'dog_host',
         'dog_state_port', 'dog_state_interface', 'arm_device', 'arm_host',
     )}
-    config['arm_diagnostics'] = bool(getattr(options, 'arm_motion_profile', None))
+    config['arm_diagnostics'] = bool(not getattr(options, 'simulate', False) and
+                                     getattr(options, 'control_mode', 'hardware') == 'hardware')
     identity = None
     if hasattr(os, 'geteuid'):
         identity = {'uid': os.geteuid(), 'gid': os.getegid(), 'groups': os.getgroups()}

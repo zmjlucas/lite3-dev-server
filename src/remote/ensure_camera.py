@@ -59,12 +59,12 @@ def ensure_server(server_path, port, options):
     identity_parser.add_argument("--env", choices=("dev", "dist"), default="dist")
     identity_parser.add_argument("--simulate", action="store_true")
     identity_parser.add_argument("--control-mode", choices=("disabled", "readonly", "hardware"), default="hardware")
-    identity_parser.add_argument("--arm-motion-profile")
     identity, _ = identity_parser.parse_known_args(options)
     if identity.simulate and identity.env != "dev":
         raise RuntimeError("--simulate requires --env dev")
     expected = dict(environment=identity.env, simulate=identity.simulate,
-                    control_mode=identity.control_mode, arm_diagnostics=identity.arm_motion_profile is not None)
+                    control_mode=identity.control_mode,
+                    arm_diagnostics=not identity.simulate and identity.control_mode == "hardware")
     server_path = Path(server_path)
     # A sibling launcher may hold the lock while its new listener initializes.
     if camera_available(port, starting=server_path.is_file(), **expected):

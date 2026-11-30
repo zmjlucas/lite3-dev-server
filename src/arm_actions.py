@@ -8,9 +8,6 @@ if TYPE_CHECKING:
     from lite3_dev_server.api import ArmJoint, SimulatedArmOperation
 
 
-MAX_DURATION = 10.0
-
-
 class SimulatedArmActions:
     def __init__(self, clock: 'Callable[[], float]') -> None:
         self._clock = clock
@@ -44,7 +41,7 @@ class SimulatedArmActions:
         progress = elapsed / op['duration']
         for joint, target in op['target_position_deg'].items():
             start = op['start_position_deg'][joint]
-            positions[joint] = target if progress == 1.0 else start + (target - start) * progress
+            positions[joint] = target if progress == 1.0 else (1.0 - progress) * start + progress * target
         op.update({'position_deg': dict(positions), 'elapsed_s': elapsed, 'progress': progress})
         if progress == 1.0:
             op.update({'phase': 'completed', 'reason': 'duration_elapsed'})

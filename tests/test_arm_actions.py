@@ -1,4 +1,5 @@
 """Simulation target timing and ownership; no device transport is opened."""
+import math
 import unittest
 from unittest.mock import patch
 
@@ -56,11 +57,9 @@ class SimulatedArmActionTests(unittest.TestCase):
     def test_invalid_groups_are_atomic_and_do_not_consume_sequence(self):
         for changes in (
                 {'targets': {}}, {'targets': []}, {'targets': None}, {'targets': {'x': 1}},
-                {'targets': {'b': 5, 'e': 91}}, {'targets': {'h': -46}},
-                {'targets': {'s': -91}}, {'targets': {'w': 91}}, {'targets': {'b': 181}},
                 {'targets': {'e': float('nan')}}, {'targets': {'w': float('inf')}},
                 {'targets': {'b': 10**1000}}, {'targets': {'e': True}}, {'targets': {'e': '1'}},
-                *({'duration': value} for value in (0, -1, 10.01, True, '1', None, float('nan'), float('inf'))),
+                *({'duration': value} for value in (0, -1, True, '1', None, float('nan'), float('inf'))),
                 {'extra': 'unsupported'}):
             with self.subTest(changes=changes):
                 before = self.service.status()
@@ -70,6 +69,15 @@ class SimulatedArmActionTests(unittest.TestCase):
                 self.assertEqual(self.service.status(), before)
         accepted = self.submit(targets={'b': -180., 's': 90., 'e': -90., 'w': 90., 'h': 45.})
         self.assertEqual(accepted['arm']['operation']['phase'], 'moving')
+
+    def test_finite_extreme_targets_interpolate_without_infinity(self):
+        self.service.dispatch('arm/jog', dict(lease=self.lease, seq=1, joint='b', delta=1e308, speed=1))
+        self.submit(seq=2, targets={'b': -1e308}, duration=1)
+        self.clock.advance(.5)
+        self.service._tick()
+        position = self.service.status()['arm']['position_deg']['b']
+        self.assertTrue(math.isfinite(position))
+        self.assertAlmostEqual(position, 0.0)
 
     def test_all_stop_paths_freeze_targets_and_keep_terminal_snapshot(self):
         for action in ('arm/stop', 'dog/stop', 'control/estop', 'control/release', 'control/reset',

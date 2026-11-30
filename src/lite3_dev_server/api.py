@@ -186,14 +186,41 @@ class SimulatedArmOperation(TypedDict):
     stop_verified: Literal[False]
 
 
-ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation]
+class _OptionalArmHardwareJog(TypedDict, total=False):
+    joint: ArmJoint
+    delta_deg: float
+    speed_deg_s: float
+    controller_speed: float
 
 
-class ArmCapabilities(TypedDict):
-    joints: List[Literal['b', 'e', 'h']]
-    max_delta_deg: Dict[Literal['b', 'e', 'h'], float]
+class ArmHardwareOperation(_OptionalArmHardwareJog):
+    operation_id: str
+    kind: Literal['hardware_targets']
+    simulated: Literal[False]
+    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified']
+    reason: Optional[str]
+    duration: float
+    requested_targets: Dict[ArmJoint, float]
+    acceleration_deg_s2: float
+    target_position_deg: Optional[Dict[ArmJoint, float]]
+    commanded_position_deg: Optional[Dict[ArmJoint, float]]
+    writes: int
+    hold_status: Literal['not_needed', 'unavailable']
+    stop_verified: Literal[False]
+    gripper_position_deg: None
+
+
+ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation, ArmHardwareOperation]
+
+
+class _OptionalArmLimits(TypedDict, total=False):
+    max_delta_deg: Dict[ArmJoint, float]
     max_speed_deg_s: float
     max_travel_deg: float
+
+
+class ArmCapabilities(_OptionalArmLimits):
+    joints: List[ArmJoint]
     asynchronous: Literal[True]
     stop_verified: Literal[False]
     gripper_feedback: Literal[False]
@@ -207,6 +234,10 @@ class _OptionalArmStatus(TypedDict, total=False):
     cached_feedback: Optional[ArmCachedFeedback]
     operation: Optional[ArmOperation]
     capabilities: ArmCapabilities
+    hardware_capabilities: ArmCapabilities
+    hardware_operation: Optional[ArmHardwareOperation]
+    targets_initialized: bool
+    gripper_initialized: bool
 
 
 class ArmStatus(_OptionalArmStatus):
@@ -314,7 +345,11 @@ class DogActionStatusRequest(TypedDict):
     id: str
 
 
-class ArmJogRequest(MotionRequest):
+class _OptionalArmMotionRequest(TypedDict, total=False):
+    acceleration: float
+
+
+class ArmJogRequest(MotionRequest, _OptionalArmMotionRequest):
     joint: ArmJoint
     delta: float
     speed: float
@@ -324,6 +359,10 @@ class ArmOperationRequest(TypedDict):
     id: str
 
 
-class ArmActionRequest(MotionRequest):
+class _OptionalArmActionRequest(_OptionalArmMotionRequest, total=False):
+    speed: float
+
+
+class ArmActionRequest(MotionRequest, _OptionalArmActionRequest):
     targets: Dict[ArmJoint, float]
     duration: float

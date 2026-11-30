@@ -248,7 +248,7 @@ def control_options(args):
     if getattr(args, "simulate", False):
         values.append("--simulate")
     for name in ("control_mode", "dog_host", "dog_state_port", "dog_state_interface",
-                 "arm_device", "arm_host", "arm_motion_profile"):
+                 "arm_device", "arm_host"):
         value = getattr(args, name, None)
         if value is not None:
             values.extend(["--" + name.replace("_", "-"), str(value)])
@@ -610,8 +610,6 @@ def parser():
                                  help="passive Linux feedback capture alongside ROS (deploy grants CAP_NET_RAW to the service)")
             command.add_argument("--arm-device", help="serial device on the arm host")
             command.add_argument("--arm-host", type=target, help="optional SSH target for remote arm access: ysc@192.168.1.103")
-            command.add_argument("--arm-motion-profile", metavar="PATH",
-                                 help="commissioning profile already on the perception host")
     return result
 
 
@@ -625,7 +623,7 @@ def main(argv=None):
         if existing_only:
             launch_options = ("backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
                               "width", "height", "fps", "quality", "env", "simulate", "control_mode",
-                              "dog_host", "dog_state_port", "dog_state_interface", "arm_device", "arm_host", "arm_motion_profile")
+                              "dog_host", "dog_state_port", "dog_state_interface", "arm_device", "arm_host")
             supplied = ["--" + name.replace("_", "-") for name in launch_options
                         if getattr(args, name) is not None and getattr(args, name) is not False]
             if supplied:
@@ -648,12 +646,6 @@ def main(argv=None):
             cli.error("Robot control and --console require a native backend (use --backend none without cameras)")
         if args.simulate and (args.env != "dev" or (args.control_mode or "hardware") != "hardware"):
             cli.error("--simulate requires --env dev and --control-mode hardware")
-        if args.arm_motion_profile is not None:
-            if (args.env != "dev" or (args.control_mode or "hardware") != "hardware"
-                    or args.simulate or args.arm_host is not None):
-                cli.error("--arm-motion-profile requires --env dev and local --control-mode hardware without --simulate or --arm-host")
-            if not args.arm_motion_profile or any(ord(char) < 32 or ord(char) == 127 for char in args.arm_motion_profile):
-                cli.error("--arm-motion-profile requires a nonempty path without control characters")
         if args.backend == "ros" and any((args.width, args.height, args.fps, args.quality)):
             cli.error("--width, --height, --fps, and --quality require --backend realsense or v4l2")
         if args.backend != "realsense" and (args.depth or args.serial):
@@ -706,7 +698,7 @@ def main(argv=None):
             expected_identity = {"X-Lite3-Environment": args.env or "dist",
                                  "X-Lite3-Simulated": "true" if args.simulate else "false",
                                  "X-Lite3-Control-Mode": args.control_mode or "hardware",
-                                 "X-Lite3-Arm-Diagnostics": "true" if args.arm_motion_profile is not None else "false"}
+                                 "X-Lite3-Arm-Diagnostics": "true" if not args.simulate and (args.control_mode or "hardware") == "hardware" else "false"}
         return run_foreground(command, url, not args.no_open, native=args.backend != "ros",
                               expected_identity=expected_identity)
     except KeyboardInterrupt:

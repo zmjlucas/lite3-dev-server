@@ -482,26 +482,33 @@ class DevClient:
         body: ResetRequest = {'revision': revision}
         return self._request('control/reset', _responses.control_status, body, epoch)
 
-    def arm_jog(self, joint: ArmJoint, delta: float, speed: float = 2.0) -> ControlStatus:
-        """Relative degrees; commissioned hardware returns an asynchronous operation.
-
-        Hardware permits b/e/h with speed <=1; inspect status capabilities first.
-        Explicit heartbeats remain necessary while an operation is active.
-        """
-        return self._owned('arm/jog', {'joint': joint, 'delta': delta, 'speed': speed}, motion=True)
+    def arm_jog(self, joint: ArmJoint, delta: float, speed: float = 2.0, *,
+                acceleration: Optional[float] = None) -> ControlStatus:
+        """Move a joint by relative degrees; renew the lease while hardware runs."""
+        values: Dict[str, object] = {'joint': joint, 'delta': delta, 'speed': speed}
+        if acceleration is not None:
+            values['acceleration'] = acceleration
+        return self._owned('arm/jog', values, motion=True)
 
     def arm_operation(self, operation_id: str) -> ArmOperation:
         """Read an active/last operation; this never resubmits its target."""
         body: ArmOperationRequest = {'id': operation_id}
         return self._request('arm/operation', _responses.arm_operation, body)
 
-    def arm_action(self, targets: Mapping[ArmJoint, float], duration: float) -> ControlStatus:
-        """Submit absolute joint targets once, for 0 < duration <= 10 seconds.
+    def arm_action(self, targets: Mapping[ArmJoint, float], duration: float, *,
+                   speed: Optional[float] = None, acceleration: Optional[float] = None) -> ControlStatus:
+        """Submit absolute targets with an acquired lease and positive duration.
 
-        Requires dev simulation and an acquired lease. Omitted joints keep their
-        targets. Read arm.operation or explicitly call wait_arm_operation.
+        The first hardware action must include all five targets. Later actions
+        preserve omitted joints' last submitted targets. Hardware completion
+        reports command submission, while physical movement stays unverified.
         """
-        return self._owned('arm/action', {'targets': dict(targets), 'duration': duration}, motion=True)
+        values: Dict[str, object] = {'targets': dict(targets), 'duration': duration}
+        if speed is not None:
+            values['speed'] = speed
+        if acceleration is not None:
+            values['acceleration'] = acceleration
+        return self._owned('arm/action', values, motion=True)
 
     def wait_arm_operation(self, operation_id: str, timeout: float = 30.0,
                            poll_interval: float = .1, renew_lease: bool = True,
@@ -589,14 +596,11 @@ class DevClient:
         return self._request('arm/stop', _responses.control_status, body, epoch)
 
     def arm_state(self) -> ArmState:
-        """Sample hardware explicitly; a commissioned first read consumes its nonce.
-
-        For passive cached feedback and commissioning state, use status()['arm'].
-        """
+        """Sample hardware explicitly; status contains the last cached feedback."""
         return self._request('arm/state', _responses.arm_state, {})
 
     def arm_reconnect(self) -> ArmReconnectResponse:
-        """Clear the read latch; the next read opens transport, motion stays disarmed."""
+        """Clear a transport failure; the next hardware action must specify all five targets."""
         return self._request('arm/reconnect', _responses.arm_reconnect, {})
 
     def close(self) -> None:

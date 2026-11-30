@@ -79,7 +79,9 @@ class DeployScriptTests(unittest.TestCase):
                 setup = """
             import io, json, os, socket
             body = json.dumps({'lease_active': os.environ.get('FAKE_ACTIVE') == '1',
-                               'dog': {'phase': 'disarmed'}, 'arm': {'operation': None}}).encode()
+                               'dog': {'phase': 'disarmed'}, 'arm': {'operation': None,
+                               'hardware_operation': {'phase': os.environ.get('FAKE_ARM_PHASE')}
+                               if os.environ.get('FAKE_ARM_PHASE') else None}}).encode()
             commit = os.environ.get('FAKE_SERVER_COMMIT', 'abcdef' + '0' * 34)
             response = bytes((13, 10)).join([b'HTTP/1.1 200 OK', b'Content-Type: application/json',
                 b'X-Lite3-Source-Commit: ' + commit.encode(),
@@ -154,6 +156,14 @@ class DeployScriptTests(unittest.TestCase):
         self.assertIn('❌', result.stdout + result.stderr)
         self.assertIn('Running dev-server commit: abcdef', result.stdout)
         self.assertNotIn('Deployed build:', result.stdout)
+
+    def test_active_hardware_arm_operation_blocks_deployment(self):
+        for phase in ('preflight', 'moving', 'stopping'):
+            with self.subTest(phase=phase):
+                result = self.run_deploy(FAKE_ARM_PHASE=phase)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('Deployment stopped:', result.stderr)
+                self.assertNotIn('Deployed build:', result.stdout)
 
     def test_clone_failure_preserves_exit_code_and_does_not_contact_robot(self):
         result = self.run_deploy(FAKE_FAILURE='clone', FAKE_SOCKET_GONE='1')

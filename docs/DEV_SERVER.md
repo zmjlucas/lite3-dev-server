@@ -18,7 +18,7 @@ Use `ysc@192.168.1.103` for SSH. Enter `'` at SSH or sudo password prompts. The 
 
 ## Environments and control modes
 
-The server and native `view` and `deploy` commands default to `--env dist` with `--control-mode hardware`. That configuration sends real Lite3 commands and offers read-only R5 feedback. Use `--env dev` for engineering work. Dev also uses real transport unless you add `--simulate`. Simulation and commissioned R5 diagnostics are dev features.
+The server and native `view` and `deploy` commands default to `--env dist` with `--control-mode hardware`. That configuration enables hardware commands for both the Lite3 and R5. Use `--env dev` for engineering work. Dev also uses real transport unless you add `--simulate`; simulation requires dev.
 
 Set `--control-mode readonly` to use real camera capture and R5 feedback with motion disabled. Use `--control-mode disabled` to disable the control service. Both environments support these settings. `--simulate` requires `dev` and `hardware` mode.
 
@@ -42,7 +42,7 @@ python3 src/server.py --env dev --simulate --source none --bind 127.0.0.1 --port
 
 Open `http://127.0.0.1:8080/control` and acquire control. Simulation runs without a motion UDP socket, arm SSH session or serial port. The console and SDK can use the API as soon as the server is ready.
 
-The console labels the environment separately from control mode. It distinguishes simulated targets, sent commands and observed feedback. Dog action controls show the current action and feedback readiness. Simulation supplies explicitly marked simulated dog feedback. The console shows arm jog widgets when dev simulation or commissioned diagnostics are available. Camera previews link to the full streaming and source-selection viewer. Camera failure does not disable the control API.
+The console labels the environment separately from control mode. It distinguishes simulated targets, sent commands and observed feedback. Dog action controls show the current action and feedback readiness. Simulation supplies explicitly marked simulated dog feedback. The console exposes arm jog and absolute-target controls in simulation and hardware mode. Camera previews link to the full streaming and source-selection viewer. Camera failure does not disable the control API.
 
 ## Deploy on the perception host
 
@@ -73,7 +73,7 @@ python3 src/launcher.py view ysc@192.168.1.103 --backend v4l2 \
   --device /dev/v4l/by-id/CONFIRMED_RGB_CAMERA --console
 ```
 
-Use `--jump ysc@192.168.2.1` if needed, or existing automatic macOS route selection. This opens the console through the local SSH tunnel. Closing this tunnel does not stop the shared server. Lease and command expiry still apply. `view` requires a control-capable listener to report the requested environment, simulation setting, control mode and R5 diagnostics setting. Restart with the requested settings or select a different server port when those settings differ. A reused server keeps its camera configuration. Every native view requires the current camera and development protocol headers. Deploy and restart a listener that lacks either header.
+Use `--jump ysc@192.168.2.1` if needed, or existing automatic macOS route selection. This opens the console through the local SSH tunnel. Closing this tunnel does not stop the shared server. Lease and command expiry still apply. `view` requires a control-capable listener to report the requested environment, simulation setting, control mode and arm capability. Restart with the requested settings or select a different server port when those settings differ. A reused server keeps its camera configuration. Every native view requires the current camera and development protocol headers. Deploy and restart a listener that lacks either header.
 
 For an already configured service, use `--existing-only` to connect with its current settings:
 
@@ -85,17 +85,17 @@ python3 src/launcher.py view ysc@192.168.1.103 --existing-only --url-only \
   --local-port 18081 --remote-port 8080
 ```
 
-Pass the second command's URL to `DevClient`, for example `DevClient("http://127.0.0.1:18081/")`. The tunnel checks `/healthz` for compatible camera and development protocol headers before printing a URL or opening the console. HTTP 503 is accepted because the control API remains available during camera outages. The check uses the service's existing environment, simulation, control and R5 diagnostics settings. Server launch options are rejected in this mode. `--no-open` keeps the readiness check and prints the usual viewer message; `--url-only` prints just the URL to stdout and skips browser opening. Both retain the foreground tunnel until Ctrl+C. See [timeouts and connection failures](CAMERA_STREAM.md#connect-to-an-existing-service).
+Pass the second command's URL to `DevClient`, for example `DevClient("http://127.0.0.1:18081/")`. The tunnel checks `/healthz` for compatible camera and development protocol headers before printing a URL or opening the console. HTTP 503 is accepted because the control API remains available during camera outages. The check uses the service's existing environment, simulation, control and arm settings. Server launch options are rejected in this mode. `--no-open` keeps the readiness check and prints the usual viewer message; `--url-only` prints just the URL to stdout and skips browser opening. Both retain the foreground tunnel until Ctrl+C. See [timeouts and connection failures](CAMERA_STREAM.md#connect-to-an-existing-service).
 
 ## Hardware capabilities
 
 For deployment acceptance with **no motion output**, use `--control-mode readonly` with both `deploy` and `view`. This mode provides real camera streams and explicit R5 feedback reads. It rejects ownership and motion actions without opening a dog UDP socket, including on shutdown. Check `/api/status` reports `readonly` after explicitly restarting the service. Serial opening can still affect a controller's reset lines, so use the verified DTR/RTS configuration and an unoccupied device. The service needs access to the serial device group (on Ubuntu, a service-only `SupplementaryGroups=dialout` drop-in can provide it without changing the login account).
 
-Real dog output is available with the default `hardware` control mode in `dist` and in `dev` when using real transport without an arm commissioning profile. The default motion target is `192.168.1.120:43893`. Use `--dog-host 192.168.1.120` to set the same host explicitly. The default serial device is `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`. Use `--arm-device` to select a confirmed serial node. The service account needs serial permissions and pySerial and runs without interactive sudo.
+Dog and R5 hardware output are available together with the default `hardware` control mode in `dist` and `dev`. The default motion target is `192.168.1.120:43893`. Use `--dog-host 192.168.1.120` to set the same host explicitly. The default serial device is `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`. Use `--arm-device` to select a confirmed serial node. The service account needs serial permissions and pySerial and runs without interactive sudo.
 
 Timed dog actions additionally require measured state uploads. The service owns a passive UDP listener on `--dog-state-port 43897` and accepts state packets only from the configured `--dog-host`. Configure the robot's upload destination to the server host and this UDP port, with the matching route and firewall access. Changing the listener port also requires changing the robot's upload destination. The listener sends no subscription or configuration commands to the robot.
 
-Use `python3 src/launcher.py doctor ysc@192.168.1.103` for a [read-only deployment report](CAMERA_STREAM.md). It distinguishes UDP bind conflicts, missing feedback and stale feedback, and reports bundle versions, RGB ownership and serial permissions. Its `OPTIONS /api/diagnostics` snapshot reads cached control/camera state without expiring a lease, opening serial or consuming a commissioning record. Legacy servers reject OPTIONS without reading control status. The snapshot includes schema version `1` and startup process identity/configuration; it remains available with the camera disabled or unhealthy. Current servers also expose the snapshot through `GET /api/diagnostics`.
+Use `python3 src/launcher.py doctor ysc@192.168.1.103` for a [read-only deployment report](CAMERA_STREAM.md). It distinguishes UDP bind conflicts, missing feedback and stale feedback, and reports bundle versions, RGB ownership and serial permissions. Its `OPTIONS /api/diagnostics` snapshot reads cached control/camera state without expiring a lease or opening serial. Legacy servers reject OPTIONS without reading control status. The snapshot includes schema version `1` and startup process identity/configuration; it remains available with the camera disabled or unhealthy. Current servers also expose the snapshot through `GET /api/diagnostics`.
 
 For coexistence with an existing ROS receiver on UDP 43897, add `--dog-state-interface eth0` to deployment (use the actual interface receiving motion-host uploads). This selects Linux `AF_PACKET` capture of incoming unicast packet copies. ROS keeps its UDP listener and receives the original packets. The dev-server's receiver sends no packets and changes no ROS, routing or firewall settings. The source IP and destination port still come from `--dog-host` and `--dog-state-port`.
 
@@ -111,11 +111,11 @@ With the interface option omitted, the default exclusive UDP listener requires a
 
 The decoder accepts two exact `0x0901` layouts: the legacy 200-byte `RobotState` in a 212-byte upload, and the modern 208-byte structure in a 220-byte upload. The legacy layout uses four-byte packing and has no policy field; its offsets are covered by a real sz0udr capture. The modern layout follows the pinned upstream [Lite3_ROS protocol.hpp](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/include/protocol.hpp#L29-L55). Header size and actual length must agree. Both layouts require fresh, balanced low-speed posture before enabling a timed action.
 
-R5 is attached by USB to the perception host. Normally the server owns serial locally, avoiding per-command SSH. If the server runs on another Linux host and needs remote serial access to the perception host, configure `--arm-host ysc@192.168.1.103` with verified OpenSSH configuration/known hosts and noninteractive authentication. One fixed persistent helper handles serialized queries. Opening serial is explicit via arm state retrieval; no background scan or automatic reconnect opens it. A failed session requires explicit `arm/reconnect` before another read. DTR/RTS are cleared before opening; opening may still reset a controller, so confirm its behavior on the device. Exclusive serial locking does not prevent unrelated software that ignores locks.
+R5 is attached by USB to the perception host. Normally the server owns serial locally, avoiding per-command SSH. If the server runs on another Linux host and needs remote serial access to the perception host, configure `--arm-host ysc@192.168.1.103` with verified OpenSSH configuration/known hosts and noninteractive authentication. One fixed persistent helper handles serialized queries and target writes. Opening serial occurs on the first arm read or action; no background scan or automatic reconnect opens it. A failed session requires explicit `arm/reconnect` before another read or action. DTR/RTS are cleared before opening; opening may still reset a controller, so confirm its behavior on the device. Exclusive serial locking does not prevent unrelated software that ignores locks.
 
-**Hardware R5 motion is available only in commissioned dev sessions.** `--env dev --arm-motion-profile PATH` opts a local arm into bounded diagnostics in `hardware` mode and disables all dog UDP output. It requires real transport and a one-use commissioning record for the local Linux host, boot and serial device. The SSH gateway provides read-only feedback. [R5 diagnostics guide](R5_DIAGNOSTICS.md)
+Hardware R5 motion uses the same shared control lease as the dog in normal `hardware` mode. Five-axis targets and jogs use local serial or the configured SSH host. The first hardware action must explicitly specify all five joint targets. [R5 hardware control](R5_DIAGNOSTICS.md)
 
-The read-only R5 helper sends `{"T":105}` and validates `T=1051` replies. The gateway converts `b`, `s`, `e` and `w` feedback from radians to degrees. `gripper_position_deg` is always `null` for hardware feedback. Simulation exposes target values for all five joints.
+The R5 helper sends `{"T":105}` and validates `T=1051` replies. The gateway converts `b`, `s`, `e` and `w` feedback from radians to degrees. `gripper_position_deg` is always `null` for hardware feedback. Simulation exposes target values for all five joints.
 
 ## Control lifecycle and limits
 
@@ -134,11 +134,8 @@ The read-only R5 helper sends `{"T":105}` and validates `T=1051` replies. The ga
 | Action translation `speed` | >0, ≤0.2 m/s | Positive speed for forward/backward |
 | Action turn `speed` | >0, ≤0.3 rad/s | Positive speed for left/right turns |
 | Action `duration` | >0, ≤10 s | Monotonic lifetime from the first velocity output |
-| Arm `b` | ±180° | Simulated base target |
-| Arm `s`, `e`, `w` | ±90° | Simulated shoulder/elbow/wrist target |
-| Arm `h` | ±45° | Simulated gripper target |
-| Arm `delta` | ±2° per request | Simulated jog increment |
-| Arm `speed` | >0, ≤5°/s | Simulation request bound |
+| Arm joints | finite values | Absolute targets or relative jogs on `b`, `s`, `e`, `w`, `h` |
+| Arm `speed`, `duration` | finite and >0 | Requested jog speed and target duration |
 
 Limits reject out-of-range inputs, boolean values, NaN/infinity, unknown fields/actions, stale sequences and wrong/expired leases. Raw lateral/yaw values retain the native sign convention. Predefined actions map `forward` to positive `vx`, `backward` to negative `vx`, `turn_left` to negative native `yaw`, and `turn_right` to positive native `yaw`. The yaw mapping follows the sign conversion in the pinned upstream [Lite3_ROS Jetson2Motion.cpp](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/src/Jetson2Motion.cpp#L383-L386).
 
@@ -158,7 +155,7 @@ An action lookup requires only the ID and leaves leases, control sequences, acti
 
 Dog sends use the stock little-endian `<III` and `<IIId` formats. An independent worker maintains 20 Hz heartbeat/velocity output. Every hardware dog stop path, including release, expiry and shutdown, repeats ten bounded bursts. Each burst first attempts the vendor's voice cancellation (`0x21010C0A`, value `0`) to clear legacy voice actions from other controllers, then heartbeat, zero forward/lateral/yaw and stationary packets. Each packet is attempted independently, including when cancellation fails. Posture changes always use `0x21010202`; this service never starts a voice action. Stop and cancellation never send a posture toggle. There is no UDP acknowledgement; a successful send does not prove execution or physical stop. The separate soft-estop and torque-release opcodes remain unused.
 
-Software emergency stop latches motion and requests cancellation. Dog hardware mode attempts the bounded zero-velocity and stationary burst. In the arm-only diagnostics configuration, cancellation may submit one bounded base or elbow hold if command history and feedback are still credible. OS stalls, process termination, power loss or controller failure can defeat software stopping. Retain the physical stop procedure and clear operating space. Command TTL is a server deadline. Physical stopping remains unverified.
+Software emergency stop latches motion and requests cancellation. Dog hardware mode attempts the bounded zero-velocity and stationary burst. R5 cancellation prevents new target submissions; a target already in transit may still reach the controller. The service cannot verify that the arm has stopped. OS stalls, process termination, power loss or controller failure can defeat software stopping. Retain the physical stop procedure and clear operating space. Command TTL is a server deadline. Physical stopping remains unverified.
 
 ## Posture functions
 
@@ -191,13 +188,7 @@ For sequences, use `DogPosture('standUp')`, `DogPosture('standUpIfNot')`, `DogPo
 
 All camera and control endpoints use anonymous trusted-LAN access. `GET /api/status` is public and returns `environment`, `mode`, latch, lease occupancy, dog phase, limits and arm capability. `dog.simulated` and `arm.simulated` identify simulated transport. The lease ID is omitted. Pass the opaque `safety_revision` observed by the operator to reset. Every emergency stop, newly latched transport fault and successful reset changes it, so a delayed reset cannot clear a newer latch. Every control POST requires `Content-Type: application/json`, one bounded Content-Length and an object body. Body limit is 4096 bytes. Browser requests with an Origin must match the server origin.
 
-Arm status includes `connected`, `reconnect_required`, structured `commissioning` and
-`cached_feedback`. Status queries use existing observations and preserve the one-use
-nonce. The cache is `null` until a sample exists; samples include source, server monotonic
-query time, age in seconds and freshness. Hardware positions remain separate from
-simulation targets. Use `arm_state()` for an explicit live sample; its first commissioned
-read consumes the nonce and can disarm diagnostics on failure or reference mismatch.
-See [R5 status and profile tooling](R5_DIAGNOSTICS.md) for the state values and local helper.
+Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `hardware_capabilities`, `hardware_operation` and `cached_feedback`. The Python SDK also exposes the hardware capability and operation under `arm.capabilities` and `arm.operation`. The cache is `null` until a sample exists; samples include source, query time, age and freshness. Use `arm_state()` for a live sample. Hardware feedback and commanded targets are reported separately. See [R5 hardware control](R5_DIAGNOSTICS.md).
 
 | POST path | JSON body |
 | --- | --- |
@@ -215,11 +206,11 @@ See [R5 status and profile tooling](R5_DIAGNOSTICS.md) for the state values and 
 | `/api/dog/action` | `{"lease":"...","seq":2,"name":"forward","speed":0.1,"duration":1.0}`; all fields are required; returns control status immediately |
 | `/api/dog/action/status` | `{"id":"<action_id>"}`; ID must be a string of 1–128 characters; returns `DogActionStatus` without a lease or sequence |
 | `/api/dog/stop` | `{}` for an observer stop, or current `lease`; a stale supplied lease is rejected |
-| `/api/arm/jog` | Dev only. `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2}` for simulation. Commissioned hardware diagnostics use an explicit speed at or below 1°/s and return control status with an asynchronous operation. |
-| `/api/arm/action` | Dev simulation only. `{"lease":"...","seq":4,"targets":{"b":10,"e":-5},"duration":3}`; absolute degrees and positive seconds (at most 10). Returns control status with `arm.operation` immediately. |
+| `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2}`; relative degrees on any of the five joints. Hardware returns an asynchronous operation. |
+| `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"duration":3,"speed":10,"acceleration":10}`; absolute degrees and positive finite seconds. The first hardware action requires all five targets. Speed and acceleration are optional. |
 | `/api/arm/state` | `{}`; explicit hardware serial query or simulated state |
-| `/api/arm/reconnect` | `{}`; clear a failed read session and leave the transport unopened until the next read. Diagnostics require fresh commissioning after reconnect. |
-| `/api/arm/operation` | `{"id":"<operation_id>"}`; read the current/latest matching simulated action or commissioned diagnostic without a lease. Unknown or superseded IDs return 404. |
+| `/api/arm/reconnect` | `{}`; clear a failed read session and leave the transport unopened until the next read. The next hardware action must provide all five targets after reconnect. |
+| `/api/arm/operation` | `{"id":"<operation_id>"}`; read the current/latest matching simulated or hardware operation without a lease. Unknown or superseded IDs return 404. |
 | `/api/arm/stop` | `{}` for an observer stop, or `{"lease":"..."}` for the current owner. Requests cancellation, revokes the shared lease and returns control status. |
 
 Success is HTTP 200; validation 400, origin 403, missing action 404, ownership conflicts 409, too-large body 413, safety latch/capability block 423, transport/unavailable 503. Error bodies contain `error`. POST requests are never automatically retried. A transport failure can mean an operation was accepted but the response was lost; reacquire only after inspecting status and taking appropriate stop action.
@@ -234,7 +225,7 @@ The Python SDK validates required response fields, nested objects, discriminator
 
 The passive arm fields are optional additions to protocol v1 for compatibility with
 earlier servers. The SDK validates them when present and exports `ArmCommissioning`,
-`ArmCachedFeedback` and `ArmObservationStatus`. Use `.get()` when supporting earlier servers.
+`ArmCachedFeedback` and `ArmObservationStatus`; new hardware operations also expose `ArmHardwareOperation`. Use `.get()` when supporting earlier servers.
 
 `GET /api/status` returns a full `ControlStatus`, including when its mode is `disabled`. Control, dog and arm fields are required. An SDK release version is independent of the HTTP protocol version.
 
@@ -262,18 +253,19 @@ The CLI supports `forward`, `backward`, `turn_left` and `turn_right`. Supply pos
 
 Motion requires both an explicit transport and the full `--execute` flag. Abbreviations such as `--exec` are rejected. `--dry-run` validates arguments and prints the proposed HTTP parameters and lifecycle requests without connecting, even if `--execute` is also supplied. Lease, sequence and operation-ID placeholders describe values that the SDK supplies during execution. Offline validation cannot establish live capabilities, measured readiness or successful physical movement.
 
-R5 commands expose the existing feedback and bounded diagnostic APIs:
+R5 commands expose feedback, absolute targets and jogs:
 
 ```bash
 lite3-control --transport simulated arm jog e --delta 1 --speed 2 --execute
 lite3-control --url http://127.0.0.1:8080 --transport real arm state
 lite3-control --transport real arm operation OPERATION_ID
-lite3-control --transport real arm jog e --delta 1 --speed 1 --dry-run
+lite3-control --transport real arm action --b 0 --s 0 --e 0 --w 0 --h 45 --duration 1 --dry-run
+lite3-control --transport real arm jog e --delta 10 --speed 5 --dry-run
 ```
 
-`arm state` explicitly requests serial feedback from a real target. Real jogs require the server's commissioned dev diagnostics, supported joint and capability limits, and the full `--execute` flag. The CLI polls an acknowledged hardware operation while renewing its lease. If a stop or expiry revokes the lease, it continues bounded read-only observation of that operation. A `commanded_unverified` result remains labeled that way; `stop_verified` and gripper feedback keep their server values. [Commissioning and hardware limits](R5_DIAGNOSTICS.md)
+`arm state` explicitly requests serial feedback. Motion requires `--execute` and an explicit transport. The CLI polls acknowledged operations while renewing the lease. Hardware target submission ends as `commanded_unverified`; stopping and gripper feedback remain unverified. [R5 hardware control](R5_DIAGNOSTICS.md)
 
-For recovery after a failed read session, run `lite3-control --transport real arm reconnect`. The next feedback read opens the transport. In a commissioned diagnostics session, reconnect attempts to consume the single-use profile and disarms motion, including when the session is healthy. Further hardware jogs require fresh commissioning.
+For recovery after a failed session, run `lite3-control --transport real arm reconnect`. The next read or action opens the transport. Supply all five targets in the next hardware action.
 
 `dog stop`, `arm stop` and `estop` are explicit observer operations and need no lease or `--execute`. Reset requires a revision obtained from status:
 
@@ -387,7 +379,7 @@ asyncio.run(main())
 
 Only `completed` advances a sequence. `ActionResult.phase` can also be `cancelled`, `fault`, `timed_out`, `unknown` or `commanded_unverified`; all halt the sequence. An action result carries `action_id`, `reason`, the available full `status` and arm `operation` evidence, and any `cleanup_error`. Caller cancellation and deadline expiry describe the managed execution outcome; the preserved server evidence can still show an arm operation stopping. `SequenceResult.results` is the ordered tuple of attempted action results; a capability preflight failure returns `fault` with an empty tuple and a reason. Invalid static arguments raise `ValueError` before network access. Treat a lost or mismatched action ID, uncertain submission or transport failure as an unresolved outcome and inspect the result before deciding what to do next.
 
-Use `ArmJog(joint, delta, speed=1.0)` for simulated targets or commissioned hardware diagnostics. For example, `await robot.run(ArmJog('e', 1.0))` changes the simulated elbow target by one degree. Simulation applies the target update synchronously: its result is `completed` with no action ID or asynchronous operation. Sequence preflight checks cumulative simulated joint targets. Hardware arm actions use the advertised joint, speed and travel limits and the existing commissioning envelope; dog output must be isolated. A hardware `commanded_unverified` outcome halts the sequence. Software completion and observed arm feedback leave `stop_verified=false`; physical stopping remains unverified.
+Use `ArmJog(joint, delta, speed=1.0)` for simulated or hardware targets. Simulation updates synchronously and returns `completed`. Hardware requires a complete initial `ArmAction` with all five targets, and returns `commanded_unverified` after submitting its target. A `completed_only` sequence halts at this result. Physical stopping remains unverified.
 
 The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=0.05`, `heartbeat_interval=0.4` and `lease_policy='fail'`. Timing values must be finite and positive; request timeout is at most 1 second, polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again before every step and immediately before submission. The client stops and joins each lease renewal worker before advancing. Heartbeats leave raw velocity TTL unchanged.
 
@@ -401,7 +393,7 @@ Calling the thread-safe `robot.cancel()` requests a `cancelled` result. Cancelli
 
 The async client runs the shared HTTP/polling engine in the event loop's default thread executor, keeping Python 3.8 support. The execution deadline starts before worker submission and includes executor queueing, preparation, action execution and dog stop recovery. A queued worker checks cancellation and expiry before making its first request. Executor queueing and OS hostname resolution can delay delivery of a result beyond the deadline; the managed HTTP and cleanup budgets apply once the worker runs.
 
-Successful dog results include the completed stop instruction sequence. Arm results preserve observed joint completion and the gripper's `commanded_unverified` outcome. Timeout, fault, cancellation and uncertain outcomes retain the available server evidence, which may still show a stopping operation. All physical stop verification fields retain their existing meaning.
+Successful dog results include the completed stop instruction sequence. Hardware arm results report submitted targets as `commanded_unverified`. Timeout, fault, cancellation and uncertain outcomes retain the available server evidence, which may still show a stopping operation. All physical stop verification fields retain their existing meaning.
 
 ### Synchronous compatibility
 
@@ -424,7 +416,7 @@ with ManagedClient('http://127.0.0.1:8080') as robot:
 
 ### Target preflight and offline validation
 
-Choose `DevClient(url, target="simulation")` for dev simulation or `DevClient(url, target="hardware")` for real device transport. Both use the service's `hardware` control mode. The SDK checks each requested device's `simulated` field; simulation requires `environment="dev"`, and arm jog always requires dev. Acquisition checks both device transport flags because its lease covers both devices. `DevClient(url)` keeps the existing request lifecycle, with local parameter validation added before motion requests.
+Choose `DevClient(url, target="simulation")` for dev simulation or `DevClient(url, target="hardware")` for real device transport. Both use the service's `hardware` control mode. The SDK checks each requested device's `simulated` field; simulation requires `environment="dev"`. Acquisition checks both device transport flags because its lease covers both devices. `DevClient(url)` keeps the existing request lifecycle, with local parameter validation added before motion requests.
 
 With a target selected, acquisition checks status before requesting a lease and checks the returned status again. A rejected acquisition response triggers a release scoped to the returned lease. Each motion call fetches a fresh status, checks that the same local ownership session is still current, and applies the advertised limits before submitting a command. Stops and heartbeats remain independently callable. The server validates every submitted command against its current state.
 
@@ -434,7 +426,7 @@ Preparation and action readiness are separate checks. Starting posture preparati
 
 Common reason codes include `transport_mismatch`, `environment_mismatch`, `control_disabled`, `control_readonly`, `estop_latched`, `control_error`, `capability_unavailable`, `lease_busy`, `lease_required`, `dog_not_disarmed`, `dog_not_ready`, `feedback_unavailable`, `action_running`, `arm_busy`, `stop_in_progress` and `invalid_parameters`. Automatic status/capability blockers raise `PreflightError`, which subclasses `DevClientError` and exposes the decision as `.result`. Its `.status` and `.code` are `None`; local reason codes live in `.result["reasons"]`. Invalid offline motion parameters raise `DevClientError` before any request. Parameter and capability blockers preserve a live local lease. In target mode, fresh status confirming `lease_active=false` clears that session's expired token; reacquisition remains explicit. Public `preflight("acquire")` also blocks an existing or pending local acquisition.
 
-SDK and CLI callers share the exported pure functions `validate_dog_action(name, speed, duration)`, `validate_velocity(vx=0, vy=0, yaw=0, ttl=0.3)` and `validate_arm_jog(joint, delta, speed=2)`. They raise `ValueError` for unsupported directions/joints, booleans, non-finite numbers and out-of-range values. `validate_dog_action` also returns the native velocity mapping. Use their optional `limits`, `capabilities` or `position_deg` arguments to apply service bounds; these may tighten the shipped offline limits. Diagnostic arm capabilities additionally apply the 0.1° minimum and five-second travel limit. `check_preflight(state, operation, target, owns_lease=False, parameters=None)` exposes the same pure readiness checks for CLI consumers. Use `owns_lease=True` to check an acquired response or owned motion; prospective acquisition uses `False`.
+SDK and CLI callers share the exported pure functions `validate_dog_action(name, speed, duration)`, `validate_velocity(vx=0, vy=0, yaw=0, ttl=0.3)` and `validate_arm_jog(joint, delta, speed=2)`. They raise `ValueError` for unsupported directions/joints, booleans, non-finite numbers and out-of-range values. `validate_dog_action` also returns the native velocity mapping. Use their optional `limits`, `capabilities` or `position_deg` arguments to apply service bounds; these may tighten the shipped offline limits. When connected to older servers, advertised diagnostic limits are respected. `check_preflight(state, operation, target, owns_lease=False, parameters=None)` exposes the same pure readiness checks for CLI consumers. Use `owns_lease=True` to check an acquired response or owned motion; prospective acquisition uses `False`.
 
 ```python
 from lite3_dev_server import DevClient, validate_dog_action
@@ -503,13 +495,13 @@ If an action completes between the last response and context exit, cleanup may r
 
 Check `state = robot.status()` and `state["mode"]` before reading control fields. Every mode returns a full `ControlStatus`. With `hardware` control mode, pass `state["safety_revision"]` to `robot.reset()` after deciding to reset the observed latch. For arm-only simulated development, check `state["environment"] == "dev"` and `state["arm"]["simulated"]` before acquiring a lease and calling `arm_jog('e', 1)`. Then read `arm_state()`. Its `observed` flag identifies actual feedback. Hardware feedback includes four measured angles and `gripper_position_deg` is `None`.
 
-In commissioned arm diagnostics, `arm_jog()` returns `ControlStatus` with `arm.operation`. Keep the operation's `operation_id` and call `arm_operation(id)` to read its `ArmOperation` status. Send heartbeats while it runs, or call `wait_arm_operation(id, timeout=10)` to poll and renew your current lease. `arm_stop()` cancels the operation and releases ownership. Inspect `arm.capabilities` for the diagnostic limits and `arm.motion_enabled` for current readiness. [R5 operation lifecycle](R5_DIAGNOSTICS.md#operation-lifecycle)
+Hardware `arm_jog()` returns `ControlStatus` with `arm.operation`. Poll its `operation_id` with `arm_operation(id)` or `wait_arm_operation(id, timeout=10)`, which can renew your lease. `arm_stop()` requests cancellation and releases ownership. Inspect `arm.capabilities` and `arm.motion_enabled` for readiness. [R5 operation lifecycle](R5_DIAGNOSTICS.md#operation-lifecycle)
 
 ### Simulated arm actions and waiting
 
-With `--env dev --simulate`, one `arm_action(targets, duration)` call submits absolute joint targets in degrees. `targets` must contain at least one of `b`, `s`, `e`, `w`, `h`. Their respective limits are ±180°, ±90°, ±90°, ±90° and ±45°. The server validates the complete group and the duration before accepting it. Duration must be finite, greater than zero and at most 10 seconds. Invalid members reject the whole action without changing targets or consuming its sequence.
+With `--env dev --simulate`, one `arm_action(targets, duration)` call submits absolute joint targets in degrees. `targets` must contain at least one of `b`, `s`, `e`, `w`, `h`. The server validates every target and duration before accepting the group. Values must be finite and duration must be positive. Invalid members reject the whole action without changing targets or consuming its sequence.
 
-The watchdog linearly advances all supplied targets from their starting values at its 50 ms cadence; omitted axes retain their targets. The accepted response includes `arm.operation.operation_id`. Its `SimulatedArmOperation` reports `kind="simulated_targets"`, `simulated=true`, phase, reason, duration, `elapsed_s`, fractional `progress`, and full `start_position_deg`, `target_position_deg` and `position_deg` maps. These values describe simulated targets. `stop_verified` remains false. `ArmOperation` is the union of this shape and the existing `ArmDiagnosticOperation` shape.
+The watchdog linearly advances all supplied targets from their starting values at its 50 ms cadence; omitted axes retain their targets. The accepted response includes `arm.operation.operation_id`. Its `SimulatedArmOperation` reports `kind="simulated_targets"`, `simulated=true`, phase, reason, duration, `elapsed_s`, fractional `progress`, and full `start_position_deg`, `target_position_deg` and `position_deg` maps. These values describe simulated targets. `stop_verified` remains false. `ArmOperation` also includes hardware operation snapshots.
 
 A running action rejects another arm action or manual arm jog with HTTP 409. Arm stop, dog stop, estop, release, lease expiry and shutdown cancel subsequent updates. The latest operation retains its terminal snapshot until another action is accepted. Normal completion retains the lease so another arm action can follow.
 
@@ -530,7 +522,7 @@ with DevClient('http://127.0.0.1:8080') as robot:
         print(result['phase'], result['reason'])
 ```
 
-`wait_arm_operation(id, timeout=30, poll_interval=0.1, renew_lease=True, heartbeat_interval=0.5)` reads only that ID and returns `completed`, `fault`, `cancelled` or `commanded_unverified` unchanged. A diagnostic gripper result retains `commanded_unverified` and its unknown measured position. Callers should inspect the returned phase. All time arguments must be finite and positive; renewal intervals are limited to one second. An observer can wait without acquiring control, and `renew_lease=False` disables renewal.
+`wait_arm_operation(id, timeout=30, poll_interval=0.1, renew_lease=True, heartbeat_interval=0.5)` reads only that ID and returns `completed`, `fault`, `cancelled` or `commanded_unverified` unchanged. Hardware operations return `commanded_unverified` and retain the unknown measured gripper position. Callers should inspect the returned phase. All time arguments must be finite and positive; renewal intervals are limited to one second. An observer can wait without acquiring control, and `renew_lease=False` disables renewal.
 
 Renewal uses only the lease held when waiting begins. A local session change disables further renewal by that wait, which continues observing its original ID. If a heartbeat reports that ownership was revoked, the wait continues observing that ID without renewal. A confirmed cancellation of the operation acknowledged in the current session clears its local lease, allowing normal context cleanup. Observing an older session's cancelled operation preserves a newer lease.
 

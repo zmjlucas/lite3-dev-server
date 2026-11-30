@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Fixed, read-only R5 serial worker; Python 3.6 and pySerial 3.4 compatible.
-
-Only T105 feedback queries may leave this process. Hardware motion has no
-implementation or override here.
-"""
+"""R5 serial worker; Python 3.6 and pySerial 3.4 compatible."""
 import argparse
 import json
 import math
@@ -36,6 +32,24 @@ def finite_angle(value, limit):
             not math.isfinite(value) or abs(value) > limit):
         raise ValueError("Invalid or out-of-range arm feedback.")
     return float(value)
+
+
+def finite_number(value):
+    if (isinstance(value, bool) or not isinstance(value, (int, float)) or
+            not math.isfinite(value)):
+        raise ValueError("Arm values must be finite numbers.")
+    return float(value)
+
+
+def motion_targets(targets, speed, acceleration=10.0):
+    if not isinstance(targets, dict) or set(targets) != set("bsewh"):
+        raise ValueError("A complete five-joint target is required.")
+    result = {axis: finite_number(value) for axis, value in targets.items()}
+    speed = finite_number(speed)
+    acceleration = finite_number(acceleration)
+    if speed <= 0 or acceleration <= 0:
+        raise ValueError("Arm speed and acceleration must be positive.")
+    return result, speed, acceleration
 
 
 def observed_state(position: 'Dict[ArmFeedbackJoint, float]') -> 'ObservedArmState':
@@ -136,12 +150,30 @@ class SerialSession:
                 raise ValueError("Ambiguous additional arm feedback.")
             position: 'Dict[ArmFeedbackJoint, float]' = {}
             for axis, limit in LIMITS_DEG.items():
-                radians = finite_angle(value.get(axis), math.radians(limit))
+                radians = finite_number(value.get(axis))
                 position[axis] = math.degrees(radians)
+                if not math.isfinite(position[axis]):
+                    raise ValueError("Invalid arm feedback.")
             if time.monotonic() >= deadline:
                 raise TimeoutError("Arm feedback timed out.")
             return observed_state(position)
         raise TimeoutError("Arm feedback timed out.")
+
+    def write_targets(self, targets, speed, acceleration=10.0):
+        targets, speed, acceleration = motion_targets(targets, speed, acceleration)
+        if self._closed or self._failed:
+            raise RuntimeError("Arm session unavailable; explicit reconnect required.")
+        command = dict(targets, T=122, spd=speed, acc=acceleration)
+        payload = (json.dumps(command, allow_nan=False, separators=(",", ":")) + "\n").encode("ascii")
+        try:
+            if self._port is None:
+                self._open()
+            if self._port.write(payload) != len(payload):
+                raise OSError("Incomplete arm target write.")
+        except Exception:
+            self._failed = True
+            self._close_port()
+            raise
 
     def _close_port(self):
         port, self._port = self._port, None
@@ -170,17 +202,21 @@ def serve(device, incoming, outgoing):
                     raise ValueError("Request exceeds limit.")
                 request = decode_json(line)
                 if (not isinstance(request, dict) or
-                        set(request) != {"id", "action"} or
                         type(request["id"]) is not int or
-                        not 0 < request["id"] < 2 ** 53 or
-                        request["action"] != "read_state"):
-                    raise ValueError("Only read_state requests are supported.")
+                        not 0 < request["id"] < 2 ** 53):
+                    raise ValueError("Invalid request identifier.")
                 request_id = request["id"]
-                reply = {"id": request_id, "ok": True, "state": session.read_state()}
+                if request.get("action") == "read_state" and set(request) == {"id", "action"}:
+                    reply = {"id": request_id, "ok": True, "state": session.read_state()}
+                elif request.get("action") == "write_targets" and set(request) == {"id", "action", "targets", "speed", "acceleration"}:
+                    session.write_targets(request["targets"], request["speed"], request["acceleration"])
+                    reply = {"id": request_id, "ok": True}
+                else:
+                    raise ValueError("Invalid arm request.")
             except Exception:
                 # Do not forward serial/SSH exception text or environment details.
                 reply = {"id": request_id, "ok": False,
-                         "error": "Read unavailable or invalid request; explicit reconnect required."}
+                         "error": "Arm request unavailable or invalid; explicit reconnect required."}
             outgoing.write((json.dumps(reply, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8"))
             outgoing.flush()
             if oversized:
@@ -190,7 +226,7 @@ def serve(device, incoming, outgoing):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Read-only R5 feedback worker")
+    parser = argparse.ArgumentParser(description="R5 serial worker")
     parser.add_argument("--device", required=True, type=validate_device)
     args = parser.parse_args()
     serve(args.device, sys.stdin.buffer, sys.stdout.buffer)

@@ -54,8 +54,11 @@
       return this.request('dog/action', {lease, seq, name, speed, duration});
     }
     stop(lease, options) { return this.request('dog/stop', lease ? {lease} : {}, options); }
-    armJog(lease, seq, {joint, delta, speed}) {
-      return this.request('arm/jog', {lease, seq, joint, delta, speed});
+    armJog(lease, seq, {joint, delta, speed, acceleration}) {
+      return this.request('arm/jog', {lease, seq, joint, delta, speed, acceleration});
+    }
+    armAction(lease, seq, {targets, duration, speed, acceleration}) {
+      return this.request('arm/action', {lease, seq, targets, duration, speed, acceleration});
     }
     armState() { return this.request('arm/state', {}, {timeout: 6000}); }
     armReconnect() { return this.request('arm/reconnect', {}, {timeout: 6000}); }

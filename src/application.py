@@ -29,8 +29,7 @@ class ControlApplication:
         return self._with_arm_observation(self.control.status())
 
     def _with_arm_observation(self, status: 'ControlStatus') -> 'ControlStatus':
-        # Commissioned snapshots are already taken by the motion owner. The
-        # read-only gateway belongs to this application and supplies observations only.
+        # In the global readonly mode the observation gateway belongs here.
         if self.arm_gateway is not None and not self.control.arm_diagnostics:
             observation = self.arm_gateway.status()
             status["arm"].update({
