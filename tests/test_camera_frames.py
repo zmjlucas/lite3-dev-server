@@ -34,8 +34,10 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         self.detected = [dict(source) for source in SOURCES]
         self.release_capture = threading.Event()
         self.release_capture.set()
+        self.capture_starts = []
 
         def capture(options, frames, stop):
+            self.capture_starts.append(options.source)
             while not self.release_capture.wait(.01):
                 if stop.is_set():
                     return
@@ -60,7 +62,53 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         self.addCleanup(self.controller.shutdown)
         self.url = 'http://127.0.0.1:{}'.format(self.server.server_port)
 
-    def test_named_frames_switch_sources_and_preserve_paired_depth(self):
+    def test_concurrent_named_reads_reuse_captures_and_keep_viewer_selection(self):
+        async def check():
+            async with sdk.AsyncManagedClient(self.url) as robot:
+                for _ in range(3):
+                    wide, arm, front = await asyncio.gather(
+                        robot.get_camera_frame('wide_angle'),
+                        robot.get_camera_frame('arm'),
+                        robot.get_camera_frame('depth'),
+                    )
+                    self.assertEqual((wide.image, arm.image, front.image),
+                                     (b'wide-jpeg', b'arm-jpeg', b'front-jpeg'))
+                    self.assertEqual(front.depth.data, DEPTH)
+                    self.assertEqual(sdk.CameraClient(self.url).sources()['selected'], 'front')
+
+        asyncio.run(check())
+        self.assertCountEqual(self.capture_starts, ['realsense', 'rtsp', 'v4l2'])
+
+    def test_concurrent_requests_for_one_source_share_one_capture(self):
+        async def check():
+            self.release_capture.clear()
+            try:
+                async with sdk.AsyncManagedClient(self.url) as robot:
+                    requests = [asyncio.create_task(robot.get_camera_frame('arm')) for _ in range(8)]
+                    deadline = time.monotonic() + 2
+                    while 'v4l2' not in self.capture_starts and time.monotonic() < deadline:
+                        await asyncio.sleep(.01)
+                    self.assertIn('v4l2', self.capture_starts)
+                    self.release_capture.set()
+                    frames = await asyncio.gather(*requests)
+                    self.assertTrue(all(frame.image == b'arm-jpeg' for frame in frames))
+            finally:
+                self.release_capture.set()
+
+        asyncio.run(check())
+        self.assertEqual(self.capture_starts.count('v4l2'), 1)
+
+    def test_default_stream_ends_on_selection_change_while_capture_stays_live(self):
+        camera = sdk.CameraClient(self.url)
+        with camera.stream() as stream:
+            self.assertEqual(next(stream), b'preview-with-depth')
+            front = self.controller.frames_for('front')
+            self.controller.select('arm')
+            front.publish(b'front-still-running', b'front-jpeg', (DEPTH, 2, 2, .001))
+            self.assertEqual(list(stream), [])
+            self.assertEqual(front.snapshot()[0]['status'], 'live')
+
+    def test_named_frames_preserve_paired_depth(self):
         with sdk.ManagedClient(self.url) as robot:
             wide = robot.get_camera_frame('wide_angle')
             self.assertEqual((wide.image, wide.depth), (b'wide-jpeg', None))
@@ -137,9 +185,9 @@ class CameraFrameIntegrationTests(unittest.TestCase):
                                    daemon=True)
         request.start()
         deadline = time.monotonic() + 1
-        while self.controller.frames.source_id != 'arm' and time.monotonic() < deadline:
+        while self.controller.frames_for('arm') is None and time.monotonic() < deadline:
             time.sleep(.01)
-        self.assertEqual(self.controller.frames.source_id, 'arm')
+        self.assertIsNotNone(self.controller.frames_for('arm'))
         closer = threading.Thread(target=lambda: (robot.close(), closed.set()), daemon=True)
         closer.start()
         try:
@@ -163,7 +211,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         camera = sdk.CameraClient(self.url)
         read_frame = camera._frame
         def delayed(*args, **kwargs):
-            if self.controller.frames.source_id == 'arm':
+            if len(args) > 1 and args[1] == 'arm':
                 time.sleep(.1)
             return read_frame(*args, **kwargs)
         with patch.object(camera, '_frame', side_effect=delayed):
@@ -198,16 +246,32 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(sdk.CameraClientError, 'multiple|Multiple'):
             camera.get_frame('arm')
 
-    def test_concurrent_source_switch_cannot_return_the_wrong_camera(self):
+    def test_viewer_selection_during_named_read_keeps_requested_camera(self):
         camera = sdk.CameraClient(self.url)
-        select = camera.select_source
+        activate = camera._activate_source
         def stolen(source_id):
-            result = select(source_id)
-            self.controller.select('front')
+            result = activate(source_id)
+            self.controller.select('wide')
             return result
-        with patch.object(camera, 'select_source', side_effect=stolen):
-            with self.assertRaisesRegex(sdk.CameraClientError, 'switch|changed|Switch|changed'):
-                camera.get_frame('arm', timeout=1)
+        with patch.object(camera, '_activate_source', side_effect=stolen):
+            self.assertEqual(camera.get_frame('arm', timeout=1).image, b'arm-jpeg')
+        self.assertEqual(camera.sources()['selected'], 'wide')
+
+    def test_cached_source_is_rediscovered_after_device_renumbering(self):
+        camera = sdk.CameraClient(self.url)
+        self.assertEqual(camera.get_frame('arm').source_id, 'arm')
+        self.detected = [source for source in self.detected if source['id'] != 'arm']
+        self.detected.append(dict(SOURCES[1], id='arm-renumbered', device='/dev/video9'))
+        self.controller.frames_for('arm').fail('USB device disconnected')
+        self.assertEqual(camera.get_frame('arm').source_id, 'arm-renumbered')
+
+    def test_explicit_selection_updates_cached_same_kind_source(self):
+        self.detected.append(dict(SOURCES[1], id='arm-two', device='/dev/video9'))
+        camera = sdk.CameraClient(self.url)
+        camera.select_source('arm')
+        self.assertEqual(camera.get_frame('arm').source_id, 'arm')
+        camera.select_source('arm-two')
+        self.assertEqual(camera.get_frame('arm').source_id, 'arm-two')
 
     def test_v4l2_cannot_claim_depth(self):
         self.controller.options.source = 'v4l2'

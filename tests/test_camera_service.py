@@ -72,6 +72,39 @@ class CameraServiceTests(unittest.TestCase):
 
 
 class BootCaptureTests(unittest.TestCase):
+    def test_retry_does_not_open_a_different_camera_at_the_old_device_node(self):
+        options = server.parse_args(["--source", "v4l2", "--device", "/dev/video8"])
+        options.retry_camera = True
+        options.camera_source_id = "arm"
+        frames = camera.LatestFrame("v4l2", source_id="arm", kind="arm")
+        opened = []
+
+        class StopAfterRetry:
+            def __init__(self):
+                self.waits = 0
+
+            def is_set(self):
+                return False
+
+            def wait(self, timeout):
+                self.waits += 1
+                return self.waits >= 2
+
+        def disconnected(options, stop):
+            opened.append(options.device)
+            raise RuntimeError("Camera disconnected")
+            yield b"unreachable"
+
+        found = [
+            [{"id": "arm", "device": "/dev/video8", "kind": "sxw", "pixel_format": "MJPG"}],
+            [{"id": "replacement", "device": "/dev/video8", "kind": "sxw", "pixel_format": "MJPG"}],
+        ]
+        with patch.object(camera, "discover_sources", side_effect=found), \
+                patch.object(camera, "v4l2_frames", disconnected):
+            camera.capture(options, frames, StopAfterRetry())
+        self.assertEqual(opened, ["/dev/video8"])
+        self.assertEqual(frames.snapshot()[0]["status"], "error")
+
     def test_capture_retries_after_camera_becomes_available(self):
         # Without retry the first boot-time USB error leaves HTTP permanently unhealthy.
         options = server.parse_args(["--source", "v4l2", "--device", "/dev/video4"])

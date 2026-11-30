@@ -173,7 +173,7 @@ Local discovery offers supported D435i RGB and SXW USB Camera capture nodes. Aux
 
 Discovery queries capabilities and reads Linux process descriptors without starting capture or stopping other applications. The server ignores its own descriptors so shared viewers can keep using its capture. An external handle on a camera's video interfaces or USB device is conservatively treated as in use. If capability probing fails, sysfs must identify the RGB capture interface; unidentified nodes stay excluded. Process inspection depends on Linux permissions, and another application can acquire a camera after a refresh, so capture may still report a later error.
 
-One camera streams at a time. Selecting another source clears the old image and snapshot, stops the previous capture, and starts the selected camera. The HTTP server and SSH tunnels stay open, so viewer URLs remain valid. Selection affects every viewer connected to this server. If a driver blocks during capture shutdown, the server refuses to open a second camera; stop and restart the shared server after resolving the device problem.
+Each requested camera has its own capture task and latest frame. Selecting another source changes the default stream and snapshot for viewers; existing viewer streams reconnect to the new selection. Previously started cameras keep capturing and can be reused by named SDK calls. Each capture runs until the server stops or the source is restarted after an error. A blocked driver prevents that source from reopening while other sources continue operating.
 
 The SXW arm camera uses V4L2 with MJPG input. A V4L2 session uses YUYV for D435i RGB. A session launched with `--backend realsense` uses the RealSense SDK for D435i and restores its original `--depth` setting when switching back to D435i. The dropdown applies to this server's RealSense/V4L2 viewer. ROS mode uses the external topic viewer.
 
@@ -193,9 +193,11 @@ from lite3_dev_server import AsyncManagedClient
 
 async def main():
     async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
-        wide = await robot.get_camera_frame("wide_angle")
-        arm = await robot.get_camera_frame("arm")
-        front = await robot.get_camera_frame("depth")
+        wide, arm, front = await asyncio.gather(
+            robot.get_camera_frame("wide_angle"),
+            robot.get_camera_frame("arm"),
+            robot.get_camera_frame("depth"),
+        )
 
         wide_image = Image.open(BytesIO(wide.image))
         arm_image = Image.open(BytesIO(arm.image))
@@ -219,9 +221,9 @@ valid = raw != 0
 meters = raw.astype(np.float32) * depth.scale
 ```
 
-`ManagedClient.get_camera_frame(...)` and `CameraClient.get_frame(...)` offer the same frame contract for synchronous code. The SDK itself needs neither Pillow nor NumPy. `timeout` on these calls bounds the wait for a selected camera to start (default 10 seconds); the camera client's socket timeout also applies. The asynchronous client runs camera requests in a worker and waits for the worker when a request is cancelled or the client closes.
+`ManagedClient.get_camera_frame(...)` and `CameraClient.get_frame(...)` offer the same frame contract for synchronous code. The SDK itself needs neither Pillow nor NumPy. `timeout` on these calls bounds the wait for a camera to start (default 10 seconds); the camera client's socket timeout also applies. The asynchronous client runs camera requests in workers and waits for each worker when a request is cancelled or the client closes.
 
-Named calls select a source when necessary, wait for its first frame, and report unavailable or ambiguous cameras through `CameraClientError`. **The server captures one camera at a time, so changing sources affects every connected viewer.** Concurrent source changes can interrupt a request, which raises an error instead of returning an image from the wrong camera. A depth request requires the RealSense backend; V4L2 supplies RGB only. Wide-angle capture requires the server's `--wide-angle-host` option. Update both the server and SDK to use named frame calls. On RealSense, depth capture is enabled even without `--depth`; that option controls the browser's false-color preview.
+Named calls start a source when necessary, wait for its first frame, and report unavailable or ambiguous cameras through `CameraClientError`. Active captures and resolved source IDs are reused for subsequent reads. Named calls leave the viewer selection unchanged. Frames from different cameras are independently captured, so a group of results is not time-synchronized. Running multiple captures increases CPU, memory, USB and network usage; supported combinations and frame rates depend on the hardware. A depth request requires the RealSense backend; V4L2 supplies RGB only. Wide-angle capture requires the server's `--wide-angle-host` option. Update both the server and SDK for concurrent named reads. On RealSense, depth capture is enabled even without `--depth`; that option controls the browser's false-color preview.
 
 ```python
 from pathlib import Path
@@ -275,7 +277,7 @@ def select_camera(source_id: str) -> None:
         print(error.status, str(error))  # Includes the server's unavailable-device reason.
 ```
 
-**Calling `select_source()` changes the shared capture for every viewer connected to that service.** Capture starts asynchronously; inspect health or handle `CameraFrameUnavailable` while the selected camera starts. Catalog availability is a point-in-time observation, and the server checks it again when selecting. Reading sources, health, snapshots or streams never selects a source or acquires a robot-control lease.
+**Calling `select_source()` changes the default camera for every viewer connected to that service.** Capture starts asynchronously; inspect health or handle `CameraFrameUnavailable` while the selected camera starts. Catalog availability is a point-in-time observation, and the server checks it again when selecting. Reading sources, health, snapshots or streams never selects a source or acquires a robot-control lease.
 
 ### Enable the Lite3 wide-angle camera
 

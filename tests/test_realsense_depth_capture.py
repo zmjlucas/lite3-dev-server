@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from src import camera
 from src.camera import LatestFrame, realsense_frames
 
 
@@ -44,6 +45,66 @@ class Frameset:
 
 
 class RealSenseDepthTests(unittest.TestCase):
+    def test_automatic_realsense_selection_pins_sdk_serial_for_retry(self):
+        serials = []
+        def get_info(key):
+            return {'physical_port': '/sys/usb/2-7', 'serial': 'sdk-serial-1'}[key]
+        device = SimpleNamespace(get_info=get_info,
+                                 first_depth_sensor=lambda: SimpleNamespace(get_depth_scale=lambda: .001))
+        config = SimpleNamespace(enable_stream=lambda *args: None,
+                                 enable_device=lambda value: serials.append(value))
+        raw = Frameset(Array('rgb'), Array('depth', b'\x01\x00' * 4))
+        pipeline = SimpleNamespace(start=lambda config: SimpleNamespace(get_device=lambda: device),
+                                   wait_for_frames=lambda timeout: raw, stop=lambda: None)
+        rs = SimpleNamespace(config=lambda: config, pipeline=lambda: pipeline,
+                             stream=SimpleNamespace(color='color', depth='depth'),
+                             format=SimpleNamespace(bgr8='bgr8', z16='z16'),
+                             camera_info=SimpleNamespace(physical_port='physical_port', serial_number='serial'),
+                             align=lambda stream: SimpleNamespace(process=lambda frames: frames))
+        cv2 = SimpleNamespace(IMWRITE_JPEG_QUALITY=1,
+                              imencode=lambda ext, image, options: (True, Array('encoded', b'jpeg')))
+        numpy = SimpleNamespace(asanyarray=lambda data: data)
+        options = argparse.Namespace(serial=None, width=2, height=2, fps=15,
+                                     depth=False, quality=70, camera_sources=[])
+        with patch.dict(sys.modules, {'pyrealsense2': rs, 'cv2': cv2, 'numpy': numpy}), \
+                patch.object(camera, 'discover_sources', return_value=[]):
+            for _ in range(2):
+                stream = realsense_frames(options, LatestFrame('realsense'), threading.Event())
+                next(stream)
+                stream.close()
+        self.assertEqual(serials, ['sdk-serial-1'])
+
+    def test_identity_recovers_when_discovery_lags_behind_first_frames(self):
+        clock = [0.0]
+        device = SimpleNamespace(get_info=lambda key: '/sys/usb/2-7',
+                                 first_depth_sensor=lambda: SimpleNamespace(get_depth_scale=lambda: .001))
+        config = SimpleNamespace(enable_stream=lambda *args: None)
+        raw = Frameset(Array('rgb'), Array('depth', b'\x01\x00' * 4))
+        pipeline = SimpleNamespace(start=lambda config: SimpleNamespace(get_device=lambda: device),
+                                   wait_for_frames=lambda timeout: raw, stop=lambda: None)
+        rs = SimpleNamespace(config=lambda: config, pipeline=lambda: pipeline,
+                             stream=SimpleNamespace(color='color', depth='depth'),
+                             format=SimpleNamespace(bgr8='bgr8', z16='z16'),
+                             camera_info=SimpleNamespace(physical_port='physical_port'),
+                             align=lambda stream: SimpleNamespace(process=lambda frames: frames))
+        cv2 = SimpleNamespace(IMWRITE_JPEG_QUALITY=1,
+                              imencode=lambda ext, image, options: (True, Array('encoded', b'jpeg')))
+        numpy = SimpleNamespace(asanyarray=lambda data: data)
+        options = argparse.Namespace(serial=None, width=2, height=2, fps=15,
+                                     depth=False, quality=70, camera_sources=[])
+        frames = LatestFrame('realsense')
+        discovered = [{'id': 'front', 'kind': 'd435i', 'usb_path': '/sys/usb/2-7'}]
+        with patch.dict(sys.modules, {'pyrealsense2': rs, 'cv2': cv2, 'numpy': numpy}), \
+                patch.object(camera, 'time', SimpleNamespace(monotonic=lambda: clock[0])), \
+                patch.object(camera, 'discover_sources', side_effect=[[], discovered]):
+            stream = realsense_frames(options, frames, threading.Event())
+            frames.publish(*next(stream))
+            self.assertIsNone(frames.snapshot()[0]['source_id'])
+            clock[0] = 3.0
+            next(stream)
+            self.assertEqual(frames.snapshot()[0]['source_id'], 'front')
+            stream.close()
+
     def test_rgb_and_aligned_depth_are_captured_together_even_without_preview(self):
         data = struct.pack('<4H', 0, 1200, 2500, 3000)
         for preview_depth, resolution in ((False, (2, 2)), (True, (2, 2)), (False, (1920, 1080))):

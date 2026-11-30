@@ -386,7 +386,7 @@ class ManagedClient:
         return ActionResult(result.phase, reason=result.reason)
 
     def get_camera_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
-        """Read a named camera; selection is shared with every camera viewer."""
+        """Read a named camera without changing the viewer's selected source."""
         with self._condition:
             if self._closed:
                 raise RuntimeError('Managed client is closed')

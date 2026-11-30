@@ -160,7 +160,7 @@ On Windows with robot Wi-Fi and a phone USB hotspot connected together, select t
 
 The native RealSense/V4L2 server trusts the local network and listens on `0.0.0.0:8080` by default. Open `http://192.168.1.103:8080/` directly from any reachable LAN device, or use `view` for an SSH tunnel at `http://127.0.0.1:18080/`. All camera and control endpoints are available to clients on the trusted LAN. The local tunnel still binds to `127.0.0.1`.
 
-Multiple clients can run `view` against the same native server and remote port. Clients reuse a control-capable listener when its environment, simulation setting, control mode and arm capability match the request. If no server is listening, the first client starts a detached shared server. **Ctrl+C closes that client's tunnel. The native server keeps running**, even after all clients disconnect. All viewers share the selected camera and capture settings. Options such as `--depth`, `--device`, and resolution on `view` only apply when starting a new detached server. On one computer, use different `--local-port` values for separate launcher processes, or open multiple tabs on one tunnel.
+Multiple clients can run `view` against the same native server and remote port. Clients reuse a control-capable listener when its environment, simulation setting, control mode and arm capability match the request. If no server is listening, the first client starts a detached shared server. **Ctrl+C closes that client's tunnel. The native server keeps running**, even after all clients disconnect. Viewers share a default camera selection. Named SDK reads can capture other sources concurrently. Options such as `--depth`, `--device`, and resolution on `view` only apply when starting a new detached server. On one computer, use different `--local-port` values for separate launcher processes, or open multiple tabs on one tunnel.
 
 To connect to an existing service, including one managed by systemd, use `--existing-only`:
 
@@ -186,9 +186,11 @@ The camera endpoints below and the [control API](docs/DEV_SERVER.md#http-contrac
 | `/stream.mjpg` | MJPEG stream |
 | `/snapshot.jpg` | The latest valid JPEG frame |
 | `/frame` | The latest RGB JPEG and paired raw depth, when available, for SDK clients |
+| `/frames/<source-id>` | The latest frame for an active source, with the same binary format as `/frame` |
 | `/healthz` | JSON status and frame age at the server. Returns HTTP 503 when no valid frame is available. |
 | `/sources` | JSON catalog of supported detected cameras and the selected source ID. |
-| `/source` | POST with JSON `{"id": "<catalog source ID>"}` to switch capture. Returns the updated catalog. |
+| `/source` | POST with JSON `{"id": "<catalog source ID>"}` to change the default viewer source. Returns the updated catalog. |
+| `/capture` | POST with the same JSON to start or retry a source without changing the default. Returns the catalog. |
 
 The `frame_age_s` field measures the time since the server captured the latest frame. It does not measure video delay from the camera to the browser.
 

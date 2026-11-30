@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import socket
 from socketserver import TCPServer, ThreadingMixIn
+from urllib.parse import unquote
 
 if __package__:
     from .application import ControlApplication
@@ -32,6 +33,7 @@ CONTROL_ERROR_STATUS = {
 class CameraHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     timeout = 0.2
+    request_queue_size = 32
 
     def __init__(self, port, frames, controller=None, bind=DEFAULT_BIND,
                  *, control, arm_gateway=None, runtime_info=None):
@@ -107,6 +109,21 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         if path == "/static/dev_client.js":
             self._respond(200, "application/javascript; charset=utf-8", (WEB_DIR / "dev_client.js").read_bytes())
             return
+        if path.startswith("/frames/"):
+            try:
+                source_id = unquote(path[len("/frames/"):], errors="strict")
+                if not 1 <= len(source_id) <= 128:
+                    raise ValueError("Invalid camera source id")
+            except (ValueError, UnicodeError):
+                self._json(400, {"error": "Invalid camera source id"})
+                return
+            controller = getattr(self.server, "controller", None)
+            frames = controller.frames_for(source_id) if controller else None
+            if frames is None:
+                self._json(404, {"error": "Camera capture is not active"})
+            else:
+                self._camera_frame(frames)
+            return
         frames = self.server.frames
         if path == "/":
             source_label = SOURCE_LABELS[frames.source]
@@ -177,7 +194,8 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         if self.path.partition("?")[0].startswith("/api/"):
             self._control_post()
             return
-        if self.path.partition("?")[0] != "/source":
+        path = self.path.partition("?")[0]
+        if path not in ("/source", "/capture"):
             self._json(404, {"error": "Not found"})
             return
         lengths = self.headers.get_all("Content-Length", [])
@@ -202,7 +220,8 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             controller = getattr(self.server, "controller", None)
             if controller is None:
                 raise RuntimeError("Camera selection is unavailable in this server")
-            catalog = controller.select(selection["id"])
+            catalog = (controller.select(selection["id"]) if path == "/source"
+                       else controller.activate(selection["id"]))
         except (ValueError, UnicodeError, RecursionError) as error:
             self._json(400, {"error": str(error)})
         except (OSError, RuntimeError) as error:
@@ -292,7 +311,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         self.send_header("X-Camera-Source", frames.source)
         self.send_header("X-Camera-Source-Id", frames.source_id or "")
         self.end_headers()
-        while frame is not None:
+        while frame is not None and self.server.frames is frames:
             headers = "Content-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n".format(len(frame))
             self.wfile.write(BOUNDARY + headers.encode("ascii") + frame + b"\r\n")
             frame, sequence = frames.wait_for_frame(sequence, generation)

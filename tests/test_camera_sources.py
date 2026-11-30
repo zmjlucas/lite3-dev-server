@@ -1,4 +1,4 @@
-"""Offline source discovery, serialized capture switching, and trusted HTTP access."""
+"""Offline source discovery, capture lifecycles, and trusted HTTP access."""
 import os
 from pathlib import Path
 import tempfile
@@ -85,6 +85,8 @@ class CaptureControllerTests(unittest.TestCase):
         def capture(options, frames, stop):
             self.events.append(("start", options.device, options.source,
                                 options.depth, options.serial, getattr(options, "pixel_format", None)))
+            if options.source == "realsense" and frames.source_id is None:
+                frames.identify("front", "depth")
             frames.publish(options.device.encode() if options.device else b"sdk")
             self.started.set()
             stop.wait()
@@ -96,35 +98,40 @@ class CaptureControllerTests(unittest.TestCase):
         self.assertTrue(self.started.wait(1))
         return controller
 
-    def test_switch_from_realsense_to_rtsp_to_arm_and_back_releases_every_producer(self):
+    def test_selection_reuses_live_captures_until_shutdown(self):
         controller = self.controller(sdk=True, wide=True)
         with patch.object(wide_angle, "probe") as probe:
             entry = controller.catalog()["sources"][-1]
             self.assertEqual(entry, {"id": entry["id"], "label": "Lite3 wide-angle camera", "device": MOTION_HOST,
                                      "backend": "rtsp", "available": True, "error": None, "kind": "wide_angle"})
             self.assertRegex(entry["id"], r"^camera-[0-9a-f]{24}$")
-            front, selected = controller.frames, {}
+            front = controller.frames
+            saved = {"front": front}
             for camera_id, backend in ((entry["id"], "rtsp"), ("arm", "v4l2"), ("front", "realsense")):
                 with self.subTest(backend=backend):
-                    retired = controller.frames
                     self.started.clear()
                     selected = controller.select(camera_id)
-                    self.assertTrue(self.started.wait(1))
+                    if camera_id != "front":
+                        self.assertTrue(self.started.wait(1))
+                        saved[camera_id] = controller.frames
+                    else:
+                        self.assertIs(controller.frames, front)
                     self.assertEqual(selected["selected"], camera_id)
                     self.assertEqual(controller.frames.snapshot()[0]["source"], backend)
-                    retired.publish(b"late")
-                    self.assertIsNone(retired.snapshot()[1])
-            self.assertIsNone(front.snapshot()[1])
+                    for frames in saved.values():
+                        self.assertEqual(frames.snapshot()[0]["status"], "live")
             self.assertEqual(probe.call_count, 4)
         self.assertEqual(self.events, [
             ("start", None, "realsense", True, "fixture-front", None),
-            ("release", None),
             ("start", None, "rtsp", False, None, None),
-            ("release", None),
             ("start", "/dev/video8", "v4l2", False, None, "MJPG"),
-            ("release", "/dev/video8"),
-            ("start", None, "realsense", True, "fixture-front", None),
         ])
+        self.assertTrue(controller.shutdown())
+        self.assertCountEqual([event for event in self.events if event[0] == "release"],
+                              [("release", None), ("release", None), ("release", "/dev/video8")])
+        for frames in saved.values():
+            frames.publish(b"late")
+            self.assertIsNone(frames.snapshot()[1])
 
     def test_unavailable_selection_keeps_current_capture_and_refresh_can_recover(self):
         controller = self.controller()
@@ -142,6 +149,132 @@ class CaptureControllerTests(unittest.TestCase):
         self.assertEqual(len(self.events), 1)
         detected[1].update(available=True, error=None)
         self.assertEqual(controller.select("arm")["selected"], "arm")
+
+    def test_unidentified_initial_realsense_is_reused_after_identification(self):
+        identify = threading.Event()
+        started = threading.Event()
+        starts = []
+
+        def capture(options, frames, stop):
+            starts.append(options.source)
+            frames.publish(b"front")
+            started.set()
+            identify.wait(2)
+            frames.identify("front", "depth")
+            stop.wait()
+
+        controller = camera.CaptureController(server.parse_args(["--serial", "fixture-front"]),
+                                              discover=sources, capture_fn=capture)
+        self.addCleanup(controller.shutdown)
+        self.addCleanup(identify.set)
+        controller.start()
+        self.assertTrue(started.wait(1))
+        controller.activate("front")
+        self.assertEqual(controller.frames_for("front").snapshot()[0]["status"], "starting")
+        self.assertEqual(starts, ["realsense"])
+        identify.set()
+        deadline = threading.Event()
+        for _ in range(100):
+            if controller.frames_for("front").snapshot()[1] == b"front":
+                break
+            deadline.wait(.01)
+        self.assertEqual(controller.frames_for("front").snapshot()[1], b"front")
+        controller.activate("front")
+        self.assertEqual(starts, ["realsense"])
+
+    def test_renumbered_source_releases_old_capture_before_opening_same_usb_port(self):
+        detected = sources()
+        events = []
+
+        def capture(options, frames, stop):
+            events.append(("start", options.device))
+            frames.publish(options.device.encode())
+            stop.wait()
+            events.append(("release", options.device))
+
+        controller = camera.CaptureController(
+            server.parse_args(["--source", "v4l2", "--device", "/dev/video4"]),
+            discover=lambda: detected, capture_fn=capture)
+        self.addCleanup(controller.shutdown)
+        controller.start()
+        controller.activate("arm")
+        old = controller.frames_for("arm")
+        old.fail("Camera disconnected")
+        detected[1] = dict(detected[1], id="arm-renumbered", device="/dev/video9")
+        controller.activate("arm-renumbered")
+        self.assertLess(events.index(("release", "/dev/video8")),
+                        events.index(("start", "/dev/video9")))
+        self.assertIsNone(old.snapshot()[1])
+
+    def test_blocked_restart_does_not_block_other_capture_or_duplicate_device(self):
+        stopped = threading.Event()
+        release = threading.Event()
+        starts = []
+        errors = []
+
+        def capture(options, frames, stop):
+            starts.append(options.device)
+            frames.publish(options.device.encode())
+            stop.wait()
+            if options.device == "/dev/video4":
+                stopped.set()
+                release.wait(2)
+
+        controller = camera.CaptureController(
+            server.parse_args(["--source", "v4l2", "--device", "/dev/video4"]),
+            discover=sources, capture_fn=capture, stop_timeout=.2)
+        self.addCleanup(controller.shutdown)
+        self.addCleanup(release.set)
+        controller.start()
+        controller.frames.fail("Camera disconnected")
+
+        def restart():
+            try:
+                controller.activate("front")
+            except RuntimeError as error:
+                errors.append(str(error))
+
+        worker = threading.Thread(target=restart, daemon=True)
+        worker.start()
+        self.assertTrue(stopped.wait(1))
+        controller.activate("arm")
+        self.assertEqual(controller.frames_for("arm").snapshot()[1], b"/dev/video8")
+        worker.join(1)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(errors)
+        self.assertEqual(starts.count("/dev/video4"), 1)
+        self.assertFalse(controller.shutdown())
+        release.set()
+        self.assertTrue(controller.shutdown())
+
+    def test_named_restart_does_not_overwrite_new_viewer_selection(self):
+        stopping = threading.Event()
+        release = threading.Event()
+        restarts = []
+
+        def capture(options, frames, stop):
+            frames.publish(options.device.encode())
+            stop.wait()
+            if options.device == "/dev/video4" and not restarts:
+                restarts.append(True)
+                stopping.set()
+                release.wait(2)
+
+        controller = camera.CaptureController(
+            server.parse_args(["--source", "v4l2", "--device", "/dev/video4"]),
+            discover=sources, capture_fn=capture, stop_timeout=2)
+        self.addCleanup(controller.shutdown)
+        self.addCleanup(release.set)
+        controller.start()
+        controller.frames.fail("Camera disconnected")
+        worker = threading.Thread(target=lambda: controller.activate("front"), daemon=True)
+        worker.start()
+        self.assertTrue(stopping.wait(1))
+        controller.select("arm")
+        release.set()
+        worker.join(1)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(controller.catalog()["selected"], "arm")
 
 
 class SourceHTTPTests(unittest.TestCase):
