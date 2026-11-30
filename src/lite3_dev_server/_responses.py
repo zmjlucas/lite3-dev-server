@@ -109,6 +109,12 @@ def _sign(expected: int) -> _Check:
     return check
 
 
+def _positive_integer(value: object, path: str) -> None:
+    _integer(value, path)
+    if cast(int, value) <= 0:
+        raise ValueError('{} must be positive'.format(path))
+
+
 _DOG_CAPABILITIES = _shape({
     'actions': _shape({}, {
         name: _shape({'axis': _choice(axis), 'sign': _sign(sign),
@@ -119,7 +125,7 @@ _DOG_CAPABILITIES = _shape({
         )
     }),
     'max_duration': _positive,
-})
+}, {'max_sequence_actions': _positive_integer})
 
 
 def _nonnegative_number(value: object, path: str) -> None:
@@ -265,6 +271,24 @@ _DOG_ACTION = _shape({
     'reason': _nullable(_string),
     'remaining_s': _number,
 })
+_DOG_SEQUENCE_ACTION = _shape({
+    'id': _lease, 'name': _choice(*get_args(DogActionName)),
+    'speed': _positive, 'duration': _positive,
+    'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault'),
+    'reason': _nullable(_string), 'remaining_s': _nonnegative_number,
+})
+
+
+def _dog_sequence_actions(value: object, path: str) -> None:
+    _list(_DOG_SEQUENCE_ACTION)(value, path)
+    if not 1 <= len(cast(List[object], value)) <= 128:
+        raise ValueError('{} must contain 1 to 128 actions'.format(path))
+
+
+_DOG_SEQUENCE = _shape({
+    'id': _lease, 'phase': _choice('running', 'completed', 'cancelled', 'fault'),
+    'actions': _dog_sequence_actions, 'zeroed_at': _nullable(_number),
+})
 _DOG_STATUS = _shape({
     'phase': _choice(*get_args(DogPhase)),
     'velocity': _shape(dict.fromkeys(get_args(VelocityAxis), _number)),
@@ -276,7 +300,8 @@ _DOG_STATUS = _shape({
     'feedback': _DOG_FEEDBACK,
     'action': _nullable(_DOG_ACTION),
     'actions_enabled': _boolean,
-}, {'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE)})
+}, {'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE),
+    'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease)})
 _CONTROL_FIELDS: _Fields = {
     'environment': _choice(*get_args(Environment)),
     'estop': _boolean,
@@ -285,7 +310,8 @@ _CONTROL_FIELDS: _Fields = {
     'dog': _DOG_STATUS,
     'arm': _shape(_ARM_FIELDS, _ARM_OPTIONAL),
 }
-_CONTROL_STATUS = _shape(dict(_CONTROL_FIELDS, mode=_choice(*get_args(ControlMode))))
+_CONTROL_STATUS = _shape(dict(_CONTROL_FIELDS, mode=_choice(*get_args(ControlMode))),
+                         {'server_monotonic': _number})
 _ACQUIRE = _shape({'lease': _lease, 'status': _CONTROL_STATUS})
 _OBSERVED_ARM = _shape({
     'observed': _literal(True),

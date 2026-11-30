@@ -213,7 +213,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
     def _control_post(self):
         action = self.path.partition("?")[0][5:]
         allowed = {"control/acquire", "control/heartbeat", "control/release", "control/estop",
-                   "control/reset", "dog/stand", "dog/velocity", "dog/action", "dog/action/status",
+                   "control/reset", "dog/stand", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
                    "dog/stop", "arm/jog", "arm/state", "arm/reconnect", "arm/action", "arm/operation",
                    "arm/stop", "dog/stand-up", "dog/stand-up-if-not", "dog/lie-down", "dog/lie-down-if-not"}
         if action not in allowed:
@@ -225,7 +225,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": "One valid Content-Length is required", "code": "invalid_request"})
             return
         size = int(lengths[0])
-        if size > 4096:
+        if size > (16384 if action == 'dog/action/sequence' else 4096):
             self._json(413, {"error": "Control request is too large"})
             return
         if self.headers.get_content_type() != "application/json":

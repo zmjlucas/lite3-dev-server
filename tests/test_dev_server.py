@@ -58,6 +58,18 @@ class DevHTTPTests(unittest.TestCase):
                     self.assertEqual(self.post('dog/velocity', body)[0], expected)
             dispatch.assert_not_called()
 
+    def test_dog_sequence_accepts_the_bounded_large_http_payload(self):
+        lease = self.control.dispatch('control/acquire', {'owner': 'batch-test'})['lease']
+        prepare_dog(self.control, self.clock, lease)
+        actions = [{'name': 'forward', 'speed': .1, 'duration': .1} for _ in range(128)]
+        body = json.dumps({'lease': lease, 'seq': 2, 'actions': actions,
+                           'deadline_monotonic': self.clock() + 20}).encode()
+        self.assertGreater(len(body), 4096)
+        status, result = self.post('dog/action/sequence', body)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(result['dog']['sequence']['actions']), 128)
+        self.assertTrue(result['lease_active'])
+
     def test_domain_errors_keep_their_http_status_and_semantic_code(self):
         for action, body, status, code in (
                 ('arm/state', b'{"extra":1}', 400, 'invalid_request'),

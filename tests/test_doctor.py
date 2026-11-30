@@ -35,17 +35,21 @@ class DiagnosticHTTPTests(unittest.TestCase):
         self.addCleanup(service.close)
         service.dispatch('control/acquire', {'owner': 'operator'})
         before = service.status()
+        self.assertEqual(before.pop('server_monotonic'), 10.0)
         frames = LatestFrame('v4l2', source_id='active-camera')
         frames.publish(b'current-jpeg')
         now[0] += 10  # A normal status read expires this lease.
         result = self.request(service, frames)
+        self.assertEqual(result['control'].pop('server_monotonic'), 20.0)
         self.assertEqual(result['control'], before)
         self.assertEqual(result['runtime']['version']['sha256'], 'startup-bundle')
         self.assertEqual(result['camera']['source_id'], 'active-camera')
         health, frame, sequence = frames.snapshot()
         self.assertEqual((health['generation'], frame, sequence), (0, b'current-jpeg', 1))
         # A second read detects accidental mutations made while writing headers.
-        self.assertEqual(self.request(service, frames, method='GET')['control'], before)
+        after = self.request(service, frames, method='GET')['control']
+        self.assertEqual(after.pop('server_monotonic'), 20.0)
+        self.assertEqual(after, before)
         self.assertFalse(service.status()['lease_active'])
 
     def test_diagnostic_read_does_not_open_arm_transport(self):

@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
     from arm_actions import SimulatedArmActions
-    from dog_actions import DogActions, action_capabilities, action_velocity, feedback_status
+    from dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, action_capabilities, action_velocity, feedback_status
 else:
     from .arm_actions import SimulatedArmActions
-    from .dog_actions import DogActions, action_capabilities, action_velocity, feedback_status
+    from .dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, action_capabilities, action_velocity, feedback_status
 
 if TYPE_CHECKING:
     from typing import Any, Dict, Literal, Optional, Tuple, Union
@@ -52,6 +52,7 @@ PERIOD = 0.05
 LEASE_SECONDS = 2.0
 SEND_TIMEOUT = 0.01
 STOP_BURSTS = 10
+CONTINUATION_WINDOW = 2.0
 
 
 def _command(code, value=0):
@@ -114,6 +115,9 @@ class ControlService:
         self._dog_state = dog_state
         self._dog_state_to_close = dog_state
         self._actions = DogActions(clock)
+        self._dog_sequence_owner: 'Optional[str]' = None
+        self._dog_sequence_deadline: 'Optional[float]' = None
+        self._dog_sequence_finishing = False
         self._arm_actions = SimulatedArmActions(clock)
         self._lock = threading.RLock()
         self._wake = threading.Event()
@@ -135,6 +139,7 @@ class ControlService:
         self._stage_deadline = 0.0
         self._next_cycle = 0.0
         self._stop_remaining = 0
+        self._stop_revision: 'Optional[str]' = None
         self._next_stop = 0.0
         self._posture_action: 'Optional[DogPostureStatus]' = None
         self._posture_target: 'Optional[str]' = None
@@ -217,6 +222,7 @@ class ControlService:
         result: 'ControlStatus' = {
             'mode': self.mode,
             'environment': self.environment,
+            'server_monotonic': self._clock(),
             'estop': self._estop,
             'safety_revision': self._safety_revision,
             'lease_active': self._lease is not None,
@@ -227,9 +233,11 @@ class ControlService:
                 'capabilities': action_capabilities(LIMITS),
                 'error': self._error,
                 'stop_verified': False,
+                'stop_revision': self._stop_revision,
                 'simulated': simulated,
                 'feedback': feedback,
                 'action': self._actions.status(),
+                'sequence': self._actions.sequence_status(),
                 'posture_action': cast('DogPostureStatus', dict(self._posture_action)) if self._posture_action else None,
                 'actions_enabled': (self._dog_enabled and self.mode == 'hardware'
                                     and not self._closed and not self._estop and not self._error
@@ -407,6 +415,7 @@ class ControlService:
                     raise ControlError('conflict', 'Stop current motion before changing posture')
                 self._sequence = sequence
                 self._generation += 1
+                self._dog_sequence_owner = None
                 self._posture_action = dict(id=secrets.token_urlsafe(12), name=posture_name, phase='running', reason=None)
                 self._posture_target = destination
                 self._posture_source = posture
@@ -439,9 +448,60 @@ class ControlService:
                     raise ControlError('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
                 self._sequence = sequence
                 self._generation += 1
+                self._dog_sequence_owner = None
                 self._velocity = values
                 self._velocity_deadline = None
                 self._actions.start(body['name'], body['speed'], body['duration'])
+                self._phase = 'moving'
+                self._next_cycle = self._clock()
+            elif action == 'dog/action/sequence':
+                if not self._dog_enabled:
+                    raise ControlError('locked', 'Dog output is disabled')
+                self._fields(body, ('lease', 'seq', 'actions', 'deadline_monotonic', 'continue_from'),
+                             ('lease', 'seq', 'actions', 'deadline_monotonic'))
+                sequence = self._motion_locked(body)
+                now = self._clock()
+                deadline = self._number(body, 'deadline_monotonic', now, now + 3600.0)
+                if deadline <= now:
+                    raise ControlError('conflict', 'Dog sequence deadline elapsed')
+                actions = body['actions']
+                if not isinstance(actions, list) or not 1 <= len(actions) <= MAX_SEQUENCE_ACTIONS:
+                    raise ControlError('invalid_request', 'Dog sequence must contain 1 to {} actions'.format(MAX_SEQUENCE_ACTIONS))
+                velocities = []
+                for item in actions:
+                    self._fields(item, ('name', 'speed', 'duration'), ('name', 'speed', 'duration'))
+                    try:
+                        velocities.append(action_velocity(item['name'], item['speed'], item['duration'], LIMITS))
+                    except ValueError as error:
+                        raise ControlError('invalid_request', str(error)) from None
+                self._expire_locked()
+                self._motion_locked(body)
+                now = self._clock()
+                if deadline <= now:
+                    raise ControlError('conflict', 'Dog sequence deadline elapsed')
+                if self._phase != 'ready' or self._actions.running:
+                    raise ControlError('conflict', 'Prepare the dog and wait for idle readiness before an action')
+                feedback = self._feedback_locked()
+                previous = self._actions.sequence_status()
+                previous_id = body.get('continue_from')
+                if previous_id is not None and (not isinstance(previous_id, str) or not previous_id):
+                    raise ControlError('invalid_request', 'continue_from must identify the previous sequence')
+                continuing = bool(previous_id is not None and self._dog_sequence_owner == self._lease
+                                  and previous is not None and previous['id'] == previous_id
+                                  and previous['phase'] == 'completed' and previous['zeroed_at'] is not None
+                                  and 0 <= now - previous['zeroed_at'] <= CONTINUATION_WINDOW)
+                if previous_id is not None and not continuing:
+                    raise ControlError('conflict', 'Dog sequence continuation expired or was superseded')
+                if not feedback['standing'] and not (continuing and feedback['motion_ready']):
+                    raise ControlError('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
+                self._sequence = sequence
+                self._generation += 1
+                self._dog_sequence_owner = self._lease
+                self._dog_sequence_deadline = deadline
+                self._dog_sequence_finishing = False
+                self._velocity = velocities[0]
+                self._velocity_deadline = None
+                self._actions.start_sequence(actions)
                 self._phase = 'moving'
                 self._next_cycle = self._clock()
             elif action == 'dog/velocity':
@@ -461,6 +521,7 @@ class ControlService:
                     raise ControlError('conflict', 'Stop the current dog action before sending velocity')
                 self._sequence = sequence
                 self._generation += 1
+                self._dog_sequence_owner = None
                 self._velocity = values
                 self._velocity_deadline = self._clock() + ttl
                 self._phase = 'moving'
@@ -495,6 +556,7 @@ class ControlService:
                 else:
                     self._arm_actions.start(self._positions, checked, duration)
                 self._sequence = sequence
+                self._dog_sequence_owner = None
             elif action == 'arm/jog':
                 # Capability check precedes lease handling and any possible IO.
                 if not self.simulate and self._arm_gateway is None:
@@ -522,11 +584,13 @@ class ControlService:
                     except RuntimeError as error:
                         raise ControlError('locked', str(error)) from None
                     self._sequence = sequence
+                    self._dog_sequence_owner = None
                     return self._status_locked()
                 target = self._positions[joint] + delta
                 if not math.isfinite(target):
                     raise ControlError('invalid_request', 'Simulated joint target must be finite')
                 self._sequence = sequence
+                self._dog_sequence_owner = None
                 self._positions[joint] = target
             else:
                 raise ControlError('not_found', 'Unknown control action')
@@ -534,12 +598,16 @@ class ControlService:
             return self._status_locked()
 
     def _stop_locked(self, reason='stop', action_phase='cancelled'):
+        self._stop_revision = secrets.token_urlsafe(12)
         self._actions.finish(action_phase, reason)
         if self._posture_running():
             self._posture_action.update(phase=action_phase, reason=reason)
         self._arm_actions.cancel(reason)
         self._generation += 1
         self._lease = None
+        self._dog_sequence_owner = None
+        self._dog_sequence_deadline = None
+        self._dog_sequence_finishing = False
         self._lease_deadline = 0.0
         self._velocity = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
@@ -561,13 +629,31 @@ class ControlService:
         if ((self._lease is not None and now >= self._lease_deadline)
                 or (self._velocity_deadline is not None and now >= self._velocity_deadline)):
             self._stop_locked('expired')
+        elif (self._actions.sequence_running and self._dog_sequence_deadline is not None
+              and now >= self._dog_sequence_deadline):
+            self._stop_locked('sequence_deadline_elapsed', 'fault')
         elif self._actions.running:
-            if self._actions.deadline is not None and now >= self._actions.deadline:
-                self._stop_locked('duration_elapsed', 'completed')
-            else:
-                feedback = self._feedback_locked()
-                if not feedback['motion_ready']:
-                    self._stop_locked(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
+            feedback = self._feedback_locked()
+            if self._actions.sequence_running and not feedback['motion_ready']:
+                self._stop_locked(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
+            elif self._actions.deadline is not None and now >= self._actions.deadline:
+                if self._actions.sequence_running:
+                    if self._dog_sequence_finishing:
+                        return
+                    if self._actions.sequence_has_next:
+                        next_action = self._actions.advance_sequence()
+                        self._velocity = action_velocity(next_action['name'], next_action['speed'],
+                                                         next_action['duration'], LIMITS)
+                    else:
+                        self._velocity = dict((name, 0.0) for name, _ in AXES)
+                        self._dog_sequence_finishing = True
+                    self._generation += 1
+                    self._next_cycle = now
+                    self._wake.set()
+                else:
+                    self._stop_locked('duration_elapsed', 'completed')
+            elif not feedback['motion_ready']:
+                self._stop_locked(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
 
     def _failure_locked(self):
         if self._error is None:
@@ -582,8 +668,9 @@ class ControlService:
             self._simulated_posture = self._simulated_transition[0]
             self._simulated_sample_at = self._simulated_transition[1]
             self._simulated_transition = None
+        sample_at = now if self.simulate and self._phase in ('ready', 'moving') else self._simulated_sample_at
         return feedback_status(self.simulate, self._phase, self._dog_state,
-                               self._simulated_posture, self._simulated_sample_at)
+                               self._simulated_posture, sample_at)
 
     def _posture_running(self):
         return self._posture_action is not None and self._posture_action['phase'] == 'running'
@@ -718,15 +805,25 @@ class ControlService:
                 return
             if self._posture_running():
                 self._posture_tick(generation)
-        for name, code in AXES:
-            with self._lock:
-                value = self._velocity[name]
+            values = dict(self._velocity)
+        # Clear axes that are no longer active before enabling a new axis.
+        for name, code in sorted(AXES, key=lambda axis: values[axis[0]] != 0):
+            value = values[name]
             if not self._send(_velocity(code, value), generation):
                 return
             if value != 0:
                 with self._lock:
                     if generation == self._generation:
                         self._actions.mark_started()
+        with self._lock:
+            if generation == self._generation and self._dog_sequence_finishing:
+                self._expire_locked()
+                if generation == self._generation and self._dog_sequence_finishing:
+                    self._actions.advance_sequence()
+                    self._actions.mark_sequence_zeroed(self._clock())
+                    self._dog_sequence_finishing = False
+                    self._dog_sequence_deadline = None
+                    self._phase = 'ready'
 
     def _run(self):
         try:
@@ -738,6 +835,8 @@ class ControlService:
                     delay = PERIOD
                     if self._actions.deadline is not None:
                         delay = max(0.0, min(delay, self._actions.deadline - self._clock()))
+                    if self._dog_sequence_deadline is not None:
+                        delay = max(0.0, min(delay, self._dog_sequence_deadline - self._clock()))
                 self._wake.wait(delay)
                 self._wake.clear()
         finally:

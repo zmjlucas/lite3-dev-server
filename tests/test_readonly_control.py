@@ -15,6 +15,8 @@ class ReadOnlyTests(unittest.TestCase):
                     ('control/acquire', {'owner':'test'}), ('control/release', {'lease':'x'}),
                     ('control/estop', {}), ('control/reset', {}), ('dog/stop', {}),
                     ('dog/stand', {'lease':'x','seq':1}),
+                    ('dog/action/sequence', {'lease':'x','seq':2, 'deadline_monotonic':1,
+                                             'actions':[{'name':'forward','speed':.1,'duration':1}]}),
                     ('dog/velocity', {'lease':'x','seq':2,'vx':.1,'vy':0,'yaw':0,'ttl':.5}),
                     ('arm/jog', {'lease':'x','seq':3,'joint':'e','delta':1,'speed':1})):
                     with self.subTest(action=action), self.assertRaises(control.ControlError):

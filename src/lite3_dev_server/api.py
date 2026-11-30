@@ -93,6 +93,23 @@ class DogActionStatus(TypedDict):
     remaining_s: float
 
 
+class DogSequenceActionStatus(TypedDict):
+    id: str
+    name: DogActionName
+    speed: float
+    duration: float
+    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault']
+    reason: Optional[str]
+    remaining_s: float
+
+
+class DogSequenceStatus(TypedDict):
+    id: str
+    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    actions: List[DogSequenceActionStatus]
+    zeroed_at: Optional[float]
+
+
 class DogActionCapability(TypedDict):
     axis: Literal['vx', 'yaw']
     sign: Literal[-1, 1]
@@ -107,7 +124,11 @@ class DogPostureStatus(TypedDict):
     reason: Optional[str]
 
 
-class DogCapabilities(TypedDict):
+class _OptionalDogCapabilities(TypedDict, total=False):
+    max_sequence_actions: int
+
+
+class DogCapabilities(_OptionalDogCapabilities):
     actions: Dict[DogActionName, DogActionCapability]
     max_duration: float
 
@@ -115,6 +136,8 @@ class DogCapabilities(TypedDict):
 class _OptionalDogStatus(TypedDict, total=False):
     capabilities: DogCapabilities
     posture_action: Optional[DogPostureStatus]
+    sequence: Optional[DogSequenceStatus]
+    stop_revision: Optional[str]
 
 
 class DogStatus(_OptionalDogStatus):
@@ -252,7 +275,11 @@ class ArmStatus(_OptionalArmStatus):
     simulated: bool
 
 
-class ControlStatus(TypedDict):
+class _OptionalControlStatus(TypedDict, total=False):
+    server_monotonic: float
+
+
+class ControlStatus(_OptionalControlStatus):
     mode: ControlMode
     environment: Environment
     estop: bool

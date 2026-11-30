@@ -11,6 +11,7 @@ import secrets
 ACTION_AXES = {'forward': ('vx', 1), 'backward': ('vx', -1),
                'turn_left': ('yaw', -1), 'turn_right': ('yaw', 1)}
 MAX_DURATION = 10.0
+MAX_SEQUENCE_ACTIONS = 128
 MAX_TERMINAL_ACTIONS = 128
 TERMINAL_RETENTION_SECONDS = 300.0
 
@@ -23,6 +24,7 @@ def action_capabilities(limits):
             for name, (axis, sign) in ACTION_AXES.items()
         },
         'max_duration': MAX_DURATION,
+        'max_sequence_actions': MAX_SEQUENCE_ACTIONS,
     }
 
 
@@ -46,6 +48,8 @@ class DogActions:
         self._current = None
         self._terminal = OrderedDict()
         self.deadline = None
+        self._sequence = None
+        self._sequence_index = -1
 
     @property
     def running(self):
@@ -53,9 +57,49 @@ class DogActions:
 
     def start(self, name, speed, duration):
         self.prune()
+        self._sequence = None
+        self._sequence_index = -1
         self.deadline = None
         self._current = dict(id=secrets.token_urlsafe(12), name=name, speed=float(speed),
                              duration=float(duration), phase='running', reason=None)
+
+    def start_sequence(self, actions):
+        self.prune()
+        records = [dict(id=secrets.token_urlsafe(12), name=action['name'],
+                        speed=float(action['speed']), duration=float(action['duration']),
+                        phase='queued', reason=None) for action in actions]
+        self._sequence = dict(id=secrets.token_urlsafe(12), phase='running', actions=records, zeroed_at=None)
+        self._sequence_index = 0
+        self._current = records[0]
+        self._current['phase'] = 'running'
+        self.deadline = None
+
+    @property
+    def sequence_running(self):
+        return self._sequence is not None and self._sequence['phase'] == 'running'
+
+    @property
+    def sequence_has_next(self):
+        return self.sequence_running and self._sequence_index + 1 < len(self._sequence['actions'])
+
+    def mark_sequence_zeroed(self, timestamp):
+        if self._sequence is None or self._sequence['phase'] != 'completed':
+            raise RuntimeError('Dog action sequence has not completed')
+        self._sequence['zeroed_at'] = timestamp
+
+    def advance_sequence(self):
+        """Complete the active segment and activate its successor, if present."""
+        if not self.sequence_running or not self.running:
+            raise RuntimeError('No running dog action sequence')
+        self.finish('completed', 'duration_elapsed')
+        self._sequence_index += 1
+        if self._sequence_index == len(self._sequence['actions']):
+            self._sequence['phase'] = 'completed'
+            return None
+        self._current = self._sequence['actions'][self._sequence_index]
+        self._current['phase'] = 'running'
+        self.deadline = None
+        return self._current
 
     def mark_started(self):
         if self.running and self.deadline is None:
@@ -66,7 +110,21 @@ class DogActions:
             self._current.update(phase=phase, reason=reason)
             self.deadline = None
             self._terminal[self._current['id']] = (self._clock(), self.status())
+            if self.sequence_running and phase != 'completed':
+                self._sequence['phase'] = phase
         self.prune()
+
+    def sequence_status(self):
+        if self._sequence is None:
+            return None
+        actions = []
+        for item in self._sequence['actions']:
+            if item is self._current:
+                actions.append(self.status())
+            else:
+                actions.append(dict(item, remaining_s=item['duration'] if item['phase'] == 'queued' else 0.0))
+        return dict(id=self._sequence['id'], phase=self._sequence['phase'], actions=actions,
+                    zeroed_at=self._sequence['zeroed_at'])
 
     def prune(self):
         now = self._clock()

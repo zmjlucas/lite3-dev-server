@@ -233,6 +233,16 @@ class DevClientTests(unittest.TestCase):
         self.client.acquire()
         self.assertEqual(self.client.lease, 'opaque-lease')
 
+    def test_status_rejects_malformed_dog_sequence_evidence(self):
+        state = control_status()
+        state['dog']['sequence'] = {'id': 'batch-1', 'phase': 'running', 'actions': [{
+            'id': 'action-1', 'name': 'forward', 'speed': .1, 'duration': 1,
+            'phase': 'invented', 'reason': None, 'remaining_s': 1,
+        }]}
+        self.endpoint.response = state
+        with self.assertRaises(DevClientError):
+            self.client.status()
+
     def test_missing_incompatible_and_ambiguous_protocol_fail_without_retry(self):
         for versions in ((), ('2',), ('',), ('1, 1',), ('1', '1'), ('1', '2')):
             with self.subTest(versions=versions):

@@ -82,6 +82,317 @@ class DogActionTests(unittest.TestCase):
             self.service.dispatch('dog/action/status', {'id': first['id']})
         self.assertEqual(caught.exception.code, 'not_found')
 
+    def test_sequence_transitions_between_actions_with_one_lease(self):
+        lease = self.ready()
+        state = self.service.dispatch('dog/action/sequence', {
+            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
+                {'name': 'forward', 'speed': .1, 'duration': .3},
+                {'name': 'turn_left', 'speed': .2, 'duration': .4},
+            ],
+        })
+        sequence = state['dog']['sequence']
+        first, second = sequence['actions']
+        self.assertEqual((first['phase'], second['phase']), ('running', 'queued'))
+        self.assertNotEqual(first['id'], second['id'])
+        self.service._tick()
+        self.clock.advance(.31)
+        self.service._tick()
+        state = self.service.status()
+        self.assertTrue(state['lease_active'])
+        self.assertEqual(state['dog']['phase'], 'moving')
+        self.assertEqual(state['dog']['velocity'], {'vx': 0.0, 'vy': 0.0, 'yaw': -.2})
+        self.assertEqual([item['phase'] for item in state['dog']['sequence']['actions']],
+                         ['completed', 'running'])
+        self.assertEqual(self.service.dispatch('dog/action/status', {'id': first['id']})['phase'],
+                         'completed')
+        self.clock.advance(.41)
+        self.service._tick()
+        state = self.service.status()
+        self.assertEqual(state['dog']['sequence']['phase'], 'completed')
+        self.assertEqual([item['phase'] for item in state['dog']['sequence']['actions']],
+                         ['completed', 'completed'])
+        self.assertEqual(state['dog']['velocity'], {'vx': 0.0, 'vy': 0.0, 'yaw': 0.0})
+        self.assertEqual(state['dog']['phase'], 'ready')
+        self.assertTrue(state['lease_active'])
+        self.service.dispatch('control/release', {'lease': lease})
+        self.assertFalse(self.service.status()['lease_active'])
+
+    def test_sequence_rejects_an_invalid_later_action_before_starting(self):
+        lease = self.ready()
+        request = {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
+            {'name': 'forward', 'speed': .1, 'duration': .3},
+            {'name': 'turn_left', 'speed': 9, 'duration': .4},
+        ]}
+        with self.assertRaises(control.ControlError) as caught:
+            self.service.dispatch('dog/action/sequence', request)
+        self.assertEqual(caught.exception.code, 'invalid_request')
+        self.assertEqual(self.service.status()['dog']['phase'], 'ready')
+        self.assertIsNone(self.service.status()['dog']['action'])
+        request['actions'][1]['speed'] = .2
+        self.assertEqual(self.service.dispatch('dog/action/sequence', request)['dog']['phase'], 'moving')
+
+    def test_sequence_feedback_loss_at_boundary_does_not_start_next_action(self):
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        self.addCleanup(service.close)
+        with patch.object(control.socket, 'socket', return_value=sink):
+            lease = self.ready(service)
+            feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
+                {'name': 'forward', 'speed': .1, 'duration': .5},
+                {'name': 'turn_left', 'speed': .2, 'duration': .4},
+            ]})
+            service._tick()
+            self.clock.advance(.51)
+            service._tick()
+            state = service.status()
+            self.assertFalse(state['lease_active'])
+            self.assertEqual(state['dog']['sequence']['phase'], 'fault')
+            self.assertEqual([item['phase'] for item in state['dog']['sequence']['actions']],
+                             ['fault', 'queued'])
+            self.assertNotIn((0x141, -.2, 1, ('127.0.0.1', 43893)), sink.packets)
+
+    def test_sequence_lease_expiry_cancels_pending_motion(self):
+        lease = self.ready()
+        self.service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
+            {'name': 'forward', 'speed': .1, 'duration': 5},
+            {'name': 'backward', 'speed': .1, 'duration': 1},
+        ]})
+        self.service._tick()
+        self.clock.advance(2.01)
+        self.service._tick()
+        state = self.service.status()
+        self.assertFalse(state['lease_active'])
+        self.assertEqual(state['dog']['sequence']['phase'], 'cancelled')
+        self.assertEqual([item['phase'] for item in state['dog']['sequence']['actions']],
+                         ['cancelled', 'queued'])
+
+    def test_deadline_crossed_during_a_write_never_sends_the_old_velocity(self):
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        self.addCleanup(service.close)
+        with patch.object(control.socket, 'socket', return_value=sink):
+            lease = self.ready(service)
+            feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
+                {'name': 'forward', 'speed': .1, 'duration': .3},
+                {'name': 'turn_left', 'speed': .2, 'duration': .4},
+            ]})
+            service._tick()
+            sink.packets.clear()
+            self.clock.advance(.29)
+
+            def cross_deadline(code, amount):
+                if code == control.HEARTBEAT:
+                    sink.after_send = None
+                    self.clock.advance(.02)
+
+            sink.after_send = cross_deadline
+            service._tick()
+            service._tick()
+            self.assertNotIn((0x140, .1, 1, ('127.0.0.1', 43893)), sink.packets)
+            self.assertIn((0x141, -.2, 1, ('127.0.0.1', 43893)), sink.packets)
+            self.assertNotIn(control.VOICE, [packet[0] for packet in sink.packets])
+
+    def test_axis_transition_clears_old_turn_before_a_short_forward_action(self):
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        self.addCleanup(service.close)
+        with patch.object(control.socket, 'socket', return_value=sink):
+            lease = self.ready(service)
+            feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
+                {'name': 'turn_left', 'speed': .2, 'duration': .3},
+                {'name': 'forward', 'speed': .1, 'duration': .001},
+                {'name': 'backward', 'speed': .1, 'duration': 1},
+            ]})
+            service._tick()
+            sink.packets.clear()
+            self.clock.advance(.31)
+
+            def slow_zero_axis(code, amount):
+                if code in (0x140, 0x145, 0x141) and amount == 0:
+                    self.clock.advance(.002)
+
+            sink.after_send = slow_zero_axis
+            service._tick()
+            forward = (0x140, .1, 1, ('127.0.0.1', 43893))
+            yaw_zero = (0x141, 0., 1, ('127.0.0.1', 43893))
+            self.assertIn(forward, sink.packets)
+            self.assertIn(yaw_zero, sink.packets[:sink.packets.index(forward)])
+
+    def test_batch_remains_running_until_writer_has_sent_zero_velocity(self):
+        lease = self.ready()
+        self.service.dispatch('dog/action/sequence', {
+            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
+            'actions': [{'name': 'forward', 'speed': .1, 'duration': .3}],
+        })
+        self.service._tick()
+        self.clock.advance(.31)
+        before_writer = self.service.status()
+        self.assertEqual(before_writer['dog']['sequence']['phase'], 'running')
+        self.assertEqual(before_writer['dog']['phase'], 'moving')
+        self.service._tick()
+        after_writer = self.service.status()
+        self.assertEqual(after_writer['dog']['sequence']['phase'], 'completed')
+        self.assertEqual(after_writer['dog']['phase'], 'ready')
+        self.assertIsNotNone(after_writer['dog']['sequence']['zeroed_at'])
+
+    def test_walking_continuation_requires_the_immediately_previous_batch_id(self):
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        self.addCleanup(service.close)
+        with patch.object(control.socket, 'socket', return_value=sink):
+            lease = self.ready(service)
+            feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            first = service.dispatch('dog/action/sequence', {
+                'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
+                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+            })['dog']['sequence']['id']
+            service._tick()
+            self.clock.advance(.11)
+            feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+            service._tick()
+            request = {'lease': lease, 'seq': 3, 'deadline_monotonic': self.clock() + 20,
+                       'actions': [{'name': 'turn_left', 'speed': .1, 'duration': .1}]}
+            with self.assertRaises(control.ControlError) as caught:
+                service.dispatch('dog/action/sequence', request)
+            self.assertEqual(caught.exception.code, 'conflict')
+            request['continue_from'] = first
+            self.assertEqual(service.dispatch('dog/action/sequence', request)['dog']['phase'], 'moving')
+
+    def test_walking_continuation_expires_after_idle(self):
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        self.addCleanup(service.close)
+        with patch.object(control.socket, 'socket', return_value=sink):
+            lease = self.ready(service)
+            feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            first = service.dispatch('dog/action/sequence', {
+                'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
+                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+            })['dog']['sequence']['id']
+            service._tick()
+            self.clock.advance(.11)
+            feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+            service._tick()
+            self.clock.advance(1.0)
+            service.dispatch('control/heartbeat', {'lease': lease})
+            self.clock.advance(1.01)
+            feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+            with self.assertRaises(control.ControlError) as caught:
+                service.dispatch('dog/action/sequence', {
+                    'lease': lease, 'seq': 3, 'deadline_monotonic': self.clock() + 20,
+                    'continue_from': first,
+                    'actions': [{'name': 'turn_left', 'speed': .1, 'duration': .1}],
+                })
+            self.assertEqual(caught.exception.code, 'conflict')
+
+    def test_continuation_window_is_rechecked_after_slow_validation(self):
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        self.addCleanup(service.close)
+        with patch.object(control.socket, 'socket', return_value=sink):
+            lease = self.ready(service)
+            feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            first = service.dispatch('dog/action/sequence', {
+                'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
+                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+            })['dog']['sequence']['id']
+            service._tick()
+            self.clock.advance(.11)
+            feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+            service._tick()
+            self.clock.advance(1.1)
+            service.dispatch('control/heartbeat', {'lease': lease})
+            feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+            original = control.action_velocity
+
+            def slow_validate(*args):
+                self.clock.advance(1.1)
+                feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+                return original(*args)
+
+            with patch.object(control, 'action_velocity', side_effect=slow_validate):
+                with self.assertRaises(control.ControlError) as caught:
+                    service.dispatch('dog/action/sequence', {
+                        'lease': lease, 'seq': 3, 'deadline_monotonic': self.clock() + 20,
+                        'continue_from': first,
+                        'actions': [{'name': 'turn_left', 'speed': .1, 'duration': .1}],
+                    })
+            self.assertEqual(caught.exception.code, 'conflict')
+
+    def test_intervening_arm_motion_invalidates_walking_continuation(self):
+        lease = self.ready()
+        first = self.service.dispatch('dog/action/sequence', {
+            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
+            'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+        })['dog']['sequence']['id']
+        self.service._tick()
+        self.clock.advance(.11)
+        self.service._tick()
+        self.service.dispatch('arm/jog', {'lease': lease, 'seq': 3, 'joint': 'e',
+                                          'delta': 2, 'speed': 1})
+        original = control.feedback_status
+
+        def walking(*args, **kwargs):
+            feedback = original(*args, **kwargs)
+            feedback.update(motion_state=1, standing=False, motion_ready=True, posture='unknown')
+            return feedback
+
+        with patch.object(control, 'feedback_status', side_effect=walking):
+            with self.assertRaises(control.ControlError) as caught:
+                self.service.dispatch('dog/action/sequence', {
+                    'lease': lease, 'seq': 4, 'deadline_monotonic': self.clock() + 20,
+                    'continue_from': first,
+                    'actions': [{'name': 'turn_left', 'speed': .1, 'duration': .1}],
+                })
+        self.assertEqual(caught.exception.code, 'conflict')
+
+    def test_server_deadline_stops_before_a_queued_successor(self):
+        lease = self.ready()
+        self.service.dispatch('dog/action/sequence', {
+            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + .2,
+            'actions': [{'name': 'forward', 'speed': .1, 'duration': .3},
+                        {'name': 'backward', 'speed': .1, 'duration': .1}],
+        })
+        self.service._tick()
+        self.clock.advance(.21)
+        self.service._tick()
+        state = self.service.status()
+        self.assertFalse(state['lease_active'])
+        self.assertEqual(state['dog']['sequence']['phase'], 'fault')
+        self.assertEqual([action['phase'] for action in state['dog']['sequence']['actions']],
+                         ['fault', 'queued'])
+        self.assertEqual(state['dog']['sequence']['actions'][0]['reason'], 'sequence_deadline_elapsed')
+
+    def test_failed_zero_velocity_write_faults_the_batch(self):
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        self.addCleanup(service.close)
+        with patch.object(control.socket, 'socket', return_value=sink):
+            lease = self.ready(service)
+            feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            service.dispatch('dog/action/sequence', {
+                'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
+                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+            })
+            service._tick()
+            sink.fail_codes.add(0x140)
+            self.clock.advance(.11)
+            service._tick()
+            state = service.status()
+            self.assertEqual(state['dog']['sequence']['phase'], 'fault')
+            self.assertIsNone(state['dog']['sequence']['zeroed_at'])
+            self.assertFalse(state['lease_active'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -132,7 +132,9 @@ class ExistingViewTests(unittest.TestCase):
         self.assertEqual(stdout, url + "\n")
         self.assertEqual(opened, [])
         with DevClient("http://127.0.0.1:{}".format(server.server_port)) as robot:
-            self.assertEqual(robot.status(), before)
+            after = robot.status()
+            self.assertGreaterEqual(after.pop('server_monotonic'), before.pop('server_monotonic'))
+            self.assertEqual(after, before)
 
     def test_incompatible_protocols_and_redirects_fail_without_url_or_browser(self):
         destination, redirected = self.http_server()
