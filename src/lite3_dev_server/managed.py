@@ -242,6 +242,7 @@ class ManagedClient:
         if lease_policy not in ('fail', 'wait'):
             raise ValueError('lease_policy must be fail or wait')
         self._client = DevClient(url, timeout=request_timeout)
+        self._url = url
         self._owner = owner
         self._request_timeout = request_timeout
         self._poll_interval = poll_interval
@@ -256,7 +257,18 @@ class ManagedClient:
                  body: Optional[Mapping[str, object]] = None) -> _Response:
         execution.check()
         remaining = execution.deadline - time.monotonic()
-        return self._client._request(path, validate, body, timeout=min(self._request_timeout, max(0.001, remaining)))
+        try:
+            return self._client._request(path, validate, body,
+                                         timeout=min(self._request_timeout, max(0.001, remaining)))
+        except DevClientError as error:
+            message = (
+                '{}\n\nIf you are using a Hotspot with usb connection, '
+                'create a SSH tunnel first using:\n'
+                'lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 '
+                '--existing-only --url-only --local-port 18080\n'
+                'and replace {} with `http://127.0.0.1:18080`.'.format(error, self._url)
+            )
+            raise DevClientError(message, error.status, error.code) from None
 
     def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Prepare, submit once and await one action; timeout includes preparation."""
