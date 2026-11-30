@@ -24,13 +24,22 @@ if TYPE_CHECKING:
     from typing import Any, Dict, Literal, Optional, Tuple, Union
     from lite3_dev_server.api import (
         AcquireResponse, ArmJoint, ControlMode, ControlStatus, DogPhase, Environment, VelocityAxis,
-        VelocityLimit, ArmOperation, DogActionStatus,
+        VelocityLimit, ArmOperation, DogActionStatus, DogPostureName, DogPostureStatus,
     )
 
     ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
 
 HEARTBEAT = 0x21040001
 VOICE = 0x21010C0A
+POSTURE_TOGGLE = 0x21010202
+POSTURE_TIMEOUT = 10.0
+POSTURE_ROUTES: 'Dict[str, Tuple[DogPostureName, str, bool]]' = {
+    'dog/stand': ('standUp', 'standing', False),
+    'dog/stand-up': ('standUp', 'standing', False),
+    'dog/stand-up-if-not': ('standUpIfNot', 'standing', True),
+    'dog/lie-down': ('lieDown', 'lying', False),
+    'dog/lie-down-if-not': ('lieDownIfNot', 'lying', True),
+}
 STATIONARY = 0x21010D05
 MOVE = 0x21010D06
 LOW_GAIT = 0x21010300
@@ -127,6 +136,14 @@ class ControlService:
         self._next_cycle = 0.0
         self._stop_remaining = 0
         self._next_stop = 0.0
+        self._posture_action: 'Optional[DogPostureStatus]' = None
+        self._posture_target: 'Optional[str]' = None
+        self._posture_source = None
+        self._posture_sent_at = None
+        self._posture_deadline = None
+        self._simulated_posture = 'lying'
+        self._simulated_sample_at = self._clock()
+        self._simulated_transition = None
 
     def start(self):
         with self._lock:
@@ -196,7 +213,7 @@ class ControlService:
 
     def _status_locked(self) -> 'ControlStatus':
         simulated = self.simulate
-        feedback = feedback_status(simulated, self._phase, self._dog_state)
+        feedback = self._feedback_locked()
         result: 'ControlStatus' = {
             'mode': self.mode,
             'environment': self.environment,
@@ -213,6 +230,7 @@ class ControlService:
                 'simulated': simulated,
                 'feedback': feedback,
                 'action': self._actions.status(),
+                'posture_action': cast('DogPostureStatus', dict(self._posture_action)) if self._posture_action else None,
                 'actions_enabled': (self._dog_enabled and self.mode == 'hardware'
                                     and not self._closed and not self._estop and not self._error
                                     and self._lease is not None and self._phase == 'ready'
@@ -370,19 +388,39 @@ class ControlService:
                     self._estop = True
                     self._safety_revision = secrets.token_urlsafe(32)
                 self._stop_locked(action)
-            elif action == 'dog/stand':
+            elif action in POSTURE_ROUTES:
                 if not self._dog_enabled:
                     raise ControlError('locked', 'Dog output is disabled during arm diagnostics')
                 self._fields(body, ('lease', 'seq'), ('lease', 'seq'))
                 sequence = self._motion_locked(body)
-                if self._phase != 'disarmed' or self._stop_remaining:
-                    raise ControlError('conflict', 'Stop and acquire again before preparing')
+                posture_name, destination, conditional = POSTURE_ROUTES[action]
+                if self._posture_running():
+                    raise ControlError('conflict', 'A posture transition is in progress')
+                feedback = self._feedback_locked()
+                posture = self._checked_posture(feedback)
+                if posture == destination and not conditional:
+                    hint = 'standUpIfNot' if destination == 'standing' else 'lieDownIfNot'
+                    label = 'standing' if destination == 'standing' else 'lying down'
+                    raise ControlError('conflict', 'Dog is already {}. Call {}() explicitly.'.format(label, hint))
+                if self._phase not in ('disarmed', 'ready') or self._stop_remaining or self._actions.running:
+                    raise ControlError('conflict', 'Stop current motion before changing posture')
                 self._sequence = sequence
                 self._generation += 1
-                self._phase = 'preparing'
-                self._stage = 0
+                self._posture_action = dict(id=secrets.token_urlsafe(12), name=posture_name, phase='running', reason=None)
+                self._posture_target = destination
+                self._posture_source = posture
+                self._posture_sent_at = None
+                self._posture_deadline = self._clock() + POSTURE_TIMEOUT
+                self._stage = 0 if posture != destination else 1
                 self._stage_deadline = self._clock()
                 self._next_cycle = self._clock()
+                if posture == destination and (destination == 'lying' or
+                                               (self._phase == 'ready' and feedback['standing'])):
+                    if destination == 'lying':
+                        self._phase = 'disarmed'
+                    self._posture_action['phase'] = 'completed'
+                else:
+                    self._phase = 'preparing'
             elif action == 'dog/action':
                 if not self._dog_enabled:
                     raise ControlError('locked', 'Dog output is disabled during arm diagnostics')
@@ -395,7 +433,7 @@ class ControlService:
                     raise ControlError('invalid_request', str(error)) from None
                 if self._phase != 'ready' or self._actions.running:
                     raise ControlError('conflict', 'Prepare the dog and wait for idle readiness before an action')
-                feedback = feedback_status(self.simulate, self._phase, self._dog_state)
+                feedback = self._feedback_locked()
                 if not feedback['standing']:
                     raise ControlError('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
                 self._sequence = sequence
@@ -481,6 +519,8 @@ class ControlService:
 
     def _stop_locked(self, reason='stop', action_phase='cancelled'):
         self._actions.finish(action_phase, reason)
+        if self._posture_running():
+            self._posture_action.update(phase=action_phase, reason=reason)
         self._arm_actions.cancel(reason)
         self._generation += 1
         self._lease = None
@@ -509,7 +549,7 @@ class ControlService:
             if self._actions.deadline is not None and now >= self._actions.deadline:
                 self._stop_locked('duration_elapsed', 'completed')
             else:
-                feedback = feedback_status(self.simulate, self._phase, self._dog_state)
+                feedback = self._feedback_locked()
                 if not feedback['motion_ready']:
                     self._stop_locked(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
 
@@ -520,7 +560,76 @@ class ControlService:
         if not self._stop_remaining:
             self._stop_locked('Dog UDP send failed', 'fault')
 
-    def _send(self, packet, generation=None):
+    def _feedback_locked(self):
+        now = self._clock()
+        if self._simulated_transition is not None and now >= self._simulated_transition[1]:
+            self._simulated_posture = self._simulated_transition[0]
+            self._simulated_sample_at = self._simulated_transition[1]
+            self._simulated_transition = None
+        return feedback_status(self.simulate, self._phase, self._dog_state,
+                               self._simulated_posture, self._simulated_sample_at)
+
+    def _posture_running(self):
+        return self._posture_action is not None and self._posture_action['phase'] == 'running'
+
+    @staticmethod
+    def _checked_posture(feedback):
+        if (not feedback['fresh'] or not (feedback['observed'] or feedback['simulated'])
+                or feedback.get('posture') not in ('lying', 'standing')):
+            raise ControlError('conflict', 'Fresh stationary posture feedback is required; '
+                               'unknown, moving and transitional states cannot authorize a toggle')
+        return feedback['posture']
+
+    def _posture_tick(self, generation):
+        """Called by the writer under its lock; a toggle is never retried."""
+        now = self._clock()
+        if now >= self._posture_deadline:
+            self._stop_locked('Posture transition timed out', 'fault')
+            return
+        if self._stage == 0:
+            if not self._send(_command(STATIONARY), generation):
+                return
+            if generation != self._generation:
+                return
+            try:
+                current = self._checked_posture(self._feedback_locked())
+                if current != self._posture_source:
+                    raise ControlError('conflict', 'Dog posture changed before toggle dispatch')
+            except ControlError as error:
+                self._stop_locked(str(error), 'fault')
+                return
+            self._stage = 1
+            if not self._send(_command(POSTURE_TOGGLE), generation, posture=self._posture_source):
+                return
+            self._posture_sent_at = self._clock()
+            if self.simulate:
+                self._simulated_posture = 'unknown'
+                self._simulated_transition = (self._posture_target, self._clock() + 5.0)
+            return
+        feedback = self._feedback_locked()
+        if (not feedback['fresh'] or feedback.get('posture') != self._posture_target
+                or (self._posture_sent_at is not None and
+                    (feedback.get('sample_monotonic') is None or
+                     feedback['sample_monotonic'] <= self._posture_sent_at))):
+            return
+        if self._posture_target == 'standing':
+            if now < self._stage_deadline:
+                return
+            if self._stage <= 3:
+                code = (MOVE, LOW_GAIT, AUTONOMOUS)[self._stage - 1]
+                if not self._send(_command(code), generation):
+                    return
+                self._stage += 1
+                self._stage_deadline = self._clock() + .2
+                return
+            if not feedback['standing']:
+                return
+            self._phase = 'ready'
+        else:
+            self._phase = 'disarmed'
+        self._posture_action.update(phase='completed', reason=None)
+
+    def _send(self, packet, generation=None, posture=None):
         """Only the writer calls this; guarded writes cannot outlive their lease."""
         with self._lock:
             if generation is not None:
@@ -539,8 +648,18 @@ class ControlService:
                         candidate.close()
                         raise
                     self._socket = candidate
-                if self._socket.sendto(packet, self._target) != len(packet):
+                if posture is not None:
+                    if self._dog_state is None:
+                        raise ValueError('Dog state feedback is unavailable')
+                    sent = self._dog_state.guarded_posture_send(
+                        posture, lambda: self._socket.sendto(packet, self._target))
+                else:
+                    sent = self._socket.sendto(packet, self._target)
+                if sent != len(packet):
                     raise OSError('Incomplete UDP datagram')
+            except ValueError as error:
+                self._stop_locked(str(error), 'fault')
+                return False
             except OSError:
                 self._failure_locked()
                 return False
@@ -563,8 +682,8 @@ class ControlService:
                     return
                 self._next_cycle = now + PERIOD
         if stopping:
-            # VOICE=1 keeps repeating until VOICE=0 cancels it. Clear that
-            # persistent action before sending the other stop packets.
+            # Cancel legacy voice actions that may have been started by another
+            # controller before sending the remaining stop packets.
             # Failure of any datagram must not skip the remaining stop attempts.
             for packet in (_command(VOICE, 0), _command(HEARTBEAT), _velocity(0x0140, 0.0),
                            _velocity(0x0145, 0.0), _velocity(0x0141, 0.0),
@@ -581,29 +700,8 @@ class ControlService:
         with self._lock:
             if generation != self._generation:
                 return
-            stage = self._stage if self._phase == 'preparing' else None
-            due = self._clock() >= self._stage_deadline
-        if stage is not None and due:
-            stages = (
-                ((_command(STATIONARY), _command(VOICE, 1)), 5.0),
-                ((_command(MOVE),), 0.2),
-                ((_command(LOW_GAIT),), 0.2),
-                ((_command(AUTONOMOUS),), 0.2),
-                ((), 0.0),
-            )
-            packets, delay = stages[stage]
-            for packet in packets:
-                if not self._send(packet, generation):
-                    return
-            with self._lock:
-                self._expire_locked()
-                if generation != self._generation:
-                    return
-                if stage == 4:
-                    self._phase = 'ready'
-                else:
-                    self._stage += 1
-                    self._stage_deadline = self._clock() + delay
+            if self._posture_running():
+                self._posture_tick(generation)
         for name, code in AXES:
             with self._lock:
                 value = self._velocity[name]

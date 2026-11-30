@@ -4,7 +4,7 @@ import sys
 from types import TracebackType
 from typing import TYPE_CHECKING, Callable, Literal, Optional, Sequence, Type
 
-from .managed import ActionResult, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy, SequenceResult
+from .managed import ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy, SequenceResult
 
 
 if TYPE_CHECKING:
@@ -132,6 +132,18 @@ class AsyncManagedClient:
         cancelled = await _drain(pending) if pending is not None else False
         if cancelled:
             raise asyncio.CancelledError()
+
+    async def standUp(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('standUp'), timeout=timeout)
+
+    async def standUpIfNot(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('standUpIfNot'), timeout=timeout)
+
+    async def lieDown(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('lieDown'), timeout=timeout)
+
+    async def lieDownIfNot(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('lieDownIfNot'), timeout=timeout)
 
     async def __aenter__(self) -> 'AsyncManagedClient':
         self._event_loop()

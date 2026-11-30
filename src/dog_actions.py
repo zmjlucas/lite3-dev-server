@@ -93,14 +93,17 @@ class DogActions:
         return result
 
 
-def feedback_status(simulate, phase, provider):
+def feedback_status(simulate, phase, provider, posture='lying', sample_monotonic=None):
     if not simulate and provider is not None:
         return provider.snapshot()
-    ready = simulate and phase in ('ready', 'moving')
+    ready = simulate and posture == 'standing'
     return dict(observed=False, simulated=simulate, fresh=simulate,
                 age_s=0.0 if simulate else None,
-                basic_state=6 if ready else None, gait_state=0 if ready else None,
-                motion_state=(1 if phase == 'moving' else 0) if ready else None,
-                standing=simulate and phase == 'ready', motion_ready=ready,
+                basic_state=(6 if ready else 1 if posture == 'lying' else 5) if simulate else None,
+                gait_state=0 if simulate else None,
+                motion_state=(1 if phase == 'moving' else 0) if simulate else None,
+                standing=ready and phase != 'moving', motion_ready=ready,
+                posture=(posture if phase != 'moving' else 'unknown') if simulate else 'unknown',
+                sample_monotonic=sample_monotonic if simulate else None,
                 reason=(None if ready else 'Explicit dog preparation is required') if simulate
                 else 'Dog state feedback is unavailable')

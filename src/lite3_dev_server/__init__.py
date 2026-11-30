@@ -10,7 +10,7 @@ from .api import (
     CAMERA_PROTOCOL_VERSION, CameraBackend, CameraHealth, CameraHealthStatus,
     CameraSource, CameraSourceCatalog, ControlMode, ControlStatus, DogActionCapability,
     DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogCapabilities,
-    DogFeedback, DogPhase, DogStatus, Environment, ErrorResponse, LeaseRequest, MotionOperation,
+    DogFeedback, DogPhase, DogPostureName, DogPostureStatus, Posture, DogStatus, Environment, ErrorResponse, LeaseRequest, MotionOperation,
     MotionRequest, ObservedArmState, PreflightReason, PreflightResult, PROTOCOL_HEADER,
     PROTOCOL_VERSION, ResetRequest, SimulatedArmOperation, StopRequest, TargetTransport,
     UnobservedArmState, VelocityAxis, VelocityLimit, VelocityRequest,
@@ -18,7 +18,7 @@ from .api import (
 from .camera import CameraClient, CameraClientError, CameraFrameUnavailable, CameraStream
 from .client import DevClient, DevClientError, DevClientTimeout, PreflightError
 from .managed import (
-    ActionResult, ArmJog, DogAction, LeasePolicy, ManagedAction, ManagedClient, ManagedPhase,
+    ActionResult, ArmJog, DogAction, DogPosture, LeasePolicy, ManagedAction, ManagedClient, ManagedPhase,
     SequencePolicy, SequenceResult,
 )
 from .async_managed import AsyncManagedClient
@@ -40,6 +40,7 @@ __all__ = [
     'ControlStatus', 'DevClient', 'DevClientError', 'DevClientTimeout', 'DogAction',
     'DogActionCapability', 'DogActionName', 'DogActionRequest', 'DogActionStatus',
     'DogActionStatusRequest', 'DogCapabilities', 'DogFeedback', 'DogPhase', 'DogStatus',
+    'DogPosture', 'DogPostureName', 'DogPostureStatus', 'Posture',
     'Environment', 'ErrorResponse', 'LeasePolicy', 'LeaseRequest', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionRequest', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',

@@ -48,16 +48,24 @@ class ErrorResponse(_OptionalErrorCode):
 Environment = Literal['dev', 'dist']
 ControlMode = Literal['disabled', 'readonly', 'hardware']
 TargetTransport = Literal['simulation', 'hardware']
-MotionOperation = Literal['acquire', 'dog/stand', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
+MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
+                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
 DogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'error']
 DogActionName = Literal['forward', 'backward', 'turn_left', 'turn_right']
+DogPostureName = Literal['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot']
+Posture = Literal['lying', 'standing', 'unknown']
 VelocityAxis = Literal['vx', 'vy', 'yaw']
 VelocityLimit = Literal['vx', 'vy', 'yaw', 'ttl']
 ArmJoint = Literal['b', 's', 'e', 'w', 'h']
 ArmFeedbackJoint = Literal['b', 's', 'e', 'w']
 
 
-class DogFeedback(TypedDict):
+class _OptionalDogFeedback(TypedDict, total=False):
+    posture: Posture
+    sample_monotonic: Optional[float]
+
+
+class DogFeedback(_OptionalDogFeedback):
     observed: bool
     simulated: bool
     fresh: bool
@@ -87,6 +95,13 @@ class DogActionCapability(TypedDict):
     speed_unit: Literal['m/s', 'rad/s']
 
 
+class DogPostureStatus(TypedDict):
+    id: str
+    name: DogPostureName
+    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    reason: Optional[str]
+
+
 class DogCapabilities(TypedDict):
     actions: Dict[DogActionName, DogActionCapability]
     max_duration: float
@@ -94,6 +109,7 @@ class DogCapabilities(TypedDict):
 
 class _OptionalDogStatus(TypedDict, total=False):
     capabilities: DogCapabilities
+    posture_action: Optional[DogPostureStatus]
 
 
 class DogStatus(_OptionalDogStatus):

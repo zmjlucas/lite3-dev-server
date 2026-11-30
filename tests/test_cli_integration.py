@@ -79,7 +79,7 @@ class CLIIntegrationTests(unittest.TestCase):
         self.assertEqual(state['dog']['action']['phase'], 'completed')
         self.assertFalse(state['lease_active'])
         self.assertEqual(self.calls.count('control/acquire'), 1)
-        self.assertEqual(self.calls.count('dog/stand'), 1)
+        self.assertEqual(self.calls.count('dog/stand-up-if-not'), 1)
         self.assertEqual(self.calls.count('dog/action'), 1)
         self.assertIn('control/heartbeat', self.calls)
         self.assertNotIn('dog/stop', self.calls)

@@ -375,8 +375,24 @@ class DevClient:
         return self._owned('control/heartbeat')
 
     def stand(self) -> ControlStatus:
-        """Start staged stand preparation; wait for status dog.phase == ready."""
-        return self._owned('dog/stand', motion=True)
+        """Compatibility alias for strict standUp; already standing is a conflict."""
+        return self.standUp()
+
+    def standUp(self) -> ControlStatus:
+        """Start standing from confirmed lying; already standing raises an error."""
+        return self._owned('dog/stand-up', motion=True)
+
+    def standUpIfNot(self) -> ControlStatus:
+        """Prepare standing, preserving an already standing posture."""
+        return self._owned('dog/stand-up-if-not', motion=True)
+
+    def lieDown(self) -> ControlStatus:
+        """Start lying down from confirmed standing; already lying raises an error."""
+        return self._owned('dog/lie-down', motion=True)
+
+    def lieDownIfNot(self) -> ControlStatus:
+        """Request lying down only when fresh feedback confirms standing."""
+        return self._owned('dog/lie-down-if-not', motion=True)
 
     def velocity(self, vx: float = 0.0, vy: float = 0.0, yaw: float = 0.0,
                  ttl: float = 0.3) -> ControlStatus:

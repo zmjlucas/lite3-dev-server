@@ -112,7 +112,7 @@ class Endpoint:
             value = {'lease': self.lease, 'status': control_status(lease_active=True)}
         else:
             value = control_status(lease_active=action in (
-                'control/heartbeat', 'dog/stand', 'dog/velocity', 'arm/jog',
+                'control/heartbeat', 'dog/stand-up', 'dog/velocity', 'arm/jog',
             ))
         return Response(value, self.versions)
 
@@ -128,6 +128,7 @@ class DevClientTests(unittest.TestCase):
     def test_commands_use_one_increasing_sequence_and_expected_units(self):
         self.client.acquire()
         self.client.stand()
+        self.assertTrue(self.endpoint.calls[-1][0].full_url.endswith('/api/dog/stand-up'))
         self.client.velocity(vx=0.1, vy=-0.05, yaw=0.2, ttl=0.3)
         self.client.arm_jog('b', -1, speed=2)
         bodies = [call[1] for call in self.endpoint.calls[1:]]

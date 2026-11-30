@@ -234,6 +234,10 @@ _DOG_FEEDBACK = _shape({
     'standing': _boolean,
     'motion_ready': _boolean,
     'reason': _nullable(_string),
+}, {'posture': _choice('lying', 'standing', 'unknown'), 'sample_monotonic': _nullable(_number)})
+_DOG_POSTURE = _shape({
+    'id': _string, 'name': _choice('standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'),
+    'phase': _choice('running', 'completed', 'cancelled', 'fault'), 'reason': _nullable(_string),
 })
 _DOG_ACTION = _shape({
     'id': _string,
@@ -255,7 +259,7 @@ _DOG_STATUS = _shape({
     'feedback': _DOG_FEEDBACK,
     'action': _nullable(_DOG_ACTION),
     'actions_enabled': _boolean,
-}, {'capabilities': _DOG_CAPABILITIES})
+}, {'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE)})
 _CONTROL_FIELDS: _Fields = {
     'environment': _choice(*get_args(Environment)),
     'estop': _boolean,

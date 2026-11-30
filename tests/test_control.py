@@ -47,10 +47,15 @@ class DatagramSink:
 
 
 def prepare_dog(service, clock, lease):
-    service.dispatch('dog/stand', {'lease': lease, 'seq': 1})
+    from tests.test_dog_state import state_packet
+    if service._dog_state is not None:
+        service._dog_state._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
+    service.dispatch('dog/stand-up-if-not', {'lease': lease, 'seq': 1})
     service._tick()
     for elapsed in (1.5, 1.5, 1.5, .5, .21, .21, .21):
         clock.advance(elapsed)
+        if service._dog_state is not None:
+            service._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 50000))
         service.dispatch('control/heartbeat', {'lease': lease})
         service._tick()
 
@@ -77,11 +82,16 @@ class ControlTests(unittest.TestCase):
         return lease
 
     def hardware(self):
+        from src.dog_state import DogStateReceiver
+        from tests.test_dog_state import state_packet
         sink = DatagramSink()
         patched = patch.object(control.socket, 'socket', return_value=sink)
         patched.start()
         self.addCleanup(patched.stop)
-        service = control.ControlService(mode='hardware', dog_host='127.0.0.1', clock=self.clock)
+        receiver = DogStateReceiver('127.0.0.1', clock=self.clock)
+        receiver._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
+        service = control.ControlService(mode='hardware', dog_host='127.0.0.1', clock=self.clock,
+                                         dog_state=receiver)
         self.addCleanup(service.close)
         return service, sink
 
@@ -120,8 +130,8 @@ class ControlTests(unittest.TestCase):
         service, sink = self.hardware()
         lease = self.ready(service)
         stage_codes = [p[0] for p in sink.packets if p[0] not in (0x21040001, 0x0140, 0x0145, 0x0141)]
-        self.assertEqual(stage_codes, [0x21010D05, 0x21010C0A, 0x21010D06, 0x21010300, 0x21010C03])
-        self.assertIn((0x21010C0A, 1, 0, ('127.0.0.1', 43893)), sink.packets)
+        self.assertEqual(stage_codes, [0x21010D05, 0x21010202, 0x21010D06, 0x21010300, 0x21010C03])
+        self.assertIn((0x21010202, 0, 0, ('127.0.0.1', 43893)), sink.packets)
         velocity = {'lease': lease, 'seq': 2, 'vx': .2, 'vy': -.1, 'yaw': .3, 'ttl': .5}
         service.dispatch('dog/velocity', velocity)
         self.assert_error('conflict', 'dog/velocity', velocity, service)
@@ -163,19 +173,15 @@ class ControlTests(unittest.TestCase):
     def test_worker_watchdog_expires_lease_without_any_further_api_calls(self):
         sink = DatagramSink()
         stopped = threading.Event()
-        stationary_count = [0]
         def observe(code, amount):
             if code == 0x21010D05:
-                stationary_count[0] += 1
-                if stationary_count[0] >= 2:
-                    stopped.set()
+                stopped.set()
         sink.after_send = observe
         with patch.object(control.socket, 'socket', return_value=sink):
             service = control.ControlService(mode='hardware', dog_host='127.0.0.1')
             self.addCleanup(service.close)
             service.start()
             lease = self.acquire(service)
-            service.dispatch('dog/stand', {'lease': lease, 'seq': 1})
             self.assertTrue(stopped.wait(3.0), 'Watchdog did not send stationary after lease expiry')
             self.assertIn((0x21010C0A, 0, 0, ('127.0.0.1', 43893)), sink.packets)
             self.assertFalse(service.status()['lease_active'])

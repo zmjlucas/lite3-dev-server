@@ -33,7 +33,7 @@ OBSERVER = r"""
     await until(() => !$('stand').disabled, 'acquired');
     if ($('environment').textContent.includes('dist'))
       assert(!$('notice').textContent.includes('模拟'), 'distribution acquisition describes real dog control');
-    $('stand').click();
+    $('stand-if-not').click();
     await until(() => !document.querySelector('[data-axis="vx"]').disabled, 'stand ready');
   }
   const press = () => document.querySelector('[data-axis="vx"]').dispatchEvent(
@@ -264,6 +264,17 @@ OBSERVER = r"""
     }
 
     await ready();
+    $('lie-down').click();
+    await until(async () => await count('dog/lie-down') === 1 && !$('lie-down-if-not').disabled, 'lie down');
+    assert($('posture-status').textContent.includes('趴下'), 'lying posture is visible');
+    $('lie-down-if-not').click();
+    await until(async () => await count('dog/lie-down-if-not') === 1 && !$('stand').disabled, 'conditional lying');
+    $('stand').click();
+    await until(async () => await count('dog/stand-up') === 1 && !$('stand').disabled, 'strict stand up');
+    $('stand').click();
+    await until(() => $('notice').textContent.includes('standUpIfNot'), 'strict conflict directs conditional call');
+    await until(() => !$('acquire').disabled, 'strict rejection cleanup');
+    await ready();
     await armEnvironment('legacy');
     await until(() => !$('environment').textContent.includes('dist'), 'legacy status replaces distribution status');
     assert($('notice').textContent.includes('重启') && $('acquire').disabled &&
@@ -307,7 +318,7 @@ def main():
                'camera': True, 'dog_error': None, 'delay_status': False, 'delay_arm_failure': False,
                'status_offline': False, 'arm_environment': 'distribution',
                'dog_action': None, 'dog_feedback': 'measured', 'completion_heartbeat': False,
-               'delay_action': None}
+               'delay_action': None, 'posture': 'lying', 'posture_action': None}
 
     def status():
         simulated = fixture['arm_environment'] == 'simulated'
@@ -315,8 +326,9 @@ def main():
         feedback = {'observed': True, 'simulated': fixture['dog_feedback'] == 'simulated',
                     'fresh': fixture['dog_feedback'] != 'stale',
                     'age_s': 1.5 if fixture['dog_feedback'] == 'stale' else 0.05,
-                    'basic_state': 6, 'gait_state': 0, 'motion_state': 0,
-                    'standing': True, 'motion_ready': fixture['dog_feedback'] != 'stale',
+                    'basic_state': 6 if fixture['posture'] == 'standing' else 1, 'gait_state': 0, 'motion_state': 0,
+                    'standing': fixture['posture'] == 'standing', 'posture': fixture['posture'],
+                    'motion_ready': fixture['dog_feedback'] != 'stale' and fixture['posture'] == 'standing',
                     'reason': 'fixture stale feedback' if fixture['dog_feedback'] == 'stale' else None}
         arm = {'motion_enabled': simulated or commissioned,
                'reason': 'Fixture arm state', 'simulated': simulated,
@@ -332,7 +344,7 @@ def main():
                   'dog': {'phase': fixture['phase'], 'velocity': {'vx': 0, 'vy': 0, 'yaw': 0},
                           'limits': {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3}, 'error': fixture['dog_error'],
                           'stop_verified': False, 'simulated': simulated, 'motion_enabled': not commissioned,
-                          'feedback': feedback, 'action': fixture['dog_action'],
+                          'feedback': feedback, 'action': fixture['dog_action'], 'posture_action': fixture['posture_action'],
                           'actions_enabled': not commissioned and fixture['phase'] == 'ready' and feedback['motion_ready']},
                   'arm': arm}
         if fixture['arm_environment'] != 'legacy':
@@ -428,8 +440,19 @@ def main():
                 fixture['lease'] = 'browser-lease-' + str(len(calls))
                 self.reply(200, {'status': status(), 'lease': fixture['lease']})
                 return
-            if action == 'dog/stand':
-                fixture['phase'] = 'ready'
+            if action in ('dog/stand-up', 'dog/stand-up-if-not', 'dog/lie-down', 'dog/lie-down-if-not'):
+                standing = action.startswith('dog/stand-up')
+                target = 'standing' if standing else 'lying'
+                name = 'standUp' if standing else 'lieDown'
+                if action.endswith('-if-not'):
+                    name += 'IfNot'
+                elif fixture['posture'] == target:
+                    self.reply(409, {'error': 'Already at target. Call ' + name + 'IfNot() explicitly.'})
+                    return
+                fixture['posture'] = target
+                fixture['phase'] = 'ready' if standing else 'disarmed'
+                fixture['posture_action'] = dict(id='posture-' + str(len(calls)), name=name,
+                                                 phase='completed', reason=None)
             elif action == 'dog/action':
                 delayed = fixture['delay_action']
                 fixture['delay_action'] = None

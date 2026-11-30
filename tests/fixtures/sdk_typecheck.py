@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from lite3_dev_server import (
     ArmCapabilities, ArmJoint, ArmOperation, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogFeedback, DogPhase,
-    Environment, ActionResult, ArmJog, AsyncManagedClient, DogAction, ManagedClient, ManagedPhase, SequenceResult,
+    Environment, ActionResult, ArmJog, AsyncManagedClient, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrameUnavailable,
@@ -142,6 +142,23 @@ def guarded_action(url: str, target: TargetTransport) -> PreflightResult:
         if decision['ok']:
             robot.stand()
         return decision
+
+
+def direct_postures(robot: DevClient) -> Tuple[ControlStatus, ControlStatus, ControlStatus, ControlStatus]:
+    return robot.standUp(), robot.standUpIfNot(), robot.lieDown(), robot.lieDownIfNot()
+
+
+def managed_postures(robot: ManagedClient) -> Tuple[ActionResult, ActionResult, ActionResult, ActionResult]:
+    return robot.standUp(), robot.standUpIfNot(), robot.lieDown(), robot.lieDownIfNot()
+
+
+async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
+    await robot.standUp()
+    await robot.standUpIfNot()
+    await robot.lieDown()
+    await robot.lieDownIfNot()
+    return await robot.run_sequence([DogPosture('standUpIfNot'), DogPosture('lieDown')],
+                                    policy='completed_only')
 
 
 def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:

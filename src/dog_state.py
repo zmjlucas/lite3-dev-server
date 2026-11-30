@@ -170,31 +170,54 @@ class DogStateReceiver:
 
     def snapshot(self):
         with self._lock:
-            sample = self._sample
-            age = None if sample is None else max(0.0, self._clock() - self._received_at)
-            fresh = sample is not None and age <= MAX_AGE and not self._closed
-            ready = bool(fresh and sample['basic_state'] == 6
-                         and sample['gait_state'] == 0
-                         and sample['motion_state'] in (0, 1) and sample['balanced'])
-            standing = bool(ready and sample['motion_state'] == 0)
-            reason = self._reason
-            if sample is not None:
-                if not fresh:
-                    reason = 'Dog state feedback is stale'
-                elif not ready:
-                    reason = 'Dog must be balanced in the low-speed standing or walking state'
-            return {
-                'observed': sample is not None,
-                'simulated': False,
-                'fresh': fresh,
-                'age_s': age,
-                'basic_state': sample['basic_state'] if sample else None,
-                'gait_state': sample['gait_state'] if sample else None,
-                'motion_state': sample['motion_state'] if sample else None,
-                'standing': standing,
-                'motion_ready': ready,
-                'reason': reason,
-            }
+            return self._snapshot_locked()
+
+    def guarded_posture_send(self, expected, send):
+        """Hold telemetry publication until one bounded posture write completes.
+
+        The caller owns the control lock first. The callback only writes the
+        datagram; it must not acquire this receiver lock or wait for feedback.
+        """
+        with self._lock:
+            feedback = self._snapshot_locked()
+            if not feedback['fresh'] or feedback['posture'] != expected:
+                raise ValueError('Dog posture changed or feedback expired before toggle dispatch')
+            return send()
+
+    def _snapshot_locked(self):
+        sample = self._sample
+        age = None if sample is None else max(0.0, self._clock() - self._received_at)
+        fresh = sample is not None and age <= MAX_AGE and not self._closed
+        ready = bool(fresh and sample['basic_state'] == 6
+                     and sample['gait_state'] == 0
+                     and sample['motion_state'] in (0, 1) and sample['balanced'])
+        standing = bool(ready and sample['motion_state'] == 0)
+        posture = 'unknown'
+        if fresh and sample['motion_state'] == 0 and sample['balanced']:
+            if sample['basic_state'] == 1:
+                posture = 'lying'
+            elif sample['basic_state'] == 6:
+                posture = 'standing'
+        reason = self._reason
+        if sample is not None:
+            if not fresh:
+                reason = 'Dog state feedback is stale'
+            elif not ready:
+                reason = 'Dog must be balanced in the low-speed standing or walking state'
+        return {
+            'observed': sample is not None,
+            'simulated': False,
+            'fresh': fresh,
+            'age_s': age,
+            'basic_state': sample['basic_state'] if sample else None,
+            'gait_state': sample['gait_state'] if sample else None,
+            'motion_state': sample['motion_state'] if sample else None,
+            'standing': standing,
+            'motion_ready': ready,
+            'posture': posture,
+            'sample_monotonic': self._received_at if sample else None,
+            'reason': reason,
+        }
 
     def _invalidate(self, reason):
         with self._lock:

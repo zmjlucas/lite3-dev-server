@@ -67,9 +67,19 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
         action = dog['action']
         if action is not None and action['phase'] == 'running':
             block('action_running', 'Stop the current timed dog action before further motion')
-        if operation == 'dog/stand':
-            if dog['phase'] != 'disarmed':
-                block('dog_not_disarmed', 'Stop and acquire again before preparing the dog')
+        if operation in ('dog/stand', 'dog/stand-up', 'dog/stand-up-if-not', 'dog/lie-down', 'dog/lie-down-if-not'):
+            if dog['phase'] not in ('disarmed', 'ready'):
+                block('dog_busy', 'Stop current motion or wait for posture completion')
+            feedback = dog['feedback']
+            posture = feedback.get('posture', 'unknown')
+            if (not feedback['fresh'] or posture not in ('lying', 'standing') or
+                    feedback['simulated'] != (target == 'simulation') or
+                    feedback['observed'] != (target == 'hardware')):
+                block('feedback_unavailable', 'Fresh stationary posture feedback is required')
+            destination = 'lying' if operation.startswith('dog/lie-down') else 'standing'
+            if posture == destination and not operation.endswith('-if-not'):
+                hint = 'lieDownIfNot' if destination == 'lying' else 'standUpIfNot'
+                block('already_at_target', 'Dog is already {}. Call {}() explicitly.'.format(destination, hint))
         elif operation == 'dog/velocity':
             if dog['phase'] not in ('ready', 'moving'):
                 block('dog_not_ready', 'Explicit dog preparation is required')

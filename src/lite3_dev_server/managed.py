@@ -12,7 +12,7 @@ from types import TracebackType
 from typing import Callable, List, Literal, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union, cast
 
 from . import _responses
-from .api import ArmDiagnosticOperation, ArmJoint, ArmOperation, ControlStatus, DogActionName
+from .api import ArmDiagnosticOperation, ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName
 from .client import DevClient, DevClientError
 from .validation import validate_arm_jog, validate_dog_action
 
@@ -23,6 +23,8 @@ SequencePolicy = Literal['completed_only']
 _Response = TypeVar('_Response')
 _TERMINAL = ('completed', 'cancelled', 'fault', 'commanded_unverified')
 _JOINT_LIMITS = {'b': 180.0, 's': 90.0, 'e': 90.0, 'w': 90.0, 'h': 45.0}
+_POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-not',
+                  'lieDown': 'dog/lie-down', 'lieDownIfNot': 'dog/lie-down-if-not'}
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,13 @@ class DogAction:
 
 
 @dataclass(frozen=True)
+class DogPosture:
+    """Strict or conditional posture operation, also usable in run_sequence."""
+
+    name: DogPostureName
+
+
+@dataclass(frozen=True)
 class ArmJog:
     """Relative joint degrees and degrees/second; hardware requires commissioning."""
 
@@ -43,7 +52,7 @@ class ArmJog:
     speed: float = 1.0
 
 
-ManagedAction = Union[DogAction, ArmJog]
+ManagedAction = Union[DogAction, DogPosture, ArmJog]
 
 
 @dataclass(frozen=True)
@@ -91,10 +100,13 @@ def _number(value: float, name: str, maximum: Optional[float] = None) -> None:
 def _validate(action: ManagedAction) -> None:
     if isinstance(action, DogAction):
         validate_dog_action(action.name, action.speed, action.duration)
+    elif isinstance(action, DogPosture):
+        if action.name not in _POSTURE_PATHS:
+            raise ValueError('Unsupported dog posture operation')
     elif isinstance(action, ArmJog):
         validate_arm_jog(action.joint, action.delta, action.speed)
     else:
-        raise ValueError('Expected a DogAction or ArmJog')
+        raise ValueError('Expected a DogAction, DogPosture or ArmJog')
 
 
 def _available(state: ControlStatus) -> None:
@@ -108,9 +120,13 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     _available(state)
     positions = dict(state['arm']['position_deg'] or {})
     for action in actions:
-        if isinstance(action, DogAction):
+        if isinstance(action, (DogAction, DogPosture)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
+            if isinstance(action, DogPosture):
+                if 'posture_action' not in state['dog']:
+                    raise _Abort('fault', 'Target does not support posture operations')
+                continue
             axis: Literal['vx', 'yaw'] = 'vx' if action.name in ('forward', 'backward') else 'yaw'
             if action.speed > state['dog']['limits'][axis]:
                 raise _Abort('fault', 'Dog speed exceeds the target capability')
@@ -277,6 +293,18 @@ class ManagedClient:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
 
+    def standUp(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('standUp'), timeout=timeout)
+
+    def standUpIfNot(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('standUpIfNot'), timeout=timeout)
+
+    def lieDown(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('lieDown'), timeout=timeout)
+
+    def lieDownIfNot(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('lieDownIfNot'), timeout=timeout)
+
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                      timeout: float = 60.0) -> SequenceResult:
         """Validate every step first; advance only after confirmed completed results."""
@@ -366,7 +394,7 @@ class ManagedClient:
         return self._request(execution, path, _responses.control_status, body)
 
     def _prepare_dog(self, step: _Step, execution: _Execution) -> None:
-        step.status = self._motion(step, execution, 'dog/stand')
+        step.status = self._motion(step, execution, 'dog/stand-up-if-not')
         while True:
             step.check(execution)
             assert step.status is not None
@@ -383,7 +411,17 @@ class ManagedClient:
 
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
-        if isinstance(action, DogAction):
+        if isinstance(action, DogPosture):
+            assert step.status is not None
+            previous_posture = step.status['dog'].get('posture_action')
+            step.status = self._motion(step, execution, _POSTURE_PATHS[action.name])
+            accepted_posture = step.status['dog'].get('posture_action')
+            if (accepted_posture is None or not accepted_posture['id'] or
+                    accepted_posture['name'] != action.name or
+                    (previous_posture is not None and accepted_posture['id'] == previous_posture['id'])):
+                raise _Abort('unknown', 'Posture submission did not acknowledge a new matching operation')
+            step.action_id = accepted_posture['id']
+        elif isinstance(action, DogAction):
             self._prepare_dog(step, execution)
             assert step.status is not None
             previous = step.status['dog']['action']
@@ -429,7 +467,12 @@ class ManagedClient:
     @staticmethod
     def _terminal(step: _Step) -> Optional[ActionResult]:
         phase: str
-        if isinstance(step.action, DogAction):
+        if isinstance(step.action, DogPosture):
+            posture = step.status['dog'].get('posture_action') if step.status is not None else None
+            if posture is None or posture['id'] != step.action_id:
+                raise _Abort('unknown', 'Acknowledged posture operation is missing or superseded')
+            phase, reason = posture['phase'], posture['reason']
+        elif isinstance(step.action, DogAction):
             action = step.status['dog']['action'] if step.status is not None else None
             if action is None or action['id'] != step.action_id:
                 raise _Abort('unknown', 'Acknowledged dog action is missing or superseded')
@@ -444,7 +487,7 @@ class ManagedClient:
         return None
 
     def _read(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
-        if isinstance(step.action, DogAction):
+        if isinstance(step.action, (DogAction, DogPosture)):
             step.status = self._request(execution, 'status', _responses.control_status)
         else:
             step.operation = self._request(execution, 'arm/operation', _responses.arm_operation,
@@ -475,6 +518,13 @@ class ManagedClient:
         while result.phase == 'completed':
             execution.check()
             assert step.status is not None
+            if isinstance(step.action, DogPosture):
+                observed = self._terminal(step)
+                if observed is None:
+                    raise _Abort('unknown', 'Completed posture lost its terminal state')
+                result = observed
+                if result.phase != 'completed':
+                    return result
             dog = step.status['dog']
             if dog['error'] or dog['phase'] == 'error' or step.status['estop']:
                 raise _Abort('fault', dog['error'] or 'Dog stop recovery failed or was interrupted')
@@ -519,13 +569,35 @@ class ManagedClient:
                 try:
                     released = self._client._request('control/release', _responses.control_status,
                                                      {'lease': step.token}, timeout=self._request_timeout)
+                    if isinstance(action, DogPosture):
+                        step.status = released
+                    if result is not None and result.phase == 'completed' and isinstance(action, DogPosture):
+                        step.status = released
+                        result = replace(result, status=released)
+                        try:
+                            result = self._wait_dog_stop(step, execution, result)
+                        except _Abort as error:
+                            result = step.result(error.phase, error.reason)
                     if result is not None and result.phase in ('cancelled', 'timed_out', 'fault', 'unknown'):
                         operation = released['arm'].get('operation')
                         if operation is None or operation['operation_id'] != step.action_id:
                             operation = result.operation
-                        result = replace(result, status=released, operation=operation)
+                        evidence = step.status if isinstance(action, DogPosture) else released
+                        result = replace(result, status=evidence, operation=operation)
                 except DevClientError as error:
-                    if result is not None and error.status != 409:
+                    if (result is not None and result.phase == 'completed' and
+                            isinstance(action, DogPosture) and error.status == 409):
+                        # The lease may have expired or been superseded during cleanup.
+                        # Observe the acknowledged operation and stop state before success.
+                        try:
+                            step.status = self._request(execution, 'status', _responses.control_status)
+                            result = self._wait_dog_stop(step, execution, result)
+                        except _Abort as aborted:
+                            result = replace(step.result(aborted.phase, aborted.reason), cleanup_error=str(error))
+                        except DevClientError as observation_error:
+                            result = replace(result, phase='unknown', reason=str(observation_error),
+                                             cleanup_error=str(error))
+                    elif result is not None and error.status != 409:
                         result = replace(result, cleanup_error=str(error),
                                          phase='unknown' if result.phase == 'completed' else result.phase)
         assert result is not None

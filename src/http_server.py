@@ -193,7 +193,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         allowed = {"control/acquire", "control/heartbeat", "control/release", "control/estop",
                    "control/reset", "dog/stand", "dog/velocity", "dog/action", "dog/action/status",
                    "dog/stop", "arm/jog", "arm/state", "arm/reconnect", "arm/action", "arm/operation",
-                   "arm/stop"}
+                   "arm/stop", "dog/stand-up", "dog/stand-up-if-not", "dog/lie-down", "dog/lie-down-if-not"}
         if action not in allowed:
             self._json(404, {"error": "Unknown control operation"})
             return

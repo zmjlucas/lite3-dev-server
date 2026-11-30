@@ -94,7 +94,10 @@
     </section>
     <section class="card">
       <div class="card-head"><div><div class="eyebrow">03 / Quadruped</div><h2>机器狗控制</h2></div><span id="dog-phase" class="pill">未准备</span></div>
-      <div class="status-line"><div><strong>先准备，再选择移动方式</strong><div class="muted">站立准备约 6 秒；切换窗口或断线会请求停止。</div></div><button id="stand" class="primary" disabled>站立准备</button></div>
+      <div class="status-line"><div><strong>姿态与移动准备</strong><div class="muted">根据新鲜反馈确认姿态；切换窗口或断线会请求停止。</div></div></div>
+      <div class="row"><button id="stand" class="primary" disabled>起立</button><button id="stand-if-not" disabled>按需起立 / 准备</button><button id="lie-down" disabled>趴下</button><button id="lie-down-if-not" disabled>按需趴下</button></div>
+      <p class="muted">起立、趴下要求当前处于相反姿态；按需操作允许已处于目标姿态。</p>
+      <div id="posture-status" class="muted" role="status">等待姿态反馈。</div>
       <h3>定时动作</h3>
       <div class="row action-controls">
         <label>动作<select id="dog-action-name"><option value="forward">前进</option><option value="backward">后退</option><option value="turn_left">左转</option><option value="turn_right">右转</option></select></label>
@@ -176,7 +179,11 @@ function render() {
   $('estop').disabled = state?.mode === 'readonly';
   $('reset').disabled = !(state?.estop || dog.error);
   $('dog-stop').disabled = state?.mode === 'readonly';
-  $('stand').disabled = !usable || !lease || motionBusy || dogActionActive || dog.motion_enabled === false || Boolean(hold) || ['preparing', 'stopping', 'error', 'ready', 'moving'].includes(dog.phase);
+  const postureBlocked = !usable || !lease || motionBusy || dogActionActive || dog.motion_enabled === false || Boolean(hold) || !['disarmed', 'ready'].includes(dog.phase);
+  for (const id of ['stand', 'stand-if-not', 'lie-down', 'lie-down-if-not']) $(id).disabled = postureBlocked;
+  const postureAction = dog.posture_action;
+  const postureName = ({lying: '趴下', standing: '站立', unknown: '未知 / 转换中'})[dog.feedback?.posture] || '未知';
+  $('posture-status').textContent = `当前姿态：${postureName}${postureAction ? ' · ' + (actionPhases[postureAction.phase] || postureAction.phase) + (postureAction.reason ? ' · ' + postureAction.reason : '') : ''}`;
   const dogPhase = state?.estop ? '软件急停已锁定' : phaseLabels[dog.phase] || '等待状态';
   $('dog-phase').textContent = dog.simulated ? '模拟 · ' + dogPhase : dogPhase;
   for (const button of driveButtons) button.disabled = !usable || !lease || motionBusy || dogActionActive || dog.motion_enabled === false || !['ready', 'moving'].includes(dog.phase) || Boolean(hold && hold.button !== button);
@@ -321,7 +328,7 @@ async function acquire() {
     }
     startHeartbeat(stamp);
     const instructions = ['已获取控制权。'];
-    if (state.dog?.motion_enabled) instructions.push('机器狗需要先点击「站立准备」。');
+    if (state.dog?.motion_enabled) instructions.push('移动前请点击「按需起立 / 准备」。');
     if (state.arm?.simulated) instructions.push('模拟机械臂可直接点动。');
     else if (state.arm?.capabilities) instructions.push('请查看机械臂诊断状态。');
     notice(instructions.join(''));
@@ -340,7 +347,7 @@ async function owned(action, values = {}) {
     if (stamp === epoch) {
       if (action === 'dogAction') dogActionId = data.dog?.action?.id || null;
       updateState(data);
-      if (action === 'stand' && hasEnvironment()) notice(state.dog?.simulated ? '模拟站立准备已接受，请等待「已准备」。' : '站立准备已接受，请等待「已准备」并查看机器狗反馈。');
+      if (['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'].includes(action) && hasEnvironment()) notice(state.dog?.posture_action?.phase === 'completed' ? '已确认目标姿态。' : '姿态请求已接受，请等待动作完成并查看机器狗反馈。');
       if (action === 'dogAction' && lease) notice('定时动作已开始，页面持续发送心跳；切换窗口会请求停止。');
     }
   } catch (error) { if (stamp === epoch) fail(error); }
@@ -398,7 +405,10 @@ $('dog-stop').addEventListener('click', () => stop());
 $('arm-stop').addEventListener('click', () => stop('armStop', '已请求取消机械臂动作并释放控制权；保持结果请查看动作状态。'));
 $('estop').addEventListener('click', () => stop('estop', '已请求锁定软件急停；实体停止状态仍需现场确认。'));
 $('reset').addEventListener('click', () => stop('reset', '已请求复位软件急停。请手动获取控制权；复位不会启动运动。'));
-$('stand').addEventListener('click', () => owned('stand'));
+$('stand').addEventListener('click', () => owned('standUp'));
+$('stand-if-not').addEventListener('click', () => owned('standUpIfNot'));
+$('lie-down').addEventListener('click', () => owned('lieDown'));
+$('lie-down-if-not').addEventListener('click', () => owned('lieDownIfNot'));
 $('dog-action-name').addEventListener('change', () => {
   const turning = $('dog-action-name').value.startsWith('turn_');
   $('dog-action-speed-label').textContent = turning ? '速度 (rad/s)' : '速度 (m/s)';

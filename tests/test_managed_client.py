@@ -72,7 +72,7 @@ class ManagedEndpoint:
                     self.state['lease_active'] = False
                     self.state['dog']['phase'] = 'disarmed'
                 value = self.state
-            elif path == 'dog/stand':
+            elif path == 'dog/stand-up-if-not':
                 self.state['dog']['phase'] = 'ready'
                 self.state['dog']['actions_enabled'] = True
                 value = self.state

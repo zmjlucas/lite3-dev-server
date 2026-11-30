@@ -78,6 +78,14 @@ async function main() {
   assert.equal(calls[0].body, undefined);
   await client.acquire('browser-console');
   assert.deepEqual(calls.at(-1).body, {owner: 'browser-console'});
+  await client.stand('owned', 5);
+  assert.equal(calls.at(-1).url, '/api/dog/stand-up', 'legacy alias must fail closed on old voice-based servers');
+  for (const [method, route] of [['standUp', 'stand-up'], ['standUpIfNot', 'stand-up-if-not'],
+                                ['lieDown', 'lie-down'], ['lieDownIfNot', 'lie-down-if-not']]) {
+    await client[method]('owned', 6);
+    assert.equal(calls.at(-1).url, '/api/dog/' + route);
+    assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 6});
+  }
   await client.velocity('owned', 7, {vx: 0.1, ttl: 0.4});
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 7, vx: 0.1, vy: 0, yaw: 0, ttl: 0.4});
   await client.armJog('owned', 8, {joint: 'e', delta: 1, speed: 2});

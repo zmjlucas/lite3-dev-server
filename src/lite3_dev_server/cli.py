@@ -133,7 +133,7 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
     if _is_motion(args):
         post('control/acquire', {'owner': 'lite3-control'})
         if args.command.startswith('dog.'):
-            post('dog/stand', {'lease': '<SDK lease>', 'seq': '<SDK sequence>'})
+            post('dog/stand-up-if-not', {'lease': '<SDK lease>', 'seq': '<SDK sequence>'})
             post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='until standing readiness')
             post('dog/action', {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
                                 'name': args.command.split('.')[1], 'speed': args.speed, 'duration': args.duration})
@@ -256,7 +256,7 @@ def _pause(cancellation: _Cancellation, deadline: float, stage: str) -> None:
 
 
 def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> ControlStatus:
-    state = cancellation.call(client.stand)
+    state = cancellation.call(client.standUpIfNot)
     deadline = time.monotonic() + args.wait_timeout
     while not state['dog']['actions_enabled']:
         if state['dog']['phase'] == 'error' or not state['lease_active'] or state['estop']:

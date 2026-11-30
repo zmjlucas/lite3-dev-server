@@ -107,7 +107,7 @@ python3 src/launcher.py service restart ysc@192.168.1.103
 
 The installer grants `CAP_NET_RAW` when capture is selected for real hardware dog control, bounds the service capabilities to that capability, and keeps it running as the deployment user. Manual launches need equivalent permission. A kernel socket filter selects the robot's state uploads; the receiver checks the interface's local IPv4 destinations, IPv4/UDP lengths and checksums, and rejects fragmented traffic. Its existing 0.5-second freshness limit includes capture-queue delays. Missing permission or stopped uploads leave timed actions unavailable with a reason in `dog.feedback.reason`. Transient interface failures retry once per second and refresh local addresses on reopen; restart the service after changing interface addresses while capture is running. `/api/diagnostics` reports the selected interface in `runtime.config.dog_state_interface`.
 
-With the interface option omitted, the default exclusive UDP listener requires a free port. An occupied port leaves predefined actions unavailable; camera and HTTP service continue operating. Existing raw stand, velocity and stop controls retain their established restrictions.
+With the interface option omitted, the default exclusive UDP listener requires a free port. An occupied port leaves posture changes and predefined actions unavailable; camera and HTTP service continue operating. Posture requests require fresh measured state. Stop remains available without posture feedback.
 
 The decoder accepts two exact `0x0901` layouts: the legacy 200-byte `RobotState` in a 212-byte upload, and the modern 208-byte structure in a 220-byte upload. The legacy layout uses four-byte packing and has no policy field; its offsets are covered by a real sz0udr capture. The modern layout follows the pinned upstream [Lite3_ROS protocol.hpp](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/include/protocol.hpp#L29-L55). Header size and actual length must agree. Both layouts require fresh, balanced low-speed posture before enabling a timed action.
 
@@ -120,7 +120,7 @@ The read-only R5 helper sends `{"T":105}` and validates `T=1051` replies. The ga
 ## Control lifecycle and limits
 
 1. Acquire the sole control lease. It expires after two seconds without heartbeat.
-2. Explicitly prepare the dog using `dog/stand`. It sends the stock explicit stand sequence and waits about 5.6 seconds while the caller renews the lease. `dog.phase == "ready"` records completion of that command sequence. A predefined action also requires fresh measured standing feedback.
+2. Explicitly prepare the dog using `dog/stand-up` from a confirmed lying posture, or `dog/stand-up-if-not` to accept an already standing dog. A needed posture change sends `(0x21010202, 0, 0)` once, waits for fresh target feedback received after dispatch, then configures movement mode, low-speed gait and autonomous mode. Continue renewing the lease while preparing. `dog.phase == "ready"` includes observed standing and completion of the mode sequence. The entire posture operation has a 10-second server deadline; simulation models the physical transition as five seconds.
 3. Start one predefined action, or send bounded velocities with increasing sequence numbers and a short TTL (at most 0.5 seconds). Renewing a lease leaves both the action duration and velocity TTL unchanged.
 4. Stop/release, expired lease or command, communication failure and service shutdown cancel pending motion and stand stages. A stop revokes the lease, so subsequent movement requires reacquiring and preparing again.
 5. Software emergency stop latches and rejects motion. Explicit reset with the currently observed `safety_revision` clears the latch; it does not reacquire control or resume movement.
@@ -156,9 +156,36 @@ Keep the returned action `id` to query it through `POST /api/dog/action/status` 
 
 An action lookup requires only the ID and leaves leases, control sequences, action timing and motion unchanged. The writer remains responsible for advancing deadlines and stopping motion. A lookup can briefly report `running` with `remaining_s=0` while the writer processes a due deadline.
 
-Dog sends use the stock little-endian `<III` and `<IIId` formats. An independent worker maintains 20 Hz heartbeat/velocity output. Every hardware dog stop path, including release, expiry and shutdown, repeats ten bounded bursts. Each burst first attempts the vendor's voice cancellation (`0x21010C0A`, value `0`) to end the persistent voice stand action started by `dog/stand`, then heartbeat, zero forward/lateral/yaw and stationary packets. Each packet is attempted independently, including when cancellation fails. There is no UDP acknowledgement; a successful send does not prove execution or physical stop. This service does not send the vendor's separate soft-estop opcode, torque-release or posture-toggle commands.
+Dog sends use the stock little-endian `<III` and `<IIId` formats. An independent worker maintains 20 Hz heartbeat/velocity output. Every hardware dog stop path, including release, expiry and shutdown, repeats ten bounded bursts. Each burst first attempts the vendor's voice cancellation (`0x21010C0A`, value `0`) to clear legacy voice actions from other controllers, then heartbeat, zero forward/lateral/yaw and stationary packets. Each packet is attempted independently, including when cancellation fails. Posture changes always use `0x21010202`; this service never starts a voice action. Stop and cancellation never send a posture toggle. There is no UDP acknowledgement; a successful send does not prove execution or physical stop. The separate soft-estop and torque-release opcodes remain unused.
 
 Software emergency stop latches motion and requests cancellation. Dog hardware mode attempts the bounded zero-velocity and stationary burst. In the arm-only diagnostics configuration, cancellation may submit one bounded base or elbow hold if command history and feedback are still credible. OS stalls, process termination, power loss or controller failure can defeat software stopping. Retain the physical stop procedure and clear operating space. Command TTL is a server deadline. Physical stopping remains unverified.
+
+## Posture functions
+
+`DevClient`, `ManagedClient`, `AsyncManagedClient` and the browser client expose these methods:
+
+| Method | Required starting posture | Already at target |
+| --- | --- | --- |
+| `standUp()` | Lying down | Error directing the caller to `standUpIfNot()` |
+| `standUpIfNot()` | Lying or standing | Preserve posture and finish any required movement preparation |
+| `lieDown()` | Standing still | Error directing the caller to `lieDownIfNot()` |
+| `lieDownIfNot()` | Lying or standing | Succeed without a toggle |
+
+The server checks fresh feedback when accepting the request and again immediately before the toggle. `dog.feedback.posture` is `lying`, `standing` or `unknown`. Lying requires basic state `1`; standing requires basic state `6`. Both require stationary, balanced feedback no older than 0.5 seconds. Standing posture classification is independent of gait; timed movement still requires low-speed gait. Missing, stale, moving, transitional or unrecognized state (including firmware state `98`) rejects every posture operation, including conditional calls. Confirm the firmware's state mapping before treating an undocumented value as lying or standing.
+
+Posture requests return status immediately. `dog.posture_action` contains `id`, `name`, `phase` (`running`, `completed`, `cancelled`, `fault`) and `reason`. Direct clients must maintain their lease and poll this operation. The server requires a newer `sample_monotonic` than the send time to confirm an actual transition. A timeout or uncertain send ends the operation without replaying the toggle. A completed lying operation leaves the direct caller's lease active. Stop and release preserve physical posture; `dog.phase='disarmed'` describes control ownership/readiness.
+
+Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with the conditional-method hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing `stand()` method and `/api/dog/stand` now have strict semantics and reject an already standing dog. Updated client aliases use the new `/api/dog/stand-up` route, so an older server rejects the request without entering its legacy voice-start path. Upgrade the server before using these clients. Replace repeated preparation calls with explicit `standUpIfNot()` calls.
+
+```python
+async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+    result = await robot.standUpIfNot(timeout=15)
+    if result.phase != 'completed':
+        raise RuntimeError(result.reason)
+    result = await robot.lieDown(timeout=15)
+```
+
+For sequences, use `DogPosture('standUp')`, `DogPosture('standUpIfNot')`, `DogPosture('lieDown')` or `DogPosture('lieDownIfNot')` alongside `DogAction` and `ArmJog`. Each step receives its own lease. Simulation retains posture across stop/release, so strict repeated requests fail just as they do with observed hardware feedback.
 
 ## HTTP contract
 
@@ -179,7 +206,11 @@ See [R5 status and profile tooling](R5_DIAGNOSTICS.md) for the state values and 
 | `/api/control/release` | `{"lease":"..."}` |
 | `/api/control/estop` | `{}`; any LAN client can stop |
 | `/api/control/reset` | `{"revision":"<observed safety_revision>"}`; stale revisions are rejected |
-| `/api/dog/stand` | `{"lease":"...","seq":1}` |
+| `/api/dog/stand-up` | `{"lease":"...","seq":1}`; strict stand-up |
+| `/api/dog/stand-up-if-not` | `{"lease":"...","seq":1}`; accept an already standing posture |
+| `/api/dog/lie-down` | `{"lease":"...","seq":2}`; strict lie-down |
+| `/api/dog/lie-down-if-not` | `{"lease":"...","seq":2}`; accept an already lying posture |
+| `/api/dog/stand` | `{"lease":"...","seq":1}`; compatibility alias for strict stand-up |
 | `/api/dog/velocity` | `{"lease":"...","seq":2,"vx":0.1,"vy":0,"yaw":0,"ttl":0.3}` |
 | `/api/dog/action` | `{"lease":"...","seq":2,"name":"forward","speed":0.1,"duration":1.0}`; all fields are required; returns control status immediately |
 | `/api/dog/action/status` | `{"id":"<action_id>"}`; ID must be a string of 1–128 characters; returns `DogActionStatus` without a lease or sequence |
@@ -334,7 +365,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The managed client acquires a private lease, prepares the dog, waits for ready state and fresh standing feedback, and renews the lease while polling the acknowledged action ID. The server marks a timed dog action `completed` before its stop writer finishes. Both managed clients join the renewal worker and wait for `dog.phase='disarmed'` before returning `completed`, within the same execution deadline. A stop error or estop produces `fault`; a superseded action or recovery state produces `unknown`. Each subsequent step acquires a fresh lease and prepares again:
+The managed client acquires a private lease, prepares the dog using the conditional stand-up operation, waits for ready state and fresh standing feedback, and renews the lease while polling the acknowledged action ID. An already standing dog keeps its posture between actions. The server marks a timed dog action `completed` before its stop writer finishes. Both managed clients join the renewal worker and wait for `dog.phase='disarmed'` before returning `completed`, within the same execution deadline. A stop error or estop produces `fault`; a superseded action or recovery state produces `unknown`. Each subsequent step acquires a fresh lease and prepares again:
 
 ```python
 import asyncio
@@ -397,9 +428,9 @@ Choose `DevClient(url, target="simulation")` for dev simulation or `DevClient(ur
 
 With a target selected, acquisition checks status before requesting a lease and checks the returned status again. A rejected acquisition response triggers a release scoped to the returned lease. Each motion call fetches a fresh status, checks that the same local ownership session is still current, and applies the advertised limits before submitting a command. Stops and heartbeats remain independently callable. The server validates every submitted command against its current state.
 
-`robot.preflight(operation)` sends only a status GET. Pass `status=state` to evaluate an already received snapshot without I/O. It returns `PreflightResult` with `ok`, `operation`, `target`, `status` and `reasons`, whose entries contain stable local `code` and readable `message` fields. `parameters={...}` additionally validates the complete motion parameters, excluding lease/sequence. Supported operations are `acquire`, `dog/stand`, `dog/velocity`, `dog/action`, `arm/jog` and `arm/action`.
+`robot.preflight(operation)` sends only a status GET. Pass `status=state` to evaluate an already received snapshot without I/O. It returns `PreflightResult` with `ok`, `operation`, `target`, `status` and `reasons`, whose entries contain stable local `code` and readable `message` fields. `parameters={...}` additionally validates the complete motion parameters, excluding lease/sequence. Supported operations are `acquire`, the five posture routes above, `dog/velocity`, `dog/action`, `arm/jog` and `arm/action`.
 
-Preparation and action readiness are separate checks. A disarmed dog with output enabled can start `dog/stand` before standing feedback exists. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback matching the selected transport. `lease_active` alone cannot establish ownership. Older service responses remain decodable; guarded timed actions require the new `dog.capabilities` metadata.
+Preparation and action readiness are separate checks. Starting posture preparation requires fresh feedback confirming a permitted source posture. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback matching the selected transport. `lease_active` alone cannot establish ownership. Older service responses remain decodable; posture calls require a server supporting the new routes and posture feedback, and guarded timed actions require `dog.capabilities` metadata.
 
 Common reason codes include `transport_mismatch`, `environment_mismatch`, `control_disabled`, `control_readonly`, `estop_latched`, `control_error`, `capability_unavailable`, `lease_busy`, `lease_required`, `dog_not_disarmed`, `dog_not_ready`, `feedback_unavailable`, `action_running`, `arm_busy`, `stop_in_progress` and `invalid_parameters`. Automatic status/capability blockers raise `PreflightError`, which subclasses `DevClientError` and exposes the decision as `.result`. Its `.status` and `.code` are `None`; local reason codes live in `.result["reasons"]`. Invalid offline motion parameters raise `DevClientError` before any request. Parameter and capability blockers preserve a live local lease. In target mode, fresh status confirming `lease_active=false` clears that session's expired token; reacquisition remains explicit. Public `preflight("acquire")` also blocks an existing or pending local acquisition.
 
@@ -426,7 +457,7 @@ from lite3_dev_server import DevClient, DevClientError
 
 with DevClient('http://127.0.0.1:8080', target='simulation') as robot:
     robot.acquire('offline-demo')
-    state = robot.stand()
+    state = robot.standUpIfNot()
     deadline = time.monotonic() + 10
     while not robot.preflight('dog/action', status=state)['ok']:
         if time.monotonic() >= deadline:

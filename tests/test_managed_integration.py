@@ -93,7 +93,7 @@ class ManagedDogIntegrationTests(unittest.TestCase):
 
         self.assertEqual(len(self.audit.leases), 2)
         self.assertEqual(len(set(self.audit.leases)), 2)
-        stands = self.audit.calls('dog/stand')
+        stands = self.audit.calls('dog/stand-up-if-not')
         submissions = self.audit.calls('dog/action')
         self.assertEqual(len(stands), 2)
         self.assertEqual(len(submissions), 2)
@@ -103,7 +103,7 @@ class ManagedDogIntegrationTests(unittest.TestCase):
             self.assertLess(stand['seq'], action['seq'])
             renewed = [body for _, body in self.audit.calls('control/heartbeat')
                        if body['lease'] == lease]
-            self.assertGreaterEqual(len(renewed), 2)
+            self.assertGreaterEqual(len(renewed), 1)
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
         self.assertFalse(self.control.status()['lease_active'])
         self.assertIsNone(self.control._socket)

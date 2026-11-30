@@ -117,7 +117,8 @@ def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = 2., *,
 def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, object],
                          status: Optional[ControlStatus] = None) -> None:
     fields = {
-        'acquire': (), 'dog/stand': (), 'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
+        'acquire': (), 'dog/stand': (), 'dog/stand-up': (), 'dog/stand-up-if-not': (),
+        'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
         'dog/action': ('name', 'speed', 'duration'), 'arm/jog': ('joint', 'delta', 'speed'),
         'arm/action': ('targets', 'duration'),
     }
