@@ -172,6 +172,60 @@ class ManagedClientTests(unittest.TestCase):
         self.assert_renewal_stopped()
         self.assert_scoped_cleanup()
 
+    def stop_endpoint(self, error=None):
+        """Expose the server's completed action while its stop writer is active."""
+        stopping = threading.Event()
+        stopped = threading.Event()
+        original = self.endpoint.open
+
+        def open(request, timeout):
+            reply = original(request, timeout)
+            if request.full_url.endswith('/api/status'):
+                state = json.loads(reply.getvalue())
+                action = state['dog']['action']
+                if action and action['phase'] == 'completed':
+                    stopping.set()
+                    state['dog']['phase'] = 'disarmed' if stopped.is_set() else 'stopping'
+                    if stopped.is_set() and error:
+                        state['dog'].update(phase='error', error=error)
+                    reply.close()
+                    return Response(state)
+            return reply
+
+        self.endpoint.open = open
+        return stopping, stopped
+
+    def test_completed_dog_waits_for_stop_recovery(self):
+        stopping, stopped = self.stop_endpoint()
+        client = self.client()
+        outcomes = []
+        worker = threading.Thread(target=lambda: outcomes.append(client.run(DogAction('forward'), timeout=1)))
+        worker.start()
+        self.addCleanup(worker.join, 1)
+        self.addCleanup(client.cancel)
+        self.assertTrue(stopping.wait(.3))
+        worker.join(.03)
+        self.assertTrue(worker.is_alive(), 'completed action returned during stop recovery')
+        stopped.set()
+        worker.join(.5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(outcomes[0].phase, 'completed')
+        self.assertEqual(outcomes[0].status['dog']['phase'], 'disarmed')
+
+    def test_stop_recovery_uses_execution_deadline(self):
+        self.stop_endpoint()
+        result = self.client().run(DogAction('forward'), timeout=.05)
+        self.assertEqual(result.phase, 'timed_out')
+        self.assertEqual(result.status['dog']['phase'], 'stopping')
+        self.assertEqual(self.endpoint.count('control/release'), 0)
+
+    def test_stop_failure_cannot_report_completed(self):
+        _, stopped = self.stop_endpoint(error='Dog UDP send failed')
+        stopped.set()
+        result = self.client().run(DogAction('forward'), timeout=.2)
+        self.assertEqual(result.phase, 'fault')
+        self.assertIn('Dog UDP send failed', result.reason)
+
 
 if __name__ == '__main__':
     unittest.main()

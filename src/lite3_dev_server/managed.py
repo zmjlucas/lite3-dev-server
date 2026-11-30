@@ -444,6 +444,26 @@ class ManagedClient:
             step.check(execution)
         return result
 
+    def _wait_dog_stop(self, step: _Step, execution: _Execution,
+                       result: ActionResult) -> ActionResult:
+        """A timed terminal record can precede the server's stop writer."""
+        while result.phase == 'completed':
+            execution.check()
+            assert step.status is not None
+            dog = step.status['dog']
+            if dog['error'] or dog['phase'] == 'error' or step.status['estop']:
+                raise _Abort('fault', dog['error'] or 'Dog stop recovery failed or was interrupted')
+            if dog['phase'] == 'disarmed':
+                return result
+            if dog['phase'] != 'stopping':
+                raise _Abort('unknown', 'Dog stop recovery was superseded by another controller')
+            execution.pause(self._poll_interval)
+            terminal = self._read(step, execution)
+            if terminal is None:
+                raise _Abort('unknown', 'Completed dog action lost its terminal state')
+            result = terminal
+        return result
+
     def _run_step(self, action: ManagedAction, execution: _Execution) -> ActionResult:
         step = _Step(action)
         result: Optional[ActionResult] = None
@@ -459,6 +479,8 @@ class ManagedClient:
                 error = step.lease.error
                 if error is not None and result.phase == 'completed':
                     result = self._reconcile(step, execution, error)
+            if isinstance(action, DogAction) and result.phase == 'completed':
+                result = self._wait_dog_stop(step, execution, result)
             execution.check()
         except _Abort as error:
             result = step.result(error.phase, error.reason)
