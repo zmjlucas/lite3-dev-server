@@ -9,17 +9,24 @@ Native deployment defaults to `dist` with hardware control, including real Lite3
 
 Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later and uses the standard library at runtime. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](docs/DEV_SERVER.md#release-and-build-identity)
 
-`ManagedClient` runs bounded actions with lease acquisition, preparation, heartbeats, result polling and cleanup. `DevClient` exposes each HTTP operation for explicit lifecycle control. For example, with a local simulation server:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. For example, with a local simulation server:
 
 ```python
-from lite3_dev_server import DogAction, ManagedClient
+import asyncio
+from lite3_dev_server import AsyncManagedClient, DogAction
 
-with ManagedClient('http://127.0.0.1:8080') as robot:
-    result = robot.run(DogAction('forward', speed=0.1, duration=1.0))
-    print(result.phase, result.reason)
+async def main():
+    async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+        result = await robot.run(DogAction('forward', speed=0.1, duration=1.0))
+        if result.phase != 'completed':
+            raise RuntimeError((result.phase, result.reason))
+
+asyncio.run(main())
 ```
 
-Managed sequences require `policy='completed_only'` and stop on any other outcome, including `commanded_unverified`. Completion describes the software lifecycle; physical stopping remains unverified. [Managed sequences and low-level SDK](docs/DEV_SERVER.md#python-scripts)
+Managed sequences require `policy='completed_only'` and stop on any other outcome, including `commanded_unverified`. A dog's stop instruction sequence finishes before the client reports `completed`. Completion describes the software lifecycle; physical stopping remains unverified. Cancelling an awaiting Task requests lease-scoped cleanup and waits for it before propagating `CancelledError`. [Async actions, sequences and cancellation](docs/DEV_SERVER.md#managed-actions-and-sequences)
+
+`ManagedClient` remains available for synchronous callers. `DevClient` exposes each HTTP operation for explicit lifecycle control. [Synchronous compatibility](docs/DEV_SERVER.md#synchronous-compatibility) · [Low-level SDK](docs/DEV_SERVER.md#low-level-lifecycle-control)
 
 Select `DevClient(url, target="simulation")` or `target="hardware"` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](docs/DEV_SERVER.md#target-preflight-and-offline-validation)
 

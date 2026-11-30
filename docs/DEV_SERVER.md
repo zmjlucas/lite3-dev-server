@@ -138,7 +138,7 @@ The server runs `forward`, `backward`, `turn_left` and `turn_right` asynchronous
 
 `dog.capabilities.actions` publishes each supported action's native `axis`, `sign`, `max_speed` and `speed_unit`; `dog.capabilities.max_duration` publishes the duration bound in seconds. These values come from the server's action definitions and velocity limits. `dog.limits` continues to describe the velocity endpoint. Capability metadata describes supported parameters, while `actions_enabled` describes current readiness.
 
-While an action runs, the server continues checking fresh suitable feedback and accepts `motion_state` 0 or 1. Missing, stale or unsuitable feedback stops the action. The duration begins with the first velocity output; timing precision follows the existing 20 Hz writer. A second action or raw velocity request cannot replace an active action. Keep sending lease heartbeats until the action ends; lease expiry takes precedence over the requested duration. The browser and low-level `DevClient` require explicit acquisition, preparation and heartbeats. The opt-in `ManagedClient` handles those steps for each requested action.
+While an action runs, the server continues checking fresh suitable feedback and accepts `motion_state` 0 or 1. Missing, stale or unsuitable feedback stops the action. The duration begins with the first velocity output; timing precision follows the existing 20 Hz writer. A second action or raw velocity request cannot replace an active action. Keep sending lease heartbeats until the action ends; lease expiry takes precedence over the requested duration. The browser and low-level `DevClient` require explicit acquisition, preparation and heartbeats. The recommended `AsyncManagedClient` handles those steps for each requested action; the synchronous `ManagedClient` provides the same lifecycle management.
 
 `dog.action` is null before the first action. Thereafter it contains `id`, `name`, `speed`, `duration`, `phase`, `reason` and `remaining_s`. The phase is `running`, `completed`, `cancelled` or `fault`. Completion runs the bounded stop sequence and revokes ownership. Inspect the terminal phase and reason before proceeding. Further motion requires a new lease and explicit preparation. Reported completion describes the server's timed command lifecycle; physical stopping remains unverified.
 
@@ -303,13 +303,68 @@ Install the SDK from the repository root on your development machine. It needs P
 python -m pip install --upgrade .
 ```
 
-The `lite3_dev_server` package exports `ManagedClient`, immutable `DogAction` and `ArmJog` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and typed JSON dictionaries for requests and responses. Dog action contracts include `DogActionName`, `DogActionRequest`, `DogActionStatusRequest`, `DogActionStatus` and `DogFeedback`; `DogStatus` includes `feedback`, `action` and `actions_enabled`. Use the installed `lite3_dev_server` package for Python callers. Robot deployment uses the standalone server files.
+The `lite3_dev_server` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction` and `ArmJog` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and typed JSON dictionaries for requests and responses. Dog action contracts include `DogActionName`, `DogActionRequest`, `DogActionStatusRequest`, `DogActionStatus` and `DogFeedback`; `DogStatus` includes `feedback`, `action` and `actions_enabled`. Use the installed `lite3_dev_server` package for Python callers. Robot deployment uses the standalone server files.
 
 Use the installed `lite3-launcher` command or `src/launcher.py` for deployment and tunnels. Both use the bundled server modules, browser assets and remote helpers. The console loads its HTTP client from `/static/dev_client.js`; UI timers and local lease state remain in the control page.
 
 ### Managed actions and sequences
 
-`ManagedClient` provides synchronous `run(action, timeout=30.0)` and `run_sequence(actions, policy='completed_only', timeout=60.0)`. Supply the sequence policy explicitly. Each call validates its arguments and target capabilities before acquiring control, then runs within a total monotonic deadline that includes waiting for ownership, preparation and execution. Run these examples against the local `--env dev --simulate` server above:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It provides `await run(action, timeout=30.0)` and `await run_sequence(actions, policy='completed_only', timeout=60.0)`. Supply the sequence policy explicitly. Each call validates its arguments and target capabilities before acquiring control, then runs within a total monotonic deadline that includes waiting for ownership, preparation, execution and dog stop recovery. Use `async with` or `await robot.aclose()` for cleanup. Run these examples against the local `--env dev --simulate` server above:
+
+```python
+import asyncio
+from lite3_dev_server import AsyncManagedClient, DogAction
+
+async def main():
+    async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+        result = await robot.run(DogAction('forward', speed=0.1, duration=1.0), timeout=15)
+        if result.phase != 'completed':
+            raise RuntimeError((result.phase, result.reason, result.cleanup_error))
+
+asyncio.run(main())
+```
+
+The managed client acquires a private lease, prepares the dog, waits for ready state and fresh standing feedback, and renews the lease while polling the acknowledged action ID. The server marks a timed dog action `completed` before its stop writer finishes. Both managed clients join the renewal worker and wait for `dog.phase='disarmed'` before returning `completed`, within the same execution deadline. A stop error or estop produces `fault`; a superseded action or recovery state produces `unknown`. Each subsequent step acquires a fresh lease and prepares again:
+
+```python
+import asyncio
+from lite3_dev_server import AsyncManagedClient, DogAction
+
+async def main():
+    async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+        result = await robot.run_sequence(
+            [DogAction('forward', duration=1.0), DogAction('turn_left', duration=0.5)],
+            policy='completed_only',
+            timeout=30,
+        )
+        print(result.phase)
+        for step in result.results:
+            print(step.action_id, step.phase, step.reason)
+
+asyncio.run(main())
+```
+
+Only `completed` advances a sequence. `ActionResult.phase` can also be `cancelled`, `fault`, `timed_out`, `unknown` or `commanded_unverified`; all halt the sequence. An action result carries `action_id`, `reason`, the available full `status` and arm `operation` evidence, and any `cleanup_error`. Caller cancellation and deadline expiry describe the managed execution outcome; the preserved server evidence can still show an arm operation stopping. `SequenceResult.results` is the ordered tuple of attempted action results; a capability preflight failure returns `fault` with an empty tuple and a reason. Invalid static arguments raise `ValueError` before network access. Treat a lost or mismatched action ID, uncertain submission or transport failure as an unresolved outcome and inspect the result before deciding what to do next.
+
+Use `ArmJog(joint, delta, speed=1.0)` for simulated targets or commissioned hardware diagnostics. For example, `await robot.run(ArmJog('e', 1.0))` changes the simulated elbow target by one degree. Simulation applies the target update synchronously: its result is `completed` with no action ID or asynchronous operation. Sequence preflight checks cumulative simulated joint targets. Hardware arm actions use the advertised joint, speed and travel limits and the existing commissioning envelope; dog output must be isolated. A hardware `commanded_unverified` outcome halts the sequence. Software completion and observed arm feedback leave `stop_verified=false`; physical stopping remains unverified.
+
+The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=0.05`, `heartbeat_interval=0.4` and `lease_policy='fail'`. Timing values must be finite and positive; request timeout is at most 1 second, polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again before every step and immediately before submission. The client stops and joins each lease renewal worker before advancing. Heartbeats leave raw velocity TTL unchanged.
+
+Cleanup uses the saved token for that run, so a stale token cannot stop or release another owner's session. Joining an in-flight heartbeat and attempting release can extend return time past the execution deadline by up to two request timeouts. A heartbeat HTTP 409 permits a read of the same acknowledged ID to confirm terminal completion. Other transport failures halt execution. Commands are submitted once. Resetting a stop latch, reconnecting an arm session and deciding whether to retry an uncertain action remain explicit caller decisions.
+
+### Async managed actions
+
+`AsyncManagedClient` binds to its first event loop and permits one active run at a time. Its `run()` and `run_sequence()` coroutines allow other tasks to progress while waiting for HTTP responses, action completion and cleanup. In an existing asyncio application, await these methods directly; standalone scripts can start their event loop with `asyncio.run(main())` as shown above.
+
+Calling the thread-safe `robot.cancel()` requests a `cancelled` result. Cancelling the awaiting asyncio Task signals that specific execution and waits for its scoped lease cleanup before propagating `asyncio.CancelledError`; repeated cancellation keeps waiting for cleanup. The client can be reused after that Task finishes. `aclose()` requests cancellation, waits for active work, and permanently rejects new runs. Cancelling `aclose()` also waits for cleanup before propagating cancellation. Keep the event loop running until these awaits finish.
+
+The async client runs the shared HTTP/polling engine in the event loop's default thread executor, keeping Python 3.8 support. The execution deadline starts before worker submission and includes executor queueing, preparation, action execution and dog stop recovery. A queued worker checks cancellation and expiry before making its first request. Executor queueing and OS hostname resolution can delay delivery of a result beyond the deadline; the managed HTTP and cleanup budgets apply once the worker runs.
+
+Successful dog results include the completed stop instruction sequence. Arm results preserve observed joint completion and the gripper's `commanded_unverified` outcome. Timeout, fault, cancellation and uncertain outcomes retain the available server evidence, which may still show a stopping operation. All physical stop verification fields retain their existing meaning.
+
+### Synchronous compatibility
+
+`ManagedClient` remains available for synchronous applications and existing callers. It accepts the same constructor arguments and action values and returns the same result types. Its `run()` and `run_sequence()` methods block the calling thread. Use `with` or `close()` for cleanup:
 
 ```python
 from lite3_dev_server import DogAction, ManagedClient
@@ -320,46 +375,7 @@ with ManagedClient('http://127.0.0.1:8080') as robot:
         raise RuntimeError((result.phase, result.reason, result.cleanup_error))
 ```
 
-The managed client acquires a private lease, prepares the dog, waits for ready state and fresh standing feedback, and renews the lease while polling the acknowledged action ID. After a dog action finishes, it waits for stop recovery. Each subsequent step acquires a fresh lease and prepares again:
-
-```python
-from lite3_dev_server import DogAction, ManagedClient
-
-with ManagedClient('http://127.0.0.1:8080') as robot:
-    result = robot.run_sequence(
-        [DogAction('forward', duration=1.0), DogAction('turn_left', duration=0.5)],
-        policy='completed_only',
-        timeout=30,
-    )
-    print(result.phase)
-    for step in result.results:
-        print(step.action_id, step.phase, step.reason)
-```
-
-Only `completed` advances a sequence. `ActionResult.phase` can also be `cancelled`, `fault`, `timed_out`, `unknown` or `commanded_unverified`; all halt the sequence. An action result carries `action_id`, `reason`, the available full `status` and arm `operation` evidence, and any `cleanup_error`. Caller cancellation and deadline expiry describe the managed execution outcome; the preserved server evidence can still show an arm operation stopping. `SequenceResult.results` is the ordered tuple of attempted action results; a capability preflight failure returns `fault` with an empty tuple and a reason. Invalid static arguments raise `ValueError` before network access. Treat a lost or mismatched action ID, uncertain submission or transport failure as an unresolved outcome and inspect the result before deciding what to do next.
-
-Use `ArmJog(joint, delta, speed=1.0)` for simulated targets or commissioned hardware diagnostics. For example, `robot.run(ArmJog('e', 1.0))` changes the simulated elbow target by one degree. Simulation applies the target update synchronously: its result is `completed` with no action ID or asynchronous operation. Sequence preflight checks cumulative simulated joint targets. Hardware arm actions use the advertised joint, speed and travel limits and the existing commissioning envelope; dog output must be isolated. A hardware `commanded_unverified` outcome halts the sequence. Software completion and observed arm feedback leave `stop_verified=false`; physical stopping remains unverified.
-
-The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=0.05`, `heartbeat_interval=0.4` and `lease_policy='fail'`. Timing values must be finite and positive; request timeout is at most 1 second, polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again before every step and immediately before submission. The client stops and joins each lease renewal worker before advancing. Heartbeats leave raw velocity TTL unchanged.
-
-`cancel()` signals the active run and can be called from another thread. `close()` cancels and waits for cleanup; exiting the context also closes the client. For a cancellable task:
-
-```python
-from concurrent.futures import ThreadPoolExecutor
-from lite3_dev_server import DogAction, ManagedClient
-
-with ManagedClient('http://127.0.0.1:8080') as robot:
-    with ThreadPoolExecutor(max_workers=1) as workers:
-        pending = workers.submit(robot.run, DogAction('forward', duration=5.0))
-        try:
-            result = pending.result()
-        except KeyboardInterrupt:
-            robot.cancel()
-            result = pending.result()
-        print(result.phase, result.cleanup_error)
-```
-
-Cleanup uses the saved token for that run, so a stale token cannot stop or release another owner's session. Joining an in-flight heartbeat and attempting release can extend return time past the execution deadline by up to two request timeouts. A heartbeat HTTP 409 permits a read of the same acknowledged ID to confirm terminal completion. Other transport failures halt execution. Commands are submitted once. Resetting a stop latch, reconnecting an arm session and deciding whether to retry an uncertain action remain explicit caller decisions. `KeyboardInterrupt` and other `BaseException` subclasses raised inside a managed run propagate after cleanup.
+`cancel()` can signal the active run from another thread. `close()` requests cancellation and waits for cleanup; context exit also closes the client. `KeyboardInterrupt` and other `BaseException` subclasses raised inside a synchronous managed run propagate after cleanup.
 
 ### Low-level lifecycle control
 
