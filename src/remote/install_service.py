@@ -1,4 +1,5 @@
 """Install the native server's systemd boot service as the SSH deployment user."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -30,6 +31,16 @@ def install_service(home, options):
     # systemd expands dollars in arguments, but not in its executable path. env
     # keeps a Python path containing a literal dollar in the argument position.
     command = ["/usr/bin/env", sys.executable, "-u", str(server), "--retry-camera"] + options
+    capture_options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    capture_options.add_argument('--dog-state-interface')
+    capture_options.add_argument('--control-mode', default='hardware')
+    capture_options.add_argument('--simulate', action='store_true')
+    capture_options.add_argument('--arm-motion-profile')
+    capture, _ = capture_options.parse_known_args(options)
+    passive_capture = (capture.dog_state_interface and capture.control_mode == 'hardware'
+                       and not capture.simulate and not capture.arm_motion_profile)
+    capabilities = (["AmbientCapabilities=CAP_NET_RAW", "CapabilityBoundingSet=CAP_NET_RAW",
+                     "NoNewPrivileges=true"] if passive_capture else [])
     unit = "\n".join([
         "[Unit]",
         "Description=Lite3 Dev Server",
@@ -43,6 +54,7 @@ def install_service(home, options):
         "User=" + str(os.getuid()),
         "Environment=" + unit_quote("HOME=" + str(home)),
         "ExecStart=" + " ".join(unit_quote(argument, command=True) for argument in command),
+    ] + capabilities + [
         "Restart=on-failure",
         "RestartSec=5",
         "TimeoutStopSec=15",

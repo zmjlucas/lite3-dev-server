@@ -2,8 +2,9 @@
 
 The 208-byte native RobotState and 12-byte packed wrapper follow the vendor:
 https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/include/protocol.hpp#L29-L55
-The inner structure aligns doubles to 8 bytes; data starts at packet byte 12.
-Older 200-byte layouts are rejected. This receiver never transmits packets.
+The legacy 200-byte, pack(4) layout has no policy field and is still emitted
+by sz0udr's firmware. Each layout uses its own verified offsets. Data starts
+at packet byte 12. This receiver never transmits packets.
 """
 import errno
 import ipaddress
@@ -19,24 +20,33 @@ STATE_SIZE = 208
 MAX_AGE = 0.5
 RECEIVE_TIMEOUT = 0.1
 DRAIN_BATCH = 64
+CAPTURE_RETRY_SECONDS = 1.0
 
 
 def _decode(packet):
-    """Decode the explicitly supported wire layout, preserving its C padding."""
-    if len(packet) != 12 + STATE_SIZE:
+    """Decode the two supported wire layouts, preserving their C padding."""
+    if len(packet) < 12:
         raise ValueError('Invalid dog state packet length')
     code, size, kind = struct.unpack_from('<III', packet)
-    if code != STATE_CODE or size != STATE_SIZE or kind != 1:
+    if code != STATE_CODE or size not in (200, 208) or kind != 1:
         raise ValueError('Invalid dog state packet header')
+    if len(packet) != 12 + size:
+        raise ValueError('Invalid dog state packet length')
     payload = memoryview(packet)[12:]
-    basic, gait, policy = struct.unpack_from('<iii', payload)
-    motion = struct.unpack_from('<i', payload, 172)[0]
-    need_move = payload[188]
+    basic, gait = struct.unpack_from('<ii', payload)
+    if size == 200:
+        policy = 0
+        vectors, motion_offset, battery, balance, ultrasound = 8, 164, 168, 180, 184
+    else:
+        policy = struct.unpack_from('<i', payload, 8)[0]
+        vectors, motion_offset, battery, balance, ultrasound = 16, 172, 176, 188, 192
+    motion = struct.unpack_from('<i', payload, motion_offset)[0]
+    need_move = payload[balance]
     if min(basic, gait, policy, motion) < 0 or need_move not in (0, 1):
         raise ValueError('Invalid dog state fields')
-    values = (struct.unpack_from('<18d', payload, 16)
-              + struct.unpack_from('<d', payload, 176)
-              + struct.unpack_from('<2d', payload, 192))
+    values = (struct.unpack_from('<18d', payload, vectors)
+              + struct.unpack_from('<d', payload, battery)
+              + struct.unpack_from('<2d', payload, ultrasound))
     if not all(math.isfinite(value) for value in values):
         raise ValueError('Nonfinite dog state telemetry')
     return {'basic_state': basic, 'gait_state': gait, 'motion_state': motion,
@@ -44,16 +54,16 @@ def _decode(packet):
 
 
 class DogStateReceiver:
-    """Own a telemetry port exclusively and expose cached feedback without IO.
+    """Receive UDP uploads or passive packet copies and expose cached feedback.
 
-    ``start`` opens the socket once. Binding or receiving failures leave motion
-    blocked with a reason; ``close`` permanently clears the observed sample.
+    ``start`` opens the socket. Transient capture-interface failures retry while
+    motion stays blocked; ``close`` permanently clears the observed sample.
     The lifecycle mutex is separate from the short snapshot/state mutex.
     Feedback age uses the last proven empty UDP queue as an arrival lower bound,
     so queue and processing delays count toward age even before a long stall.
     """
 
-    def __init__(self, host, port=43897, clock=time.monotonic):
+    def __init__(self, host, port=43897, clock=time.monotonic, interface=None):
         try:
             address = ipaddress.IPv4Address(host) if isinstance(host, str) else None
         except ipaddress.AddressValueError:
@@ -62,8 +72,15 @@ class DogStateReceiver:
             raise ValueError('Dog state host must be a unicast numeric IPv4 address')
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError('Dog state port must be an integer from 1 to 65535')
+        if interface is not None:
+            if __package__:
+                from .dog_state_capture import validate_interface
+            else:
+                from dog_state_capture import validate_interface
+            validate_interface(interface)
         self._host = str(address)
         self._port = port
+        self._interface = interface
         self._clock = clock
         self._lock = threading.Lock()
         self._lifecycle_lock = threading.Lock()
@@ -84,28 +101,57 @@ class DogStateReceiver:
             self._started = True
             candidate = None
             try:
-                candidate = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                candidate.settimeout(RECEIVE_TIMEOUT)
-                # Exclusive ownership prevents stealing packets from a ROS receiver.
-                self._initial_empty_at = self._clock()
-                candidate.bind(('0.0.0.0', self._port))
+                candidate = self._open_socket()
             except OSError as error:
-                if candidate is not None:
-                    candidate.close()
-                self._invalidate('Dog state receiver could not bind UDP port {}: {}'.format(
-                    self._port, error))
-                return self
+                self._socket_failure(error)
+                if not self._retry_capture(error):
+                    return self
             self._socket = candidate
-            self._invalidate('Waiting for dog state feedback')
+            if candidate is not None:
+                self._invalidate('Waiting for dog state feedback')
             self._thread = threading.Thread(target=self._run, name='lite3-dog-state')
             self._thread.daemon = True
             try:
                 self._thread.start()
             except RuntimeError as error:
                 self._thread = None
-                candidate.close()
+                if candidate is not None:
+                    candidate.close()
                 self._invalidate('Dog state receiver failed to start: {}'.format(error))
         return self
+
+    def _open_socket(self):
+        candidate = None
+        self._initial_empty_at = self._clock()
+        try:
+            if self._interface is not None:
+                if __package__:
+                    from .dog_state_capture import PacketSocket
+                else:
+                    from dog_state_capture import PacketSocket
+                candidate = PacketSocket(self._host, self._port, self._interface)
+            else:
+                candidate = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                # Exclusive UDP ownership prevents stealing a ROS receiver's packets.
+                candidate.bind(('0.0.0.0', self._port))
+            candidate.settimeout(RECEIVE_TIMEOUT)
+            return candidate
+        except OSError:
+            if candidate is not None:
+                candidate.close()
+            raise
+
+    def _retry_capture(self, error):
+        return self._interface is not None and error.errno in (
+            errno.ENODEV, errno.ENETDOWN, errno.ENXIO, errno.EADDRNOTAVAIL, errno.ENETUNREACH)
+
+    def _socket_failure(self, error):
+        if self._interface is not None:
+            permission = ' (Linux CAP_NET_RAW required)' if error.errno in (errno.EPERM, errno.EACCES) else ''
+            self._invalidate('Dog state capture on {} failed{}: {}'.format(
+                self._interface, permission, error))
+        else:
+            self._invalidate('Dog state receiver could not use UDP port {}: {}'.format(self._port, error))
 
     def close(self):
         with self._lifecycle_lock:
@@ -215,34 +261,57 @@ class DogStateReceiver:
 
     def _run(self):
         candidate = self._socket
+        while not self._stop.is_set():
+            if candidate is None:
+                if self._stop.wait(CAPTURE_RETRY_SECONDS):
+                    break
+                with self._lifecycle_lock:
+                    if self._stop.is_set():
+                        break
+                    try:
+                        candidate = self._open_socket()
+                    except OSError as error:
+                        self._socket_failure(error)
+                        if not self._retry_capture(error):
+                            break
+                        continue
+                    self._socket = candidate
+                    self._invalidate('Waiting for dog state feedback')
+            retry = False
+            try:
+                self._receive(candidate)
+            except OSError as error:
+                if not self._stop.is_set():
+                    self._socket_failure(error)
+                    retry = self._retry_capture(error)
+            finally:
+                candidate.close()
+                with self._lifecycle_lock:
+                    if self._socket is candidate:
+                        self._socket = None
+            if not retry:
+                break
+            candidate = None
+
+    def _receive(self, candidate):
         empty_at = (self._clock() if self._initial_empty_at is None
                     else self._initial_empty_at)
-        try:
-            while not self._stop.is_set():
-                try:
-                    wait_started = self._clock()
-                    try:
-                        # One extra byte makes oversized datagrams fail length checks.
-                        packet, source = candidate.recvfrom(12 + STATE_SIZE + 1)
-                    except socket.timeout:
-                        # A timeout proves emptiness; retain the pre-wait timestamp
-                        # in case the thread was delayed after the timeout occurred.
-                        empty_at = wait_started
-                        continue
-                    received_at = empty_at
-                    if self._clock() - empty_at > MAX_AGE:
-                        self._invalidate('Dog state receiver stalled; waiting for fresh feedback')
-                        received_at = None
-                    else:
-                        # Dequeue time can follow arrival by an arbitrary delay.
-                        # Only a previously observed empty queue bounds arrival.
-                        self._accept_datagram(packet, source, received_at=received_at)
-                    empty_at = self._drain_queue(candidate, received_at)
-                    if empty_at is None:
-                        break
-                except OSError as error:
-                    if not self._stop.is_set():
-                        self._invalidate('Dog state receiver failed: {}'.format(error))
-                    break
-        finally:
-            candidate.close()
+        while not self._stop.is_set():
+            wait_started = self._clock()
+            try:
+                # One extra byte makes oversized datagrams fail length checks.
+                packet, source = candidate.recvfrom(12 + STATE_SIZE + 1)
+            except socket.timeout:
+                # Retain pre-wait time in case scheduling delayed the timeout.
+                empty_at = wait_started
+                continue
+            received_at = empty_at
+            if self._clock() - empty_at > MAX_AGE:
+                self._invalidate('Dog state receiver stalled; waiting for fresh feedback')
+                received_at = None
+            else:
+                # Only a previously empty queue bounds the packet's arrival.
+                self._accept_datagram(packet, source, received_at=received_at)
+            empty_at = self._drain_queue(candidate, received_at)
+            if empty_at is None:
+                break

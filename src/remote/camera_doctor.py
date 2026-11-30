@@ -206,7 +206,8 @@ def collect_report(options, module_probe=MODULE_PROBE):
     snapshot = running.get('snapshot', {})
     runtime = snapshot.get('runtime') or {}
     configuration = dict(runtime.get('config') or {})
-    defaults = {'dog_host': '192.168.1.120', 'dog_state_port': 43897, 'arm_device': DEFAULT_ARM}
+    defaults = {'dog_host': '192.168.1.120', 'dog_state_port': 43897,
+                'dog_state_interface': None, 'arm_device': DEFAULT_ARM}
     for name, default in defaults.items():
         configuration[name] = options.get(name) or configuration.get(name) or default
     identity = service_identity(service, runtime, options.get('service_user'))
@@ -263,14 +264,18 @@ def collect_report(options, module_probe=MODULE_PROBE):
     udp = feedback_report(snapshot.get('control'))
     receiver = runtime.get('config') or {}
     udp.update(host=receiver.get('dog_host'), port=receiver.get('dog_state_port'),
+               interface=receiver.get('dog_state_interface'),
                configuration_source='running service' if receiver else 'unverified')
     udp['inspection'] = {'host': configuration['dog_host'], 'port': configuration['dog_state_port'],
+                         'interface': configuration['dog_state_interface'],
                          'configuration_source': 'running service with explicit overrides' if receiver else 'defaults with explicit overrides'}
     udp['inspection']['listeners'] = run(['ss', '-H', '-lunp', 'sport = :{}'.format(configuration['dog_state_port'])])
     udp['hint'] = ('Verify motion-host upload destination is this server and UDP port {port}, source IP is {host}, '
-                   'and routes/firewalls allow uploads. Accepted posture is a 220-byte 0x0901 packet (208-byte RobotState). '
-                   'An existing listener alone cannot prove feedback arrival. For a bind conflict, inspect its PID or plan '
-                   'a separate port and matching upload destination. Doctor never binds or sends UDP.').format(**udp['inspection'])
+                   'and routes/firewalls allow uploads. Accepted posture is a 212- or 220-byte 0x0901 packet '
+                   '(200- or 208-byte RobotState). With --dog-state-interface, verify the interface and the running '
+                   'service CAP_NET_RAW capability; a ROS UDP listener is expected and can remain active. '
+                   'An existing listener alone cannot prove feedback arrival. Exclusive UDP mode reports bind conflicts. '
+                   'Doctor never binds, captures or sends UDP.').format(**udp['inspection'])
     python = sys.executable
     modules = {name: run([python, '-B', '-c', module_probe, name])
                for name in ('numpy', 'cv2', 'pyrealsense2', 'serial')}

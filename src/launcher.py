@@ -25,9 +25,11 @@ import zlib
 if __package__:
     from .build_info import BUNDLE_FILES, bundle_path, write_deployment_manifest
     from .wide_angle import validate_host as validate_wide_angle_host
+    from .dog_state_capture import validate_interface
 else:
     from build_info import BUNDLE_FILES, bundle_path, write_deployment_manifest
     from wide_angle import validate_host as validate_wide_angle_host
+    from dog_state_capture import validate_interface
 
 
 SERVER = Path(__file__).resolve().with_name("server.py")
@@ -214,7 +216,8 @@ def doctor_script(args):
     payload = {'modules': {name: (SERVER.parent / (name + '.py')).read_text(encoding='utf-8')
                            for name in ('build_info', 'runtime_info', 'wide_angle', 'camera_sources')},
                'options': {name: getattr(args, name, None) for name in (
-                   'remote_port', 'install_dir', 'service_user', 'arm_device', 'dog_host', 'dog_state_port')}}
+                   'remote_port', 'install_dir', 'service_user', 'arm_device', 'dog_host', 'dog_state_port',
+                   'dog_state_interface')}}
     sources = [remote_source('camera_doctor.py'), remote_source('diagnose_ros.sh'),
                remote_source('probe_python_module.py'), json.dumps(payload)]
     packed = base64.b64encode(zlib.compress(json.dumps(sources).encode('utf-8'))).decode('ascii')
@@ -244,7 +247,8 @@ def control_options(args):
     values = []
     if getattr(args, "simulate", False):
         values.append("--simulate")
-    for name in ("control_mode", "dog_host", "dog_state_port", "arm_device", "arm_host", "arm_motion_profile"):
+    for name in ("control_mode", "dog_host", "dog_state_port", "dog_state_interface",
+                 "arm_device", "arm_host", "arm_motion_profile"):
         value = getattr(args, name, None)
         if value is not None:
             values.extend(["--" + name.replace("_", "-"), str(value)])
@@ -566,6 +570,8 @@ def parser():
             command.add_argument('--dog-host', help='expected feedback source IPv4 for the report')
             command.add_argument('--dog-state-port', type=bounded_int(1, 65535),
                                  help='UDP port to inspect without binding it')
+            command.add_argument('--dog-state-interface', type=validate_interface,
+                                 help='passive capture interface to describe in the report')
         if name == "view":
             command.add_argument("--local-port", type=bounded_int(1, 65535), default=18080)
             command.add_argument("--existing-only", action="store_true",
@@ -600,6 +606,8 @@ def parser():
             command.add_argument("--dog-host", help="motion host IPv4 (server default: 192.168.1.120, UDP port 43893)")
             command.add_argument("--dog-state-port", type=bounded_int(1, 65535),
                                  help="dog state UDP listener port on server (default: 43897)")
+            command.add_argument("--dog-state-interface", type=validate_interface, metavar="IFACE",
+                                 help="passive Linux feedback capture alongside ROS (deploy grants CAP_NET_RAW to the service)")
             command.add_argument("--arm-device", help="serial device on the arm host")
             command.add_argument("--arm-host", type=target, help="optional SSH target for remote arm access: ysc@192.168.1.103")
             command.add_argument("--arm-motion-profile", metavar="PATH",
@@ -617,7 +625,7 @@ def main(argv=None):
         if existing_only:
             launch_options = ("backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
                               "width", "height", "fps", "quality", "env", "simulate", "control_mode",
-                              "dog_host", "dog_state_port", "arm_device", "arm_host", "arm_motion_profile")
+                              "dog_host", "dog_state_port", "dog_state_interface", "arm_device", "arm_host", "arm_motion_profile")
             supplied = ["--" + name.replace("_", "-") for name in launch_options
                         if getattr(args, name) is not None and getattr(args, name) is not False]
             if supplied:

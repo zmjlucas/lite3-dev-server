@@ -50,6 +50,27 @@ class CameraServiceTests(unittest.TestCase):
                              for word in ("start", "restart", "stop", "--now")))
         self.assertFalse(any("disable" in command for command in self.calls))
 
+    def test_passive_capture_grants_only_the_requested_service_capability(self):
+        for options, passive in (([], False), (['--dog-state-interface', 'eth0'], True),
+                                 (['--dog-state-interface=eth0'], True),
+                                 (['--dog-state-interface=eth0', '--simulate'], False),
+                                 (['--dog-state-interface=eth0', '--control-mode', 'readonly'], False),
+                                 (['--dog-state-interface=eth0', '--control-mode=disabled'], False),
+                                 (['--dog-state-interface=eth0', '--arm-motion-profile', '/tmp/profile'], False)):
+            with self.subTest(options=options), \
+                    patch.object(install_service.subprocess, 'run', side_effect=self.run_command), \
+                    patch.object(install_service.os, 'getuid', return_value=1000):
+                install_service.install_service(self.home, options)
+            unit = configparser.ConfigParser(interpolation=None)
+            unit.read_string(self.installed)
+            if passive:
+                self.assertEqual(unit['Service'].get('AmbientCapabilities'), 'CAP_NET_RAW')
+                self.assertEqual(unit['Service'].get('CapabilityBoundingSet'), 'CAP_NET_RAW')
+                self.assertEqual(unit['Service'].get('NoNewPrivileges'), 'true')
+            else:
+                self.assertNotIn('AmbientCapabilities', unit['Service'])
+            self.assertEqual(unit['Service']['User'], '1000')
+
 
 class BootCaptureTests(unittest.TestCase):
     def test_capture_retries_after_camera_becomes_available(self):

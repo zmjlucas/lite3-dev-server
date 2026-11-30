@@ -21,7 +21,7 @@ def runtime_identity(options, directory=None):
     directory = Path(directory) if directory is not None else Path(__file__).resolve().parent
     config = {name: getattr(options, name, None) for name in (
         'source', 'device', 'control_mode', 'env', 'simulate', 'dog_host',
-        'dog_state_port', 'arm_device', 'arm_host',
+        'dog_state_port', 'dog_state_interface', 'arm_device', 'arm_host',
     )}
     config['arm_diagnostics'] = bool(getattr(options, 'arm_motion_profile', None))
     identity = None

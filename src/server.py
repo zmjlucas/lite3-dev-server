@@ -12,11 +12,13 @@ if __package__:
     from .camera import CaptureController, LatestFrame
     from .http_server import DEFAULT_BIND, CameraHTTPServer
     from .runtime_info import runtime_identity
+    from .dog_state_capture import validate_interface
 else:
     import wide_angle
     from camera import CaptureController, LatestFrame
     from http_server import DEFAULT_BIND, CameraHTTPServer
     from runtime_info import runtime_identity
+    from dog_state_capture import validate_interface
 
 STARTUP_SOURCES = ("realsense", "v4l2", "none")
 
@@ -44,6 +46,8 @@ def parse_args(argv):
     parser.add_argument("--dog-host", default="192.168.1.120", help="motion host IPv4 for UDP port 43893")
     parser.add_argument("--dog-state-port", type=int, default=43897,
                         help="local UDP port for pushed dog state (default: 43897)")
+    parser.add_argument("--dog-state-interface", type=validate_interface, metavar="IFACE",
+                        help="passively capture dog state on this Linux interface, preserving ROS UDP ownership (requires CAP_NET_RAW)")
     parser.add_argument("--arm-device", default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")
     parser.add_argument("--arm-host", help="optional SSH host for the read-only serial gateway")
     parser.add_argument("--arm-motion-profile", metavar="PATH",
@@ -105,7 +109,8 @@ def development_services(options):
             arm_gateway = ArmMotionGateway(options.arm_device, profile)
         elif not options.simulate and options.control_mode in ("hardware", "readonly"):
             arm_gateway = ArmGateway(device=options.arm_device, host=options.arm_host)
-        dog_state = (DogStateReceiver(options.dog_host, options.dog_state_port)
+        dog_state = (DogStateReceiver(options.dog_host, options.dog_state_port,
+                                     interface=options.dog_state_interface)
                      if not profile and not options.simulate and options.control_mode == "hardware" else None)
         control = ControlService(mode=options.control_mode, dog_host=options.dog_host,
                                  arm_gateway=arm_gateway if profile else None,
