@@ -21,6 +21,7 @@ from .managed import (
     ActionResult, ArmJog, DogAction, LeasePolicy, ManagedAction, ManagedClient, ManagedPhase,
     SequencePolicy, SequenceResult,
 )
+from .async_managed import AsyncManagedClient
 from .preflight import check_preflight
 from .validation import validate_arm_jog, validate_dog_action, validate_velocity
 
@@ -33,7 +34,7 @@ __all__ = [
     'ArmCapabilities', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmFeedbackJoint',
     'ArmGatewayReconnect', 'ArmJog', 'ArmJogRequest', 'ArmJoint', 'ArmObservationStatus',
     'ArmOperation', 'ArmOperationRequest', 'ArmReconnectResponse', 'ArmSample', 'ArmState',
-    'ArmStatus', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',
+    'ArmStatus', 'AsyncManagedClient', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',
     'CameraClient', 'CameraClientError', 'CameraFrameUnavailable', 'CameraHealth',
     'CameraHealthStatus', 'CameraSource', 'CameraSourceCatalog', 'CameraStream', 'ControlMode',
     'ControlStatus', 'DevClient', 'DevClientError', 'DevClientTimeout', 'DogAction',

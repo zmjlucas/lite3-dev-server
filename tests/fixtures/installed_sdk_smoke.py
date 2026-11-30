@@ -1,4 +1,5 @@
 """Copied outside the checkout and run with the wheel's isolated interpreter."""
+import asyncio
 from importlib.util import find_spec
 from importlib.metadata import version
 import json
@@ -13,7 +14,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import lite3_dev_server
 from lite3_dev_server import (
-    ArmJog, CameraClient, CameraFrameUnavailable, DevClient, DevClientError,
+    ArmJog, AsyncManagedClient, CameraClient, CameraFrameUnavailable, DevClient, DevClientError,
     ManagedClient, PreflightError, validate_dog_action,
 )
 
@@ -52,6 +53,15 @@ def check_cli(origin):
                      '--transport', 'simulated', '--execute'])
     assert result['result']['arm']['position_deg']['e'] == initial_elbow + 1
     assert not invoke([])['result']['lease_active']
+
+
+async def check_async_managed(origin):
+    async with AsyncManagedClient(origin) as robot:
+        result = await robot.run(ArmJog('e', .5), timeout=5)
+        assert result.phase == 'completed', result
+        sequence = await robot.run_sequence([ArmJog('e', -.5)], policy='completed_only', timeout=5)
+        assert sequence.phase == 'completed', sequence
+        assert sequence.results[0].status['arm']['position_deg']['e'] == 1.5
 
 
 def main():
@@ -166,6 +176,7 @@ def main():
                 assert step.status is not None
             assert result.results[0].status['arm']['position_deg']['e'] == 2
             assert result.results[1].status['arm']['position_deg']['e'] == 1.5
+        asyncio.run(check_async_managed(origin))
         with DevClient(origin) as observer:
             assert observer.arm_state()['position_deg']['e'] == 1.5
             assert not observer.status()['lease_active']

@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from lite3_dev_server import (
     ArmCapabilities, ArmJoint, ArmOperation, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogFeedback, DogPhase,
-    Environment, ActionResult, ArmJog, DogAction, ManagedClient, ManagedPhase, SequenceResult,
+    Environment, ActionResult, ArmJog, AsyncManagedClient, DogAction, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrameUnavailable,
@@ -102,6 +102,18 @@ def managed_dog_action(url: str, name: DogActionName) -> ActionResult:
     with ManagedClient(url, owner='typed-managed-client', lease_policy='wait') as robot:
         result: ActionResult = robot.run(DogAction(name, speed=0.1, duration=0.5), timeout=15)
         return result
+
+
+async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult:
+    async with AsyncManagedClient(url, lease_policy='wait') as robot:
+        result: ActionResult = await robot.run(DogAction(name), timeout=15)
+        if result.phase != 'completed':
+            robot.cancel()
+            await robot.aclose()
+            return SequenceResult(result.phase, (result,), result.reason)
+        sequence: SequenceResult = await robot.run_sequence(
+            [ArmJog('e', .5), ArmJog('e', -.5)], policy='completed_only', timeout=15)
+        return sequence
 
 
 def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[ManagedPhase, Tuple[ActionResult, ...]]:

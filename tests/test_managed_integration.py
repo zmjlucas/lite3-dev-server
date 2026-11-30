@@ -1,4 +1,5 @@
 """Exercise managed execution through loopback HTTP and synthetic controllers."""
+import asyncio
 import os
 import socket
 import threading
@@ -9,7 +10,7 @@ import test_arm_integration as arm_integration
 from src.camera import LatestFrame
 from src.control import ControlService
 from src.http_server import CameraHTTPServer
-from src.lite3_dev_server import ArmJog, DogAction, ManagedClient
+from src.lite3_dev_server import ArmJog, AsyncManagedClient, DogAction, ManagedClient
 
 
 class DispatchAudit:
@@ -107,6 +108,20 @@ class ManagedDogIntegrationTests(unittest.TestCase):
         self.assertFalse(self.control.status()['lease_active'])
         self.assertIsNone(self.control._socket)
 
+    def test_async_dog_completion_through_http(self):
+        async def run():
+            async with AsyncManagedClient(self.url) as managed:
+                return await managed.run(DogAction('forward', duration=.1), timeout=15)
+
+        result = asyncio.run(run())
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual(result.status['dog']['phase'], 'disarmed')
+        self.assertEqual(result.status['dog']['action']['id'], result.action_id)
+        self.assertFalse(self.control.status()['lease_active'])
+        self.assertFalse(result.status['dog']['stop_verified'])
+        self.assertGreaterEqual(len(self.audit.calls('control/heartbeat')), 2)
+
+
 @unittest.skipUnless(os.name == 'posix', 'Bounded synthetic serial writes require POSIX')
 class ManagedArmIntegrationTests(unittest.TestCase):
     def setUp(self):
@@ -145,6 +160,24 @@ class ManagedArmIntegrationTests(unittest.TestCase):
                              {'b': 10., 's': -4., 'w': 6.})
         self.assertFalse(self.control.status()['lease_active'])
         self.assertIsNone(self.control._socket)
+
+    def test_async_arm_preserves_observed_and_unverified_results(self):
+        async def run():
+            url = 'http://127.0.0.1:{}'.format(self.server.server_port)
+            async with AsyncManagedClient(url) as managed:
+                return await managed.run_sequence(
+                    [ArmJog('e', 2., speed=1.), ArmJog('h', .5, speed=1.), ArmJog('b', .5)],
+                    policy='completed_only', timeout=20)
+
+        result = asyncio.run(run())
+        self.assertEqual(result.phase, 'commanded_unverified', result)
+        self.assertEqual([item.phase for item in result.results], ['completed', 'commanded_unverified'])
+        for item in result.results:
+            self.assertTrue(item.operation['observed_stationary'])
+            self.assertFalse(item.operation['stop_verified'])
+        self.assertEqual([body['joint'] for _, body in self.audit.calls('arm/jog')], ['e', 'h'])
+        self.assertFalse(self.control.status()['lease_active'])
+
 
 if __name__ == '__main__':
     unittest.main()

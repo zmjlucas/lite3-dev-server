@@ -268,6 +268,12 @@ class ManagedClient:
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                      timeout: float = 60.0) -> SequenceResult:
         """Validate every step first; advance only after confirmed completed results."""
+        steps, execution = self._begin(actions, policy, timeout)
+        return self._execute(steps, execution)
+
+    def _begin(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
+               timeout: float) -> Tuple[Tuple[ManagedAction, ...], _Execution]:
+        """Reserve before scheduling, so cancellation also covers a queued worker."""
         if policy != 'completed_only':
             raise ValueError('policy must be completed_only')
         _number(timeout, 'timeout')
@@ -281,6 +287,15 @@ class ManagedClient:
                 raise RuntimeError('Managed client is closed or already executing')
             execution = _Execution(timeout)
             self._active = execution
+        return steps, execution
+
+    def _end(self, execution: _Execution) -> None:
+        with self._condition:
+            if self._active is execution:
+                self._active = None
+                self._condition.notify_all()
+
+    def _execute(self, steps: Sequence[ManagedAction], execution: _Execution) -> SequenceResult:
         results: List[ActionResult] = []
         try:
             state = self._request(execution, 'status', _responses.control_status)
@@ -298,9 +313,7 @@ class ManagedClient:
         except DevClientError as error:
             return SequenceResult('unknown', tuple(results), str(error))
         finally:
-            with self._condition:
-                self._active = None
-                self._condition.notify_all()
+            self._end(execution)
 
     def _acquire(self, step: _Step, execution: _Execution) -> None:
         while True:
