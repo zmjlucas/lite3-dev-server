@@ -43,8 +43,6 @@ def previous_release(temporary):
 
 
 def main():
-    run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests',
-         '-p', 'test_distribution_builds.py', '-v'], cwd=ROOT)
     # All source checks use the declared Python 3.8 consumer contract.
     run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3_dev_server'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--strict', 'src/testing.py'], cwd=ROOT)

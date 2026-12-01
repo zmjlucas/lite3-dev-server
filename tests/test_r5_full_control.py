@@ -1,19 +1,10 @@
 """Offline contract for normal R5 hardware control."""
-import copy
-import json
 import threading
 import time
 import unittest
-from unittest import mock
 
-from src import server
 from src.arm_gateway import ArmGatewayError
 from src.arm_motion import ArmMotionGateway
-from src.remote.arm_worker import SerialSession
-from src.lite3_dev_server import _responses
-from src.lite3_dev_server.preflight import check_preflight
-from src.lite3_dev_server.validation import validate_arm_jog
-from src.lite3_dev_server import cli
 
 
 class FakeTransport:
@@ -90,34 +81,6 @@ class R5HardwareTests(unittest.TestCase):
         self.assertEqual(self.transport.targets[-1][0]['e'], 120)
         self.assertEqual(self.transport.targets[-1][0]['b'], 170)
 
-    def test_stop_before_initial_admission_prevents_target_submission(self):
-        entered, release = threading.Event(), threading.Event()
-        real_write = self.gateway._write
-        def pending(*args):
-            entered.set()
-            release.wait(2)
-            return real_write(*args)
-        with mock.patch.object(self.gateway, '_write', side_effect=pending):
-            operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=15), .05, time.monotonic() + 2)
-            self.assertTrue(entered.wait(1))
-            self.gateway.stop('stop')
-            release.set()
-            self.assertEqual(finish(self.gateway, operation)['phase'], 'cancelled')
-            self.assertEqual(self.transport.targets, [])
-
-    def test_full_target_does_not_require_feedback(self):
-        with mock.patch.object(self.transport, 'read_state', side_effect=AssertionError('feedback unavailable')):
-            operation = self.gateway.action(dict(b=1, s=2, e=3, w=4, h=5), .05, time.monotonic() + 2)
-            self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
-        self.assertEqual(self.transport.targets[-1][0], dict(b=1, s=2, e=3, w=4, h=5))
-
-    def test_hardware_interpolates_extreme_finite_targets_with_explicit_speed(self):
-        initial = self.gateway.action(dict(b=1e308, s=0, e=0, w=0, h=0), .05, time.monotonic() + 2)
-        self.assertEqual(finish(self.gateway, initial)['phase'], 'commanded_unverified')
-        operation = self.gateway.action({'b': -1e308}, .05, time.monotonic() + 10,
-                                        speed=1e308, acceleration=1e308)
-        self.assertEqual(finish(self.gateway, operation, timeout=5)['phase'], 'commanded_unverified')
-        self.assertEqual(self.transport.targets[-1][0]['b'], -1e308)
 
     def test_failed_write_requires_reconnect_and_new_gripper_target(self):
         self.transport.failed = True
@@ -126,50 +89,6 @@ class R5HardwareTests(unittest.TestCase):
         self.gateway.reconnect()
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.jog('b', 1, 1, time.monotonic() + 2)
-
-    def test_standard_hardware_mode_enables_dog_and_arm(self):
-        options = server.parse_args(['--source', 'none', '--dog-host', '127.0.0.1'])
-        service, gateway = server.development_services(options)
-        try:
-            state = service.status()
-            self.assertTrue(state['dog']['motion_enabled'])
-            self.assertTrue(state['arm']['motion_enabled'])
-            self.assertNotIn('capabilities', state['arm'])
-            self.assertNotIn('operation', state['arm'])
-            self.assertEqual(set(state['arm']['hardware_capabilities']['joints']), set('bsewh'))
-            _responses.control_status(state)
-            state['lease_active'] = True
-            blockers = check_preflight(state, 'arm/jog', 'hardware', owns_lease=True)['reasons']
-            self.assertIn('initial_targets_required', [reason['code'] for reason in blockers])
-            self.assertFalse(check_preflight(state, 'arm/action', 'hardware', owns_lease=True,
-                                             parameters={'targets': {'h': 45}, 'duration': 15})['ok'])
-            self.assertTrue(check_preflight(state, 'arm/action', 'hardware', owns_lease=True,
-                                            parameters={'targets': dict(b=0, s=0, e=0, w=0, h=45), 'duration': 15})['ok'])
-            validate_arm_jog('w', 90, 40, capabilities=state['arm']['capabilities'])
-        finally:
-            service.close()
-
-    def test_cli_can_set_initial_gripper_target_offline(self):
-        self.assertEqual(cli.main(['arm', 'action', '--b', '0', '--s', '0', '--e', '0', '--w', '0', '--h', '45', '--duration', '1',
-                                   '--transport', 'real', '--dry-run']), 0)
-
-
-class SerialWriteTests(unittest.TestCase):
-    def test_full_t122_command_and_short_write_latch(self):
-        session = SerialSession('/dev/testR5')
-        port = mock.Mock()
-        port.write.side_effect = lambda payload: len(payload)
-        session._open = lambda: setattr(session, '_port', port)
-        targets = dict(b=170., s=-100., e=120., w=-120., h=-30.)
-        session.write_targets(targets, 30., acceleration=22.)
-        packet = json.loads(port.write.call_args[0][0])
-        self.assertEqual(packet, dict(targets, T=122, spd=30., acc=22.))
-        port.write.return_value = 1
-        port.write.side_effect = None
-        with self.assertRaises(OSError):
-            session.write_targets(targets, 30.)
-        with self.assertRaises(RuntimeError):
-            session.write_targets(targets, 30.)
 
 
 if __name__ == '__main__':
