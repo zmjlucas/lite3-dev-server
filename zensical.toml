@@ -1,0 +1,27 @@
+[project]
+site_name = "Lite3 Dev Server"
+site_description = "Practical guides for using the Lite3 Dev Server."
+site_url = "https://zmjlucas.github.io/lite3-dev-server/"
+repo_url = "https://github.com/zmjlucas/lite3-dev-server"
+repo_name = "zmjlucas/lite3-dev-server"
+docs_dir = "docs/user"
+site_dir = "site"
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Robot arm" = "arm.md" },
+  { "DEVELOPMENT" = "development.md" },
+]
+
+[project.theme]
+font = false
+features = [
+  "navigation.sections",
+  "navigation.top",
+  "content.code.copy",
+  "search.highlight",
+]
+
+[project.markdown_extensions.pymdownx.snippets]
+base_path = ["."]
+check_paths = true
