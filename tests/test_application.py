@@ -12,7 +12,7 @@ class ApplicationTests(unittest.TestCase):
     def test_estop_during_arm_read_is_admitted_and_reconciled_after_io(self):
         reading = threading.Event()
         stopped = threading.Event()
-        angles = {'b': 1., 's': 2., 'e': 3., 'w': 4.}
+        angles = {'b': 1., 's': 2., 'e': 3., 'w': 4., 'h': 5.}
 
         class Gateway:
             def status(self):

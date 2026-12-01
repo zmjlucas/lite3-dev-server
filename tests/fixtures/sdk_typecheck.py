@@ -198,7 +198,8 @@ def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
 
 
 def wait_simulated_targets(robot: DevClient) -> Optional[ArmOperation]:
-    accepted: ControlStatus = robot.arm_action({'b': Deg(10.), 'e': Deg(-5.)}, duration=3.)
+    accepted: ControlStatus = robot.arm_action({'b': Deg(10.), 'e': Deg(-5.)}, duration=3.,
+                                               tolerance=Deg(2.))
     operation = accepted['arm'].get('operation')
     assert operation is not None
     try:

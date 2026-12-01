@@ -141,14 +141,16 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
     required = set(fields[operation])
     if operation == 'dog/action' and parameters.get('name') in ('turn_left', 'turn_right'):
         required.add('speed')
-    optional = ({'acceleration'} if operation == 'arm/jog' else
-                {'speed', 'acceleration'} if operation == 'arm/action' else
+    optional = ({'acceleration', 'tolerance'} if operation == 'arm/jog' else
+                {'speed', 'acceleration', 'tolerance'} if operation == 'arm/action' else
                 {'level'} if operation == 'dog/set-speed' else set())
     if not required.issubset(parameters) or set(parameters) - required - optional:
         raise ValueError('Unexpected or missing motion parameters')
-    for field in optional - {'level'}:
+    for field in optional - {'level', 'tolerance'}:
         if field in parameters:
             _maximum(parameters[field], field)
+    if 'tolerance' in parameters:
+        _range(parameters['tolerance'], 'tolerance', 0., float('inf'))
     if operation == 'dog/set-speed':
         validate_speed_level(cast(SpeedLevel, parameters.get('level', 'low')))
         if status is not None and status['dog'].get('capabilities') is None:

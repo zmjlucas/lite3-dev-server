@@ -1,4 +1,4 @@
-"""Opt-in, bounded action execution over the v2 HTTP transport.
+"""Opt-in, bounded action execution over the v3 HTTP transport.
 
 Single actions use a private lease. Multi-step sequences retain one lease and
 schedule adjacent dog actions together. Uncertain results end execution.
@@ -14,9 +14,9 @@ from types import TracebackType
 from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union, cast
 
 from . import _responses
-from .angles import Angle, _degrees
+from .angles import Angle, Deg, _degrees
 from .api import (
-    ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
+    ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
     ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation, SpeedLevel,
 )
 from ._async_utils import drain
@@ -67,6 +67,7 @@ class ArmJog:
     delta: Angle
     speed: Optional[Angle] = None
     acceleration: Optional[Angle] = None
+    tolerance: Angle = Deg(1)
 
     def __post_init__(self) -> None:
         _validate(self)
@@ -80,6 +81,7 @@ class ArmAction:
     duration: float
     speed: Optional[Angle] = None
     acceleration: Optional[Angle] = None
+    tolerance: Angle = Deg(1)
 
     def __post_init__(self) -> None:
         _validate(self)
@@ -171,6 +173,7 @@ def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
         values['speed'] = 1.0
     if action.acceleration is not None:
         values['acceleration'] = next(converted)
+    values['tolerance'] = _degrees([action.tolerance])[0]
     return values
 
 
@@ -353,6 +356,7 @@ class _Step:
         self.action_id: Optional[str] = None
         self.status: Optional[ControlStatus] = None
         self.operation: Optional[ArmOperation] = None
+        self.arm_operation_kind: Optional[str] = None
         self.batch_id: Optional[str] = None
         self.batch_ids: Optional[Tuple[str, ...]] = None
         self.batch_status: Optional[ControlStatus] = None
@@ -999,12 +1003,15 @@ class ManagedClient(ManagedObservations):
             step.status = self._request(execution, 'status', _responses.control_status)
             _capabilities((action,), step.status)
             previous_arm = step.status['arm'].get('operation')
+            simulated = step.status['arm']['simulated']
+            step.arm_operation_kind = 'simulated_targets' if simulated else 'hardware_targets'
             parameters = _arm_parameters(action)
             targets = cast(Dict[ArmJoint, float], parameters['targets'])
             step.status = self._motion(step, execution, 'arm/action', parameters)
             step.operation = step.status['arm'].get('operation')
             operation = step.operation
-            if (operation is None or not operation['operation_id'] or
+            if (step.status['arm']['simulated'] != simulated or operation is None or
+                    operation.get('kind') != step.arm_operation_kind or not operation['operation_id'] or
                     (previous_arm is not None and operation['operation_id'] == previous_arm['operation_id'])):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             if operation.get('kind') == 'hardware_targets':
@@ -1024,6 +1031,7 @@ class ManagedClient(ManagedObservations):
             _capabilities((action,), step.status)
             previous_arm = step.status['arm'].get('operation')
             simulated = step.status['arm']['simulated']
+            step.arm_operation_kind = 'simulated_targets' if simulated else 'hardware_targets'
             positions = step.status['arm']['position_deg']
             parameters = _arm_parameters(action)
             delta, speed = cast(float, parameters['delta']), cast(float, parameters['speed'])
@@ -1038,11 +1046,12 @@ class ManagedClient(ManagedObservations):
                 return step.result('completed')
             step.operation = step.status['arm'].get('operation')
             operation = step.operation
-            if (operation is None or operation.get('kind') == 'simulated_targets' or not operation['operation_id'] or
+            if (step.status['arm']['simulated'] or operation is None or
+                    operation.get('kind') != step.arm_operation_kind or not operation['operation_id'] or
                     (previous_arm is not None and operation['operation_id'] == previous_arm['operation_id'])):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
-            diagnostic = cast(Union[ArmDiagnosticOperation, ArmHardwareOperation], operation)
-            if ((diagnostic.get('joint'), diagnostic.get('delta_deg'), diagnostic.get('speed_deg_s')) !=
+            hardware = cast(ArmHardwareOperation, operation)
+            if ((hardware.get('joint'), hardware.get('delta_deg'), hardware.get('speed_deg_s')) !=
                     (action.joint, delta, speed)):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             step.action_id = operation['operation_id']
@@ -1066,7 +1075,33 @@ class ManagedClient(ManagedObservations):
             operation = step.operation
             if operation is None or operation['operation_id'] != step.action_id:
                 raise _Abort('unknown', 'Acknowledged arm operation is missing or superseded')
+            if operation.get('kind') != step.arm_operation_kind:
+                raise _Abort('unknown', 'Acknowledged arm operation changed kind')
             phase, reason = operation['phase'], operation['reason']
+            if isinstance(step.action, (ArmAction, ArmJog)) and operation.get('kind') == 'hardware_targets':
+                hardware = cast(ArmHardwareOperation, operation)
+                parameters = _arm_parameters(step.action)
+                if hardware['tolerance_deg'] != parameters['tolerance']:
+                    raise _Abort('unknown', 'Arm operation acknowledged a different tolerance')
+                if isinstance(step.action, ArmAction):
+                    requested = cast(Dict[ArmJoint, float], parameters['targets'])
+                    if hardware['requested_targets'] != requested or hardware['duration'] != step.action.duration:
+                        raise _Abort('unknown', 'Arm operation acknowledged different targets')
+                    joints = set(requested)
+                else:
+                    if ((hardware.get('joint'), hardware.get('delta_deg'), hardware.get('speed_deg_s')) !=
+                            (step.action.joint, parameters['delta'], parameters['speed'])):
+                        raise _Abort('unknown', 'Arm operation acknowledged a different jog')
+                    joints = {step.action.joint}
+                if phase == 'completed':
+                    target = hardware['target_position_deg']
+                    observed = hardware['observed_position_deg']
+                    if (target is None or observed is None or
+                            any(abs(observed[joint] - target[joint]) > hardware['tolerance_deg']
+                                for joint in joints) or
+                            (isinstance(step.action, ArmAction) and
+                             any(target[joint] != requested[joint] for joint in joints))):
+                        raise _Abort('unknown', 'Completed arm operation has inconsistent feedback')
         if phase in _TERMINAL:
             return step.result(cast(ManagedPhase, phase), reason)
         return None

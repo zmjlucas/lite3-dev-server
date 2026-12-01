@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const DevClient = require('../src/web/dev_client.js');
 
-function reply(body, status = 200, protocol = '2') {
+function reply(body, status = 200, protocol = '3') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
@@ -46,12 +46,13 @@ async function checkConsoleResponseShapes() {
   await context.acquire();
   assert.equal(vm.runInContext('state', context), status, 'acquire reads its explicit status member');
 
-  const arm = {observed: true, simulated: false, position_deg: {b: 12.5, s: 0, e: 0, w: 0}};
+  const arm = {observed: true, simulated: false, position_deg: {b: 12.5, s: 0, e: 0, w: 0, h: -44.3}};
   for (const [body, expected] of [[arm, '12.5'], [{arm}, '未知']]) {
     const page = browserPage('control', {armState: async () => body});
     await page.context.readArm('armState');
     assert.equal(page.elements.get('joint-b').textContent, expected,
       'arm observations use the endpoint response directly');
+    if (body === arm) assert.equal(page.elements.get('joint-h').textContent, '-44.3');
   }
   let finishReconnect, finishOldStatus;
   const reconnectReply = new Promise(resolve => { finishReconnect = resolve; });
@@ -234,7 +235,7 @@ async function main() {
 
   const current = new DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
-  for (const protocol of [null, '1', '2, 2', '', ' 2', '2 ']) {
+  for (const protocol of [null, '1', '2', '3, 3', '', ' 3', '3 ']) {
     const incompatible = new DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }

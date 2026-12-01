@@ -2,7 +2,7 @@
 
 Share cameras and bounded robot communications through one development service. The browser console and Python SDK offer Lite3 UDP control, simulation and R5 serial feedback. RealSense/V4L2 camera streaming and existing SSH workflows remain supported; ROS mode remains camera-only.
 
-Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. `--env dev --simulate` enables offline development. R5 feedback omits the gripper angle, and hardware motion and stopping remain unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
+Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. `--env dev --simulate` enables offline development. R5 feedback includes five joint angles; physical stopping remains unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
 
 Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later and uses the standard library at runtime. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
 
@@ -15,7 +15,7 @@ from lite3_dev_server_tools.testing import simulated_server
 
 async def main(url):
     async with AsyncManagedClient(url) as robot:
-        result = await robot.run(DogAction('forward', speed=0.1, duration=1.0))
+        result = await robot.run(DogAction('forward', duration=1.0))
         if result.phase != 'completed':
             raise RuntimeError((result.phase, result.reason))
 
@@ -37,7 +37,7 @@ Use `standUp()` and `lieDown()` for strict posture changes, or explicitly call `
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-`arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `commanded_unverified` after submitting the targets. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
+`arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 

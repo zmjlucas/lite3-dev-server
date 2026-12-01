@@ -136,7 +136,7 @@ OBSERVER = r"""
     await until(() => !$('acquire').disabled, 'released before distribution feedback');
     $('arm-state').click();
     await until(() => $('joint-e').textContent === '12.5', 'distribution hardware feedback renders without a lease');
-    assert($('joint-h').textContent === '未知', 'distribution leaves the unobserved gripper unknown');
+    assert($('joint-h').textContent === '-44.3', 'distribution renders the gripper feedback');
     await delay(900);
     assert($('joint-e').textContent === '12.5', 'ordinary hardware status polls preserve the last explicit read');
 
@@ -374,7 +374,7 @@ def main():
         if commissioned:
             arm.update(hardware_operation=None, targets_initialized=fixture['targets_initialized'], hardware_capabilities={
                 'joints': ['b', 's', 'e', 'w', 'h'], 'asynchronous': True,
-                'stop_verified': False, 'gripper_feedback': False,
+                'stop_verified': False, 'gripper_feedback': True,
             })
         result = {'mode': 'hardware', 'estop': False, 'safety_revision': 'fixture-current-latch',
                   'lease_active': fixture['lease'] is not None,
@@ -399,7 +399,7 @@ def main():
             try:
                 self.send_response(code)
                 self.send_header('Content-Type', content_type)
-                self.send_header('X-Lite3-Dev-Protocol', '2')
+                self.send_header('X-Lite3-Dev-Protocol', '3')
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -534,7 +534,7 @@ def main():
                 return
             elif action == 'arm/state':
                 arm = status()['arm']
-                arm.update(observed=True, position_deg={'b': 0, 's': 0, 'e': 12.5, 'w': 0}, gripper_position_deg=None)
+                arm.update(observed=True, position_deg={'b': 0, 's': 0, 'e': 12.5, 'w': 0, 'h': -44.3})
                 self.reply(200, arm)
                 return
             elif action == 'dog/velocity':

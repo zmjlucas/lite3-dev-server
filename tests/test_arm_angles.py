@@ -1,8 +1,10 @@
 """Explicit arm angle units at Python's user and transport boundaries."""
 import asyncio
+import json
 import math
 from pathlib import Path
 import sys
+import time
 import unittest
 import warnings
 from unittest.mock import patch
@@ -12,11 +14,15 @@ import lite3_dev_server as sdk
 from src.control import ControlService
 from src.arm_motion import ArmMotionGateway
 from tests.test_continuous_managed import ControlEndpoint
-from tests.test_r5_full_control import FakeTransport
+from tests.test_dev_client import Response, arm_operation as diagnostic_operation
+from tests.test_r5_full_control import FakeTransport, finish
 
 
 class ArmAngleTests(unittest.TestCase):
     def setUp(self):
+        interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval.start()
+        self.addCleanup(interval.stop)
         self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1')
         self.control.start()
         self.addCleanup(self.control.close)
@@ -90,6 +96,33 @@ class ArmAngleTests(unittest.TestCase):
             self.assertAlmostEqual(body['speed'], 180)
             self.assertAlmostEqual(body['acceleration'], 90)
 
+    def test_arm_tolerance_is_independently_typed_and_sent_in_degrees(self):
+        with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+            result = client.run(sdk.ArmAction({'h': sdk.Rad(math.pi / 4)}, .02), timeout=2)
+            self.assertEqual(result.phase, 'completed', result)
+            body = self.endpoint.bodies('arm/action')[-1]
+            self.assertIn('tolerance', body)
+            self.assertEqual(body['tolerance'], 1.)
+            result = client.run(sdk.ArmJog('h', sdk.Rad(.2), tolerance=sdk.Deg(2)), timeout=2)
+            self.assertEqual(result.phase, 'completed', result)
+            self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['tolerance'], 2.)
+        with sdk.DevClient('http://127.0.0.1:8080') as client:
+            client.acquire('tolerance-test')
+            client.arm_action({'h': sdk.Deg(10)}, .02, tolerance=sdk.Rad(math.pi / 90))
+            self.assertAlmostEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 2.)
+
+    def test_invalid_arm_tolerance_is_rejected_before_any_request(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', UserWarning)
+            for tolerance, error in ((1., TypeError), (sdk.Deg(-1), ValueError),
+                                     (sdk.Rad(-.1), ValueError)):
+                with self.subTest(tolerance=tolerance):
+                    with self.assertRaises(error):
+                        sdk.ArmAction({'h': sdk.Deg(1)}, .1, tolerance=tolerance)
+                    with self.assertRaises(error):
+                        sdk.ArmJog('h', sdk.Deg(1), tolerance=tolerance)
+        self.assertEqual(self.endpoint.calls, [])
+
     def test_managed_sequences_validate_all_steps_and_convert_each_unit(self):
         with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
             with self.assertRaises((TypeError, ValueError)):
@@ -131,16 +164,133 @@ class ArmAngleTests(unittest.TestCase):
                            'w': sdk.Rad(0), 'h': sdk.Rad(math.pi / 4)}
                 result = client.run(sdk.ArmAction(targets, .02, speed=sdk.Rad(math.pi),
                                                   acceleration=sdk.Rad(math.pi)), timeout=3)
-                self.assertEqual(result.phase, 'commanded_unverified', result)
+                self.assertEqual(result.phase, 'completed', result)
                 self.assertAlmostEqual(transport.targets[0][0]['b'], 90)
                 self.assertAlmostEqual(transport.targets[0][0]['h'], 45)
                 self.assertAlmostEqual(transport.targets[0][1], 180)
                 result = client.run(sdk.ArmJog('s', sdk.Rad(math.pi / 180),
                                                speed=sdk.Rad(math.pi / 2),
                                                acceleration=sdk.Rad(math.pi)), timeout=3)
-                self.assertEqual(result.phase, 'commanded_unverified', result)
+                self.assertEqual(result.phase, 'completed', result)
                 self.assertAlmostEqual(endpoint.bodies('arm/jog')[0]['delta'], 1)
                 self.assertAlmostEqual(transport.targets[-1][0]['s'], 1)
+
+    def test_hardware_sequence_advances_after_feedback_completion(self):
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/test-only', transport=transport)
+        control = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
+        control.start()
+        self.addCleanup(control.close)
+        endpoint = ControlEndpoint(control)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', UserWarning)
+            targets = {joint: sdk.Deg(value) for joint, value in
+                       {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': 10}.items()}
+        with patch('lite3_dev_server.client.build_opener', return_value=endpoint):
+            with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                result = client.run_sequence([
+                    sdk.ArmAction(targets, .02),
+                    sdk.ArmJog('h', sdk.Deg(-5), speed=sdk.Deg(1000), acceleration=sdk.Deg(100000),
+                               tolerance=sdk.Deg(2)),
+                ], policy='completed_only', timeout=4)
+            async def run_async():
+                async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                    return await client.run(sdk.ArmJog('h', sdk.Deg(-1), speed=sdk.Deg(1000),
+                                                       acceleration=sdk.Deg(100000)), timeout=3)
+            async_result = asyncio.run(run_async())
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual([step.phase for step in result.results], ['completed', 'completed'])
+        self.assertEqual(result.results[-1].operation['observed_position_deg']['h'], 5.)
+        self.assertEqual(endpoint.bodies('arm/jog')[-2]['tolerance'], 2.)
+        self.assertEqual(async_result.phase, 'completed', async_result)
+        self.assertEqual(async_result.operation['observed_position_deg']['h'], 4.)
+        self.assertEqual(endpoint.bodies('arm/jog')[-1]['tolerance'], 1.)
+
+    def test_managed_run_rejects_mismatched_tolerance_or_completion_evidence(self):
+        for mismatch in ('tolerance', 'feedback'):
+            with self.subTest(mismatch=mismatch):
+                transport = FakeTransport()
+                gateway = ArmMotionGateway('/dev/test-only', transport=transport)
+                control = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
+                control.start()
+                self.addCleanup(control.close)
+
+                class MismatchedEndpoint(ControlEndpoint):
+                    def open(self, request, timeout):
+                        response = super().open(request, timeout)
+                        path = request.full_url.split('/api/', 1)[1]
+                        if path not in ('arm/action', 'arm/operation'):
+                            return response
+                        data = json.loads(response.read())
+                        if mismatch == 'tolerance' and path == 'arm/action':
+                            data['arm']['hardware_operation']['tolerance_deg'] = 50.
+                        if mismatch == 'feedback' and path == 'arm/operation' and data['phase'] == 'completed':
+                            data['observed_position_deg']['h'] = -100.
+                        return Response(data)
+
+                endpoint = MismatchedEndpoint(control)
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore', UserWarning)
+                    targets = {joint: sdk.Deg(value) for joint, value in
+                               {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': 10}.items()}
+                with patch('lite3_dev_server.client.build_opener', return_value=endpoint):
+                    with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                        result = client.run(sdk.ArmAction(targets, .02), timeout=2)
+                self.assertEqual(result.phase, 'unknown', result)
+                self.assertEqual(len(endpoint.bodies('arm/action')), 1)
+
+    def test_managed_hardware_rejects_changed_operation_kind(self):
+        cases = (('action', 'submit', 'simulated'), ('action', 'poll', 'simulated'),
+                 ('action', 'poll', 'diagnostic'), ('jog', 'submit', 'diagnostic'),
+                 ('jog', 'poll', 'diagnostic'))
+        for action_type, stage, kind in cases:
+            with self.subTest(action_type=action_type, stage=stage, kind=kind):
+                transport = FakeTransport()
+                gateway = ArmMotionGateway('/dev/test-only', transport=transport)
+                control = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
+                control.start()
+                self.addCleanup(control.close)
+                if action_type == 'jog':
+                    initial = gateway.action(dict.fromkeys('bsewh', 0.), .02, time.monotonic() + 2)
+                    self.assertEqual(finish(gateway, initial)['phase'], 'completed')
+
+                class ChangedKindEndpoint(ControlEndpoint):
+                    def open(self, request, timeout):
+                        response = super().open(request, timeout)
+                        path = request.full_url.split('/api/', 1)[1]
+                        if path != ('arm/' + action_type if stage == 'submit' else 'arm/operation'):
+                            return response
+                        data = json.loads(response.read())
+                        original = data['arm']['hardware_operation'] if stage == 'submit' else data
+                        if kind == 'simulated':
+                            targets = dict.fromkeys('bsewh', 0.)
+                            targets['h'] = 10.
+                            forged = {'operation_id': original['operation_id'], 'kind': 'simulated_targets',
+                                      'simulated': True, 'phase': 'completed', 'reason': None,
+                                      'duration': .1, 'elapsed_s': .1, 'progress': 1.,
+                                      'start_position_deg': dict(targets), 'target_position_deg': dict(targets),
+                                      'position_deg': dict(targets), 'stop_verified': False}
+                        else:
+                            forged = diagnostic_operation()
+                            forged.update(operation_id=original['operation_id'], phase='completed',
+                                          joint='h', delta_deg=1., speed_deg_s=10.)
+                        if stage == 'submit':
+                            data['arm'].pop('hardware_operation')
+                            data['arm']['operation'] = forged
+                            return Response(data)
+                        return Response(forged)
+
+                endpoint = ChangedKindEndpoint(control)
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore', UserWarning)
+                    targets = {joint: sdk.Deg(value) for joint, value in
+                               {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': 10}.items()}
+                    action = (sdk.ArmAction(targets, .1) if action_type == 'action' else
+                              sdk.ArmJog('h', sdk.Deg(1), speed=sdk.Deg(10)))
+                with patch('lite3_dev_server.client.build_opener', return_value=endpoint):
+                    with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                        result = client.run(action, timeout=2)
+                self.assertEqual(result.phase, 'unknown', result)
 
 
 if __name__ == '__main__':

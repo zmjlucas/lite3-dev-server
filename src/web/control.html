@@ -160,7 +160,7 @@
           <button id="arm-action-start" class="primary" disabled>发送目标</button>
         </div>
         <p id="arm-unit-warning" class="warning" aria-live="polite"></p>
-        <p class="warning">目标和速度使用所选单位；点动按钮每次移动 1°（约 0.01745 rad）。切换单位会清空角度输入。硬件首次动作请填写五个关节目标。后续留空的关节沿用上次发送的目标；计划时长会根据速度和加速度调整。夹爪实测位置和实体停止状态未知。</p>
+        <p class="warning">目标和速度使用所选单位；点动按钮每次移动 1°（约 0.01745 rad）。切换单位会清空角度输入。硬件首次动作请填写五个关节目标。后续留空的关节沿用上次发送的目标；计划时长会根据速度和加速度调整。夹爪角度使用控制器反馈；实体停止状态仍需确认。</p>
       </div>
     </section>
   </div>
@@ -251,14 +251,14 @@ function render() {
   $('dog-velocity').textContent = `最后接受的速度指令：vx ${velocity.vx ?? '—'} · vy ${velocity.vy ?? '—'} · yaw ${velocity.yaw ?? '—'}`;
   if (armDiagnostics) {
     $('arm-mode').textContent = arm.simulated ? '模拟目标角度' : '硬件控制';
-    $('arm-reason').textContent = arm.simulated ? '点动更新模拟目标。' : !arm.motion_enabled ? '硬件动作不可用 · ' + (arm.reason || '检查连接状态。') : arm.targets_initialized === false ? '首次发送目标时请填写全部五个关节；重连后需要重新填写。' : '五个关节均可操作；夹爪实际位置未知。';
+    $('arm-reason').textContent = arm.simulated ? '点动更新模拟目标。' : !arm.motion_enabled ? '硬件动作不可用 · ' + (arm.reason || '检查连接状态。') : arm.targets_initialized === false ? '首次发送目标时请填写全部五个关节；重连后需要重新填写。' : '五个关节均可操作；可读取控制器反馈。';
     $('arm-jog-mode').textContent = $('arm-unit').value === 'rad' ? '点动 0.01745 rad' : '点动 1°';
   } else if (state?.mode === 'disabled') {
     $('arm-mode').textContent = '控制已禁用';
     $('arm-reason').textContent = '当前服务未启用机械臂反馈。';
   } else if (hasEnvironment() && state.arm) {
     $('arm-mode').textContent = '硬件反馈';
-    $('arm-reason').textContent = '读取时显示四个关节的实测角度。夹爪位置未知。';
+    $('arm-reason').textContent = '读取时显示五个关节的控制器反馈角度。';
   } else {
     $('arm-mode').textContent = '等待状态';
     $('arm-reason').textContent = '确认服务端环境后可读取机械臂状态。';

@@ -19,7 +19,7 @@ from . import _responses
 from ._diagnostics import diagnose_http_error
 from ._logging import safe_log
 from ._transport import DeadlineHTTPHandler, DeadlineHTTPSHandler
-from .angles import Angle, _degrees
+from .angles import Angle, Deg, _degrees
 from .api import (
     AcquireRequest, AcquireResponse, ArmJoint, ArmReconnectResponse, ArmState,
     ArmOperation, ArmOperationRequest,
@@ -358,14 +358,14 @@ class DevClient:
             self._acquiring = True
         body: AcquireRequest = {'owner': owner}
         try:
+            status = self._request('status', _responses.control_status, epoch=epoch)
             if self._target is not None:
-                status = self._request('status', _responses.control_status, epoch=epoch)
                 decision = check_preflight(status, 'acquire', self._target)
                 if not decision['ok']:
                     raise PreflightError(decision)
-                with self._lock:
-                    if epoch != self._epoch:
-                        raise DevClientError('Control acquisition was superseded by a session change')
+            with self._lock:
+                if epoch != self._epoch:
+                    raise DevClientError('Control acquisition was superseded by a session change')
             result = self._request('control/acquire', _responses.acquire, body, epoch)
             response_decision = None
             if self._target is not None:
@@ -515,7 +515,7 @@ class DevClient:
         return self._request('control/reset', _responses.control_status, body, epoch)
 
     def arm_jog(self, joint: ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
-                acceleration: Optional[Angle] = None) -> ControlStatus:
+                acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> ControlStatus:
         """Move a joint with explicit, consistent angular units."""
         angles = [delta] + ([speed] if speed is not None else []) + (
             [acceleration] if acceleration is not None else [])
@@ -524,6 +524,7 @@ class DevClient:
                                      'speed': next(converted) if speed is not None else 2.0}
         if acceleration is not None:
             values['acceleration'] = next(converted)
+        values['tolerance'] = _degrees([tolerance])[0]
         return self._owned('arm/jog', values, motion=True)
 
     def arm_operation(self, operation_id: str) -> ArmOperation:
@@ -532,12 +533,13 @@ class DevClient:
         return self._request('arm/operation', _responses.arm_operation, body)
 
     def arm_action(self, targets: Mapping[ArmJoint, Angle], duration: float, *,
-                   speed: Optional[Angle] = None, acceleration: Optional[Angle] = None) -> ControlStatus:
+                   speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
+                   tolerance: Angle = Deg(1)) -> ControlStatus:
         """Submit absolute targets with an acquired lease and positive duration.
 
         The first hardware action must include all five targets. Later actions
         preserve omitted joints' last submitted targets. Hardware completion
-        reports command submission, while physical movement stays unverified.
+        uses controller-reported positions and the selected angular tolerance.
         """
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
@@ -550,6 +552,7 @@ class DevClient:
             values['speed'] = next(converted)
         if acceleration is not None:
             values['acceleration'] = next(converted)
+        values['tolerance'] = _degrees([tolerance])[0]
         return self._owned('arm/action', values, motion=True)
 
     def wait_arm_operation(self, operation_id: str, timeout: float = 30.0,

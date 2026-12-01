@@ -1,9 +1,9 @@
-"""Validate known fields on v2 replies and preserve additive fields for callers."""
+"""Validate known fields on v3 replies and preserve additive fields for callers."""
 import math
 from typing import Callable, List, Mapping, Optional, cast, get_args
 
 from .api import (
-    AcquireResponse, ArmFeedbackJoint, ArmJoint, ArmOperation, ArmReconnectResponse,
+    AcquireResponse, ArmFeedbackJoint, ArmHardwareOperation, ArmJoint, ArmOperation, ArmReconnectResponse,
     ArmState, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind, CameraSourceCatalog,
     ControlMode, ControlStatus, DogActionName, DogActionStatus, DogCapabilities, DogPhase,
     Environment, ErrorResponse, SpeedLevel, VelocityAxis, VelocityLimit,
@@ -170,7 +170,7 @@ _ARM_SAMPLE = _shape({'position_deg': _ARM_FEEDBACK, 'sample_monotonic': _number
 _ARM_CACHED_FEEDBACK = _shape({
     'position_deg': _ARM_FEEDBACK, 'sample_monotonic': _number,
     'source': _choice('local_serial', 'ssh_serial'), 'age_s': _nonnegative_number,
-    'fresh': _boolean, 'observed': _literal(True), 'gripper_position_deg': _literal(None),
+    'fresh': _boolean, 'observed': _literal(True),
 })
 _ARM_COMMISSIONING = _shape({
     'state': _choice('unavailable', 'simulated', 'readonly', 'pending_preflight',
@@ -191,7 +191,6 @@ _ARM_DIAGNOSTIC_OPERATION = _shape({
     'hold_status': _choice('not_needed', 'requested', 'written', 'unavailable'),
     'observed_stationary': _nullable(_boolean),
     'stop_verified': _literal(False),
-    'gripper_position_deg': _literal(None),
 })
 _SIMULATED_ARM_OPERATION = _shape({
     'operation_id': _string,
@@ -207,17 +206,41 @@ _SIMULATED_ARM_OPERATION = _shape({
     'position_deg': _ARM_POSITION,
     'stop_verified': _literal(False),
 })
-_HARDWARE_ARM_OPERATION = _shape({
+_HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
-    'phase': _choice('preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified'),
+    'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified'),
     'reason': _nullable(_string), 'duration': _number,
     'requested_targets': _shape({}, dict.fromkeys(get_args(ArmJoint), _number)),
     'acceleration_deg_s2': _positive,
     'target_position_deg': _nullable(_ARM_POSITION), 'commanded_position_deg': _nullable(_ARM_POSITION),
+    'tolerance_deg': _nonnegative_number, 'observed_position_deg': _nullable(_ARM_FEEDBACK),
     'writes': _nonnegative_integer, 'hold_status': _choice('not_needed', 'unavailable'),
-    'stop_verified': _literal(False), 'gripper_position_deg': _literal(None),
+    'stop_verified': _literal(False),
 }, {'joint': _choice(*get_args(ArmJoint)), 'delta_deg': _number, 'speed_deg_s': _number,
     'controller_speed': _number, 'planned_duration': _nullable(_nonnegative_number)})
+
+
+def _HARDWARE_ARM_OPERATION(value: object, path: str) -> None:
+    _HARDWARE_ARM_OPERATION_FIELDS(value, path)
+    operation = cast(ArmHardwareOperation, value)
+    requested = operation['requested_targets']
+    jog_fields = {'joint', 'delta_deg', 'speed_deg_s'} & set(operation)
+    if (set(requested) - set(get_args(ArmJoint)) or
+            (requested and jog_fields) or
+            (not requested and jog_fields != {'joint', 'delta_deg', 'speed_deg_s'})):
+        raise ValueError(path + ' has invalid arm operation fields')
+    if operation['phase'] != 'completed':
+        return
+    target = operation['target_position_deg']
+    commanded = operation['commanded_position_deg']
+    observed = operation['observed_position_deg']
+    joint = operation.get('joint')
+    joints = {joint} if joint is not None else set(requested)
+    if (not joints or target is None or commanded is None or observed is None or
+            operation['writes'] < 1 or commanded != target or
+            any(target[axis] != value for axis, value in requested.items()) or
+            any(abs(observed[axis] - target[axis]) > operation['tolerance_deg'] for axis in joints)):
+        raise ValueError(path + ' has inconsistent completed feedback')
 
 
 def _arm_operation(value: object, path: str) -> None:
@@ -234,7 +257,7 @@ _ARM_CAPABILITIES = _shape({
     'joints': _list(_choice(*get_args(ArmJoint))),
     'asynchronous': _literal(True),
     'stop_verified': _literal(False),
-    'gripper_feedback': _literal(False),
+    'gripper_feedback': _boolean,
 }, {'max_delta_deg': _shape({}, dict.fromkeys(get_args(ArmJoint), _number)),
     'max_speed_deg_s': _number, 'max_travel_deg': _number})
 _ARM_FIELDS: _Fields = {
@@ -346,7 +369,6 @@ _ACQUIRE = _shape({'lease': _lease, 'status': _CONTROL_STATUS})
 _OBSERVED_ARM = _shape({
     'observed': _literal(True),
     'position_deg': _ARM_FEEDBACK,
-    'gripper_position_deg': _literal(None),
     'motion_enabled': _boolean,
     'reason': _nullable(_string),
 }, {'sample_monotonic': _number})

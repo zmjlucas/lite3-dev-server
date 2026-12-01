@@ -66,6 +66,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                          ('medium', 'medium', 'medium'))
         self.assertEqual(arm['position_deg']['e'], 0)
         self.assertEqual(sample['position_deg']['e'], 3)
+        self.assertEqual(sample['position_deg']['h'], -44.3)
         self.assertTrue(sample['observed'])
         self.assertEqual(action['id'], 'action-1')
         self.assertEqual(operation['operation_id'], 'operation-1')

@@ -31,6 +31,9 @@ class ArmGatewayError(RuntimeError):
     """An arm transport or operation failed."""
 
 
+FEEDBACK_FRESH_S = 0.25
+
+
 def cached_feedback(sample: 'Optional[ArmSample]', source: 'Literal["local_serial", "ssh_serial"]',
                     now: float, connected: bool) -> 'Optional[ArmCachedFeedback]':
     """Copy the last observation using the gateway host's query-start clock."""
@@ -39,8 +42,8 @@ def cached_feedback(sample: 'Optional[ArmSample]', source: 'Literal["local_seria
     age = max(0.0, now - sample["sample_monotonic"])
     return {"position_deg": dict(sample["position_deg"]),
             "sample_monotonic": sample["sample_monotonic"], "source": source,
-            "age_s": age, "fresh": connected and age <= 0.25,
-            "observed": True, "gripper_position_deg": None}
+            "age_s": age, "fresh": connected and age <= FEEDBACK_FRESH_S,
+            "observed": True}
 
 
 def _validate_host(host):
@@ -158,8 +161,7 @@ class ArmGateway:
             raise ArmGatewayError("Arm feedback unavailable; explicit reconnect required.")
         state = reply.get("state")
         if (not isinstance(state, dict) or state.get("observed") is not True or
-                state.get("motion_enabled") is not False or
-                "gripper_position_deg" not in state or state["gripper_position_deg"] is not None):
+                state.get("motion_enabled") is not False):
             raise ValueError("Invalid arm observation.")
         position = state.get("position_deg")
         if not isinstance(position, dict) or set(position) != set(LIMITS_DEG):

@@ -83,8 +83,8 @@ class ManagedEndpoint:
                         self.lease = None
                 value = self.state
             elif path == 'arm/state':
-                value = {'observed': True, 'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4},
-                         'gripper_position_deg': None, 'motion_enabled': True, 'reason': None,
+                value = {'observed': True, 'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4, 'h': -44.3},
+                         'motion_enabled': True, 'reason': None,
                          'sample_monotonic': 123.4}
             elif path == 'arm/operation':
                 if body != {'id': 'operation-1'}:
@@ -220,7 +220,7 @@ class ManagedClientTests(unittest.TestCase):
         self.assertEqual(arm['position_deg']['e'], 0)
         self.assertTrue(sample['observed'])
         self.assertEqual(sample['position_deg']['e'], 3)
-        self.assertIsNone(sample['gripper_position_deg'])
+        self.assertEqual(sample['position_deg']['h'], -44.3)
         self.assertEqual(dog_action['id'], 'action-1')
         self.assertEqual(operation['operation_id'], 'operation-1')
         self.assertEqual(self.endpoint.acquisitions, 0)

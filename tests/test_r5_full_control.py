@@ -2,6 +2,7 @@
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from src.arm_gateway import ArmGatewayError
 from src.arm_motion import ArmMotionGateway
@@ -9,7 +10,7 @@ from src.arm_motion import ArmMotionGateway
 
 class FakeTransport:
     def __init__(self):
-        self.position = {'b': 10., 's': 20., 'e': 30., 'w': 40.}
+        self.position = {'b': 10., 's': 20., 'e': 30., 'w': 40., 'h': 0.}
         self.targets = []
         self.failed = False
         self.closed = False
@@ -20,14 +21,14 @@ class FakeTransport:
         self.read_entered.set()
         if self.read_release:
             self.read_release.wait(2)
-        return {'position_deg': dict(self.position), 'gripper_position_deg': None,
+        return {'position_deg': dict(self.position),
                 'observed': True, 'motion_enabled': True, 'reason': None}
 
     def write_targets(self, targets, speed, acceleration=10):
         if self.failed:
             raise ArmGatewayError('partial write')
         self.targets.append((dict(targets), speed, acceleration))
-        self.position.update({key: value for key, value in targets.items() if key != 'h'})
+        self.position.update(targets)
 
     def status(self):
         return {'connected': True, 'reconnect_required': self.failed, 'cached_feedback': None}
@@ -52,11 +53,14 @@ def finish(gateway, operation, timeout=3):
 
 class R5HardwareTests(unittest.TestCase):
     def setUp(self):
+        interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval.start()
+        self.addCleanup(interval.stop)
         self.transport = FakeTransport()
         self.gateway = ArmMotionGateway('/dev/testR5', transport=self.transport)
         self.addCleanup(self.gateway.close)
 
-    def test_first_absolute_action_enables_all_joints_and_reports_unverified(self):
+    def test_first_absolute_action_enables_all_joints_and_verifies_feedback(self):
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.jog('s', 25, 25, time.monotonic() + 2)
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
@@ -64,7 +68,7 @@ class R5HardwareTests(unittest.TestCase):
         operation = self.gateway.action({'b': 170, 's': -100, 'e': 120, 'w': -120, 'h': -30},
                                         .05, time.monotonic() + 2, speed=55, acceleration=23)
         final = finish(self.gateway, operation)
-        self.assertEqual(final['phase'], 'commanded_unverified')
+        self.assertEqual(final['phase'], 'completed')
         self.assertFalse(final['stop_verified'])
         self.gateway.stop()
         self.assertEqual(self.gateway.operation(final['operation_id'])['hold_status'], 'unavailable')
@@ -73,9 +77,9 @@ class R5HardwareTests(unittest.TestCase):
         self.assertEqual(len(self.transport.targets), 1)
         self.assertEqual(self.transport.targets[0][1:], (55, 23))
         self.transport.position.update(b=165, s=-96, e=124, w=-118)
-        self.assertIsNone(self.gateway.read_state()['gripper_position_deg'])
+        self.assertEqual(self.gateway.read_state()['position_deg']['h'], -30)
         operation = self.gateway.jog('s', 25, 500, time.monotonic() + 2, acceleration=10000)
-        self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
         self.assertEqual(self.transport.targets[-1][0]['s'], -75)
         self.assertEqual(self.transport.targets[-1][0]['h'], -30)
         self.assertEqual(self.transport.targets[-1][0]['e'], 120)

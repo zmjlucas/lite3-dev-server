@@ -42,9 +42,10 @@ class ControlEndpoint:
 
 class ContinuousManagedTests(unittest.TestCase):
     def setUp(self):
-        self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1')
+        clock = lambda: time.monotonic() * 3
+        self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1', clock=clock)
         self.control._simulated_posture = 'standing'
-        self.control._simulated_sample_at = time.monotonic()
+        self.control._simulated_sample_at = clock()
         self.control.start()
         self.addCleanup(self.control.close)
         self.endpoint = ControlEndpoint(self.control)

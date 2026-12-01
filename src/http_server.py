@@ -283,7 +283,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("X-Lite3-Camera-Protocol", "1")
-        self.send_header("X-Lite3-Dev-Protocol", "2")
+        self.send_header("X-Lite3-Dev-Protocol", "3")
         build = self.server.build_info
         self.send_header("X-Lite3-Release", build.version)
         self.send_header("X-Lite3-Build", build.build_id)

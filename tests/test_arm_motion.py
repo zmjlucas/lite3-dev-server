@@ -1,6 +1,7 @@
 """Exercise cancellation and the R5 worker protocol with synthetic transports."""
 import io
 import json
+import math
 import threading
 import time
 import unittest
@@ -52,6 +53,12 @@ def wait_for_sample(transport, timestamp):
 
 class SmoothTargetTests(unittest.TestCase):
     def setUp(self):
+        interval = mock.patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval.start()
+        self.addCleanup(interval.stop)
+        interval = mock.patch('src.arm_motion.UPDATE_INTERVAL', .005)
+        interval.start()
+        self.addCleanup(interval.stop)
         self.clock = ManualClock()
         self.transport = TimedTransport(self.clock)
         self.gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=self.transport)
@@ -59,7 +66,7 @@ class SmoothTargetTests(unittest.TestCase):
         operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=12), .05, 1000)
         wait_for_targets(self.transport, 1)
         self.clock.now += .06
-        self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
         self.transport.targets.clear()
         self.transport.samples.clear()
 
@@ -69,7 +76,7 @@ class SmoothTargetTests(unittest.TestCase):
         for _ in range(4):
             self.clock.now += .5
             positions.append(wait_for_sample(self.transport, self.clock.now))
-        self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
         self.assertAlmostEqual(positions[1]['b'], 1.03515625)
         self.assertAlmostEqual(positions[2]['b'], 5)
         self.assertAlmostEqual(positions[3]['b'], 8.96484375)
@@ -102,6 +109,56 @@ class MotionRaceTests(unittest.TestCase):
 
 
 class WorkerProtocolTests(unittest.TestCase):
+    def test_feedback_maps_controller_gripper_angle_to_public_h_degrees(self):
+        class Port:
+            def __init__(self, frame):
+                self.data = io.BytesIO(frame)
+                self.requests = []
+
+            def reset_input_buffer(self):
+                pass
+
+            def write(self, data):
+                self.requests.append(data)
+                return len(data)
+
+            def read(self, count):
+                return self.data.read(count)
+
+        port = Port(b'{"T":1051,"b":0,"s":0,"e":0,"w":0,"t":-0.773126317}\n')
+        session = arm_worker.SerialSession('/dev/testR5')
+        session._port = port
+        state = session._query()
+        self.assertEqual(port.requests, [b'{"T":105}\n'])
+        self.assertIn('h', state['position_deg'])
+        self.assertAlmostEqual(state['position_deg']['h'], -44.296875, places=4)
+        self.assertEqual(set(state['position_deg']), set('bsewh'))
+        self.assertNotIn('gripper_position_deg', state)
+
+    def test_feedback_requires_a_finite_gripper_value(self):
+        class Port:
+            def __init__(self, value):
+                frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0}
+                if value is not None:
+                    frame['t'] = value
+                self.data = io.BytesIO((json.dumps(frame) + '\n').encode())
+
+            def reset_input_buffer(self):
+                pass
+
+            def write(self, data):
+                return len(data)
+
+            def read(self, count):
+                return self.data.read(count)
+
+        for value in (None, True, 'bad', math.nan, math.inf):
+            with self.subTest(value=value):
+                session = arm_worker.SerialSession('/dev/testR5')
+                session._port = Port(value)
+                with self.assertRaises(ValueError):
+                    session._query()
+
     def test_worker_accepts_only_complete_validated_target_commands(self):
         targets = dict(b=10, s=20, e=30, w=40, h=50)
         requests = [

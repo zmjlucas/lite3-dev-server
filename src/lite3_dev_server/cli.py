@@ -87,6 +87,7 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
             if group == 'arm' and name in ('jog', 'action'):
                 child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
+                child.add_argument('--tolerance', type=float, help='allowed target error in --unit (default: 1 degree)')
     for name in ('estop', 'reset'):
         child = commands.add_parser(name, allow_abbrev=False)
         _common(child)
@@ -131,6 +132,10 @@ def _validate(args: argparse.Namespace) -> DevClient:
         factory = Deg if args.unit == 'deg' else Rad
         args.angle_speed = factory(args.speed) if args.speed is not None else None
         args.angle_acceleration = factory(args.acceleration) if args.acceleration is not None else None
+        args.angle_tolerance = factory(args.tolerance) if args.tolerance is not None else Deg(1)
+        args.tolerance_deg = _degrees([args.angle_tolerance])[0]
+        if args.tolerance_deg < 0:
+            raise ValueError('--tolerance must be nonnegative')
         if args.command == 'arm.jog':
             args.angle_delta = factory(args.delta)
             if args.angle_speed is None:
@@ -194,7 +199,7 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
         else:
             if args.command == 'arm.action':
                 body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                        'targets': args.targets, 'duration': args.duration}
+                        'targets': args.targets, 'duration': args.duration, 'tolerance': args.tolerance_deg}
                 if args.speed is not None:
                     body['speed'] = args.speed
                 if args.acceleration is not None:
@@ -202,7 +207,8 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
                 post('arm/action', body)
             else:
                 body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                        'joint': args.joint, 'delta': args.delta, 'speed': args.speed}
+                        'joint': args.joint, 'delta': args.delta, 'speed': args.speed,
+                        'tolerance': args.tolerance_deg}
                 if args.acceleration is not None:
                     body['acceleration'] = args.acceleration
                 post('arm/jog', body)
@@ -370,10 +376,12 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
 def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
     if args.command == 'arm.action':
         state = cancellation.call(lambda: client.arm_action(args.angle_targets, args.duration,
-                                                           speed=args.angle_speed, acceleration=args.angle_acceleration))
+                                                           speed=args.angle_speed, acceleration=args.angle_acceleration,
+                                                           tolerance=args.angle_tolerance))
     else:
         state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.angle_delta,
-                                                        args.angle_speed, acceleration=args.angle_acceleration))
+                                                        args.angle_speed, acceleration=args.angle_acceleration,
+                                                        tolerance=args.angle_tolerance))
     if state['arm']['simulated'] and args.command == 'arm.jog':
         return state
     operation = state['arm'].get('operation')
@@ -411,7 +419,7 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
     except DevClientError as error:
         # Preserve the last acknowledged operation and its ID for later inspection.
         raise _ExecutionError(str(error), operation, error.status) from None
-    if operation['phase'] not in ('completed', 'commanded_unverified'):
+    if operation['phase'] != 'completed':
         raise _ExecutionError('Arm operation {}: {}'.format(operation['phase'], operation['reason']), operation)
     return operation
 

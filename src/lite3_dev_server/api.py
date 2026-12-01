@@ -4,7 +4,7 @@ from typing import Dict, List, Literal, Optional, TypedDict, Union
 
 # Every API response carries exactly one protocol version header.
 PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'
-PROTOCOL_VERSION = '2'
+PROTOCOL_VERSION = '3'
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
 CAMERA_PROTOCOL_VERSION = '1'
 
@@ -63,7 +63,7 @@ Posture = Literal['lying', 'standing', 'unknown']
 VelocityAxis = Literal['vx', 'vy', 'yaw']
 VelocityLimit = Literal['vx', 'vy', 'yaw', 'ttl']
 ArmJoint = Literal['b', 's', 'e', 'w', 'h']
-ArmFeedbackJoint = Literal['b', 's', 'e', 'w']
+ArmFeedbackJoint = Literal['b', 's', 'e', 'w', 'h']
 
 
 class _OptionalDogFeedback(TypedDict, total=False):
@@ -173,7 +173,6 @@ class ArmCachedFeedback(ArmSample):
     age_s: float
     fresh: bool
     observed: Literal[True]
-    gripper_position_deg: None
 
 
 class ArmCommissioning(TypedDict):
@@ -204,7 +203,6 @@ class ArmDiagnosticOperation(TypedDict):
     hold_status: Literal['not_needed', 'requested', 'written', 'unavailable']
     observed_stationary: Optional[bool]
     stop_verified: Literal[False]
-    gripper_position_deg: None
 
 
 class SimulatedArmOperation(TypedDict):
@@ -234,17 +232,18 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     operation_id: str
     kind: Literal['hardware_targets']
     simulated: Literal[False]
-    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified']
+    phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified']
     reason: Optional[str]
     duration: float
     requested_targets: Dict[ArmJoint, float]
     acceleration_deg_s2: float
     target_position_deg: Optional[Dict[ArmJoint, float]]
     commanded_position_deg: Optional[Dict[ArmJoint, float]]
+    tolerance_deg: float
+    observed_position_deg: Optional[Dict[ArmJoint, float]]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
-    gripper_position_deg: None
 
 
 ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation, ArmHardwareOperation]
@@ -260,7 +259,7 @@ class ArmCapabilities(_OptionalArmLimits):
     joints: List[ArmJoint]
     asynchronous: Literal[True]
     stop_verified: Literal[False]
-    gripper_feedback: Literal[False]
+    gripper_feedback: bool
 
 
 class _OptionalArmStatus(TypedDict, total=False):
@@ -321,10 +320,9 @@ class _OptionalArmSample(TypedDict, total=False):
 
 
 class ObservedArmState(_OptionalArmSample):
-    """Hardware feedback has four measured axes and an unknown gripper angle."""
+    """Controller-reported positions in degrees for all five joints."""
 
     position_deg: Dict[ArmFeedbackJoint, float]
-    gripper_position_deg: None
     observed: Literal[True]
     motion_enabled: bool
     reason: Optional[str]
@@ -395,6 +393,7 @@ class DogActionStatusRequest(TypedDict):
 
 class _OptionalArmMotionRequest(TypedDict, total=False):
     acceleration: float
+    tolerance: float
 
 
 class ArmJogRequest(MotionRequest, _OptionalArmMotionRequest):

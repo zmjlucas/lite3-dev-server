@@ -292,7 +292,7 @@ class ControlService:
                 'hardware_operation': arm['active_operation'] or arm['last_operation'],
                 'hardware_capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
                                           'asynchronous': True, 'stop_verified': False,
-                                          'gripper_feedback': False},
+                                          'gripper_feedback': True},
             })
         return result
 
@@ -572,7 +572,7 @@ class ControlService:
             elif action == 'arm/action':
                 if not self.simulate and self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'targets', 'duration', 'speed', 'acceleration'),
+                self._fields(body, ('lease', 'seq', 'targets', 'duration', 'speed', 'acceleration', 'tolerance'),
                              ('lease', 'seq', 'targets', 'duration'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
@@ -585,6 +585,7 @@ class ControlService:
                     raise ControlError('invalid_request', 'duration must be greater than zero')
                 speed = self._number(body, 'speed', 0.0, float('inf')) if 'speed' in body else None
                 acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
+                tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
                 if (speed is not None and speed <= 0) or acceleration <= 0:
                     raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
                 if self._arm_actions.running:
@@ -592,7 +593,7 @@ class ControlService:
                 if self._arm_gateway is not None:
                     try:
                         self._arm_gateway.action(checked, duration, self._lease_deadline,
-                                                 speed=speed, acceleration=acceleration)
+                                                 speed=speed, acceleration=acceleration, tolerance=tolerance)
                     except ValueError as error:
                         raise ControlError('invalid_request', str(error)) from None
                     except RuntimeError as error:
@@ -605,7 +606,7 @@ class ControlService:
                 # Capability check precedes lease handling and any possible IO.
                 if not self.simulate and self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration'),
+                self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
                 if self._arm_actions.running:
@@ -617,12 +618,13 @@ class ControlService:
                 delta = self._number(body, 'delta', -float('inf'), float('inf'))
                 speed = self._number(body, 'speed', 0.0, float('inf'))
                 acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
+                tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
                 if speed <= 0 or acceleration <= 0:
                     raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
                 if self._arm_gateway is not None:
                     try:
                         self._arm_gateway.jog(joint, delta, speed, self._lease_deadline,
-                                              acceleration=acceleration)
+                                              acceleration=acceleration, tolerance=tolerance)
                     except ValueError as error:
                         raise ControlError('invalid_request', str(error)) from None
                     except RuntimeError as error:
