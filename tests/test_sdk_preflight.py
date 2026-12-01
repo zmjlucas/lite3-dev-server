@@ -1,4 +1,5 @@
 """Offline SDK rules and guarded requests, without a robot connection."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -47,6 +48,15 @@ class GuardedClientTests(unittest.TestCase):
             self.clock.advance(elapsed)
             client.heartbeat()
             self.service._tick()
+
+    def test_velocity_preflight_requires_current_motion_ready_feedback(self):
+        client = self.client()
+        status = client.acquire('preflight-feedback').status
+        feedback = replace(status.dog.feedback, motion_ready=False, gait_state=0)
+        dog = replace(status.dog, phase='ready', raw_velocity_ready=True, feedback=feedback)
+        decision = sdk.check_preflight(replace(status, dog=dog), 'dog/velocity', 'simulation', owns_lease=True)
+        self.assertFalse(decision.ok)
+        self.assertIn('dog_not_ready', [reason.code for reason in decision.reasons])
 
     def test_target_mismatch_preflight_and_acquire_never_submit_control(self):
         client = self.client('hardware')

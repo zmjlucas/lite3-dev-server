@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from typing import Any, Dict, Literal, Optional, Tuple, Union
     from lite3_dev_server._wire import (
         AcquireResponse, ArmJoint, ControlMode, ControlStatus, DogPhase, Environment, VelocityAxis,
-        VelocityLimit, ArmOperation, DogActionStatus, DogPostureName, DogPostureStatus, SpeedLevel,
+        VelocityLimit, ArmOperation, DogActionStatus, DogAutonomousStatus, DogPostureName, DogPostureStatus, SpeedLevel,
     )
 
     ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
@@ -160,6 +160,9 @@ class ControlService:
         self._posture_sent_at = None
         self._posture_gait_sent_at = None
         self._posture_deadline = None
+        self._autonomous_action: 'Optional[DogAutonomousStatus]' = None
+        self._autonomous_source: 'Optional[str]' = None
+        self._autonomous_previous_phase: 'DogPhase' = 'disarmed'
         self._simulated_posture = 'lying'
         self._simulated_gait = 0
         self._simulated_sample_at = self._clock()
@@ -249,7 +252,7 @@ class ControlService:
                 'speed_level': self._speed_level,
                 'raw_velocity_ready': (self._phase in ('ready', 'moving') and self._drive_level is None
                                        and self._drive_stage is None and not self._actions.running
-                                       and feedback['gait_state'] == 0),
+                                       and feedback['motion_ready'] and feedback['gait_state'] == 0),
                 'error': self._error,
                 'stop_verified': False,
                 'stop_revision': self._stop_revision,
@@ -258,6 +261,8 @@ class ControlService:
                 'action': self._actions.status(),
                 'sequence': self._actions.sequence_status(),
                 'posture_action': cast('DogPostureStatus', dict(self._posture_action)) if self._posture_action else None,
+                'autonomous_action': (cast('DogAutonomousStatus', dict(self._autonomous_action))
+                                      if self._autonomous_action else None),
                 'actions_enabled': (self._dog_enabled and self.mode == 'hardware'
                                     and not self._closed and not self._estop and not self._error
                                     and self._lease is not None and self._phase == 'ready'
@@ -466,6 +471,26 @@ class ControlService:
                 self._sequence = sequence
                 self._speed_level = cast('SpeedLevel', level)
                 self._dog_sequence_owner = None
+            elif action == 'dog/set-autonomous':
+                if not self._dog_enabled:
+                    raise ControlError('locked', 'Dog output is disabled')
+                self._fields(body, ('lease', 'seq', 'enabled'), ('lease', 'seq', 'enabled'))
+                sequence = self._motion_locked(body)
+                if type(body['enabled']) is not bool:
+                    raise ControlError('invalid_request', 'enabled must be a boolean')
+                if (self._phase not in ('disarmed', 'ready') or self._stop_remaining
+                        or self._actions.running or self._posture_running()):
+                    raise ControlError('conflict', 'Autonomous mode requires idle control')
+                source = self._checked_posture(self._feedback_locked())
+                self._sequence = sequence
+                self._generation += 1
+                self._dog_sequence_owner = None
+                self._autonomous_action = dict(id=secrets.token_urlsafe(12), enabled=body['enabled'],
+                                               phase='running', reason=None)
+                self._autonomous_source = source
+                self._autonomous_previous_phase = self._phase
+                self._phase = 'preparing'
+                self._next_cycle = self._clock()
             elif action == 'dog/action':
                 if not self._dog_enabled:
                     raise ControlError('locked', 'Dog output is disabled')
@@ -559,7 +584,8 @@ class ControlService:
                     raise ControlError('invalid_request', 'ttl must be greater than zero')
                 if self._phase not in ('ready', 'moving'):
                     raise ControlError('conflict', 'Explicit dog preparation is required')
-                if self._feedback_locked()['gait_state'] != 0 or self._drive_level is not None:
+                feedback = self._feedback_locked()
+                if not feedback['motion_ready'] or feedback['gait_state'] != 0 or self._drive_level is not None:
                     raise ControlError('conflict', 'Prepare low-speed autonomous mode before raw velocity')
                 if self._actions.running:
                     raise ControlError('conflict', 'Stop the current dog action before sending velocity')
@@ -648,6 +674,8 @@ class ControlService:
         self._actions.finish(action_phase, reason)
         if self._posture_running():
             self._posture_action.update(phase=action_phase, reason=reason)
+        if self._autonomous_running():
+            self._autonomous_action.update(phase=action_phase, reason=reason)
         self._arm_actions.cancel(reason)
         self._generation += 1
         self._lease = None
@@ -732,6 +760,9 @@ class ControlService:
     def _posture_running(self):
         return self._posture_action is not None and self._posture_action['phase'] == 'running'
 
+    def _autonomous_running(self):
+        return self._autonomous_action is not None and self._autonomous_action['phase'] == 'running'
+
     @staticmethod
     def _checked_posture(feedback, destination=None):
         source = posture_source(feedback, destination)
@@ -805,6 +836,24 @@ class ControlService:
             self._phase = 'disarmed'
         self._posture_action.update(phase='completed', reason=None)
 
+    def _autonomous_tick(self, generation):
+        try:
+            if self._checked_posture(self._feedback_locked()) != self._autonomous_source:
+                raise ControlError('conflict', 'Dog posture changed before mode dispatch')
+        except ControlError as error:
+            self._stop_locked(str(error), 'fault')
+            return
+        for packet in self._zero_packets():
+            if not self._send(packet, generation):
+                return
+        enabled = self._autonomous_action['enabled']
+        command = AUTONOMOUS if enabled else MANUAL
+        if not self._send(_command(command), generation, posture=self._autonomous_source, mode=True):
+            return
+        self._drive_level = None if enabled else self._speed_level
+        self._phase = self._autonomous_previous_phase if self._autonomous_source == 'standing' else 'disarmed'
+        self._autonomous_action.update(phase='completed', reason=None)
+
     @staticmethod
     def _zero_packets():
         return (tuple(_command(code) for _, code in MANUAL_AXES)
@@ -859,7 +908,7 @@ class ControlService:
         self._velocity = dict(self._drive_velocity)
         return True
 
-    def _send(self, packet, generation=None, posture=None):
+    def _send(self, packet, generation=None, posture=None, *, mode=False):
         """Only the writer calls this; guarded writes cannot outlive their lease."""
         with self._lock:
             if generation is not None:
@@ -889,18 +938,21 @@ class ControlService:
                         now = self._clock()
                         if (generation != self._generation or self._lease is None
                                 or self._closed or self._estop or self._error
-                                or now >= self._lease_deadline or self._posture_deadline is None
-                                or now >= self._posture_deadline):
+                                or now >= self._lease_deadline or
+                                (not mode and (self._posture_deadline is None
+                                               or now >= self._posture_deadline))):
                             return None
                         return self._socket.sendto(packet, self._target)
 
                     sent = self._dog_state.guarded_posture_send(
                         posture, guarded_write,
-                        destination=self._posture_target)
+                        destination=None if mode else self._posture_target)
                     if sent is None:
                         self._expire_locked()
                         if generation == self._generation:
-                            self._stop_locked('Posture authorization expired before toggle dispatch', 'fault')
+                            reason = ('Mode authorization expired before dispatch' if mode else
+                                      'Posture authorization expired before toggle dispatch')
+                            self._stop_locked(reason, 'fault')
                         return False
                 else:
                     sent = self._socket.sendto(packet, self._target)
@@ -947,6 +999,9 @@ class ControlService:
             return
         with self._lock:
             if generation != self._generation:
+                return
+            if self._autonomous_running():
+                self._autonomous_tick(generation)
                 return
             if self._posture_running():
                 for packet in self._zero_packets():

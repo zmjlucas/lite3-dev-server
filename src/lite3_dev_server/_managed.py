@@ -53,6 +53,11 @@ class SetSpeed:
 
 
 @dataclass(frozen=True)
+class _SetAutonomous:
+    enabled: bool
+
+
+@dataclass(frozen=True)
 class DogPosture:
     """Strict or conditional posture operation, also usable in run_sequence."""
 
@@ -87,7 +92,7 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, DogPosture, SetSpeed, ArmJog, ArmAction]
+ManagedAction = Union[DogAction, DogPosture, SetSpeed, _SetAutonomous, ArmJog, ArmAction]
 
 
 @dataclass(frozen=True)
@@ -137,6 +142,9 @@ def _validate(action: ManagedAction) -> None:
         validate_dog_action(action.name, action.speed, action.duration)
     elif isinstance(action, SetSpeed):
         validate_speed_level(action.level)
+    elif isinstance(action, _SetAutonomous):
+        if type(action.enabled) is not bool:
+            raise ValueError('enabled must be a boolean')
     elif isinstance(action, DogPosture):
         if action.name not in _POSTURE_PATHS:
             raise ValueError('Unsupported dog posture operation')
@@ -190,12 +198,16 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     initialized = state['arm'].get('targets_initialized') is not False
     selected = state['dog']['speed_level']
     for action in actions:
-        if isinstance(action, (DogAction, DogPosture, SetSpeed)):
+        if isinstance(action, (DogAction, DogPosture, SetSpeed, _SetAutonomous)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
             if isinstance(action, DogPosture):
                 if 'posture_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support posture operations')
+                continue
+            if isinstance(action, _SetAutonomous):
+                if 'autonomous_action' not in state['dog']:
+                    raise _Abort('fault', 'Target does not support autonomous mode switching')
                 continue
             dog_caps = state['dog'].get('capabilities')
             if dog_caps is None:
@@ -966,7 +978,16 @@ class ManagedClient(ManagedObservations):
                 raise _Abort('unknown', 'SetSpeed submission did not acknowledge the requested speed level')
             step.check(execution)
             return step.result('completed')
-        if isinstance(action, DogPosture):
+        if isinstance(action, _SetAutonomous):
+            assert step.status is not None
+            previous_mode = step.status['dog'].get('autonomous_action')
+            step.status = self._motion(step, execution, 'dog/set-autonomous', {'enabled': action.enabled})
+            accepted_mode = step.status['dog'].get('autonomous_action')
+            if (accepted_mode is None or not accepted_mode['id'] or accepted_mode['enabled'] is not action.enabled or
+                    (previous_mode is not None and accepted_mode['id'] == previous_mode['id'])):
+                raise _Abort('unknown', 'Autonomous mode submission did not acknowledge a new matching operation')
+            step.action_id = accepted_mode['id']
+        elif isinstance(action, DogPosture):
             assert step.status is not None
             previous_posture = step.status['dog'].get('posture_action')
             step.status = self._motion(step, execution, _POSTURE_PATHS[action.name])
@@ -1061,7 +1082,12 @@ class ManagedClient(ManagedObservations):
     @staticmethod
     def _terminal(step: _Step) -> Optional[ActionResult]:
         phase: str
-        if isinstance(step.action, DogPosture):
+        if isinstance(step.action, _SetAutonomous):
+            mode = step.status['dog'].get('autonomous_action') if step.status is not None else None
+            if mode is None or mode['id'] != step.action_id or mode['enabled'] is not step.action.enabled:
+                raise _Abort('unknown', 'Acknowledged autonomous mode operation is missing or changed')
+            phase, reason = mode['phase'], mode['reason']
+        elif isinstance(step.action, DogPosture):
             posture = step.status['dog'].get('posture_action') if step.status is not None else None
             if posture is None or posture['id'] != step.action_id:
                 raise _Abort('unknown', 'Acknowledged posture operation is missing or superseded')
@@ -1107,7 +1133,7 @@ class ManagedClient(ManagedObservations):
         return None
 
     def _read(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
-        if isinstance(step.action, (DogAction, DogPosture)):
+        if isinstance(step.action, (DogAction, DogPosture, _SetAutonomous)):
             step.status = self._request(execution, 'status', _responses.control_status)
         else:
             step.operation = self._request(execution, 'arm/operation', _responses.arm_operation,
@@ -1138,10 +1164,10 @@ class ManagedClient(ManagedObservations):
         while result.phase == 'completed':
             execution.check()
             assert step.status is not None
-            if isinstance(step.action, DogPosture):
+            if isinstance(step.action, (DogPosture, _SetAutonomous)):
                 observed = self._terminal(step)
                 if observed is None:
-                    raise _Abort('unknown', 'Completed posture lost its terminal state')
+                    raise _Abort('unknown', 'Completed dog operation lost its terminal state')
                 result = observed
                 if result.phase != 'completed':
                     return result
@@ -1190,9 +1216,10 @@ class ManagedClient(ManagedObservations):
                 try:
                     released = self._client._request('control/release', _responses.control_status,
                                                      {'lease': step.token}, timeout=self._request_timeout)
-                    if isinstance(action, DogPosture):
+                    if isinstance(action, (DogPosture, _SetAutonomous)):
                         step.status = released
-                    if result is not None and result.phase == 'completed' and isinstance(action, DogPosture):
+                    if (result is not None and result.phase == 'completed'
+                            and isinstance(action, (DogPosture, _SetAutonomous))):
                         step.status = released
                         result = replace(result, status=released)
                         try:
@@ -1203,11 +1230,11 @@ class ManagedClient(ManagedObservations):
                         operation = released['arm'].get('operation')
                         if operation is None or operation['operation_id'] != step.action_id:
                             operation = result.operation
-                        evidence = step.status if isinstance(action, DogPosture) else released
+                        evidence = step.status if isinstance(action, (DogPosture, _SetAutonomous)) else released
                         result = replace(result, status=evidence, operation=operation)
                 except DevClientError as error:
                     if (result is not None and result.phase == 'completed' and
-                            isinstance(action, DogPosture) and error.status == 409):
+                            isinstance(action, (DogPosture, _SetAutonomous)) and error.status == 409):
                         # The lease may have expired or been superseded during cleanup.
                         # Observe the acknowledged operation and stop state before success.
                         try:
@@ -1227,6 +1254,10 @@ class ManagedClient(ManagedObservations):
                 execution.check()
             except _Abort as error:
                 result = replace(result, phase=error.phase, reason=error.reason)
+        if (result.phase == 'completed' and isinstance(action, _SetAutonomous)
+                and result.status is not None and not result.status['dog']['simulated']):
+            result = replace(result, phase='commanded_unverified',
+                             reason='Mode command sent; physical mode is not observable')
         return result
 
     def cancel(self) -> None:

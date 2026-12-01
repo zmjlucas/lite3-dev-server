@@ -428,6 +428,10 @@ class AsyncManagedClient(_Observations):
     async def setSpeed(self, level: api.SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
         return await self.run(SetSpeed(level), timeout=timeout)
 
+    async def setAutonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
+        """Request a mode switch and retain its typed dispatch evidence."""
+        return _action_result(await _await(self._managed.setAutonomous(enabled, timeout=timeout)))
+
     async def standUp(self, *, timeout: float = 30.0) -> ActionResult:
         return await self.run(DogPosture('standUp'), timeout=timeout)
 

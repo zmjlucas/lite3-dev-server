@@ -88,7 +88,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                 block('capability_unavailable', 'Speed level capability is unavailable')
         elif operation == 'dog/velocity':
             if (dog['phase'] not in ('ready', 'moving') or dog.get('raw_velocity_ready') is False
-                    or dog['feedback']['gait_state'] != 0):
+                    or not dog['feedback']['motion_ready'] or dog['feedback']['gait_state'] != 0):
                 block('dog_not_ready', 'Prepare low-speed autonomous mode before raw velocity')
         else:
             if dog['phase'] != 'ready':

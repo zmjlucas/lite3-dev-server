@@ -191,6 +191,16 @@ class DogPostureStatus:
 
 
 @dataclass(frozen=True)
+class DogAutonomousStatus:
+    """Writer dispatch outcome for a requested dog mode switch."""
+
+    id: str
+    enabled: bool
+    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    reason: Optional[str]
+
+
+@dataclass(frozen=True)
 class DogCapabilities:
     speed_levels: SpeedLevels
     actions: DogActionCapabilities
@@ -214,6 +224,7 @@ class DogStatus:
     raw_velocity_ready: Optional[bool] = None
     capabilities: Optional[DogCapabilities] = None
     posture_action: Optional[DogPostureStatus] = None
+    autonomous_action: Optional[DogAutonomousStatus] = None
     sequence: Optional[DogSequenceStatus] = None
     stop_revision: Optional[str] = None
 

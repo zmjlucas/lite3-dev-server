@@ -14,7 +14,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import lite3_dev_server
 from lite3_dev_server import (
-    ArmJog, ArmTargets, ArmPosition, Velocity, AsyncManagedClient, CameraClient, CameraFrameUnavailable, Deg, DevClient, DevClientError,
+    ArmJog, ArmTargets, ArmPosition, DogAutonomousStatus, Velocity, AsyncManagedClient, CameraClient, CameraFrameUnavailable, Deg, DevClient, DevClientError,
     ManagedClient, PreflightError, validate_dog_action,
 )
 
@@ -68,6 +68,10 @@ async def check_async_managed(origin):
         sample = await robot.get_arm_state()
         assert sample.observed is False
         assert sample.position_deg.hand == -3.
+        mode = await robot.setAutonomous(True, timeout=5)
+        assert mode.phase == 'completed', mode
+        assert isinstance(mode.status.dog.autonomous_action, DogAutonomousStatus)
+        assert mode.status.dog.autonomous_action.enabled is True
     with ManagedClient(origin) as robot:
         assert await robot.get_speed() == 'medium'
         assert (await robot.get_arm_state()).position_deg.elbow == 1.5
