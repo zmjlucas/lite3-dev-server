@@ -8,15 +8,15 @@ from socketserver import TCPServer, ThreadingMixIn
 from urllib.parse import unquote
 
 if __package__:
-    from .application import ControlApplication
+    from .application import controlApplication
     from .build_info import server_build_info
     from .camera_sources import SOURCE_LABELS
-    from .control import ControlError
+    from .control import controlError
 else:
-    from application import ControlApplication
+    from application import controlApplication
     from build_info import server_build_info
     from camera_sources import SOURCE_LABELS
-    from control import ControlError
+    from control import controlError
 
 DEFAULT_BIND = "0.0.0.0"
 BOUNDARY = b"--frame\r\n"
@@ -30,19 +30,19 @@ CONTROL_ERROR_STATUS = {
 }
 
 
-class CameraHTTPServer(ThreadingMixIn, HTTPServer):
+class cameraHttpServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     timeout = 0.2
     request_queue_size = 32
 
     def __init__(self, port, frames, controller=None, bind=DEFAULT_BIND,
                  *, control, arm_gateway=None, runtime_info=None):
-        self.application = ControlApplication(control, arm_gateway)
+        self.application = controlApplication(control, arm_gateway)
         self.build_info = server_build_info(WEB_DIR.parent)
         self.runtime_info = runtime_info
         self._frames = frames
         self.controller = controller
-        super().__init__((bind, port), CameraRequestHandler)
+        super().__init__((bind, port), cameraRequestHandler)
 
     @property
     def frames(self):
@@ -55,7 +55,7 @@ class CameraHTTPServer(ThreadingMixIn, HTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
-class CameraRequestHandler(BaseHTTPRequestHandler):
+class cameraRequestHandler(BaseHTTPRequestHandler):
     def version_string(self):
         return "Lite3Dev"
 
@@ -269,7 +269,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
                 raise ValueError("Expected a JSON object")
             result = self.server.application.dispatch(action, body)
             self._json(200, result)
-        except ControlError as error:
+        except controlError as error:
             self._json(CONTROL_ERROR_STATUS[error.code], {"error": str(error), "code": error.code})
         except (ValueError, UnicodeError, RecursionError) as error:
             self._json(400, {"error": str(error), "code": "invalid_request"})

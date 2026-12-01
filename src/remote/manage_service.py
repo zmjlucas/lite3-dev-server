@@ -54,7 +54,7 @@ def probe_timeout(seconds):
             signal.setitimer(signal.ITIMER_REAL, max(0.001, timer[0] - (time.monotonic() - started)), timer[1])
 
 
-class ServiceManager:
+class serviceManager:
     def __init__(self, port=8080, lines=50, timeout=30, expect_build=None):
         self.port = port
         self.lines = lines
@@ -217,7 +217,7 @@ def main(argv=None):
         parser.error("port, lines or timeout is outside its allowed range")
     if args.expect_build is not None and args.action != "restart":
         parser.error("--expect-build requires service restart")
-    manager = ServiceManager(args.port, args.lines, args.timeout, args.expect_build)
+    manager = serviceManager(args.port, args.lines, args.timeout, args.expect_build)
     try:
         if os.getuid() != 0:
             print("Service management uses sudo to inspect all listener owners and the journal.", flush=True)

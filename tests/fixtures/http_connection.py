@@ -2,7 +2,7 @@
 import io
 
 
-class MemoryConnection:
+class memoryConnection:
     def __init__(self, data):
         self.input = io.BytesIO(data)
         self.output = bytearray()

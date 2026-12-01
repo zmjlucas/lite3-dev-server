@@ -3,7 +3,7 @@ import struct
 import unittest
 
 from src import dog_state
-from tests.test_control import Clock
+from tests.test_control import testClock
 
 
 def state_packet(basic=6, motion=0, need_move=0):
@@ -30,10 +30,10 @@ def legacy_state_packet(basic=6, motion=0, need_move=0):
     return struct.pack('<III', 0x0901, 200, 1) + payload
 
 
-class DogStateTests(unittest.TestCase):
+class dogStateTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
-        self.receiver = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        self.clock = testClock()
+        self.receiver = dog_state.dogStateReceiver('127.0.0.1', clock=self.clock)
         self.addCleanup(self.receiver.close)
 
     def accept(self, packet=None):

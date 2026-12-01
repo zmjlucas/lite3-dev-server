@@ -32,7 +32,7 @@ def ip_packet(payload, source='192.168.1.120', port=43897, options=b''):
     return header + udp
 
 
-class PacketDecodeTests(unittest.TestCase):
+class packetDecodeTests(unittest.TestCase):
     def test_real_capture_and_ip_options_keep_original_udp_source(self):
         captured = bytes.fromhex(FIXTURE.read_text())
         expected = (captured[28:], ('192.168.1.120', 33736))

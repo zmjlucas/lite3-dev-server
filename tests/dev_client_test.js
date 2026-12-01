@@ -3,13 +3,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const DevClient = require('../src/web/dev_client.js');
+const devClient = require('../src/web/dev_client.js');
 
 function reply(body, status = 200, protocol = '3') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
-function browserPage(name, api = {}) {
+function browser_page(name, api = {}) {
   const elements = new Map();
   const document = {
     hidden: true,
@@ -26,7 +26,7 @@ function browserPage(name, api = {}) {
     addEventListener() {}
   };
   const context = vm.createContext({
-    Lite3DevClient: function () { return {status: () => new Promise(() => {}), ...api}; },
+    lite3DevClient: function () { return {status: () => new Promise(() => {}), ...api}; },
     document, window: {addEventListener() {}}, setTimeout() {}, clearTimeout() {},
     AbortController, fetch: () => new Promise(() => {}), Option: function () {}
   });
@@ -35,40 +35,40 @@ function browserPage(name, api = {}) {
   return {context, document, elements};
 }
 
-async function checkConsoleResponseShapes() {
+async function check_console_response_shapes() {
   const status = {mode: 'hardware', environment: 'dist', lease_active: true,
     dog: {phase: 'disarmed', motion_enabled: true, simulated: false}, arm: {simulated: false}};
-  const {context, document} = browserPage('control', {acquire: async () => ({lease: 'owned', status})});
-  context.updateState({status});
+  const {context, document} = browser_page('control', {acquire: async () => ({lease: 'owned', status})});
+  context.update_state({status});
   assert.equal(vm.runInContext('state', context), null, 'status updates require the current unwrapped shape');
-  context.updateState({...status, lease_active: false});
+  context.update_state({...status, lease_active: false});
   document.hidden = false;
   await context.acquire();
   assert.equal(vm.runInContext('state', context), status, 'acquire reads its explicit status member');
 
   const arm = {observed: true, simulated: false, position_deg: {b: 12.5, s: 0, e: 0, w: 0, h: -44.3}};
   for (const [body, expected] of [[arm, '12.5'], [{arm}, '未知']]) {
-    const page = browserPage('control', {armState: async () => body});
-    await page.context.readArm('armState');
+    const page = browser_page('control', {arm_state: async () => body});
+    await page.context.read_arm('arm_state');
     assert.equal(page.elements.get('joint-b').textContent, expected,
       'arm observations use the endpoint response directly');
     if (body === arm) assert.equal(page.elements.get('joint-h').textContent, '-44.3');
   }
-  let finishReconnect, finishOldStatus;
-  const reconnectReply = new Promise(resolve => { finishReconnect = resolve; });
-  const oldStatus = new Promise(resolve => { finishOldStatus = resolve; });
-  const reconnect = browserPage('control', {armReconnect: () => reconnectReply, status: () => oldStatus});
-  reconnect.context.updateState({mode: 'hardware', environment: 'dist', lease_active: false,
+  let finish_reconnect, finish_old_status;
+  const reconnect_reply = new Promise(resolve => { finish_reconnect = resolve; });
+  const old_status = new Promise(resolve => { finish_old_status = resolve; });
+  const reconnect = browser_page('control', {arm_reconnect: () => reconnect_reply, status: () => old_status});
+  reconnect.context.update_state({mode: 'hardware', environment: 'dist', lease_active: false,
     dog: {phase: 'disarmed', motion_enabled: true},
     arm: {simulated: false, motion_enabled: true, targets_initialized: true,
       hardware_capabilities: {joints: ['b', 's', 'e', 'w', 'h']}}});
   vm.runInContext("lease = 'owned'; render()", reconnect.context);
-  const reconnecting = reconnect.context.readArm('armReconnect');
+  const reconnecting = reconnect.context.read_arm('arm_reconnect');
   assert.equal(reconnect.elements.get('arm-action-start').disabled, true,
     'arm actions stay disabled while reconnect is pending');
-  finishReconnect({connected: false});
+  finish_reconnect({connected: false});
   await reconnecting;
-  finishOldStatus({mode: 'hardware', environment: 'dist', lease_active: true,
+  finish_old_status({mode: 'hardware', environment: 'dist', lease_active: true,
     dog: {phase: 'disarmed', motion_enabled: true},
     arm: {simulated: false, motion_enabled: true, targets_initialized: true,
       hardware_capabilities: {joints: ['b', 's', 'e', 'w', 'h']}}});
@@ -78,34 +78,34 @@ async function checkConsoleResponseShapes() {
     'reconnect clears target history even when an earlier status arrives late');
 }
 
-async function checkCameraCatalogShape() {
-  const {context} = browserPage('camera');
+async function check_camera_catalog_shape() {
+  const {context} = browser_page('camera');
   const source = {id: 'front', label: 'Front camera', device: '/dev/video4',
     backend: 'v4l2', available: true, error: null};
   const catalog = {sources: [source], selected: 'front'};
-  assert.equal(await context.readCatalog(reply(catalog)), catalog);
+  assert.equal(await context.read_catalog(reply(catalog)), catalog);
   for (const field of ['available', 'error']) {
     const incomplete = {...source};
     delete incomplete[field];
-    await assert.rejects(context.readCatalog(reply({sources: [incomplete], selected: 'front'})), /catalog/i);
+    await assert.rejects(context.read_catalog(reply({sources: [incomplete], selected: 'front'})), /catalog/i);
   }
 }
 
-async function checkGearControls() {
+async function check_gear_controls() {
   let state = {mode: 'hardware', environment: 'dev', lease_active: true, estop: false,
     dog: {phase: 'disarmed', motion_enabled: true, simulated: true, speed_level: 'low',
       actions_enabled: false, capabilities: {speed_levels: {low: .5, medium: 1.3, high: 2.5}}},
     arm: {simulated: true}};
   const calls = [];
-  const page = browserPage('control', {
+  const page = browser_page('control', {
     acquire: async () => ({lease: 'owned', status: state}),
-    setSpeed: async (lease, seq, level) => {
+    set_speed: async (lease, seq, level) => {
       calls.push({lease, seq, level});
       state = {...state, dog: {...state.dog, speed_level: level}};
       return state;
     }
   });
-  page.context.updateState({...state, lease_active: false});
+  page.context.update_state({...state, lease_active: false});
   page.document.hidden = false;
   await page.context.acquire();
   assert.equal(page.document.getElementById('dog-action-speed-field').hidden, true,
@@ -121,7 +121,7 @@ async function checkGearControls() {
   assert.equal(page.elements.get('dog-action-speed-field').hidden, false,
     'turns retain their numeric rad/s field');
   assert.equal(page.elements.get('dog-action-speed').value, '0.2');
-  page.context.updateState({...state, dog: {...state.dog, phase: 'ready', actions_enabled: true,
+  page.context.update_state({...state, dog: {...state.dog, phase: 'ready', actions_enabled: true,
     capabilities: {}}});
   page.elements.get('dog-action-name').value = 'forward';
   page.elements.get('dog-action-name').listeners.change();
@@ -131,14 +131,14 @@ async function checkGearControls() {
     'missing gear capability blocks timed translations');
 }
 
-async function checkArmUnits() {
+async function check_arm_units() {
   const state = {mode: 'hardware', environment: 'dev', lease_active: true, estop: false,
     dog: {phase: 'disarmed'}, arm: {simulated: true, motion_enabled: true, position_deg: {}}};
   const calls = [];
-  const page = browserPage('control', {armAction: async (lease, seq, values) => {
+  const page = browser_page('control', {arm_action: async (lease, seq, values) => {
     calls.push({lease, seq, values}); return state;
   }});
-  page.context.updateState(state);
+  page.context.update_state(state);
   vm.runInContext("lease = 'owned'; render()", page.context);
   assert.equal(page.elements.get('arm-action-start').disabled, true, 'unit must be chosen before motion');
   const unit = page.elements.get('arm-unit');
@@ -171,7 +171,7 @@ async function checkArmUnits() {
 
 async function main() {
   const calls = [];
-  const client = new DevClient(async (url, options) => {
+  const client = new devClient(async (url, options) => {
     calls.push({url, ...options, body: options.body && JSON.parse(options.body)});
     return reply({mode: 'hardware', environment: 'dev', lease: 'owned'});
   });
@@ -183,46 +183,48 @@ async function main() {
   assert.deepEqual(calls.at(-1).body, {owner: 'browser-console'});
   await client.stand('owned', 5);
   assert.equal(calls.at(-1).url, '/api/dog/stand-up', 'legacy alias must fail closed on old voice-based servers');
-  for (const [method, route] of [['standUp', 'stand-up'], ['standUpIfNot', 'stand-up-if-not'],
-                                ['lieDown', 'lie-down'], ['lieDownIfNot', 'lie-down-if-not']]) {
+  for (const [method, route] of [['stand_up', 'stand-up'], ['stand_up_if_not', 'stand-up-if-not'],
+                                ['lie_down', 'lie-down'], ['lie_down_if_not', 'lie-down-if-not']]) {
     await client[method]('owned', 6);
     assert.equal(calls.at(-1).url, '/api/dog/' + route);
     assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 6});
   }
   await client.velocity('owned', 7, {vx: 0.1, ttl: 0.4});
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 7, vx: 0.1, vy: 0, yaw: 0, ttl: 0.4});
-  await client.armJog('owned', 8, {joint: 'e', delta: 1, speed: 2});
+  await client.arm_jog('owned', 8, {joint: 'e', delta: 1, speed: 2});
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 8, joint: 'e', delta: 1, speed: 2});
-  await client.armAction('owned', 9, {targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
+  await client.arm_action('owned', 9, {targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
   assert.equal(calls.at(-1).url, '/api/arm/action');
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
   for (const [level, args] of [['low', []], ['medium', ['medium']], ['high', ['high']]]) {
-    await client.setSpeed('owned', 9, ...args);
+    await client.set_speed('owned', 9, ...args);
     assert.equal(calls.at(-1).url, '/api/dog/set-speed');
     assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, level});
   }
+  assert.equal(client.setSpeed, undefined);
+  assert.equal(globalThis.Lite3DevClient, undefined);
   for (const name of ['forward', 'backward', 'turn_left', 'turn_right']) {
     const values = {name, duration: 1};
     if (name.startsWith('turn_')) values.speed = .2;
-    await client.dogAction('owned', 10, values);
+    await client.dog_action('owned', 10, values);
     assert.equal(calls.at(-1).url, '/api/dog/action');
     assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 10, ...values});
   }
-  const beforeInvalid = calls.length;
+  const before_invalid = calls.length;
   for (const level of [0.5, null, 'LOW', 'fast']) {
-    await assert.rejects(async () => client.setSpeed('owned', 11, level), /level/i);
+    await assert.rejects(async () => client.set_speed('owned', 11, level), /level/i);
   }
   for (const name of ['forward', 'backward']) {
-    await assert.rejects(async () => client.dogAction('owned', 11, {name, speed: .1, duration: 1}), /speed/i);
+    await assert.rejects(async () => client.dog_action('owned', 11, {name, speed: .1, duration: 1}), /speed/i);
   }
-  assert.equal(calls.length, beforeInvalid, 'invalid gear and numeric translation fail before fetch');
+  assert.equal(calls.length, before_invalid, 'invalid gear and numeric translation fail before fetch');
   await client.stop(null, {keepalive: true});
   assert.equal(calls.at(-1).url, '/api/dog/stop');
   assert.deepEqual(calls.at(-1).body, {});
   assert.equal(calls.at(-1).keepalive, true);
   await client.reset('revision-1');
   assert.deepEqual(calls.at(-1).body, {revision: 'revision-1'});
-  await client.armState();
+  await client.arm_state();
   assert.deepEqual(calls.at(-1).body, {});
   assert.equal(calls.at(-1).url, '/api/arm/state');
   for (const call of calls) {
@@ -233,30 +235,30 @@ async function main() {
     if (call.method === 'POST') assert.equal(call.headers['Content-Type'], 'application/json');
   }
 
-  const current = new DevClient(async () => reply({mode: 'disabled', future: true}));
+  const current = new devClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
   for (const protocol of [null, '1', '2', '3, 3', '', ' 3', '3 ']) {
-    const incompatible = new DevClient(async () => reply({}, 200, protocol));
+    const incompatible = new devClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }
   for (const body of [null, [], 3]) {
-    await assert.rejects(new DevClient(async () => reply(body)).status(), /object/i);
+    await assert.rejects(new devClient(async () => reply(body)).status(), /object/i);
   }
   let attempts = 0;
-  const rejected = new DevClient(async () => {
+  const rejected = new devClient(async () => {
     attempts++;
     return reply({error: 'Lease expired', code: 'conflict'}, 409);
   });
   await assert.rejects(rejected.stand('stale', 1), error => error.status === 409 && error.message === 'Lease expired');
   assert.equal(attempts, 1, 'commands must never retry automatically');
-  const timedOut = new DevClient((url, options) => new Promise((resolve, reject) => {
+  const timed_out = new devClient((url, options) => new Promise((resolve, reject) => {
     options.signal.addEventListener('abort', () => reject(new Error('aborted')));
   }));
-  await assert.rejects(timedOut.request('status', undefined, {timeout: 5}), /aborted/);
-  await checkConsoleResponseShapes();
-  await checkCameraCatalogShape();
-  await checkGearControls();
-  await checkArmUnits();
+  await assert.rejects(timed_out.request('status', undefined, {timeout: 5}), /aborted/);
+  await check_console_response_shapes();
+  await check_camera_catalog_shape();
+  await check_gear_controls();
+  await check_arm_units();
   console.log('PASS: browser client requests, protocol validation, response shapes, errors and timeout');
 }
 

@@ -5,11 +5,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src.arm_motion import ArmMotionGateway
-from tests.test_r5_full_control import FakeTransport, finish
+from src.arm_motion import armMotionGateway
+from tests.test_r5_full_control import fakeTransport, finish
 
 
-class FeedbackTransport(FakeTransport):
+class feedbackTransport(fakeTransport):
     def __init__(self, samples):
         super().__init__()
         self.samples = deque(samples)
@@ -28,19 +28,19 @@ def pose(h, e=0):
     return {'b': 0., 's': 0., 'e': e, 'w': 0., 'h': h}
 
 
-class ArmFeedbackCompletionTests(unittest.TestCase):
+class armFeedbackCompletionTests(unittest.TestCase):
     def setUp(self):
         interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
 
     def gateway(self, transport):
-        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        gateway = armMotionGateway('/dev/testR5', transport=transport)
         self.addCleanup(gateway.close)
         return gateway
 
     def test_default_tolerance_waits_for_two_in_range_samples(self):
-        transport = FeedbackTransport([pose(-42), pose(-44), pose(-44)])
+        transport = feedbackTransport([pose(-42), pose(-44), pose(-44)])
         gateway = self.gateway(transport)
         operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
         result = finish(gateway, operation)
@@ -51,7 +51,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertFalse(result['stop_verified'])
 
     def test_custom_tolerance_must_be_met_before_completion(self):
-        transport = FeedbackTransport([pose(-44.4), pose(-44.6), pose(-44.6)])
+        transport = feedbackTransport([pose(-44.4), pose(-44.6), pose(-44.6)])
         gateway = self.gateway(transport)
         operation = gateway.action(pose(-45), .01, time.monotonic() + 2, tolerance=.5)
         result = finish(gateway, operation)
@@ -61,7 +61,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['observed_position_deg']['h'], -44.6)
 
     def test_two_samples_within_tolerance_can_be_on_opposite_sides(self):
-        transport = FeedbackTransport([pose(-44.4), pose(-45.6)])
+        transport = feedbackTransport([pose(-44.4), pose(-45.6)])
         gateway = self.gateway(transport)
         operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
         result = finish(gateway, operation)
@@ -69,13 +69,13 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(transport.reads, 2)
 
     def test_stale_feedback_cannot_complete_and_interrupts_consecutive_samples(self):
-        class Clock:
+        class testClock:
             offset = 0.
 
             def __call__(self):
                 return time.monotonic() + self.offset
 
-        class DelayedTransport(FeedbackTransport):
+        class delayedTransport(feedbackTransport):
             def __init__(self, clock, delays):
                 super().__init__([pose(-45)])
                 self.clock, self.delays = clock, deque(delays)
@@ -85,9 +85,9 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
                 self.clock.offset += delay
                 return super().read_state()
 
-        clock = Clock()
-        transport = DelayedTransport(clock, [.3])
-        gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
+        clock = testClock()
+        transport = delayedTransport(clock, [.3])
+        gateway = armMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
         with patch('src.arm_motion.VERIFY_TIMEOUT', .8):
             operation = gateway.action(pose(-45), .01, clock() + 3)
@@ -95,16 +95,16 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['phase'], 'commanded_unverified')
         self.assertIsNone(result['observed_position_deg'])
 
-        clock = Clock()
-        transport = DelayedTransport(clock, [0, .3, 0, 0])
-        gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
+        clock = testClock()
+        transport = delayedTransport(clock, [0, .3, 0, 0])
+        gateway = armMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
         operation = gateway.action(pose(-45), .01, clock() + 3)
         self.assertEqual(finish(gateway, operation)['phase'], 'completed')
         self.assertEqual(transport.reads, 4)
 
     def test_partial_action_checks_the_requested_joint(self):
-        transport = FeedbackTransport([pose(0), pose(0),
+        transport = feedbackTransport([pose(0), pose(0),
                                        pose(-44.296875, e=2.285156), pose(-44.296875, e=2.285156)])
         gateway = self.gateway(transport)
         initial = gateway.action(pose(0), .01, time.monotonic() + 2)
@@ -117,7 +117,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['observed_position_deg']['h'], -44.296875)
 
     def test_verification_timeout_preserves_unverified_result(self):
-        transport = FeedbackTransport([pose(-40)])
+        transport = feedbackTransport([pose(-40)])
         gateway = self.gateway(transport)
         with patch('src.arm_motion.VERIFY_TIMEOUT', .08, create=True), \
                 patch('src.arm_motion.VERIFY_INTERVAL', .01, create=True):
@@ -130,13 +130,13 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
     def test_stop_during_feedback_read_never_reports_completed(self):
         entered, release = threading.Event(), threading.Event()
 
-        class BlockingTransport(FeedbackTransport):
+        class blockingTransport(feedbackTransport):
             def read_state(self):
                 entered.set()
                 release.wait(2)
                 return super().read_state()
 
-        transport = BlockingTransport([pose(-45)])
+        transport = blockingTransport([pose(-45)])
         gateway = self.gateway(transport)
         self.addCleanup(release.set)
         operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
@@ -149,7 +149,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
     def test_missing_or_invalid_feedback_faults_without_completion(self):
         for sample in ({'b': 0, 's': 0, 'e': 0, 'w': 0}, pose(float('nan'))):
             with self.subTest(sample=sample):
-                transport = FeedbackTransport([sample])
+                transport = feedbackTransport([sample])
                 gateway = self.gateway(transport)
                 operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
                 result = finish(gateway, operation)

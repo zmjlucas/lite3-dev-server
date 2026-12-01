@@ -44,7 +44,7 @@ import sys
 sys.argv = sys.argv[1:]
 sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))
 
-class TracedPopen(subprocess.Popen):
+class tracedPopen(subprocess.Popen):
     def __init__(self, args, *popen_args, **kwargs):
         if isinstance(args, (str, bytes, os.PathLike)):
             text = os.fsdecode(args)
@@ -56,7 +56,7 @@ class TracedPopen(subprocess.Popen):
         print(message, file=sys.stderr, flush=True)
         super().__init__(args, *popen_args, **kwargs)
 
-subprocess.Popen = TracedPopen
+subprocess.Popen = tracedPopen
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
 
@@ -73,7 +73,7 @@ def level_prefix(level, stream):
     return color_text(label, colors.get(level, '0'), stream)
 
 
-class LogFormatter(logging.Formatter):
+class logFormatter(logging.Formatter):
     def __init__(self, stream):
         super().__init__()
         self.stream = stream
@@ -357,7 +357,7 @@ def main(argv=None):
     LOG.handlers.clear()
     for stream in (sys.stdout, sys.stderr):
         handler = logging.StreamHandler(stream)
-        handler.setFormatter(LogFormatter(stream))
+        handler.setFormatter(logFormatter(stream))
         if stream is sys.stdout:
             handler.addFilter(lambda record: record.levelno < logging.WARNING)
         else:

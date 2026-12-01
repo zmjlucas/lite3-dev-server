@@ -8,14 +8,14 @@ import sys
 
 if __package__:
     from . import wide_angle
-    from .camera import CaptureController, LatestFrame
-    from .http_server import DEFAULT_BIND, CameraHTTPServer
+    from .camera import captureController, latestFrame
+    from .http_server import DEFAULT_BIND, cameraHttpServer
     from .runtime_info import runtime_identity
     from .dog_state_capture import validate_interface
 else:
     import wide_angle
-    from camera import CaptureController, LatestFrame
-    from http_server import DEFAULT_BIND, CameraHTTPServer
+    from camera import captureController, latestFrame
+    from http_server import DEFAULT_BIND, cameraHttpServer
     from runtime_info import runtime_identity
     from dog_state_capture import validate_interface
 
@@ -80,27 +80,27 @@ def parse_args(argv):
 def development_services(options):
     """Construct lazy dog and arm gateways for the selected control mode."""
     if __package__:
-        from .control import ControlService
-        from .arm_gateway import ArmGateway
-        from .dog_state import DogStateReceiver
+        from .control import controlService
+        from .arm_gateway import armGateway
+        from .dog_state import dogStateReceiver
     else:
-        from control import ControlService
-        from arm_gateway import ArmGateway
-        from dog_state import DogStateReceiver
+        from control import controlService
+        from arm_gateway import armGateway
+        from dog_state import dogStateReceiver
     arm_gateway = None
     try:
         if not options.simulate and options.control_mode == "hardware":
             if __package__:
-                from .arm_motion import ArmMotionGateway
+                from .arm_motion import armMotionGateway
             else:
-                from arm_motion import ArmMotionGateway
-            arm_gateway = ArmMotionGateway(options.arm_device, host=options.arm_host)
+                from arm_motion import armMotionGateway
+            arm_gateway = armMotionGateway(options.arm_device, host=options.arm_host)
         elif not options.simulate and options.control_mode == "readonly":
-            arm_gateway = ArmGateway(device=options.arm_device, host=options.arm_host)
-        dog_state = (DogStateReceiver(options.dog_host, options.dog_state_port,
+            arm_gateway = armGateway(device=options.arm_device, host=options.arm_host)
+        dog_state = (dogStateReceiver(options.dog_host, options.dog_state_port,
                                      interface=options.dog_state_interface)
                      if not options.simulate and options.control_mode == "hardware" else None)
-        control = ControlService(mode=options.control_mode, dog_host=options.dog_host,
+        control = controlService(mode=options.control_mode, dog_host=options.dog_host,
                                  arm_gateway=arm_gateway if options.control_mode == "hardware" else None,
                                  environment=options.env,
                                  simulate=options.simulate, dog_state=dog_state)
@@ -132,8 +132,8 @@ def main(argv=None):
                 if arm_gateway is not None and not control.arm_diagnostics:
                     services.callback(arm_gateway.close)
                 services.callback(control.close)
-                controller = CaptureController(options) if options.source != "none" else None
-                frames = controller.frames if controller else LatestFrame("none")
+                controller = captureController(options) if options.source != "none" else None
+                frames = controller.frames if controller else latestFrame("none")
 
                 for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
                     signum = getattr(signal, name, None)
@@ -141,7 +141,7 @@ def main(argv=None):
                         signal.signal(signum, request_stop)
 
                 try:
-                    server = CameraHTTPServer(options.port, frames, controller, bind=options.bind,
+                    server = cameraHttpServer(options.port, frames, controller, bind=options.bind,
                                               control=control, arm_gateway=arm_gateway,
                                               runtime_info=identity)
                 except OSError as error:

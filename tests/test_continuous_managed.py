@@ -7,12 +7,12 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 import io
 
-from src.control import ControlError, ControlService
-from tests.test_dev_client import Response, protocol_headers
-from lite3_dev_server import DogAction, ManagedClient
+from src.control import controlError, controlService
+from tests.test_dev_client import httpResponse, protocol_headers
+from lite3_dev_server import dogAction, managedClient
 
 
-class ControlEndpoint:
+class controlEndpoint:
     def __init__(self, control):
         self.control = control
         self.calls = []
@@ -28,27 +28,27 @@ class ControlEndpoint:
                 self.observations.append((path, self.control.snapshot()))
         try:
             result = self.control.status() if path == 'status' else self.control.dispatch(path, body)
-        except ControlError as error:
+        except controlError as error:
             status = {'invalid_request': 400, 'not_found': 404, 'conflict': 409,
                       'locked': 423, 'unavailable': 503}[error.code]
             payload = json.dumps({'error': str(error), 'code': error.code}).encode()
             raise HTTPError(request.full_url, status, str(error), protocol_headers(), io.BytesIO(payload))
-        return Response(result)
+        return httpResponse(result)
 
     def bodies(self, path):
         with self.lock:
             return [body for name, body, _ in self.calls if name == path]
 
 
-class ContinuousManagedTests(unittest.TestCase):
+class continuousManagedTests(unittest.TestCase):
     def setUp(self):
         clock = lambda: time.monotonic() * 3
-        self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1', clock=clock)
+        self.control = controlService(environment='dev', simulate=True, dog_host='127.0.0.1', clock=clock)
         self.control._simulated_posture = 'standing'
         self.control._simulated_sample_at = clock()
         self.control.start()
         self.addCleanup(self.control.close)
-        self.endpoint = ControlEndpoint(self.control)
+        self.endpoint = controlEndpoint(self.control)
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -67,10 +67,10 @@ class ContinuousManagedTests(unittest.TestCase):
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
 
     def test_sync_sequence_uses_one_lease_and_one_preparation(self):
-        with ManagedClient('http://127.0.0.1:8080', poll_interval=.01,
+        with managedClient('http://127.0.0.1:8080', poll_interval=.01,
                            heartbeat_interval=.1) as client:
-            result = client.run_sequence([DogAction('forward', duration=.05),
-                                          DogAction('backward', duration=.05)],
+            result = client.run_sequence([dogAction('forward', duration=.05),
+                                          dogAction('backward', duration=.05)],
                                          policy='completed_only', timeout=5)
         self.assert_shared_dog_sequence(result)
 

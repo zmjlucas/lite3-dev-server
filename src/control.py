@@ -14,28 +14,28 @@ import time
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
-    from arm_actions import SimulatedArmActions
-    from dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS, action_capabilities, action_velocity, feedback_status
+    from arm_actions import simulatedArmActions
+    from dog_actions import dogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS, action_capabilities, action_velocity, feedback_status
     from dog_state import posture_source
 else:
-    from .arm_actions import SimulatedArmActions
-    from .dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS, action_capabilities, action_velocity, feedback_status
+    from .arm_actions import simulatedArmActions
+    from .dog_actions import dogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS, action_capabilities, action_velocity, feedback_status
     from .dog_state import posture_source
 
 if TYPE_CHECKING:
     from typing import Any, Dict, Literal, Optional, Tuple, Union
     from lite3_dev_server._wire import (
-        AcquireResponse, ArmJoint, ControlMode, ControlStatus, DogPhase, Environment, VelocityAxis,
-        VelocityLimit, ArmOperation, DogActionStatus, DogAutonomousStatus, DogPostureName, DogPostureStatus, SpeedLevel,
+        acquireResponse, armJoint, controlMode, controlStatus, dogPhase, environment as environmentType, velocityAxis,
+        velocityLimit, armOperation, dogActionStatus, dogAutonomousStatus, dogPostureName, dogPostureStatus, speedLevel,
     )
 
-    ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
+    controlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
 
 HEARTBEAT = 0x21040001
 VOICE = 0x21010C0A
 POSTURE_TOGGLE = 0x21010202
 POSTURE_TIMEOUT = 10.0
-POSTURE_ROUTES: 'Dict[str, Tuple[DogPostureName, str, bool]]' = {
+POSTURE_ROUTES: 'Dict[str, Tuple[dogPostureName, str, bool]]' = {
     'dog/stand': ('standUp', 'standing', False),
     'dog/stand-up': ('standUp', 'standing', False),
     'dog/stand-up-if-not': ('standUpIfNot', 'standing', True),
@@ -50,9 +50,9 @@ MANUAL = 0x21010C02
 MANUAL_AXES = (('vx', 0x21010130), ('vy', 0x21010131), ('yaw', 0x21010135))
 MANUAL_PERIOD = 0.04
 DRIVE_PREPARE_TIMEOUT = 3.0
-AXES: 'Tuple[Tuple[VelocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
-LIMITS: 'Dict[VelocityLimit, float]' = {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
-JOINT_LIMITS: 'Dict[ArmJoint, float]' = {'b': 180.0, 's': 90.0, 'e': 90.0, 'w': 90.0, 'h': 45.0}
+AXES: 'Tuple[Tuple[velocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
+LIMITS: 'Dict[velocityLimit, float]' = {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
+JOINT_LIMITS: 'Dict[armJoint, float]' = {'b': 180.0, 's': 90.0, 'e': 90.0, 'w': 90.0, 'h': 45.0}
 ARM_BLOCK_REASON = 'Arm motion is unavailable.'
 PERIOD = 0.05
 LEASE_SECONDS = 2.0
@@ -69,13 +69,13 @@ def _velocity(code, value):
     return struct.pack('<IIId', code, 8, 1, value)
 
 
-class ControlError(ValueError):
-    def __init__(self, code: 'ControlErrorCode', message: str) -> None:
+class controlError(ValueError):
+    def __init__(self, code: 'controlErrorCode', message: str) -> None:
         super().__init__(message)
         self.code = code
 
 
-class ControlService:
+class controlService:
     """In-memory ownership, simulation, and conservative hardware dog commands.
 
     ``start`` runs the watchdog independently of request/camera/arm threads.
@@ -84,9 +84,9 @@ class ControlService:
     Every stop revokes the lease, invalidating even delayed high-sequence work.
     """
 
-    def __init__(self, mode: 'ControlMode' = 'hardware', dog_host='192.168.1.120',
+    def __init__(self, mode: 'controlMode' = 'hardware', dog_host='192.168.1.120',
                  dog_port=43893, clock=time.monotonic, arm_gateway=None, dog_enabled=True,
-                 environment: 'Environment' = 'dist', simulate=False, dog_state=None):
+                 environment: 'environmentType' = 'dist', simulate=False, dog_state=None):
         if mode not in ('disabled', 'readonly', 'hardware'):
             raise ValueError('Unsupported control mode')
         if environment not in ('dev', 'dist'):
@@ -113,18 +113,18 @@ class ControlService:
                 raise ValueError('dog_host must be a unicast IPv4 address')
             if type(dog_port) is not int or not 1 <= dog_port <= 65535:
                 raise ValueError('dog_port must be an integer from 1 to 65535')
-        self.mode: 'ControlMode' = mode
-        self.environment: 'Environment' = environment
+        self.mode: 'controlMode' = mode
+        self.environment: 'environmentType' = environment
         self.simulate = simulate
         self._target = (dog_host, dog_port)
         self._clock = clock
         self._dog_state = dog_state
         self._dog_state_to_close = dog_state
-        self._actions = DogActions(clock)
+        self._actions = dogActions(clock)
         self._dog_sequence_owner: 'Optional[str]' = None
         self._dog_sequence_deadline: 'Optional[float]' = None
         self._dog_sequence_finishing = False
-        self._arm_actions = SimulatedArmActions(clock)
+        self._arm_actions = simulatedArmActions(clock)
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._thread = None
@@ -137,32 +137,32 @@ class ControlService:
         self._lease_deadline = 0.0
         self._sequence = 0
         self._generation = 0
-        self._phase: 'DogPhase' = 'disarmed'
-        self._velocity: 'Dict[VelocityAxis, float]' = dict((name, 0.0) for name, _ in AXES)
+        self._phase: 'dogPhase' = 'disarmed'
+        self._velocity: 'Dict[velocityAxis, float]' = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
-        self._speed_level: 'SpeedLevel' = 'low'
-        self._drive_level: 'Optional[SpeedLevel]' = None
+        self._speed_level: 'speedLevel' = 'low'
+        self._drive_level: 'Optional[speedLevel]' = None
         self._drive_stage: 'Optional[int]' = None
         self._drive_deadline: 'Optional[float]' = None
         self._drive_next_at = 0.0
         self._drive_gait_sent_at: 'Optional[float]' = None
         self._drive_velocity = dict(self._velocity)
-        self._positions: 'Dict[ArmJoint, float]' = dict((name, 0.0) for name in JOINT_LIMITS)
+        self._positions: 'Dict[armJoint, float]' = dict((name, 0.0) for name in JOINT_LIMITS)
         self._stage = 0
         self._stage_deadline = 0.0
         self._next_cycle = 0.0
         self._stop_remaining = 0
         self._stop_revision: 'Optional[str]' = None
         self._next_stop = 0.0
-        self._posture_action: 'Optional[DogPostureStatus]' = None
+        self._posture_action: 'Optional[dogPostureStatus]' = None
         self._posture_target: 'Optional[str]' = None
         self._posture_source = None
         self._posture_sent_at = None
         self._posture_gait_sent_at = None
         self._posture_deadline = None
-        self._autonomous_action: 'Optional[DogAutonomousStatus]' = None
+        self._autonomous_action: 'Optional[dogAutonomousStatus]' = None
         self._autonomous_source: 'Optional[str]' = None
-        self._autonomous_previous_phase: 'DogPhase' = 'disarmed'
+        self._autonomous_previous_phase: 'dogPhase' = 'disarmed'
         self._simulated_posture = 'lying'
         self._simulated_gait = 0
         self._simulated_sample_at = self._clock()
@@ -171,7 +171,7 @@ class ControlService:
     def start(self):
         with self._lock:
             if self._closed:
-                raise ControlError('unavailable', 'Control service is closed')
+                raise controlError('unavailable', 'Control service is closed')
             if self._thread is None:
                 if self._dog_state is not None:
                     self._dog_state.start()
@@ -224,20 +224,20 @@ class ControlService:
                         self._dog_state_to_close = dog_state
                     raise
 
-    def status(self) -> 'ControlStatus':
+    def status(self) -> 'controlStatus':
         with self._lock:
             self._expire_locked()
             return self._status_locked()
 
-    def snapshot(self) -> 'ControlStatus':
+    def snapshot(self) -> 'controlStatus':
         """Inspect cached state without advancing actions or expiring ownership."""
         with self._lock:
             return self._status_locked()
 
-    def _status_locked(self) -> 'ControlStatus':
+    def _status_locked(self) -> 'controlStatus':
         simulated = self.simulate
         feedback = self._feedback_locked()
-        result: 'ControlStatus' = {
+        result: 'controlStatus' = {
             'mode': self.mode,
             'environment': self.environment,
             'server_monotonic': self._clock(),
@@ -260,8 +260,8 @@ class ControlService:
                 'feedback': feedback,
                 'action': self._actions.status(),
                 'sequence': self._actions.sequence_status(),
-                'posture_action': cast('DogPostureStatus', dict(self._posture_action)) if self._posture_action else None,
-                'autonomous_action': (cast('DogAutonomousStatus', dict(self._autonomous_action))
+                'posture_action': cast('dogPostureStatus', dict(self._posture_action)) if self._posture_action else None,
+                'autonomous_action': (cast('dogAutonomousStatus', dict(self._autonomous_action))
                                       if self._autonomous_action else None),
                 'actions_enabled': (self._dog_enabled and self.mode == 'hardware'
                                     and not self._closed and not self._estop and not self._error
@@ -304,9 +304,9 @@ class ControlService:
     @staticmethod
     def _fields(body, allowed, required=()):
         if not isinstance(body, dict):
-            raise ControlError('invalid_request', 'Expected a JSON object')
+            raise controlError('invalid_request', 'Expected a JSON object')
         if set(body) - set(allowed) or set(required) - set(body):
-            raise ControlError('invalid_request', 'Unexpected or missing request fields')
+            raise controlError('invalid_request', 'Unexpected or missing request fields')
 
     @staticmethod
     def _number(body, name, low, high):
@@ -317,68 +317,68 @@ class ControlService:
         except OverflowError:
             valid = False
         if not valid:
-            raise ControlError('invalid_request', '{} is outside the permitted range'.format(name))
+            raise controlError('invalid_request', '{} is outside the permitted range'.format(name))
         return float(value)
 
     def _owner_locked(self, body):
         if (self._lease is None or not isinstance(body.get('lease'), str)
                 or not secrets.compare_digest(body['lease'].encode('ascii', 'replace'),
                                               self._lease.encode('ascii'))):
-            raise ControlError('conflict', 'A current control lease is required')
+            raise controlError('conflict', 'A current control lease is required')
 
     def _motion_locked(self, body):
         self._owner_locked(body)
         sequence = body.get('seq')
         if type(sequence) is not int or sequence < 1:
-            raise ControlError('invalid_request', 'seq must be a positive integer')
+            raise controlError('invalid_request', 'seq must be a positive integer')
         if sequence <= self._sequence:
-            raise ControlError('conflict', 'Motion sequence has already been superseded')
+            raise controlError('conflict', 'Motion sequence has already been superseded')
         if self._estop or self._error:
-            raise ControlError('locked', 'Control is latched; explicit reset is required')
+            raise controlError('locked', 'Control is latched; explicit reset is required')
         return sequence
 
-    def dispatch(self, action: str, body: 'Any') -> 'Union[AcquireResponse, ControlStatus, ArmOperation, DogActionStatus]':
+    def dispatch(self, action: str, body: 'Any') -> 'Union[acquireResponse, controlStatus, armOperation, dogActionStatus]':
         """Dispatch an allowlisted operation from a trusted LAN client."""
         with self._lock:
             # Observers leave expiry and stopping to the independently scheduled writer.
             if action == 'dog/action/status':
                 self._fields(body, ('id',), ('id',))
                 if not isinstance(body['id'], str) or not 1 <= len(body['id']) <= 128:
-                    raise ControlError('invalid_request', 'id must identify a dog action')
+                    raise controlError('invalid_request', 'id must identify a dog action')
                 try:
                     return self._actions.lookup(body['id'])
                 except KeyError:
-                    raise ControlError('not_found', 'Unknown or expired dog action') from None
+                    raise controlError('not_found', 'Unknown or expired dog action') from None
             self._expire_locked()
             if self._closed or self.mode in ('disabled', 'readonly'):
-                raise ControlError('unavailable', 'Control service is unavailable')
+                raise controlError('unavailable', 'Control service is unavailable')
             self._fields(body, body.keys() if isinstance(body, dict) else ())
             if action == 'arm/operation':
                 self._fields(body, ('id',), ('id',))
                 if not isinstance(body['id'], str) or not 1 <= len(body['id']) <= 128:
-                    raise ControlError('invalid_request', 'id must identify an arm operation')
+                    raise controlError('invalid_request', 'id must identify an arm operation')
                 if self.simulate:
                     operation = self._arm_actions.status()
                     if operation is None or operation['operation_id'] != body['id']:
-                        raise ControlError('not_found', 'Unknown or superseded arm operation')
+                        raise controlError('not_found', 'Unknown or superseded arm operation')
                     return operation
                 if self._arm_gateway is None:
-                    raise ControlError('not_found', 'No hardware arm operation is available')
+                    raise controlError('not_found', 'No hardware arm operation is available')
                 try:
                     return self._arm_gateway.operation(body['id'])
                 except KeyError:
-                    raise ControlError('not_found', 'Unknown or superseded arm operation') from None
+                    raise controlError('not_found', 'Unknown or superseded arm operation') from None
             if action == 'control/acquire':
                 self._fields(body, ('owner',), ('owner',))
                 owner = body['owner']
                 if (not isinstance(owner, str) or not owner.strip() or len(owner) > 80
                         or any(ord(char) < 32 for char in owner)):
-                    raise ControlError('invalid_request', 'owner must be a short nonempty label')
+                    raise controlError('invalid_request', 'owner must be a short nonempty label')
                 if self._estop or self._error:
-                    raise ControlError('locked', 'Control is latched; explicit reset is required')
+                    raise controlError('locked', 'Control is latched; explicit reset is required')
                 if (self._lease is not None or self._stop_remaining or
                         (self._arm_gateway is not None and self._arm_gateway.status()['active_operation'])):
-                    raise ControlError('conflict', 'Control is owned or a stop is still in progress')
+                    raise controlError('conflict', 'Control is owned or a stop is still in progress')
                 self._lease = secrets.token_urlsafe(32)
                 self._lease_deadline = self._clock() + LEASE_SECONDS
                 self._sequence = 0
@@ -398,11 +398,11 @@ class ControlService:
                 revision = body['revision']
                 if (not isinstance(revision, str) or not 1 <= len(revision) <= 128
                         or any(ord(character) > 127 for character in revision)):
-                    raise ControlError('invalid_request', 'revision must be an observed safety revision')
+                    raise controlError('invalid_request', 'revision must be an observed safety revision')
                 if not secrets.compare_digest(revision, self._safety_revision):
-                    raise ControlError('conflict', 'Safety state changed; inspect status before resetting')
+                    raise controlError('conflict', 'Safety state changed; inspect status before resetting')
                 if self._stop_remaining:
-                    raise ControlError('conflict', 'Wait for the bounded stop attempt before resetting')
+                    raise controlError('conflict', 'Wait for the bounded stop attempt before resetting')
                 self._error = None
                 self._estop = False
                 # Consume the observation so delayed duplicate resets cannot
@@ -423,20 +423,20 @@ class ControlService:
                 self._stop_locked(action)
             elif action in POSTURE_ROUTES:
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled')
+                    raise controlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq'), ('lease', 'seq'))
                 sequence = self._motion_locked(body)
                 posture_name, destination, conditional = POSTURE_ROUTES[action]
                 if self._posture_running():
-                    raise ControlError('conflict', 'A posture transition is in progress')
+                    raise controlError('conflict', 'A posture transition is in progress')
                 feedback = self._feedback_locked()
                 posture = self._checked_posture(feedback, destination)
                 if posture == destination and not conditional:
-                    hint = 'standUpIfNot' if destination == 'standing' else 'lieDownIfNot'
+                    hint = 'stand_up_if_not' if destination == 'standing' else 'lie_down_if_not'
                     label = 'standing' if destination == 'standing' else 'lying down'
-                    raise ControlError('conflict', 'Dog is already {}. Call {}() explicitly.'.format(label, hint))
+                    raise controlError('conflict', 'Dog is already {}. Call {}() explicitly.'.format(label, hint))
                 if self._phase not in ('disarmed', 'ready') or self._stop_remaining or self._actions.running:
-                    raise ControlError('conflict', 'Stop current motion before changing posture')
+                    raise controlError('conflict', 'Stop current motion before changing posture')
                 self._sequence = sequence
                 self._generation += 1
                 self._dog_sequence_owner = None
@@ -460,27 +460,27 @@ class ControlService:
                     self._phase = 'preparing'
             elif action == 'dog/set-speed':
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled')
+                    raise controlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq', 'level'), ('lease', 'seq'))
                 sequence = self._motion_locked(body)
                 level = body.get('level', 'low')
                 if not isinstance(level, str) or level not in SPEED_LEVELS:
-                    raise ControlError('invalid_request', 'level must be low, medium or high')
+                    raise controlError('invalid_request', 'level must be low, medium or high')
                 if self._phase not in ('disarmed', 'ready') or self._actions.running or self._posture_running():
-                    raise ControlError('conflict', 'SetSpeed requires idle control')
+                    raise controlError('conflict', 'SetSpeed requires idle control')
                 self._sequence = sequence
-                self._speed_level = cast('SpeedLevel', level)
+                self._speed_level = cast('speedLevel', level)
                 self._dog_sequence_owner = None
             elif action == 'dog/set-autonomous':
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled')
+                    raise controlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq', 'enabled'), ('lease', 'seq', 'enabled'))
                 sequence = self._motion_locked(body)
                 if type(body['enabled']) is not bool:
-                    raise ControlError('invalid_request', 'enabled must be a boolean')
+                    raise controlError('invalid_request', 'enabled must be a boolean')
                 if (self._phase not in ('disarmed', 'ready') or self._stop_remaining
                         or self._actions.running or self._posture_running()):
-                    raise ControlError('conflict', 'Autonomous mode requires idle control')
+                    raise controlError('conflict', 'Autonomous mode requires idle control')
                 source = self._checked_posture(self._feedback_locked())
                 self._sequence = sequence
                 self._generation += 1
@@ -493,7 +493,7 @@ class ControlService:
                 self._next_cycle = self._clock()
             elif action == 'dog/action':
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled')
+                    raise controlError('locked', 'Dog output is disabled')
                 translation = body.get('name') in ('forward', 'backward')
                 fields = ('lease', 'seq', 'name', 'duration') if translation else ('lease', 'seq', 'name', 'speed', 'duration')
                 self._fields(body, fields, fields)
@@ -501,12 +501,12 @@ class ControlService:
                 try:
                     values = action_velocity(body['name'], body.get('speed'), body['duration'], LIMITS, self._speed_level)
                 except ValueError as error:
-                    raise ControlError('invalid_request', str(error)) from None
+                    raise controlError('invalid_request', str(error)) from None
                 if self._phase != 'ready' or self._actions.running:
-                    raise ControlError('conflict', 'Prepare the dog and wait for idle readiness before an action')
+                    raise controlError('conflict', 'Prepare the dog and wait for idle readiness before an action')
                 feedback = self._feedback_locked()
                 if not feedback['standing']:
-                    raise ControlError('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
+                    raise controlError('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
                 self._sequence = sequence
                 self._generation += 1
                 self._dog_sequence_owner = None
@@ -518,17 +518,17 @@ class ControlService:
                 self._next_cycle = self._clock()
             elif action == 'dog/action/sequence':
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled')
+                    raise controlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq', 'actions', 'deadline_monotonic', 'continue_from'),
                              ('lease', 'seq', 'actions', 'deadline_monotonic'))
                 sequence = self._motion_locked(body)
                 now = self._clock()
                 deadline = self._number(body, 'deadline_monotonic', now, now + 3600.0)
                 if deadline <= now:
-                    raise ControlError('conflict', 'Dog sequence deadline elapsed')
+                    raise controlError('conflict', 'Dog sequence deadline elapsed')
                 actions = body['actions']
                 if not isinstance(actions, list) or not 1 <= len(actions) <= MAX_SEQUENCE_ACTIONS:
-                    raise ControlError('invalid_request', 'Dog sequence must contain 1 to {} actions'.format(MAX_SEQUENCE_ACTIONS))
+                    raise controlError('invalid_request', 'Dog sequence must contain 1 to {} actions'.format(MAX_SEQUENCE_ACTIONS))
                 velocities, normalized = [], []
                 for item in actions:
                     translation = isinstance(item, dict) and item.get('name') in ('forward', 'backward')
@@ -538,29 +538,29 @@ class ControlService:
                         velocities.append(action_velocity(item['name'], item.get('speed'), item['duration'],
                                                           LIMITS, self._speed_level))
                     except ValueError as error:
-                        raise ControlError('invalid_request', str(error)) from None
+                        raise controlError('invalid_request', str(error)) from None
                     normalized.append(dict(item, speed=SPEED_LEVELS[self._speed_level] if translation else item['speed'],
                                            speed_level=self._speed_level if translation else None))
                 self._expire_locked()
                 self._motion_locked(body)
                 now = self._clock()
                 if deadline <= now:
-                    raise ControlError('conflict', 'Dog sequence deadline elapsed')
+                    raise controlError('conflict', 'Dog sequence deadline elapsed')
                 if self._phase != 'ready' or self._actions.running:
-                    raise ControlError('conflict', 'Prepare the dog and wait for idle readiness before an action')
+                    raise controlError('conflict', 'Prepare the dog and wait for idle readiness before an action')
                 feedback = self._feedback_locked()
                 previous = self._actions.sequence_status()
                 previous_id = body.get('continue_from')
                 if previous_id is not None and (not isinstance(previous_id, str) or not previous_id):
-                    raise ControlError('invalid_request', 'continue_from must identify the previous sequence')
+                    raise controlError('invalid_request', 'continue_from must identify the previous sequence')
                 continuing = bool(previous_id is not None and self._dog_sequence_owner == self._lease
                                   and previous is not None and previous['id'] == previous_id
                                   and previous['phase'] == 'completed' and previous['zeroed_at'] is not None
                                   and 0 <= now - previous['zeroed_at'] <= CONTINUATION_WINDOW)
                 if previous_id is not None and not continuing:
-                    raise ControlError('conflict', 'Dog sequence continuation expired or was superseded')
+                    raise controlError('conflict', 'Dog sequence continuation expired or was superseded')
                 if not feedback['standing'] and not (continuing and feedback['motion_ready']):
-                    raise ControlError('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
+                    raise controlError('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
                 self._sequence = sequence
                 self._generation += 1
                 self._dog_sequence_owner = self._lease
@@ -573,7 +573,7 @@ class ControlService:
                 self._next_cycle = self._clock()
             elif action == 'dog/velocity':
                 if not self._dog_enabled:
-                    raise ControlError('locked', 'Dog output is disabled')
+                    raise controlError('locked', 'Dog output is disabled')
                 self._fields(body, ('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl'),
                              ('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl'))
                 sequence = self._motion_locked(body)
@@ -581,14 +581,14 @@ class ControlService:
                               for name, _ in AXES)
                 ttl = self._number(body, 'ttl', 0.0, LIMITS['ttl'])
                 if ttl <= 0:
-                    raise ControlError('invalid_request', 'ttl must be greater than zero')
+                    raise controlError('invalid_request', 'ttl must be greater than zero')
                 if self._phase not in ('ready', 'moving'):
-                    raise ControlError('conflict', 'Explicit dog preparation is required')
+                    raise controlError('conflict', 'Explicit dog preparation is required')
                 feedback = self._feedback_locked()
                 if not feedback['motion_ready'] or feedback['gait_state'] != 0 or self._drive_level is not None:
-                    raise ControlError('conflict', 'Prepare low-speed autonomous mode before raw velocity')
+                    raise controlError('conflict', 'Prepare low-speed autonomous mode before raw velocity')
                 if self._actions.running:
-                    raise ControlError('conflict', 'Stop the current dog action before sending velocity')
+                    raise controlError('conflict', 'Stop the current dog action before sending velocity')
                 self._sequence = sequence
                 self._generation += 1
                 self._dog_sequence_owner = None
@@ -597,33 +597,33 @@ class ControlService:
                 self._phase = 'moving'
             elif action == 'arm/action':
                 if not self.simulate and self._arm_gateway is None:
-                    raise ControlError('locked', ARM_BLOCK_REASON)
+                    raise controlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'targets', 'duration', 'speed', 'acceleration', 'tolerance'),
                              ('lease', 'seq', 'targets', 'duration'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_LIMITS):
-                    raise ControlError('invalid_request', 'targets must contain supported arm joints')
+                    raise controlError('invalid_request', 'targets must contain supported arm joints')
                 checked = dict((joint, self._number(targets, joint, -float('inf'), float('inf')))
                                for joint in targets)
                 duration = self._number(body, 'duration', 0.0, float('inf'))
                 if duration <= 0:
-                    raise ControlError('invalid_request', 'duration must be greater than zero')
+                    raise controlError('invalid_request', 'duration must be greater than zero')
                 speed = self._number(body, 'speed', 0.0, float('inf')) if 'speed' in body else None
                 acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
                 tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
                 if (speed is not None and speed <= 0) or acceleration <= 0:
-                    raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
+                    raise controlError('invalid_request', 'speed and acceleration must be greater than zero')
                 if self._arm_actions.running:
-                    raise ControlError('conflict', 'Stop the current arm action before submitting another')
+                    raise controlError('conflict', 'Stop the current arm action before submitting another')
                 if self._arm_gateway is not None:
                     try:
                         self._arm_gateway.action(checked, duration, self._lease_deadline,
                                                  speed=speed, acceleration=acceleration, tolerance=tolerance)
                     except ValueError as error:
-                        raise ControlError('invalid_request', str(error)) from None
+                        raise controlError('invalid_request', str(error)) from None
                     except RuntimeError as error:
-                        raise ControlError('locked', str(error)) from None
+                        raise controlError('locked', str(error)) from None
                 else:
                     self._arm_actions.start(self._positions, checked, duration)
                 self._sequence = sequence
@@ -631,41 +631,41 @@ class ControlService:
             elif action == 'arm/jog':
                 # Capability check precedes lease handling and any possible IO.
                 if not self.simulate and self._arm_gateway is None:
-                    raise ControlError('locked', ARM_BLOCK_REASON)
+                    raise controlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
                 if self._arm_actions.running:
-                    raise ControlError('conflict', 'Stop the current arm action before jogging')
+                    raise controlError('conflict', 'Stop the current arm action before jogging')
                 name = body['joint']
                 if not isinstance(name, str) or name not in JOINT_LIMITS:
-                    raise ControlError('invalid_request', 'Unsupported arm joint')
-                joint = cast('ArmJoint', name)
+                    raise controlError('invalid_request', 'Unsupported arm joint')
+                joint = cast('armJoint', name)
                 delta = self._number(body, 'delta', -float('inf'), float('inf'))
                 speed = self._number(body, 'speed', 0.0, float('inf'))
                 acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
                 tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
                 if speed <= 0 or acceleration <= 0:
-                    raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
+                    raise controlError('invalid_request', 'speed and acceleration must be greater than zero')
                 if self._arm_gateway is not None:
                     try:
                         self._arm_gateway.jog(joint, delta, speed, self._lease_deadline,
                                               acceleration=acceleration, tolerance=tolerance)
                     except ValueError as error:
-                        raise ControlError('invalid_request', str(error)) from None
+                        raise controlError('invalid_request', str(error)) from None
                     except RuntimeError as error:
-                        raise ControlError('locked', str(error)) from None
+                        raise controlError('locked', str(error)) from None
                     self._sequence = sequence
                     self._dog_sequence_owner = None
                     return self._status_locked()
                 target = self._positions[joint] + delta
                 if not math.isfinite(target):
-                    raise ControlError('invalid_request', 'Simulated joint target must be finite')
+                    raise controlError('invalid_request', 'Simulated joint target must be finite')
                 self._sequence = sequence
                 self._dog_sequence_owner = None
                 self._positions[joint] = target
             else:
-                raise ControlError('not_found', 'Unknown control action')
+                raise controlError('not_found', 'Unknown control action')
             self._wake.set()
             return self._status_locked()
 
@@ -767,7 +767,7 @@ class ControlService:
     def _checked_posture(feedback, destination=None):
         source = posture_source(feedback, destination)
         if source is None:
-            raise ControlError('conflict',
+            raise controlError('conflict',
                                'Posture preflight rejected for {}: {} '
                                '(basic_state={}, gait_state={}, motion_state={}, age_s={}, '
                                'initialization={})'.format(
@@ -792,8 +792,8 @@ class ControlService:
             try:
                 current = self._checked_posture(self._feedback_locked(), self._posture_target)
                 if current != self._posture_source:
-                    raise ControlError('conflict', 'Dog posture changed before toggle dispatch')
-            except ControlError as error:
+                    raise controlError('conflict', 'Dog posture changed before toggle dispatch')
+            except controlError as error:
                 self._stop_locked(str(error), 'fault')
                 return
             self._stage = 1
@@ -839,8 +839,8 @@ class ControlService:
     def _autonomous_tick(self, generation):
         try:
             if self._checked_posture(self._feedback_locked()) != self._autonomous_source:
-                raise ControlError('conflict', 'Dog posture changed before mode dispatch')
-        except ControlError as error:
+                raise controlError('conflict', 'Dog posture changed before mode dispatch')
+        except controlError as error:
             self._stop_locked(str(error), 'fault')
             return
         for packet in self._zero_packets():

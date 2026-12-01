@@ -6,44 +6,44 @@ Angles in reported positions and limits are expressed in degrees.
 from dataclasses import dataclass
 from typing import List, Literal, Optional, Union
 
-from .angles import Angle
+from .angles import angle
 from ._wire import (
     CAMERA_PROTOCOL_HEADER as CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION as CAMERA_PROTOCOL_VERSION,
     PROTOCOL_HEADER as PROTOCOL_HEADER,
     PROTOCOL_VERSION as PROTOCOL_VERSION,
-    CameraBackend as CameraBackend,
-    CameraHealthStatus as CameraHealthStatus,
-    CameraKind as CameraKind,
-    ControlMode as ControlMode,
-    DogActionName as DogActionName,
-    DogPhase as DogPhase,
-    DogPostureName as DogPostureName,
-    Environment as Environment,
-    MotionOperation as MotionOperation,
-    Posture as Posture,
-    SpeedLevel as SpeedLevel,
-    TargetTransport as TargetTransport,
-    VelocityAxis as VelocityAxis,
-    VelocityLimit as VelocityLimit,
+    cameraBackend as cameraBackend,
+    cameraHealthStatus as cameraHealthStatus,
+    cameraKind as cameraKind,
+    controlMode as controlMode,
+    dogActionName as dogActionName,
+    dogPhase as dogPhase,
+    dogPostureName as dogPostureName,
+    environment as environment,
+    motionOperation as motionOperation,
+    posture as posture,
+    speedLevel as speedLevel,
+    targetTransport as targetTransport,
+    velocityAxis as velocityAxis,
+    velocityLimit as velocityLimit,
 )
 
-ArmJoint = Literal['base', 'shoulder', 'elbow', 'wrist', 'hand']
-ArmFeedbackJoint = ArmJoint
+armJoint = Literal['base', 'shoulder', 'elbow', 'wrist', 'hand']
+armFeedbackJoint = armJoint
 
 
 @dataclass(frozen=True)
-class ArmTargets:
+class armTargets:
     """Absolute angular targets; omit a joint to preserve its previous target."""
-    base: Optional[Angle] = None
-    shoulder: Optional[Angle] = None
-    elbow: Optional[Angle] = None
-    wrist: Optional[Angle] = None
-    hand: Optional[Angle] = None
+    base: Optional[angle] = None
+    shoulder: Optional[angle] = None
+    elbow: Optional[angle] = None
+    wrist: Optional[angle] = None
+    hand: Optional[angle] = None
 
 
 @dataclass(frozen=True)
-class ArmJointValues:
+class armJointValues:
     """Potentially partial joint values in degrees."""
     base: Optional[float] = None
     shoulder: Optional[float] = None
@@ -53,7 +53,7 @@ class ArmJointValues:
 
 
 @dataclass(frozen=True)
-class ArmPosition:
+class armPosition:
     base: float
     shoulder: float
     elbow: float
@@ -62,14 +62,14 @@ class ArmPosition:
 
 
 @dataclass(frozen=True)
-class Velocity:
+class velocity:
     vx: float
     vy: float
     yaw: float
 
 
 @dataclass(frozen=True)
-class VelocityLimits:
+class velocityLimits:
     vx: float
     vy: float
     yaw: float
@@ -77,47 +77,47 @@ class VelocityLimits:
 
 
 @dataclass(frozen=True)
-class SpeedLevels:
+class speedLevels:
     low: float
     medium: float
     high: float
 
 
 @dataclass(frozen=True)
-class CameraSource:
+class cameraSource:
     id: str
     label: str
     device: str
-    backend: CameraBackend
+    backend: cameraBackend
     available: bool
     error: Optional[str]
-    kind: Optional[CameraKind] = None
+    kind: Optional[cameraKind] = None
 
 
 @dataclass(frozen=True)
-class CameraSourceCatalog:
-    sources: List[CameraSource]
+class cameraSourceCatalog:
+    sources: List[cameraSource]
     selected: Optional[str]
 
 
 @dataclass(frozen=True)
-class CameraHealth:
-    source: CameraBackend
+class cameraHealth:
+    source: cameraBackend
     source_id: Optional[str]
-    status: CameraHealthStatus
+    status: cameraHealthStatus
     frame_age_s: Optional[float]
     error: Optional[str]
     generation: int
 
 
 @dataclass(frozen=True)
-class ErrorResponse:
+class errorResponse:
     error: str
     code: Optional[str] = None
 
 
 @dataclass(frozen=True)
-class DogFeedback:
+class dogFeedback:
     observed: bool
     simulated: bool
     fresh: bool
@@ -128,17 +128,17 @@ class DogFeedback:
     standing: bool
     motion_ready: bool
     reason: Optional[str]
-    posture: Optional[Posture] = None
+    posture: Optional[posture] = None
     sample_monotonic: Optional[float] = None
     balanced: Optional[bool] = None
     initialization: Optional[Literal['awaiting_first_stand', 'initialized', 'unknown']] = None
 
 
 @dataclass(frozen=True)
-class DogActionStatus:
-    speed_level: Optional[SpeedLevel]
+class dogActionStatus:
+    speed_level: Optional[speedLevel]
     id: str
-    name: DogActionName
+    name: dogActionName
     speed: float
     duration: float
     phase: Literal['running', 'completed', 'cancelled', 'fault']
@@ -147,10 +147,10 @@ class DogActionStatus:
 
 
 @dataclass(frozen=True)
-class DogSequenceActionStatus:
-    speed_level: Optional[SpeedLevel]
+class dogSequenceActionStatus:
+    speed_level: Optional[speedLevel]
     id: str
-    name: DogActionName
+    name: dogActionName
     speed: float
     duration: float
     phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault']
@@ -159,15 +159,15 @@ class DogSequenceActionStatus:
 
 
 @dataclass(frozen=True)
-class DogSequenceStatus:
+class dogSequenceStatus:
     id: str
     phase: Literal['running', 'completed', 'cancelled', 'fault']
-    actions: List[DogSequenceActionStatus]
+    actions: List[dogSequenceActionStatus]
     zeroed_at: Optional[float]
 
 
 @dataclass(frozen=True)
-class DogActionCapability:
+class dogActionCapability:
     axis: Literal['vx', 'yaw']
     sign: Literal[-1, 1]
     max_speed: float
@@ -175,23 +175,23 @@ class DogActionCapability:
 
 
 @dataclass(frozen=True)
-class DogActionCapabilities:
-    forward: Optional[DogActionCapability] = None
-    backward: Optional[DogActionCapability] = None
-    turn_left: Optional[DogActionCapability] = None
-    turn_right: Optional[DogActionCapability] = None
+class dogActionCapabilities:
+    forward: Optional[dogActionCapability] = None
+    backward: Optional[dogActionCapability] = None
+    turn_left: Optional[dogActionCapability] = None
+    turn_right: Optional[dogActionCapability] = None
 
 
 @dataclass(frozen=True)
-class DogPostureStatus:
+class dogPostureStatus:
     id: str
-    name: DogPostureName
+    name: dogPostureName
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
 
 
 @dataclass(frozen=True)
-class DogAutonomousStatus:
+class dogAutonomousStatus:
     """Writer dispatch outcome for a requested dog mode switch."""
 
     id: str
@@ -201,42 +201,42 @@ class DogAutonomousStatus:
 
 
 @dataclass(frozen=True)
-class DogCapabilities:
-    speed_levels: SpeedLevels
-    actions: DogActionCapabilities
+class dogCapabilities:
+    speed_levels: speedLevels
+    actions: dogActionCapabilities
     max_duration: float
     max_sequence_actions: Optional[int] = None
 
 
 @dataclass(frozen=True)
-class DogStatus:
-    speed_level: SpeedLevel
-    phase: DogPhase
-    velocity: Velocity
-    limits: VelocityLimits
+class dogStatus:
+    speed_level: speedLevel
+    phase: dogPhase
+    velocity: velocity
+    limits: velocityLimits
     error: Optional[str]
     stop_verified: Literal[False]
     simulated: bool
     motion_enabled: bool
-    feedback: DogFeedback
-    action: Optional[DogActionStatus]
+    feedback: dogFeedback
+    action: Optional[dogActionStatus]
     actions_enabled: bool
     raw_velocity_ready: Optional[bool] = None
-    capabilities: Optional[DogCapabilities] = None
-    posture_action: Optional[DogPostureStatus] = None
-    autonomous_action: Optional[DogAutonomousStatus] = None
-    sequence: Optional[DogSequenceStatus] = None
+    capabilities: Optional[dogCapabilities] = None
+    posture_action: Optional[dogPostureStatus] = None
+    autonomous_action: Optional[dogAutonomousStatus] = None
+    sequence: Optional[dogSequenceStatus] = None
     stop_revision: Optional[str] = None
 
 
 @dataclass(frozen=True)
-class ArmSample:
-    position_deg: ArmPosition
+class armSample:
+    position_deg: armPosition
     sample_monotonic: float
 
 
 @dataclass(frozen=True)
-class ArmCachedFeedback(ArmSample):
+class armCachedFeedback(armSample):
     source: Literal['local_serial', 'ssh_serial']
     age_s: float
     fresh: bool
@@ -244,38 +244,38 @@ class ArmCachedFeedback(ArmSample):
 
 
 @dataclass(frozen=True)
-class ArmCommissioning:
+class armCommissioning:
     state: Literal['unavailable', 'simulated', 'readonly', 'pending_preflight', 'ready', 'recommission_required', 'closed']
     profile_loaded: bool
     nonce_consumed: bool
 
 
 @dataclass(frozen=True)
-class ArmObservationStatus:
+class armObservationStatus:
     connected: bool
     reconnect_required: bool
-    commissioning: ArmCommissioning
-    cached_feedback: Optional[ArmCachedFeedback]
+    commissioning: armCommissioning
+    cached_feedback: Optional[armCachedFeedback]
 
 
 @dataclass(frozen=True)
-class ArmDiagnosticOperation:
+class armDiagnosticOperation:
     operation_id: str
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified']
     reason: Optional[str]
-    joint: ArmJoint
+    joint: armJoint
     delta_deg: float
     speed_deg_s: float
-    observed_start: Optional[ArmSample]
-    observed_end: Optional[ArmSample]
-    targets_written: List[ArmPosition]
+    observed_start: Optional[armSample]
+    observed_end: Optional[armSample]
+    targets_written: List[armPosition]
     hold_status: Literal['not_needed', 'requested', 'written', 'unavailable']
     observed_stationary: Optional[bool]
     stop_verified: Literal[False]
 
 
 @dataclass(frozen=True)
-class SimulatedArmOperation:
+class simulatedArmOperation:
     operation_id: str
     kind: Literal['simulated_targets']
     simulated: Literal[True]
@@ -284,104 +284,104 @@ class SimulatedArmOperation:
     duration: float
     elapsed_s: float
     progress: float
-    start_position_deg: ArmPosition
-    target_position_deg: ArmPosition
-    position_deg: ArmPosition
+    start_position_deg: armPosition
+    target_position_deg: armPosition
+    position_deg: armPosition
     stop_verified: Literal[False]
 
 
 @dataclass(frozen=True)
-class ArmHardwareOperation:
+class armHardwareOperation:
     operation_id: str
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified']
     reason: Optional[str]
     duration: float
-    requested_targets: ArmJointValues
+    requested_targets: armJointValues
     acceleration_deg_s2: float
-    target_position_deg: Optional[ArmPosition]
-    commanded_position_deg: Optional[ArmPosition]
+    target_position_deg: Optional[armPosition]
+    commanded_position_deg: Optional[armPosition]
     tolerance_deg: float
-    observed_position_deg: Optional[ArmPosition]
+    observed_position_deg: Optional[armPosition]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
-    joint: Optional[ArmJoint] = None
+    joint: Optional[armJoint] = None
     delta_deg: Optional[float] = None
     speed_deg_s: Optional[float] = None
     controller_speed: Optional[float] = None
     planned_duration: Optional[float] = None
 
 
-ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation, ArmHardwareOperation]
+armOperation = Union[armDiagnosticOperation, simulatedArmOperation, armHardwareOperation]
 
 
 @dataclass(frozen=True)
-class ArmCapabilities:
-    joints: List[ArmJoint]
+class armCapabilities:
+    joints: List[armJoint]
     asynchronous: Literal[True]
     stop_verified: Literal[False]
     gripper_feedback: bool
-    max_delta_deg: Optional[ArmJointValues] = None
+    max_delta_deg: Optional[armJointValues] = None
     max_speed_deg_s: Optional[float] = None
     max_travel_deg: Optional[float] = None
 
 
 @dataclass(frozen=True)
-class ArmStatus:
+class armStatus:
     motion_enabled: bool
     reason: Optional[str]
-    position_deg: Optional[ArmPosition]
+    position_deg: Optional[armPosition]
     simulated: bool
     connected: Optional[bool] = None
     reconnect_required: Optional[bool] = None
-    commissioning: Optional[ArmCommissioning] = None
-    cached_feedback: Optional[ArmCachedFeedback] = None
-    operation: Optional[ArmOperation] = None
-    capabilities: Optional[ArmCapabilities] = None
-    hardware_capabilities: Optional[ArmCapabilities] = None
-    hardware_operation: Optional[ArmHardwareOperation] = None
+    commissioning: Optional[armCommissioning] = None
+    cached_feedback: Optional[armCachedFeedback] = None
+    operation: Optional[armOperation] = None
+    capabilities: Optional[armCapabilities] = None
+    hardware_capabilities: Optional[armCapabilities] = None
+    hardware_operation: Optional[armHardwareOperation] = None
     targets_initialized: Optional[bool] = None
     gripper_initialized: Optional[bool] = None
 
 
 @dataclass(frozen=True)
-class ControlStatus:
-    mode: ControlMode
-    environment: Environment
+class controlStatus:
+    mode: controlMode
+    environment: environment
     estop: bool
     safety_revision: str
     lease_active: bool
-    dog: DogStatus
-    arm: ArmStatus
+    dog: dogStatus
+    arm: armStatus
     server_monotonic: Optional[float] = None
 
 
 @dataclass(frozen=True)
-class PreflightReason:
+class preflightReason:
     code: str
     message: str
 
 
 @dataclass(frozen=True)
-class PreflightResult:
+class preflightResult:
     ok: bool
-    operation: MotionOperation
-    target: TargetTransport
-    reasons: List[PreflightReason]
-    status: ControlStatus
+    operation: motionOperation
+    target: targetTransport
+    reasons: List[preflightReason]
+    status: controlStatus
 
 
 @dataclass(frozen=True)
-class AcquireResponse:
+class acquireResponse:
     lease: str
-    status: ControlStatus
+    status: controlStatus
 
 
 @dataclass(frozen=True)
-class ObservedArmState:
-    position_deg: ArmPosition
+class observedArmState:
+    position_deg: armPosition
     observed: Literal[True]
     motion_enabled: bool
     reason: Optional[str]
@@ -389,51 +389,51 @@ class ObservedArmState:
 
 
 @dataclass(frozen=True)
-class UnobservedArmState(ArmStatus):
+class unobservedArmState(armStatus):
     observed: Literal[False] = False
 
 
-ArmState = Union[ObservedArmState, UnobservedArmState]
+armState = Union[observedArmState, unobservedArmState]
 
 
 @dataclass(frozen=True)
-class ArmGatewayReconnect:
+class armGatewayReconnect:
     connected: Literal[False]
     reconnect_required: Literal[False]
     motion_enabled: Literal[False]
     reason: str
 
 
-ArmReconnectResponse = Union[ArmGatewayReconnect, UnobservedArmState]
+armReconnectResponse = Union[armGatewayReconnect, unobservedArmState]
 
 
 @dataclass(frozen=True)
-class AcquireRequest:
+class acquireRequest:
     owner: str
 
 
 @dataclass(frozen=True)
-class LeaseRequest:
+class leaseRequest:
     lease: str
 
 
 @dataclass(frozen=True)
-class MotionRequest(LeaseRequest):
+class motionRequest(leaseRequest):
     seq: int
 
 
 @dataclass(frozen=True)
-class StopRequest:
+class stopRequest:
     lease: Optional[str] = None
 
 
 @dataclass(frozen=True)
-class ResetRequest:
+class resetRequest:
     revision: str
 
 
 @dataclass(frozen=True)
-class VelocityRequest(MotionRequest):
+class velocityRequest(motionRequest):
     vx: float
     vy: float
     yaw: float
@@ -441,25 +441,25 @@ class VelocityRequest(MotionRequest):
 
 
 @dataclass(frozen=True)
-class DogActionRequest(MotionRequest):
-    name: DogActionName
+class dogActionRequest(motionRequest):
+    name: dogActionName
     duration: float
     speed: Optional[float] = None
 
 
 @dataclass(frozen=True)
-class SetSpeedRequest(MotionRequest):
-    level: Optional[SpeedLevel] = None
+class setSpeedRequest(motionRequest):
+    level: Optional[speedLevel] = None
 
 
 @dataclass(frozen=True)
-class DogActionStatusRequest:
+class dogActionStatusRequest:
     id: str
 
 
 @dataclass(frozen=True)
-class ArmJogRequest(MotionRequest):
-    joint: ArmJoint
+class armJogRequest(motionRequest):
+    joint: armJoint
     delta: float
     speed: float
     acceleration: Optional[float] = None
@@ -467,13 +467,13 @@ class ArmJogRequest(MotionRequest):
 
 
 @dataclass(frozen=True)
-class ArmOperationRequest:
+class armOperationRequest:
     id: str
 
 
 @dataclass(frozen=True)
-class ArmActionRequest(MotionRequest):
-    targets: ArmJointValues
+class armActionRequest(motionRequest):
+    targets: armJointValues
     duration: float
     speed: Optional[float] = None
     acceleration: Optional[float] = None
@@ -481,7 +481,7 @@ class ArmActionRequest(MotionRequest):
 
 
 @dataclass(frozen=True)
-class VelocityParameters:
+class velocityParameters:
     vx: float = 0.0
     vy: float = 0.0
     yaw: float = 0.0

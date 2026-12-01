@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-class BuildInfoTests(unittest.TestCase):
+class buildInfoTests(unittest.TestCase):
     def setUp(self):
         self.builds = importlib.import_module('src.lite3_dev_server._build_info')
         temporary = tempfile.TemporaryDirectory()

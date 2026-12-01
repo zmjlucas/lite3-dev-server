@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from _typeshed import WriteableBuffer
 
 
-class _Budget:
+class _budget:
     def __init__(self, timeout: Optional[float]) -> None:
         if timeout is None or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError('HTTP requests require a finite positive timeout')
@@ -31,8 +31,8 @@ class _Budget:
         return remaining
 
 
-class _DeadlineReader(io.RawIOBase):
-    def __init__(self, sock: socket.socket, raw: io.RawIOBase, budget: _Budget) -> None:
+class _deadlineReader(io.RawIOBase):
+    def __init__(self, sock: socket.socket, raw: io.RawIOBase, budget: _budget) -> None:
         super().__init__()
         self._socket = sock
         self._raw = raw
@@ -52,22 +52,22 @@ class _DeadlineReader(io.RawIOBase):
             super().close()
 
 
-class _DeadlineHTTPConnection(HTTPConnection):
+class _deadlineHttpConnection(HTTPConnection):
     def __init__(self, host: str, port: Optional[int] = None, timeout: Optional[float] = None,
                  source_address: Optional[Tuple[str, int]] = None, blocksize: int = 8192) -> None:
-        budget = self._budget = _Budget(timeout)
+        budget = self._budget = _budget(timeout)
         super().__init__(host, port, timeout, source_address, blocksize)
         self._create_connection = self._connect
 
-        class Response(HTTPResponse):
+        class httpResponse(HTTPResponse):
             def __init__(self, sock: socket.socket, debuglevel: int = 0,
                          method: Optional[str] = None, url: Optional[str] = None) -> None:
                 super().__init__(sock, debuglevel, method, url)
                 # HTTPResponse has performed no reads yet. Keep SocketIO's
                 # ownership so urllib closing its connection preserves this fp.
-                self.fp = io.BufferedReader(_DeadlineReader(sock, self.fp.detach(), budget))
+                self.fp = io.BufferedReader(_deadlineReader(sock, self.fp.detach(), budget))
 
-        self.response_class = Response
+        self.response_class = httpResponse
 
     def _connect(self, address: Tuple[str, int], timeout: Optional[float],
                  source_address: Optional[Tuple[str, int]]) -> socket.socket:
@@ -119,27 +119,27 @@ class _DeadlineHTTPConnection(HTTPConnection):
         super().send(data)
 
 
-class _DeadlineHTTPSConnection(HTTPSConnection, _DeadlineHTTPConnection):
+class _deadlineHttpsConnection(HTTPSConnection, _deadlineHttpConnection):
     """HTTPS delegates TCP setup through the deadline connection before TLS."""
 
 
-def _open_connection(connection_type: Callable[..., _DeadlineHTTPConnection], deadline: Optional[float],
-                     host: str, **kwargs: Any) -> _DeadlineHTTPConnection:
+def _open_connection(connection_type: Callable[..., _deadlineHttpConnection], deadline: Optional[float],
+                     host: str, **kwargs: Any) -> _deadlineHttpConnection:
     connection = connection_type(host, **kwargs)
     if deadline is not None:
         connection._budget.deadline = min(connection._budget.deadline, deadline)
     return connection
 
 
-class DeadlineHTTPHandler(HTTPHandler):
+class deadlineHttpHandler(HTTPHandler):
     def http_open(self, req: Request) -> HTTPResponse:
-        connection = partial(_open_connection, _DeadlineHTTPConnection, getattr(req, '_lite3_deadline', None))
+        connection = partial(_open_connection, _deadlineHttpConnection, getattr(req, '_lite3_deadline', None))
         return self.do_open(connection, req)
 
 
-class DeadlineHTTPSHandler(HTTPSHandler):
+class deadlineHttpsHandler(HTTPSHandler):
     _context: Optional[ssl.SSLContext]
 
     def https_open(self, req: Request) -> HTTPResponse:
-        connection = partial(_open_connection, _DeadlineHTTPSConnection, getattr(req, '_lite3_deadline', None))
+        connection = partial(_open_connection, _deadlineHttpsConnection, getattr(req, '_lite3_deadline', None))
         return self.do_open(connection, req, context=self._context)

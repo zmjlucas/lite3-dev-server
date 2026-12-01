@@ -27,7 +27,7 @@ OBSERVER = r"""
   const count = async action => (await calls()).filter(row => row.action === action).length;
   const joint = name => document.querySelector(`[data-joint="${name}"][data-delta="1"]`);
   const visible = element => element.getClientRects().length > 0;
-  const armEnvironment = scenario => fetch('/test/arm-environment', {method: 'POST', body: JSON.stringify({scenario})});
+  const arm_environment = scenario => fetch('/test/arm-environment', {method: 'POST', body: JSON.stringify({scenario})});
   async function ready() {
     $('acquire').click();
     await until(() => !$('stand').disabled, 'acquired');
@@ -67,7 +67,7 @@ OBSERVER = r"""
     press();
     await until(async () => await count('dog/velocity') === 1, 'first velocity');
     assert($('dog-action-start').disabled, 'held drive blocks timed action');
-    await owned('dogAction', {name: 'forward', duration: 1});
+    await owned('dog_action', {name: 'forward', duration: 1});
     assert(await count('dog/action') === 0, 'held drive rejects competing owned actions');
     release();
     await until(async () => await count('dog/stop') >= 1, 'release stop');
@@ -81,18 +81,18 @@ OBSERVER = r"""
     await ready(); press();
     await until(async () => await count('dog/velocity') >= 2, 'second hold');
     window.dispatchEvent(new Event('blur'));
-    const afterBlur = await count('dog/velocity');
+    const after_blur = await count('dog/velocity');
     await delay(800);
-    assert(await count('dog/velocity') === afterBlur, 'blur left a velocity timer running');
+    assert(await count('dog/velocity') === after_blur, 'blur left a velocity timer running');
     assert($('stand').disabled, 'blur must forget lease');
 
     await ready();
     await fetch('/test/fail-next', {method: 'POST'});
     press();
     await until(() => $('notice').textContent.includes('失败'), 'HTTP failure shown');
-    const afterFailure = await count('dog/velocity');
+    const after_failure = await count('dog/velocity');
     await delay(800);
-    assert(await count('dog/velocity') === afterFailure, 'HTTP error resumed motion');
+    assert(await count('dog/velocity') === after_failure, 'HTTP error resumed motion');
     assert($('stand').disabled, 'HTTP error must forget lease');
 
     await fetch('/test/delay-acquire', {method: 'POST'});
@@ -121,10 +121,10 @@ OBSERVER = r"""
     $('arm-state').click();
     await until(async () => await count('arm/state') === 1, 'observer arm read in flight');
     await ready();
-    const stopsBeforeArmFailure = await count('dog/stop');
+    const stops_before_arm_failure = await count('dog/stop');
     await delay(900);
     assert($('owner-state').textContent.includes('本页持有'), 'late observer arm error revoked new lease');
-    assert(await count('dog/stop') === stopsBeforeArmFailure, 'late observer arm error stopped new lease');
+    assert(await count('dog/stop') === stops_before_arm_failure, 'late observer arm error stopped new lease');
 
     await fetch('/test/delay-arm-failure', {method: 'POST'});
     $('arm-state').click();
@@ -132,10 +132,10 @@ OBSERVER = r"""
     $('release').click();
     await until(() => !$('acquire').disabled, 'released before new session');
     await ready();
-    const stopsBeforePreviousFailure = await count('dog/stop');
+    const stops_before_previous_failure = await count('dog/stop');
     await delay(900);
     assert($('owner-state').textContent.includes('本页持有'), 'previous-session arm error revoked new lease');
-    assert(await count('dog/stop') === stopsBeforePreviousFailure, 'previous-session arm error stopped new lease');
+    assert(await count('dog/stop') === stops_before_previous_failure, 'previous-session arm error stopped new lease');
     $('release').click();
     await until(() => !$('acquire').disabled, 'released before distribution feedback');
     $('arm-state').click();
@@ -144,7 +144,7 @@ OBSERVER = r"""
     await delay(900);
     assert($('joint-e').textContent === '12.5', 'ordinary hardware status polls preserve the last explicit read');
 
-    await armEnvironment('commissioned');
+    await arm_environment('commissioned');
     await until(() => $('arm-mode').textContent.includes('硬件控制'), 'hardware arm environment');
     assert($('mode').textContent.includes('硬件') && $('environment').textContent.includes('dist'),
       'hardware arm is available in the normal distribution environment');
@@ -155,26 +155,26 @@ OBSERVER = r"""
     $('arm-unit').dispatchEvent(new Event('change'));
     await until(() => !$('arm-action-start').disabled, 'hardware target action available');
     assert(joint('s').disabled && !$('stand').disabled, 'initial targets are required and dog remains enabled');
-    for (const [jointName, value] of Object.entries({b: 10, s: 20, e: 30, w: 40, h: 30})) {
-      $('arm-target-' + jointName).value = String(value);
+    for (const [joint_name, value] of Object.entries({b: 10, s: 20, e: 30, w: 40, h: 30})) {
+      $('arm-target-' + joint_name).value = String(value);
     }
     $('arm-action-speed').value = '12';
     $('arm-acceleration').value = '8';
     $('arm-jog-speed').value = '2';
     $('arm-action-start').click();
     await until(async () => await count('arm/action') === 1 && !joint('s').disabled, 'initial gripper target');
-    const initialTarget = (await calls()).find(row => row.action === 'arm/action').body;
-    assert(initialTarget.targets.h === 30 && initialTarget.targets.s === 20 && initialTarget.speed === 12 && initialTarget.acceleration === 8,
+    const initial_target = (await calls()).find(row => row.action === 'arm/action').body;
+    assert(initial_target.targets.h === 30 && initial_target.targets.s === 20 && initial_target.speed === 12 && initial_target.acceleration === 8,
       'initial action carries all targets, speed and acceleration');
     joint('s').click();
     await until(async () => await count('arm/jog') === 1, 'hardware shoulder jog');
-    const hardwareJog = (await calls()).find(row => row.action === 'arm/jog').body;
-    assert(hardwareJog.joint === 's' && hardwareJog.delta === 1 && hardwareJog.speed === 2 && hardwareJog.acceleration === 8,
+    const hardware_jog = (await calls()).find(row => row.action === 'arm/jog').body;
+    assert(hardware_jog.joint === 's' && hardware_jog.delta === 1 && hardware_jog.speed === 2 && hardware_jog.acceleration === 8,
       'hardware shoulder jog');
     $('release').click();
     await until(() => !$('acquire').disabled, 'released before simulation');
 
-    await armEnvironment('simulated');
+    await arm_environment('simulated');
     await until(() => $('arm-mode').textContent.includes('模拟'), 'simulation indicated by arm status');
     assert($('environment').textContent.includes('dev') && $('mode').textContent.includes('硬件'),
       'simulation must keep the separate development and hardware labels');
@@ -188,12 +188,12 @@ OBSERVER = r"""
     assert($('arm-jog-mode').textContent.includes('rad'), 'jog increment uses the selected display unit');
     joint('h').click();
     await until(async () => await count('arm/jog') === 2, 'simulated jog');
-    const simulatedJog = (await calls()).filter(row => row.action === 'arm/jog')[1].body;
-    assert(simulatedJog.delta === 1 && simulatedJog.speed === 2, 'simulation uses its own jog limits');
+    const simulated_jog = (await calls()).filter(row => row.action === 'arm/jog')[1].body;
+    assert(simulated_jog.delta === 1 && simulated_jog.speed === 2, 'simulation uses its own jog limits');
     $('release').click();
     await until(() => !$('acquire').disabled, 'released before distribution restart');
 
-    await armEnvironment('distribution');
+    await arm_environment('distribution');
     await until(() => $('environment').textContent.includes('dist'), 'distribution restart');
     assert($('joint-h').textContent === '未知' && $('joint-e').textContent === '未知' &&
       !$('arm-caption').textContent.includes('模拟'), 'distribution restart discards simulated targets');
@@ -220,34 +220,34 @@ OBSERVER = r"""
     $('dog-action-duration').value = '1';
     $('dog-action-start').click();
     await until(async () => await count('dog/action') === 1 && $('dog-action-status').textContent.includes('执行中'), 'forward starts');
-    const firstAction = (await calls()).find(row => row.action === 'dog/action').body;
-    assert(firstAction.name === 'forward' && !Object.hasOwn(firstAction, 'speed') && firstAction.duration === 1 &&
-      firstAction.seq === 2 && typeof firstAction.lease === 'string', 'translation uses duration and shared lease sequence');
+    const first_action = (await calls()).find(row => row.action === 'dog/action').body;
+    assert(first_action.name === 'forward' && !Object.hasOwn(first_action, 'speed') && first_action.duration === 1 &&
+      first_action.seq === 2 && typeof first_action.lease === 'string', 'translation uses duration and shared lease sequence');
     assert($('dog-action-status').textContent.includes('medium') && $('dog-action-status').textContent.includes('1.3'),
       'translation displays locked gear and nominal maximum speed');
     assert(document.querySelector('[data-axis="vx"]').disabled && $('dog-action-start').disabled,
       'running action disables manual drive and repeat start');
     const heartbeats = await count('control/heartbeat');
     await until(async () => await count('control/heartbeat') > heartbeats, 'action retains explicit heartbeat');
-    const actionStops = await count('dog/stop'), actionAcquisitions = await count('control/acquire');
+    const action_stops = await count('dog/stop'), action_acquisitions = await count('control/acquire');
     await fetch('/test/complete-action', {method: 'POST'});
     await until(() => $('dog-action-status').textContent.includes('已完成') && !$('acquire').disabled, 'completion releases ownership');
     assert($('notice').textContent.includes('完成') && !$('notice').textContent.includes('失败'),
       'natural completion must retain a success notice after lease revocation');
     await delay(900);
-    assert(await count('dog/stop') === actionStops && await count('control/acquire') === actionAcquisitions,
+    assert(await count('dog/stop') === action_stops && await count('control/acquire') === action_acquisitions,
       'completion must avoid a redundant stop or automatic reacquisition');
 
     await ready();
     $('dog-action-start').click();
     await until(() => $('dog-action-status').textContent.includes('执行中'), 'action before ownership handoff');
-    const handoffStops = await count('dog/stop'), handoffAcquisitions = await count('control/acquire');
+    const handoff_stops = await count('dog/stop'), handoff_acquisitions = await count('control/acquire');
     await fetch('/test/complete-action', {method: 'POST', body: JSON.stringify({next_owner: true})});
     await until(() => $('release').disabled, 'completed action clears local ownership after another controller acquires');
     assert($('notice').textContent.includes('完成') && $('owner-state').textContent.includes('已占用'),
       'completion must preserve the result when another controller already holds the server lease');
     await delay(900);
-    assert(await count('dog/stop') === handoffStops && await count('control/acquire') === handoffAcquisitions,
+    assert(await count('dog/stop') === handoff_stops && await count('control/acquire') === handoff_acquisitions,
       'completed local action must not stop or reacquire another controller lease');
     await fetch('/test/release-other-controller', {method: 'POST'});
     await until(() => !$('acquire').disabled, 'other controller releases');
@@ -255,13 +255,13 @@ OBSERVER = r"""
     await ready();
     await fetch('/test/delay-action', {method: 'POST', body: JSON.stringify({scenario: 'completed'})});
     $('dog-action-duration').value = '0.1';
-    const shortActionStops = await count('dog/stop');
+    const short_action_stops = await count('dog/stop');
     $('dog-action-start').click();
     await until(() => !$('acquire').disabled, 'short action releases control before delayed start reply');
     assert($('notice').textContent.includes('完成') && !$('notice').textContent.includes('失败'),
       'short action completion must survive a delayed start response and rejected heartbeat');
     await delay(900);
-    assert($('dog-action-status').textContent.includes('已完成') && await count('dog/stop') === shortActionStops,
+    assert($('dog-action-status').textContent.includes('已完成') && await count('dog/stop') === short_action_stops,
       'late action start response must preserve completion without a redundant stop');
 
     await ready();
@@ -314,29 +314,29 @@ OBSERVER = r"""
     $('stand').click();
     await until(async () => await count('dog/stand-up') === 1 && !$('stand').disabled, 'strict stand up');
     $('stand').click();
-    await until(() => $('notice').textContent.includes('standUpIfNot'), 'strict conflict directs conditional call');
+    await until(() => $('notice').textContent.includes('stand_up_if_not'), 'strict conflict directs conditional call');
     await until(() => !$('acquire').disabled, 'strict rejection cleanup');
     await ready();
-    await armEnvironment('legacy');
+    await arm_environment('legacy');
     await until(() => !$('environment').textContent.includes('dist'), 'legacy status replaces distribution status');
     assert($('notice').textContent.includes('重启') && $('acquire').disabled &&
       document.querySelector('[data-axis="vx"]').disabled, 'unknown environment blocks acquisition and motion');
     assert(!$('dog-stop').disabled && !$('estop').disabled, 'legacy status keeps stop actions available');
-    const legacyStops = await count('dog/stop');
+    const legacy_stops = await count('dog/stop');
     $('dog-stop').click();
-    await until(async () => await count('dog/stop') === legacyStops + 1, 'operator can stop during legacy status');
+    await until(async () => await count('dog/stop') === legacy_stops + 1, 'operator can stop during legacy status');
     assert($('acquire').disabled, 'unknown environment stays blocked after releasing the lease');
-    await armEnvironment('distribution');
+    await arm_environment('distribution');
     await until(() => !$('acquire').disabled, 'released before status failure');
     await fetch('/test/status-offline', {method: 'POST'});
     await until(() => $('connection').textContent.includes('离线'), 'status unavailable');
-    const observerStops = await count('dog/stop');
+    const observer_stops = await count('dog/stop');
     $('dog-stop').click();
-    await until(async () => await count('dog/stop') === observerStops + 1, 'observer stop during status failure');
+    await until(async () => await count('dog/stop') === observer_stops + 1, 'observer stop during status failure');
     await until(() => $('connection').textContent.includes('离线'), 'status still unavailable');
-    const emergencyStops = await count('control/estop');
+    const emergency_stops = await count('control/estop');
     $('estop').click();
-    await until(async () => await count('control/estop') === emergencyStops + 1, 'emergency stop during status failure');
+    await until(async () => await count('control/estop') === emergency_stops + 1, 'emergency stop during status failure');
     result = {ok: true};
   } catch (error) { result = {ok: false, error: error.stack || String(error)}; }
   await fetch('/test/result', {method: 'POST', body: JSON.stringify(result)});
@@ -394,7 +394,7 @@ def main():
             result['environment'] = 'dev' if simulated else 'dist'
         return result
 
-    class Handler(BaseHTTPRequestHandler):
+    class httpHandler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
@@ -490,7 +490,8 @@ def main():
                 if action.endswith('-if-not'):
                     name += 'IfNot'
                 elif fixture['posture'] == target:
-                    self.reply(409, {'error': 'Already at target. Call ' + name + 'IfNot() explicitly.'})
+                    hint = 'stand_up_if_not' if standing else 'lie_down_if_not'
+                    self.reply(409, {'error': 'Already at target. Call ' + hint + '() explicitly.'})
                     return
                 fixture['posture'] = target
                 fixture['phase'] = 'ready' if standing else 'disarmed'
@@ -561,7 +562,7 @@ def main():
                 fixture['phase'] = 'disarmed'
             self.reply(200, status())
 
-    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.TemporaryDirectory(prefix='lite3-dev-chrome-') as profile:
+    with ThreadingHTTPServer(('127.0.0.1', 0), httpHandler) as server, tempfile.TemporaryDirectory(prefix='lite3-dev-chrome-') as profile:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = subprocess.Popen([browser_path, '--headless', '--disable-gpu', '--disable-background-networking',
                                     '--disable-extensions', '--no-first-run', '--user-data-dir=' + profile,

@@ -9,13 +9,13 @@ First [install the tools](getting-started.md#install-the-tools). Save the follow
 ```python
 import asyncio
 
-from lite3_dev_server import ArmJog, AsyncManagedClient, Deg
+from lite3_dev_server import armJog, asyncManagedClient, deg
 from lite3_dev_server_tools.testing import simulated_server
 
 
 async def main(url):
-    async with AsyncManagedClient(url) as robot:
-        result = await robot.run(ArmJog("elbow", delta=Deg(1.0), speed=Deg(1.0)))
+    async with asyncManagedClient(url) as robot:
+        result = await robot.run(armJog("elbow", delta=deg(1.0), speed=deg(1.0)))
         if result.phase != "completed":
             raise RuntimeError((result.phase, result.reason))
         print("Result:", result.phase)
@@ -35,20 +35,20 @@ Elbow target: 1.0
 
 ## Choose an angle unit
 
-Wrap every explicitly supplied arm angle, angular speed, and angular acceleration in `Deg(...)` or `Rad(...)`. Use the same wrapper for those values in one action. For example, `ArmJog("elbow", Rad(math.pi / 2), speed=Rad(math.pi), tolerance=Deg(2))` uses radians for motion and a two-degree completion tolerance. Tolerance defaults to `Deg(1)` and can use either wrapper independently. The SDK converts to degrees for the server; feedback fields ending in `_deg` remain degrees. Duration remains in seconds.
+Wrap every explicitly supplied arm angle, angular speed, and angular acceleration in `deg(...)` or `rad(...)`. Use the same wrapper for those values in one action. For example, `armJog("elbow", rad(math.pi / 2), speed=rad(math.pi), tolerance=deg(2))` uses radians for motion and a two-degree completion tolerance. Tolerance defaults to `deg(1)` and can use either wrapper independently. The SDK converts to degrees for the server; feedback fields ending in `_deg` remain degrees. Duration remains in seconds.
 
-The SDK emits a `UserWarning` when `abs(x) < pi / 4` in `Deg(x)` or `abs(x) > 4 * pi` in `Rad(x)`. The warning asks you to check the unit and does not reject the value. This includes `Deg(0)`; the exact threshold values do not warn. In the browser, choose the unit before moving the arm. Changing the unit clears the previous angular inputs. In the CLI, supply `--unit deg` or `--unit rad` for each arm action or jog.
+The SDK emits a `UserWarning` when `abs(x) < pi / 4` in `deg(x)` or `abs(x) > 4 * pi` in `rad(x)`. The warning asks you to check the unit and does not reject the value. This includes `deg(0)`; the exact threshold values do not warn. In the browser, choose the unit before moving the arm. Changing the unit clears the previous angular inputs. In the CLI, supply `--unit deg` or `--unit rad` for each arm action or jog.
 
 
 ## Set absolute targets
 
-`ArmTargets` is a dataclass. Supply the joints you want to change; omitted joints keep their previous target. For the first hardware action, supply all five joints.
+`armTargets` is a dataclass. Supply the joints you want to change; omitted joints keep their previous target. For the first hardware action, supply all five joints.
 
 ```python
-from lite3_dev_server import ArmAction, ArmTargets, Deg
+from lite3_dev_server import armAction, armTargets, deg
 
-action = ArmAction(ArmTargets(base=Deg(10), shoulder=Deg(20), elbow=Deg(-5),
-                              wrist=Deg(5), hand=Deg(45)), duration=2)
+action = armAction(armTargets(base=deg(10), shoulder=deg(20), elbow=deg(-5),
+                              wrist=deg(5), hand=deg(45)), duration=2)
 result = await robot.run(action)
 print(result.phase, result.operation)
 ```

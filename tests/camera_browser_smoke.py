@@ -60,7 +60,7 @@ def main():
     page = template.replace("__SOURCE_LABEL__", "Camera").replace("<script>", observer + "<script>", 1).encode()
     sources = {1: None, 2: "unknown-source", 3: "realsense", 4: "v4l2"}
 
-    class Handler(BaseHTTPRequestHandler):
+    class httpHandler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
@@ -128,7 +128,7 @@ def main():
                 pass
 
     rows = []
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory(prefix="lite3-camera-chrome-") as profile:
+    with ThreadingHTTPServer(("127.0.0.1", 0), httpHandler) as server, tempfile.TemporaryDirectory(prefix="lite3-camera-chrome-") as profile:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = subprocess.Popen([browser_path, "--headless", "--disable-gpu", "--disable-background-networking",
                                     "--disable-extensions", "--no-first-run", "--user-data-dir=" + profile,

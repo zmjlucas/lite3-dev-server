@@ -1,4 +1,4 @@
-"""Installed control commands. All network and ownership operations use DevClient."""
+"""Installed control commands. All network and ownership operations use devClient."""
 import argparse
 from contextlib import contextmanager
 import json
@@ -10,10 +10,10 @@ from types import FrameType
 from typing import Callable, Dict, Iterator, List, Literal, NoReturn, Optional, Sequence, TypeVar, cast
 from urllib.parse import urlsplit
 
-from .angles import Deg, Rad, _degrees
+from .angles import deg, rad, _degrees
 
-from ._wire import ArmJoint, ControlStatus, DogActionName
-from ._client import DevClient, DevClientError
+from ._wire import armJoint, controlStatus, dogActionName
+from ._client import devClient, devClientError
 from ._preflight import check_preflight
 from ._logging import cli_stderr, safe_log
 from ._validation import validate_arm_jog, validate_dog_action
@@ -24,7 +24,7 @@ _Result = TypeVar('_Result')
 _LOGGER = logging.getLogger('lite3_dev_server.cli')
 
 
-class _Parser(argparse.ArgumentParser):
+class _argumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         raise ValueError(message)
 
@@ -68,7 +68,7 @@ def _display(value: object) -> object:
 
 def _parser() -> argparse.ArgumentParser:
     # Disable abbreviation on every level: --exec must never authorize motion.
-    parser = _Parser(prog='lite3-control', allow_abbrev=False, description=(
+    parser = _argumentParser(prog='lite3-control', allow_abbrev=False, description=(
         'Query service status by default. Execute one bounded dog action or R5 operation. '
         'Results are JSON; control changes require --execute and --transport.'))
     _common(parser, root=True)
@@ -130,7 +130,7 @@ def _positive(value: float, maximum: float, name: str) -> None:
         raise ValueError('{} must be finite, greater than zero and at most {}'.format(name, maximum))
 
 
-def _validate(args: argparse.Namespace) -> DevClient:
+def _validate(args: argparse.Namespace) -> devClient:
     # Validate the origin before constructing requests, including on an offline run.
     if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in args.url):
         raise ValueError('--url must contain no whitespace or control characters')
@@ -139,7 +139,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
     port = urlsplit(args.url).port
     if port is not None and not 1 <= port <= 65535:
         raise ValueError('--url port must be between 1 and 65535')
-    client = DevClient(args.url, timeout=args.timeout)
+    client = devClient(args.url, timeout=args.timeout)
     _positive(args.wait_timeout, float('inf'), '--wait-timeout')
     if _requires_lease(args) or args.command == 'reset':
         if args.transport is None:
@@ -147,14 +147,14 @@ def _validate(args: argparse.Namespace) -> DevClient:
         if not args.execute and not args.dry_run:
             raise ValueError('Control changes require the full --execute flag (or use --dry-run)')
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
-        validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
+        validate_dog_action(cast(dogActionName, args.command.split('.')[1]), args.speed, args.duration)
     if args.command in ('arm.jog', 'arm.action'):
         if args.unit is None:
             raise ValueError('Arm motion requires --unit deg or rad')
-        factory = Deg if args.unit == 'deg' else Rad
+        factory = deg if args.unit == 'deg' else rad
         args.angle_speed = factory(args.speed) if args.speed is not None else None
         args.angle_acceleration = factory(args.acceleration) if args.acceleration is not None else None
-        args.angle_tolerance = factory(args.tolerance) if args.tolerance is not None else Deg(1)
+        args.angle_tolerance = factory(args.tolerance) if args.tolerance is not None else deg(1)
         args.tolerance_deg = _degrees([args.angle_tolerance])[0]
         if args.tolerance_deg < 0:
             raise ValueError('--tolerance must be nonnegative')
@@ -178,7 +178,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
         if args.angle_acceleration is not None:
             args.acceleration = next(converted)
     if args.command == 'arm.jog':
-        validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed)
+        validate_arm_jog(cast(armJoint, args.joint), args.delta, args.speed)
         if args.delta == 0:
             raise ValueError('absolute --delta must be greater than zero')
         if args.acceleration is not None:
@@ -198,7 +198,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
     return client
 
 
-def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
+def _preview(args: argparse.Namespace, client: devClient) -> Dict[str, object]:
     requests: List[Dict[str, object]] = [{'method': 'GET', 'path': '/api/status'}]
 
     def post(path: str, body: Dict[str, object], **metadata: object) -> None:
@@ -256,11 +256,11 @@ def _error(command: Optional[str], message: str, kind: str) -> Dict[str, object]
     return dict(ok=False, command=command, kind=kind, error=message)
 
 
-class _Interrupted(Exception):
+class _interrupted(Exception):
     pass
 
 
-class _Cancellation:
+class _cancellation:
     def __init__(self) -> None:
         self.number: Optional[int] = None
 
@@ -272,7 +272,7 @@ class _Cancellation:
 
     def check(self) -> None:
         if self.number is not None:
-            raise _Interrupted()
+            raise _interrupted()
 
     def call(self, function: Callable[..., _Result], *args: object) -> _Result:
         self.check()
@@ -282,8 +282,8 @@ class _Cancellation:
 
 
 @contextmanager
-def _handle_signals() -> Iterator[_Cancellation]:
-    cancellation = _Cancellation()
+def _handle_signals() -> Iterator[_cancellation]:
+    cancellation = _cancellation()
     numbers = [signal.SIGINT, signal.SIGTERM]
     if hasattr(signal, 'SIGHUP'):
         numbers.append(signal.SIGHUP)
@@ -297,13 +297,13 @@ def _handle_signals() -> Iterator[_Cancellation]:
             signal.signal(number, handler)
 
 
-class _ExecutionError(DevClientError):
+class _executionError(devClientError):
     def __init__(self, message: str, result: object, status: Optional[int] = None) -> None:
         super().__init__(message, status)
         self.result = result
 
 
-def _check_transport(args: argparse.Namespace, state: ControlStatus) -> None:
+def _check_transport(args: argparse.Namespace, state: controlStatus) -> None:
     if args.transport is None:
         return
     parts = ('dog',) if args.command.startswith('dog.') else (
@@ -311,43 +311,43 @@ def _check_transport(args: argparse.Namespace, state: ControlStatus) -> None:
     for part in parts:
         simulated = state['dog']['simulated'] if part == 'dog' else state['arm']['simulated']
         if simulated != (args.transport == 'simulated'):
-            raise DevClientError('{} transport mismatch: requested {}, service reports {}'.format(
+            raise devClientError('{} transport mismatch: requested {}, service reports {}'.format(
                 part, args.transport, 'simulated' if simulated else 'real'))
 
 
-def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
+def _check_motion(args: argparse.Namespace, state: controlStatus) -> None:
     _check_transport(args, state)
     if state['mode'] != 'hardware' or state['estop']:
-        raise DevClientError('Motion requires hardware control mode with the emergency stop cleared')
+        raise devClientError('Motion requires hardware control mode with the emergency stop cleared')
     if args.command.startswith('dog.'):
         if not state['dog']['motion_enabled']:
-            raise DevClientError('Dog motion is unavailable')
+            raise devClientError('Dog motion is unavailable')
         if args.command in ('dog.forward', 'dog.backward') and state['dog'].get('capabilities') is None:
-            raise DevClientError('Speed level capability is unavailable')
+            raise devClientError('Speed level capability is unavailable')
     else:
         arm = state['arm']
         if not arm['motion_enabled']:
-            raise DevClientError('Arm motion is unavailable: ' + (arm['reason'] or 'control is disabled'))
+            raise devClientError('Arm motion is unavailable: ' + (arm['reason'] or 'control is disabled'))
         if not arm['simulated']:
             capabilities = arm.get('capabilities')
             if capabilities is None:
-                raise DevClientError('Arm capabilities are unavailable')
+                raise devClientError('Arm capabilities are unavailable')
             if arm.get('targets_initialized') is False and (args.command != 'arm.action' or set(args.targets) != set('bsewh')):
-                raise DevClientError('Set all five joint targets with arm action first')
+                raise devClientError('Set all five joint targets with arm action first')
             if args.command == 'arm.jog':
                 try:
-                    validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed, capabilities=capabilities)
+                    validate_arm_jog(cast(armJoint, args.joint), args.delta, args.speed, capabilities=capabilities)
                 except ValueError as error:
-                    raise DevClientError(str(error)) from None
+                    raise devClientError(str(error)) from None
 
 
-def _check_deadline(cancellation: _Cancellation, deadline: float, stage: str) -> None:
+def _check_deadline(cancellation: _cancellation, deadline: float, stage: str) -> None:
     cancellation.check()
     if time.monotonic() >= deadline:
-        raise DevClientError(stage + ' timed out')
+        raise devClientError(stage + ' timed out')
 
 
-def _pause(cancellation: _Cancellation, deadline: float, stage: str) -> None:
+def _pause(cancellation: _cancellation, deadline: float, stage: str) -> None:
     _check_deadline(cancellation, deadline, stage)
     remaining = deadline - time.monotonic()
     if remaining > 0:
@@ -355,29 +355,29 @@ def _pause(cancellation: _Cancellation, deadline: float, stage: str) -> None:
     _check_deadline(cancellation, deadline, stage)
 
 
-def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> ControlStatus:
-    state = cancellation.call(client.standUpIfNot)
+def _dog_action(args: argparse.Namespace, client: devClient, cancellation: _cancellation) -> controlStatus:
+    state = cancellation.call(client.stand_up_if_not)
     deadline = time.monotonic() + args.wait_timeout
     while not state['dog']['actions_enabled']:
         if state['dog']['phase'] == 'error' or not state['lease_active'] or state['estop']:
-            raise _ExecutionError('Dog preparation failed', state)
+            raise _executionError('Dog preparation failed', state)
         _pause(cancellation, deadline, 'Dog preparation')
         state = cancellation.call(client.heartbeat)
         _check_deadline(cancellation, deadline, 'Dog preparation')
     _check_deadline(cancellation, deadline, 'Dog preparation')
     _check_motion(args, state)
-    state = cancellation.call(client.dog_action, cast(DogActionName, args.command.split('.')[1]),
+    state = cancellation.call(client.dog_action, cast(dogActionName, args.command.split('.')[1]),
                               args.speed, args.duration)
     action = state['dog']['action']
     if action is None:
-        raise DevClientError('Service did not acknowledge a dog action')
+        raise devClientError('Service did not acknowledge a dog action')
     action_id = action['id']
     deadline = time.monotonic() + args.wait_timeout
     while action['phase'] == 'running':
         _pause(cancellation, deadline, 'Dog action')
         try:
             state = cancellation.call(client.heartbeat)
-        except DevClientError as error:
+        except devClientError as error:
             cancellation.check()
             if error.status != 409:
                 raise
@@ -390,36 +390,36 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
         _check_deadline(cancellation, deadline, 'Dog action')
         action = state['dog']['action']
         if action is None or action['id'] != action_id:
-            raise _ExecutionError('Dog action was superseded', state)
+            raise _executionError('Dog action was superseded', state)
     if action['phase'] != 'completed':
-        raise _ExecutionError('Dog action {}: {}'.format(action['phase'], action['reason']), state)
+        raise _executionError('Dog action {}: {}'.format(action['phase'], action['reason']), state)
     return state
 
 
-def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
+def _arm_jog(args: argparse.Namespace, client: devClient, cancellation: _cancellation) -> object:
     if args.command == 'arm.action':
         state = cancellation.call(lambda: client.arm_action(args.angle_targets, args.duration,
                                                            speed=args.angle_speed, acceleration=args.angle_acceleration,
                                                            tolerance=args.angle_tolerance))
     else:
-        state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.angle_delta,
+        state = cancellation.call(lambda: client.arm_jog(cast(armJoint, args.joint), args.angle_delta,
                                                         args.angle_speed, acceleration=args.angle_acceleration,
                                                         tolerance=args.angle_tolerance))
     if state['arm']['simulated'] and args.command == 'arm.jog':
         return state
     operation = state['arm'].get('operation')
     if operation is None:
-        raise DevClientError('Service did not acknowledge an arm operation')
+        raise devClientError('Service did not acknowledge an arm operation')
     operation_id = operation['operation_id']
     deadline = time.monotonic() + args.wait_timeout
-    revoked: Optional[DevClientError] = None
+    revoked: Optional[devClientError] = None
     try:
         while operation['phase'] in ('preflight', 'moving', 'stopping'):
             _pause(cancellation, deadline, 'Arm operation')
             if revoked is None:
                 try:
                     cancellation.call(client.heartbeat)
-                except DevClientError as error:
+                except devClientError as error:
                     cancellation.check()
                     if error.status != 409:
                         raise
@@ -429,25 +429,25 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                 _check_deadline(cancellation, deadline, 'Arm operation')
             try:
                 observed = cancellation.call(client.arm_operation, operation_id)
-            except DevClientError:
+            except devClientError:
                 if revoked is not None:
                     raise revoked
                 raise
             if observed['operation_id'] != operation_id:
                 if revoked is not None:
                     raise revoked
-                raise DevClientError('Arm operation was superseded')
+                raise devClientError('Arm operation was superseded')
             operation = observed
             _check_deadline(cancellation, deadline, 'Arm operation')
-    except DevClientError as error:
+    except devClientError as error:
         # Preserve the last acknowledged operation and its ID for later inspection.
-        raise _ExecutionError(str(error), operation, error.status) from None
+        raise _executionError(str(error), operation, error.status) from None
     if operation['phase'] != 'completed':
-        raise _ExecutionError('Arm operation {}: {}'.format(operation['phase'], operation['reason']), operation)
+        raise _executionError('Arm operation {}: {}'.format(operation['phase'], operation['reason']), operation)
     return operation
 
 
-def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
+def _execute(args: argparse.Namespace, client: devClient, cancellation: _cancellation) -> object:
     state = cancellation.call(client.status)
     _check_transport(args, state)
     if args.command == 'status':
@@ -460,7 +460,7 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                                         parameters={'level': args.level})
             blockers = [reason for reason in preflight['reasons'] if reason['code'] != 'lease_required']
             if blockers:
-                raise DevClientError('; '.join(reason['message'] for reason in blockers))
+                raise devClientError('; '.join(reason['message'] for reason in blockers))
         acquired = cancellation.call(client.acquire, 'lite3-control')
         _check_motion(args, acquired['status'])
         if args.command == 'dog.set-speed':
@@ -468,10 +468,10 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                                         'simulation' if args.transport == 'simulated' else 'hardware',
                                         owns_lease=True, parameters={'level': args.level})
             if not preflight['ok']:
-                raise DevClientError('; '.join(reason['message'] for reason in preflight['reasons']))
-            selected = cancellation.call(client.setSpeed, args.level)
+                raise devClientError('; '.join(reason['message'] for reason in preflight['reasons']))
+            selected = cancellation.call(client.set_speed, args.level)
             if selected['dog']['speed_level'] != args.level:
-                raise _ExecutionError('Service acknowledged a different speed level', selected)
+                raise _executionError('Service acknowledged a different speed level', selected)
             return selected
         if args.command.startswith('dog.'):
             return _dog_action(args, client, cancellation)
@@ -511,19 +511,19 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     with _handle_signals() as cancellation:
         try:
             output = dict(ok=True, command=args.command, result=_execute(args, client, cancellation))
-        except _Interrupted:
+        except _interrupted:
             pass
-        except DevClientError as error:
+        except devClientError as error:
             output = _error(args.command, str(error), 'execution_error')
             if error.status is not None:
                 output['http_status'] = error.status
-            if isinstance(error, _ExecutionError):
+            if isinstance(error, _executionError):
                 output['result'] = error.result
             code = 1
         finally:
             try:
                 client.close()
-            except DevClientError as cleanup_error:
+            except devClientError as cleanup_error:
                 if code == 0 and cancellation.number is None:
                     output = _error(args.command, str(cleanup_error), 'execution_error')
                     code = 1

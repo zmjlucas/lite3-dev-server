@@ -1,48 +1,48 @@
 """Static consumer fixture. Copy outside the checkout to check the installed SDK."""
 from typing import Optional, Tuple
 from lite3_dev_server import (
-    ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
-    DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogFeedback, DogPhase,
-    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
-    PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
-    validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
-    ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
-    CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
-    SetSpeed, SetSpeedRequest, SpeedLevel, validate_speed_level, ArmState, ArmStatus, DogStatus,
+    armCapabilities, armJoint, armJointValues, armOperation, armTargets, controlStatus, devClient, devClientError,
+    dogActionName, dogActionRequest, dogActionStatus, dogActionStatusRequest, dogFeedback, dogPhase,
+    environment, actionResult, armJog, asyncManagedClient, deg, dogAction, dogPosture, managedClient, managedPhase, sequenceResult,
+    preflightError, preflightResult, targetTransport, check_preflight, validate_dog_action,
+    validate_velocity, validate_arm_jog, BUILD_INFO, buildInfo, armCachedFeedback, armCommissioning,
+    armActionRequest, devClientTimeout, cameraClient, cameraClientError, cameraFrame, cameraFrameUnavailable,
+    cameraHealth, cameraHealthStatus, cameraKind, cameraSource, cameraSourceCatalog, cameraStream, depthFrame,
+    setSpeed, setSpeedRequest, speedLevel, validate_speed_level, armState, armStatus, dogStatus,
 )
 from lite3_dev_server_tools.testing import simulated_server
 
 
-def isolated_simulation() -> ControlStatus:
-    with simulated_server(startup_timeout=10.0) as url, DevClient(url) as robot:
+def isolated_simulation() -> controlStatus:
+    with simulated_server(startup_timeout=10.0) as url, devClient(url) as robot:
         return robot.status()
 
 
-def status_phase(url: str) -> Optional[DogPhase]:
-    with DevClient(url) as robot:
+def status_phase(url: str) -> Optional[dogPhase]:
+    with devClient(url) as robot:
         state = robot.status()
         if state.mode == 'disabled':
             return None
         return state.dog.phase
 
 
-def jog_in_simulation(robot: DevClient, joint: ArmJoint) -> Optional[ControlStatus]:
+def jog_in_simulation(robot: devClient, joint: armJoint) -> Optional[controlStatus]:
     state = robot.status()
     if state.mode != 'hardware':
         return None
-    environment: Environment = state.environment
-    if environment != 'dev' or not state.arm.simulated:
+    current_environment: environment = state.environment
+    if current_environment != 'dev' or not state.arm.simulated:
         return None
     acquired = robot.acquire('typed-client')
     if acquired.status.arm.motion_enabled:
-        return robot.arm_jog(joint, delta=Deg(0.5))
+        return robot.arm_jog(joint, delta=deg(0.5))
     return robot.release()
 
 
-def arm_elbow(robot: DevClient) -> Optional[float]:
+def arm_elbow(robot: devClient) -> Optional[float]:
     try:
         state = robot.arm_state()
-    except DevClientError as error:
+    except devClientError as error:
         if error.status == 503:
             return None
         raise
@@ -52,45 +52,45 @@ def arm_elbow(robot: DevClient) -> Optional[float]:
     return None
 
 
-def arm_diagnostics_capabilities(robot: DevClient) -> Optional[ArmCapabilities]:
+def arm_diagnostics_capabilities(robot: devClient) -> Optional[armCapabilities]:
     state = robot.status()
     if state.mode == 'hardware' and state.environment == 'dev' and not state.arm.simulated:
         return state.arm.capabilities
     return None
 
 
-def poll_arm_operation(robot: DevClient, operation_id: str) -> ArmOperation:
+def poll_arm_operation(robot: devClient, operation_id: str) -> armOperation:
     operation = robot.arm_operation(operation_id)
     if operation.phase in ('preflight', 'moving') and robot.lease is not None:
         robot.heartbeat()
     return operation
 
 
-def cancel_arm_operation(robot: DevClient) -> Optional[ArmOperation]:
+def cancel_arm_operation(robot: devClient) -> Optional[armOperation]:
     return robot.arm_stop().arm.operation
 
 
-def start_dog_action(robot: DevClient, name: DogActionName) -> Optional[DogActionStatus]:
+def start_dog_action(robot: devClient, name: dogActionName) -> Optional[dogActionStatus]:
     state = robot.status()
     if state.mode != 'hardware':
         return None
-    feedback: DogFeedback = state.dog.feedback
+    feedback: dogFeedback = state.dog.feedback
     if not state.dog.actions_enabled or not feedback.fresh:
         return None
     return robot.dog_action(name, duration=1.0).dog.action
 
 
-def dog_action_request(lease: str, seq: int, name: DogActionName) -> DogActionRequest:
+def dog_action_request(lease: str, seq: int, name: dogActionName) -> dogActionRequest:
     speed = .2 if name in ('turn_left', 'turn_right') else None
-    return DogActionRequest(lease=lease, seq=seq, name=name, duration=1.0, speed=speed)
+    return dogActionRequest(lease=lease, seq=seq, name=name, duration=1.0, speed=speed)
 
 
-def lookup_dog_action(robot: DevClient, action_id: str) -> DogActionStatus:
-    request = DogActionStatusRequest(id=action_id)
+def lookup_dog_action(robot: devClient, action_id: str) -> dogActionStatus:
+    request = dogActionStatusRequest(id=action_id)
     return robot.dog_action_status(request.id)
 
 
-def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
+def default_dog_action(robot: devClient, name: dogActionName) -> controlStatus:
     if name == 'forward':
         return robot.forward()
     if name == 'backward':
@@ -100,42 +100,42 @@ def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
     return robot.turn_right()
 
 
-def managed_dog_action(url: str, name: DogActionName) -> ActionResult:
-    with ManagedClient(url, owner='typed-managed-client', lease_policy='wait') as robot:
-        result: ActionResult = robot.run(DogAction(name, duration=0.5), timeout=15)
+def managed_dog_action(url: str, name: dogActionName) -> actionResult:
+    with managedClient(url, owner='typed-managed-client', lease_policy='wait') as robot:
+        result: actionResult = robot.run(dogAction(name, duration=0.5), timeout=15)
         return result
 
 
-async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult:
-    async with AsyncManagedClient(url, lease_policy='wait') as robot:
-        result: ActionResult = await robot.run(DogAction(name), timeout=15)
+async def async_managed_actions(url: str, name: dogActionName) -> sequenceResult:
+    async with asyncManagedClient(url, lease_policy='wait') as robot:
+        result: actionResult = await robot.run(dogAction(name), timeout=15)
         if result.phase != 'completed':
             robot.cancel()
             await robot.aclose()
-            return SequenceResult(result.phase, (result,), result.reason)
-        sequence: SequenceResult = await robot.run_sequence(
-            [ArmJog('elbow', Deg(.5)), ArmJog('elbow', Deg(-.5))], policy='completed_only', timeout=15)
+            return sequenceResult(result.phase, (result,), result.reason)
+        sequence: sequenceResult = await robot.run_sequence(
+            [armJog('elbow', deg(.5)), armJog('elbow', deg(-.5))], policy='completed_only', timeout=15)
         return sequence
 
 
-def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[ManagedPhase, Tuple[ActionResult, ...]]:
-    with ManagedClient(url) as robot:
-        sequence: SequenceResult = robot.run_sequence(
-            [ArmJog(joint, delta=Deg(0.5)), ArmJog(joint, delta=Deg(-0.5))],
+def managed_arm_pair(url: str, joint: armJoint) -> Tuple[managedPhase, Tuple[actionResult, ...]]:
+    with managedClient(url) as robot:
+        sequence: sequenceResult = robot.run_sequence(
+            [armJog(joint, delta=deg(0.5)), armJog(joint, delta=deg(-0.5))],
             policy='completed_only', timeout=10,
         )
-        phase: ManagedPhase = sequence.phase
-        results: Tuple[ActionResult, ...] = sequence.results
+        phase: managedPhase = sequence.phase
+        results: Tuple[actionResult, ...] = sequence.results
         return phase, results
 
 
-def managed_evidence(result: ActionResult) -> Tuple[
-        ManagedPhase, Optional[str], Optional[ControlStatus], Optional[ArmOperation]]:
+def managed_evidence(result: actionResult) -> Tuple[
+        managedPhase, Optional[str], Optional[controlStatus], Optional[armOperation]]:
     return result.phase, result.action_id, result.status, result.operation
 
 
-def guarded_action(url: str, target: TargetTransport) -> PreflightResult:
-    with DevClient(url, target=target) as robot:
+def guarded_action(url: str, target: targetTransport) -> preflightResult:
+    with devClient(url, target=target) as robot:
         decision = robot.preflight('acquire')
         if not decision.ok:
             return decision
@@ -146,147 +146,147 @@ def guarded_action(url: str, target: TargetTransport) -> PreflightResult:
         return decision
 
 
-def direct_postures(robot: DevClient) -> Tuple[ControlStatus, ControlStatus, ControlStatus, ControlStatus]:
-    return robot.standUp(), robot.standUpIfNot(), robot.lieDown(), robot.lieDownIfNot()
+def direct_postures(robot: devClient) -> Tuple[controlStatus, controlStatus, controlStatus, controlStatus]:
+    return robot.stand_up(), robot.stand_up_if_not(), robot.lie_down(), robot.lie_down_if_not()
 
 
-def managed_postures(robot: ManagedClient) -> Tuple[ActionResult, ActionResult, ActionResult, ActionResult]:
-    return robot.standUp(), robot.standUpIfNot(), robot.lieDown(), robot.lieDownIfNot()
+def managed_postures(robot: managedClient) -> Tuple[actionResult, actionResult, actionResult, actionResult]:
+    return robot.stand_up(), robot.stand_up_if_not(), robot.lie_down(), robot.lie_down_if_not()
 
 
-async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
-    await robot.standUp()
-    await robot.standUpIfNot()
-    await robot.lieDown()
-    await robot.lieDownIfNot()
-    return await robot.run_sequence([DogPosture('standUpIfNot'), DogPosture('lieDown')],
+async def async_postures(robot: asyncManagedClient) -> sequenceResult:
+    await robot.stand_up()
+    await robot.stand_up_if_not()
+    await robot.lie_down()
+    await robot.lie_down_if_not()
+    return await robot.run_sequence([dogPosture('standUpIfNot'), dogPosture('lieDown')],
                                     policy='completed_only')
 
 
-def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:
+def offline_cli_rules(state: controlStatus, name: dogActionName) -> preflightResult:
     validate_dog_action(name, duration=1., capabilities=state.dog.capabilities,
                         limits=state.dog.limits, speed_level=state.dog.speed_level)
     validate_velocity(vx=.1, limits=state.dog.limits)
     validate_arm_jog('elbow', 1., capabilities=state.arm.capabilities)
     speed = .2 if name in ('turn_left', 'turn_right') else None
-    parameters = DogAction(name, speed=speed, duration=1.)
+    parameters = dogAction(name, speed=speed, duration=1.)
     return check_preflight(state, 'dog/action', 'simulation', owns_lease=True, parameters=parameters)
 
 
-def error_details(error: DevClientError) -> Optional[str]:
-    if isinstance(error, PreflightError):
+def error_details(error: devClientError) -> Optional[str]:
+    if isinstance(error, preflightError):
         return error.result.reasons[0].code
     code: Optional[str] = error.code
     return code
 
 
-def installed_build() -> BuildInfo:
+def installed_build() -> buildInfo:
     commit: Optional[str] = BUILD_INFO.source_commit
     dirty: Optional[bool] = BUILD_INFO.source_dirty
-    return BuildInfo(BUILD_INFO.version, commit, dirty, BUILD_INFO.build_id)
+    return buildInfo(BUILD_INFO.version, commit, dirty, BUILD_INFO.build_id)
 
 
-def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
+def cached_arm_feedback(robot: devClient) -> Optional[armCachedFeedback]:
     arm = robot.status().arm
-    commissioning: Optional[ArmCommissioning] = arm.commissioning
+    commissioning: Optional[armCommissioning] = arm.commissioning
     if commissioning is None or arm.reconnect_required:
         return None
     return arm.cached_feedback
 
 
-def wait_simulated_targets(robot: DevClient) -> Optional[ArmOperation]:
-    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), elbow=Deg(-5.)), duration=3.,
-                                               tolerance=Deg(2.))
+def wait_simulated_targets(robot: devClient) -> Optional[armOperation]:
+    accepted: controlStatus = robot.arm_action(armTargets(base=deg(10.), elbow=deg(-5.)), duration=3.,
+                                               tolerance=deg(2.))
     operation = accepted.arm.operation
     assert operation is not None
     try:
         return robot.wait_arm_operation(operation.operation_id, timeout=5., renew_lease=True)
-    except DevClientTimeout as error:
+    except devClientTimeout as error:
         operation_id: str = error.operation_id
         assert operation_id == operation.operation_id
         return error.operation
 
 
-def arm_action_request(lease: str, seq: int) -> ArmActionRequest:
-    return ArmActionRequest(lease=lease, seq=seq, targets=ArmJointValues(base=5., hand=-3.), duration=2.)
+def arm_action_request(lease: str, seq: int) -> armActionRequest:
+    return armActionRequest(lease=lease, seq=seq, targets=armJointValues(base=5., hand=-3.), duration=2.)
 
 
-def camera_health(camera: CameraClient) -> CameraHealthStatus:
-    health: CameraHealth = camera.health()
+def camera_health(camera: cameraClient) -> cameraHealthStatus:
+    health: cameraHealth = camera.health()
     return health.status
 
 
-def camera_snapshot(camera: CameraClient) -> Optional[bytes]:
+def camera_snapshot(camera: cameraClient) -> Optional[bytes]:
     try:
         return camera.snapshot()
-    except CameraFrameUnavailable as error:
-        health: CameraHealth = error.health
-        status: CameraHealthStatus = health.status
+    except cameraFrameUnavailable as error:
+        health: cameraHealth = error.health
+        status: cameraHealthStatus = health.status
         if status in ('starting', 'stale', 'error'):
             return None
         raise
 
 
-def first_camera_frame(camera: CameraClient) -> bytes:
+def first_camera_frame(camera: cameraClient) -> bytes:
     with camera.stream() as frames:
-        stream: CameraStream = frames
+        stream: cameraStream = frames
         for jpeg in stream:
             return jpeg
     return b''
 
 
-def select_camera(camera: CameraClient, source: CameraSource) -> CameraSourceCatalog:
+def select_camera(camera: cameraClient, source: cameraSource) -> cameraSourceCatalog:
     try:
         return camera.select_source(source.id)
-    except CameraClientError as error:
+    except cameraClientError as error:
         status: Optional[int] = error.status
         if status == 409:
             return camera.sources()
         raise
 
 
-def read_depth(camera: CameraClient, robot: ManagedClient) -> Optional[float]:
-    kind: CameraKind = 'depth'
-    frame: CameraFrame = camera.get_frame(kind)
+def read_depth(camera: cameraClient, robot: managedClient) -> Optional[float]:
+    kind: cameraKind = 'depth'
+    frame: cameraFrame = camera.get_frame(kind)
     image: bytes = frame.image
     assert image
-    other: CameraFrame = robot.get_camera_frame('arm')
+    other: cameraFrame = robot.get_camera_frame('arm')
     assert other.image
-    depth: Optional[DepthFrame] = frame.depth
+    depth: Optional[depthFrame] = frame.depth
     return None if depth is None else depth.distance_m(0, 0)
 
 
-async def read_async_camera(robot: AsyncManagedClient) -> bytes:
-    frame: CameraFrame = await robot.get_camera_frame('wide_angle')
+async def read_async_camera(robot: asyncManagedClient) -> bytes:
+    frame: cameraFrame = await robot.get_camera_frame('wide_angle')
     return frame.image
-def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLevel) -> SequenceResult:
+def speed_level_actions(robot: devClient, managed: managedClient, level: speedLevel) -> sequenceResult:
     validate_speed_level(level)
-    request = SetSpeedRequest(lease='lease', seq=1, level=level)
+    request = setSpeedRequest(lease='lease', seq=1, level=level)
     assert request.level is not None
-    robot.setSpeed(request.level)
-    managed.setSpeed()
-    return managed.run_sequence([SetSpeed(level), DogAction('forward', duration=.5)],
+    robot.set_speed(request.level)
+    managed.set_speed()
+    return managed.run_sequence([setSpeed(level), dogAction('forward', duration=.5)],
                                 policy='completed_only')
 
 
-async def async_speed_level_actions(robot: AsyncManagedClient, level: SpeedLevel) -> SequenceResult:
-    await robot.setSpeed(level)
-    return await robot.run_sequence([SetSpeed(), DogAction('backward')], policy='completed_only')
+async def async_speed_level_actions(robot: asyncManagedClient, level: speedLevel) -> sequenceResult:
+    await robot.set_speed(level)
+    return await robot.run_sequence([setSpeed(), dogAction('backward')], policy='completed_only')
 
 
-async def set_autonomous_mode(robot: AsyncManagedClient, enabled: bool) -> ActionResult:
-    return await robot.setAutonomous(enabled)
+async def set_autonomous_mode(robot: asyncManagedClient, enabled: bool) -> actionResult:
+    return await robot.set_autonomous(enabled)
 
 
-async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedClient) -> None:
+async def managed_observations(robot: managedClient, async_robot: asyncManagedClient) -> None:
     for observer in (robot, async_robot):
-        status: ControlStatus = await observer.get_status()
-        dog: DogStatus = await observer.get_dog_status()
-        gear: SpeedLevel = await observer.get_speed()
-        arm: ArmStatus = await observer.get_arm_status()
-        sample: ArmState = await observer.get_arm_state()
-        action: DogActionStatus = await observer.get_dog_action_status('action-id')
-        operation: ArmOperation = await observer.get_arm_operation('operation-id')
+        status: controlStatus = await observer.get_status()
+        dog: dogStatus = await observer.get_dog_status()
+        gear: speedLevel = await observer.get_speed()
+        arm: armStatus = await observer.get_arm_status()
+        sample: armState = await observer.get_arm_state()
+        action: dogActionStatus = await observer.get_dog_action_status('action-id')
+        operation: armOperation = await observer.get_arm_operation('operation-id')
         assert status and dog and gear and arm and sample and action and operation
 
 

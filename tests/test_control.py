@@ -8,7 +8,7 @@ from unittest.mock import patch
 from src import control
 
 
-class Clock:
+class testClock:
     def __init__(self):
         self.now = 100.0
 
@@ -19,7 +19,7 @@ class Clock:
         self.now += seconds
 
 
-class DatagramSink:
+class datagramSink:
     def __init__(self):
         self.packets = []
         self.timeout = None
@@ -60,17 +60,17 @@ def prepare_dog(service, clock, lease):
         service._tick()
 
 
-class ControlTests(unittest.TestCase):
+class controlTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
-        self.service = control.ControlService(clock=self.clock, environment='dev', simulate=True)
+        self.clock = testClock()
+        self.service = control.controlService(clock=self.clock, environment='dev', simulate=True)
         self.addCleanup(self.service.close)
 
     def acquire(self, service=None):
         return (service or self.service).dispatch('control/acquire', {'owner': 'test'})['lease']
 
     def assert_error(self, code, action, body, service=None):
-        with self.assertRaises(control.ControlError) as caught:
+        with self.assertRaises(control.controlError) as caught:
             (service or self.service).dispatch(action, body)
         self.assertEqual(caught.exception.code, code)
 
@@ -82,15 +82,15 @@ class ControlTests(unittest.TestCase):
         return lease
 
     def hardware(self):
-        from src.dog_state import DogStateReceiver
+        from src.dog_state import dogStateReceiver
         from tests.test_dog_state import state_packet
-        sink = DatagramSink()
+        sink = datagramSink()
         patched = patch.object(control.socket, 'socket', return_value=sink)
         patched.start()
         self.addCleanup(patched.stop)
-        receiver = DogStateReceiver('127.0.0.1', clock=self.clock)
+        receiver = dogStateReceiver('127.0.0.1', clock=self.clock)
         receiver._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
-        service = control.ControlService(mode='hardware', dog_host='127.0.0.1', clock=self.clock,
+        service = control.controlService(mode='hardware', dog_host='127.0.0.1', clock=self.clock,
                                          dog_state=receiver)
         self.addCleanup(service.close)
         return service, sink
@@ -171,7 +171,7 @@ class ControlTests(unittest.TestCase):
                 self.assertIsNone(service.status()['dog']['error'])
 
     def test_worker_watchdog_expires_lease_without_any_further_api_calls(self):
-        sink = DatagramSink()
+        sink = datagramSink()
         stopped = threading.Event()
         def observe(code, amount):
             if code == 0x21010D05:
@@ -179,7 +179,7 @@ class ControlTests(unittest.TestCase):
                 stopped.set()
         sink.after_send = observe
         with patch.object(control.socket, 'socket', return_value=sink):
-            service = control.ControlService(mode='hardware', dog_host='127.0.0.1', clock=self.clock)
+            service = control.controlService(mode='hardware', dog_host='127.0.0.1', clock=self.clock)
             self.addCleanup(service.close)
             service.start()
             self.acquire(service)

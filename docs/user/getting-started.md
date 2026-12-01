@@ -36,13 +36,13 @@ With the simulator running, use the async SDK to select a gear and move:
 
 ```python
 import asyncio
-from lite3_dev_server import AsyncManagedClient, DogAction, SetSpeed
+from lite3_dev_server import asyncManagedClient, dogAction, setSpeed
 
 async def main():
-    async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+    async with asyncManagedClient('http://127.0.0.1:8080') as robot:
         result = await robot.run_sequence(
-            [SetSpeed('low'), DogAction('forward', duration=1.0),
-             DogAction('turn_left', speed=0.2, duration=0.5)],
+            [setSpeed('low'), dogAction('forward', duration=1.0),
+             dogAction('turn_left', speed=0.2, duration=0.5)],
             policy='completed_only',
         )
         if result.phase != 'completed':
@@ -55,6 +55,8 @@ Forward and backward use the selected gear: `low`, `medium` or `high`, with nomi
 
 Read the current gear with `await robot.get_speed()` and dog feedback with `await robot.get_dog_status()`. For arm angles, use `await robot.get_arm_state()` and check its `observed` field. These queries can run while an action is active and do not acquire control. See [managed observation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#managed-observation) for the full set of methods.
 
-To send an explicit mode switch, use `await robot.setAutonomous(True)` for autonomous mode or `await robot.setAutonomous(False)` for manual mode. The dog must be idle with fresh, stationary feedback. Hardware returns `commanded_unverified` because the physical mode cannot be confirmed from current feedback; later actions may select another mode.
+To send an explicit mode switch, use `await robot.set_autonomous(True)` for autonomous mode or `await robot.set_autonomous(False)` for manual mode. The dog must be idle with fresh, stationary feedback. Hardware returns `commanded_unverified` because the physical mode cannot be confirmed from current feedback; later actions may select another mode.
 
 SDK 0.6.0 uses dataclasses for structured input and results, full joint names, server protocol 3, and explicit angle units for arm actions. On supported cold-start feedback, the client prepares standing once and waits for fresh standing confirmation before movement. See the [arm guide](arm.md#choose-an-angle-unit) and the [action and posture guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for usage and hardware requirements.
+
+SDK classes use lower camel case, for example `asyncManagedClient` and `dogAction`. Functions and methods use snake case, for example `set_speed` and `stand_up_if_not`. Existing callers must update imports and method calls to these names.

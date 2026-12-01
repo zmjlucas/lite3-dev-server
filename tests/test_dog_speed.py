@@ -4,19 +4,19 @@ import unittest
 from unittest.mock import patch
 
 from src import control, dog_state
-from tests.test_control import Clock, DatagramSink, prepare_dog
+from tests.test_control import testClock, datagramSink, prepare_dog
 from tests.test_dog_state import state_packet
 
 
-class DogSpeedTests(unittest.TestCase):
+class dogSpeedTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
-        self.receiver = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
-        self.sink = DatagramSink()
+        self.clock = testClock()
+        self.receiver = dog_state.dogStateReceiver('127.0.0.1', clock=self.clock)
+        self.sink = datagramSink()
         patcher = patch.object(control.socket, 'socket', return_value=self.sink)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.service = control.ControlService(clock=self.clock, dog_host='127.0.0.1',
+        self.service = control.controlService(clock=self.clock, dog_host='127.0.0.1',
                                               dog_state=self.receiver)
         self.addCleanup(self.service.close)
         self.lease = self.service.dispatch('control/acquire', {'owner': 'speed-test'})['lease']
@@ -70,7 +70,7 @@ class DogSpeedTests(unittest.TestCase):
                 self.assertEqual(self.nonzero(), [])
                 self.assertEqual(dog['raw_velocity_ready'], enabled)
                 if not enabled:
-                    with self.assertRaises(control.ControlError) as caught:
+                    with self.assertRaises(control.controlError) as caught:
                         self.service.dispatch('dog/velocity', dict(lease=self.lease, seq=3,
                                                vx=.1, vy=0, yaw=0, ttl=.2))
                     self.assertEqual(caught.exception.code, 'conflict')
@@ -79,12 +79,12 @@ class DogSpeedTests(unittest.TestCase):
         self.ready()
         for value in (0, 1, None, 'true'):
             with self.subTest(value=value):
-                with self.assertRaises(control.ControlError) as caught:
+                with self.assertRaises(control.controlError) as caught:
                     self.service.dispatch('dog/set-autonomous',
                                           dict(lease=self.lease, seq=2, enabled=value))
                 self.assertEqual(caught.exception.code, 'invalid_request')
         self.move(seq=2)
-        with self.assertRaises(control.ControlError) as caught:
+        with self.assertRaises(control.controlError) as caught:
             self.service.dispatch('dog/set-autonomous', dict(lease=self.lease, seq=3, enabled=True))
         self.assertEqual(caught.exception.code, 'conflict')
 
@@ -124,7 +124,7 @@ class DogSpeedTests(unittest.TestCase):
         self.service.dispatch('dog/set-autonomous', dict(lease=self.lease, seq=2, enabled=True))
         self.service._tick()
         self.assertEqual(self.service.status()['dog']['phase'], 'disarmed')
-        with self.assertRaises(control.ControlError) as caught:
+        with self.assertRaises(control.controlError) as caught:
             self.service.dispatch('dog/velocity', dict(lease=self.lease, seq=3,
                                    vx=.1, vy=0, yaw=0, ttl=.2))
         self.assertEqual(caught.exception.code, 'conflict')
@@ -141,7 +141,7 @@ class DogSpeedTests(unittest.TestCase):
                     self.feedback()
                     self.clock.advance(.51)
                 self.assertFalse(self.service.status()['dog']['raw_velocity_ready'])
-                with self.assertRaises(control.ControlError) as caught:
+                with self.assertRaises(control.controlError) as caught:
                     self.service.dispatch('dog/velocity', dict(lease=self.lease, seq=3,
                                            vx=.1, vy=0, yaw=0, ttl=.2))
                 self.assertEqual(caught.exception.code, 'conflict')
@@ -189,8 +189,8 @@ class DogSpeedTests(unittest.TestCase):
     def test_cancel_and_expiry_during_preparation_prevent_late_motion(self):
         for stop in ('dog/stop', 'expiry'):
             with self.subTest(stop=stop):
-                clock = Clock()
-                service = control.ControlService(clock=clock, environment='dev', simulate=True)
+                clock = testClock()
+                service = control.controlService(clock=clock, environment='dev', simulate=True)
                 self.addCleanup(service.close)
                 lease = service.dispatch('control/acquire', {'owner': 'test'})['lease']
                 prepare_dog(service, clock, lease)

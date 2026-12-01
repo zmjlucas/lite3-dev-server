@@ -9,17 +9,17 @@ import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
-from src.control import ControlService
-from src.application import ControlApplication
-from tests.test_continuous_managed import ControlEndpoint
+from src.control import controlService
+from src.application import controlApplication
+from tests.test_continuous_managed import controlEndpoint
 
 
-class PublicDataclassTests(unittest.TestCase):
+class publicDataclassTests(unittest.TestCase):
     def setUp(self):
-        self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1')
+        self.control = controlService(environment='dev', simulate=True, dog_host='127.0.0.1')
         self.control.start()
         self.addCleanup(self.control.close)
-        self.endpoint = ControlEndpoint(ControlApplication(self.control))
+        self.endpoint = controlEndpoint(controlApplication(self.control))
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -29,34 +29,34 @@ class PublicDataclassTests(unittest.TestCase):
         warnings.simplefilter('ignore', UserWarning)
 
     def test_direct_partial_target_and_jog_use_full_names_and_dataclass_results(self):
-        with sdk.DevClient('http://127.0.0.1:8080') as client:
+        with sdk.devClient('http://127.0.0.1:8080') as client:
             acquired = client.acquire('public-contract')
             self.assertTrue(is_dataclass(acquired))
             self.assertTrue(is_dataclass(acquired.status.arm.position_deg))
-            status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)), .02)
+            status = client.arm_action(sdk.armTargets(base=sdk.deg(10), hand=sdk.deg(-3)), .02)
             self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
             client.wait_arm_operation(status.arm.operation.operation_id, timeout=2)
-            status = client.arm_jog('elbow', sdk.Deg(2))
+            status = client.arm_jog('elbow', sdk.deg(2))
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
             self.assertEqual(status.arm.position_deg.elbow, 2)
             self.assertEqual(client.arm_state().position_deg.hand, -3)
 
     def test_legacy_joint_and_mapping_targets_are_rejected_before_request(self):
-        with sdk.DevClient('http://127.0.0.1:8080') as client:
+        with sdk.devClient('http://127.0.0.1:8080') as client:
             with self.assertRaises((TypeError, ValueError)):
-                client.arm_action({'b': sdk.Deg(1)}, 1)
+                client.arm_action({'b': sdk.deg(1)}, 1)
             with self.assertRaises((TypeError, ValueError)):
-                client.arm_jog('e', sdk.Deg(1))
+                client.arm_jog('e', sdk.deg(1))
         self.assertEqual(self.endpoint.calls, [])
         with self.assertRaises((TypeError, ValueError)):
-            sdk.ArmJog('e', sdk.Deg(1))
+            sdk.armJog('e', sdk.deg(1))
         with self.assertRaises((TypeError, ValueError)):
-            sdk.ArmAction({'b': sdk.Deg(1)}, 1)
+            sdk.armAction({'b': sdk.deg(1)}, 1)
 
     def test_managed_results_and_observations_contain_nested_dataclasses(self):
         async def exercise():
-            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
-                result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)), .02), timeout=2)
+            async with sdk.asyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                result = await client.run(sdk.armAction(sdk.armTargets(shoulder=sdk.deg(5)), .02), timeout=2)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertTrue(is_dataclass(result.status))
                 self.assertEqual(result.operation.target_position_deg.shoulder, 5)
@@ -68,7 +68,7 @@ class PublicDataclassTests(unittest.TestCase):
         asyncio.run(exercise())
 
     def test_preflight_uses_dataclass_status_and_result(self):
-        with sdk.DevClient('http://127.0.0.1:8080', target='simulation') as client:
+        with sdk.devClient('http://127.0.0.1:8080', target='simulation') as client:
             status = client.status()
             result = client.preflight('acquire', status=status)
             self.assertTrue(is_dataclass(result))
@@ -76,10 +76,10 @@ class PublicDataclassTests(unittest.TestCase):
             self.assertEqual(result.status.arm.position_deg.hand, 0)
 
     def test_preflight_parameters_and_validators_accept_records(self):
-        with sdk.DevClient('http://127.0.0.1:8080', target='simulation') as client:
+        with sdk.devClient('http://127.0.0.1:8080', target='simulation') as client:
             client.acquire('preflight-contract')
             status = client.status()
-            action = sdk.ArmAction(sdk.ArmTargets(wrist=sdk.Deg(3)), .1)
+            action = sdk.armAction(sdk.armTargets(wrist=sdk.deg(3)), .1)
             decision = client.preflight('arm/action', status=status, parameters=action)
             self.assertTrue(decision.ok, decision.reasons)
             pure = sdk.check_preflight(status, 'arm/action', 'simulation', owns_lease=True, parameters=action)
@@ -91,16 +91,16 @@ class PublicDataclassTests(unittest.TestCase):
             self.assertEqual((velocity.vx, velocity.vy, velocity.yaw), (0., 0., -.1))
             sdk.validate_arm_jog('wrist', 1., capabilities=status.arm.capabilities,
                                  position_deg=status.arm.position_deg)
-            limited = sdk.ArmCapabilities(joints=['base'], asynchronous=True,
+            limited = sdk.armCapabilities(joints=['base'], asynchronous=True,
                                           stop_verified=False, gripper_feedback=True)
             with self.assertRaisesRegex(ValueError, 'elbow'):
                 sdk.validate_arm_jog('elbow', 1., capabilities=limited)
 
     def test_timeout_retains_typed_operation_and_can_be_stopped(self):
-        with sdk.DevClient('http://127.0.0.1:8080') as client:
+        with sdk.devClient('http://127.0.0.1:8080') as client:
             client.acquire('timeout-contract')
-            status = client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), .4)
-            with self.assertRaises(sdk.DevClientTimeout) as caught:
+            status = client.arm_action(sdk.armTargets(hand=sdk.deg(10)), .4)
+            with self.assertRaises(sdk.devClientTimeout) as caught:
                 client.wait_arm_operation(status.arm.operation.operation_id, timeout=.03, poll_interval=.005)
             self.assertTrue(is_dataclass(caught.exception.operation))
             self.assertEqual(caught.exception.operation.target_position_deg.hand, 10)
@@ -116,32 +116,32 @@ class PublicDataclassTests(unittest.TestCase):
                 for item in value:
                     inspect(item)
 
-        with sdk.DevClient('http://127.0.0.1:8080', target='simulation') as client:
+        with sdk.devClient('http://127.0.0.1:8080', target='simulation') as client:
             inspect(client.preflight('acquire'))
             acquired = client.acquire('nested-contract')
             inspect(acquired)
-            inspect(client.arm_action(sdk.ArmTargets(base=sdk.Deg(3), hand=sdk.Deg(4)), .02))
+            inspect(client.arm_action(sdk.armTargets(base=sdk.deg(3), hand=sdk.deg(4)), .02))
 
     def test_public_submodules_expose_the_same_contract(self):
-        from lite3_dev_server.api import ArmTargets
-        from lite3_dev_server.client import DevClient
-        from lite3_dev_server.managed import ArmAction, ArmJog, ManagedClient
-        from lite3_dev_server.async_managed import AsyncManagedClient
-        from lite3_dev_server.camera import CameraClient
-        self.assertIs(ArmTargets, sdk.ArmTargets)
-        self.assertIs(DevClient, sdk.DevClient)
-        self.assertIs(ArmAction, sdk.ArmAction)
-        self.assertIs(ArmJog, sdk.ArmJog)
-        self.assertIs(ManagedClient, sdk.ManagedClient)
-        self.assertIs(AsyncManagedClient, sdk.AsyncManagedClient)
-        self.assertIs(CameraClient, sdk.CameraClient)
+        from lite3_dev_server.api import armTargets
+        from lite3_dev_server.client import devClient
+        from lite3_dev_server.managed import armAction, armJog, managedClient
+        from lite3_dev_server.async_managed import asyncManagedClient
+        from lite3_dev_server.camera import cameraClient
+        self.assertIs(armTargets, sdk.armTargets)
+        self.assertIs(devClient, sdk.devClient)
+        self.assertIs(armAction, sdk.armAction)
+        self.assertIs(armJog, sdk.armJog)
+        self.assertIs(managedClient, sdk.managedClient)
+        self.assertIs(asyncManagedClient, sdk.asyncManagedClient)
+        self.assertIs(cameraClient, sdk.cameraClient)
 
     def test_context_exit_preserves_original_exception_during_cleanup_failure(self):
-        client = sdk.DevClient('http://127.0.0.1:8080')
-        with patch.object(client._client, 'close', side_effect=sdk.DevClientError('cleanup failed')):
+        client = sdk.devClient('http://127.0.0.1:8080')
+        with patch.object(client._client, 'close', side_effect=sdk.devClientError('cleanup failed')):
             with self.assertRaisesRegex(ValueError, 'original failure'):
                 with client:
                     raise ValueError('original failure')
-            with self.assertRaisesRegex(sdk.DevClientError, 'cleanup failed'):
+            with self.assertRaisesRegex(sdk.devClientError, 'cleanup failed'):
                 with client:
                     pass

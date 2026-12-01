@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class DiagnosticOutputTests(unittest.TestCase):
+class diagnosticOutputTests(unittest.TestCase):
     def run_script(self, source):
         result = subprocess.run([sys.executable, '-B', '-c', textwrap.dedent(source)],
                                 cwd=str(ROOT), capture_output=True, text=True, timeout=3)
@@ -25,7 +25,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             sys.path.insert(0, 'src')
             import lite3_dev_server as sdk
 
-            class Refused:
+            class refused:
                 def open(self, *args, **kwargs):
                     raise ConnectionRefusedError('connection refused')
 
@@ -33,10 +33,10 @@ class DiagnosticOutputTests(unittest.TestCase):
             for color in (False, True):
                 sdk.configure_logging(color=color)
                 stream = io.StringIO()
-                with redirect_stderr(stream), patch('lite3_dev_server._client.build_opener', return_value=Refused()):
+                with redirect_stderr(stream), patch('lite3_dev_server._client.build_opener', return_value=refused()):
                     try:
-                        sdk.DevClient('http://127.0.0.1:8080').status()
-                    except sdk.DevClientError as error:
+                        sdk.devClient('http://127.0.0.1:8080').status()
+                    except sdk.devClientError as error:
                         assert 'connection refused' in str(error)
                     else:
                         raise AssertionError('connection failure did not propagate')
@@ -45,10 +45,10 @@ class DiagnosticOutputTests(unittest.TestCase):
             structured = io.StringIO()
             logger = logging.getLogger('lite3_dev_server')
             logger.handlers = [logging.StreamHandler(structured)]
-            with patch('lite3_dev_server._client.build_opener', return_value=Refused()):
+            with patch('lite3_dev_server._client.build_opener', return_value=refused()):
                 try:
-                    sdk.DevClient('http://127.0.0.1:8080').status()
-                except sdk.DevClientError:
+                    sdk.devClient('http://127.0.0.1:8080').status()
+                except sdk.devClientError:
                     pass
                 assert sdk.flush_logging(timeout=1)
             outputs.append(structured.getvalue())
@@ -79,18 +79,18 @@ class DiagnosticOutputTests(unittest.TestCase):
             stream = io.StringIO()
             with warnings.catch_warnings(), redirect_stderr(stream):
                 warnings.simplefilter('always')
-                sdk.Deg(0.5)
-                sdk.Rad(13)
+                sdk.deg(0.5)
+                sdk.rad(13)
             with warnings.catch_warnings(record=True) as captured:
                 warnings.simplefilter('always')
-                sdk.Deg(0.5)
+                sdk.deg(0.5)
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
-                sdk.Deg(0.5)
+                sdk.deg(0.5)
             with warnings.catch_warnings():
                 warnings.simplefilter('error')
                 try:
-                    sdk.Rad(13)
+                    sdk.rad(13)
                 except UserWarning:
                     promoted = True
                 else:
@@ -101,8 +101,8 @@ class DiagnosticOutputTests(unittest.TestCase):
         self.assertEqual(colored.count('\x1b[33m'), 2)
         self.assertEqual(colored.count('\x1b[32mPossible Solution:'), 2)
         self.assertEqual(colored.count('\x1b[0m'), 4)
-        self.assertIn('Deg(0.5)', colored)
-        self.assertIn('Rad(13)', colored)
+        self.assertIn('deg(0.5)', colored)
+        self.assertIn('rad(13)', colored)
         self.assertIn('Possible Solution:', captured)
         self.assertNotIn('\x1b[', captured)
         self.assertTrue(promoted)
@@ -114,28 +114,28 @@ class DiagnosticOutputTests(unittest.TestCase):
             sys.path.insert(0, 'src')
             import lite3_dev_server as sdk
 
-            class Terminal(io.StringIO):
+            class terminal(io.StringIO):
                 def isatty(self): return True
 
             sdk.configure_logging(color=None)
             os.environ['NO_COLOR'] = '1'
-            stream = Terminal()
+            stream = terminal()
             with warnings.catch_warnings(), redirect_stderr(stream):
                 warnings.simplefilter('always')
-                sdk.Deg(0.5)
+                sdk.deg(0.5)
                 warnings.warn('unrelated warning', UserWarning)
             regular = warnings.formatwarning('another warning', UserWarning, 'example.py', 7)
             del os.environ['NO_COLOR']
             os.environ['TERM'] = 'xterm'
-            tty = Terminal()
+            tty = terminal()
             with warnings.catch_warnings(), redirect_stderr(tty):
                 warnings.simplefilter('always')
-                sdk.Deg(0.5)
+                sdk.deg(0.5)
             host_messages = []
             with warnings.catch_warnings():
                 warnings.simplefilter('always')
                 warnings.showwarning = lambda message, *args, **kwargs: host_messages.append(str(message))
-                sdk.Deg(0.5)
+                sdk.deg(0.5)
             print(json.dumps([stream.getvalue(), regular, tty.getvalue(), host_messages]))
         ''')
         no_color, regular, tty, host_messages = output
@@ -159,10 +159,10 @@ class DiagnosticOutputTests(unittest.TestCase):
             stream = io.StringIO()
             with warnings.catch_warnings(), redirect_stderr(stream):
                 warnings.simplefilter('always')
-                sdk.Deg(0.5)
+                sdk.deg(0.5)
             print(json.dumps(stream.getvalue()))
         ''')
-        self.assertTrue(custom.startswith('host: Deg(0.5)'), repr(custom))
+        self.assertTrue(custom.startswith('host: deg(0.5)'), repr(custom))
         self.assertIn('Possible Solution:', custom)
         self.assertNotIn('\x1b[', custom)
 

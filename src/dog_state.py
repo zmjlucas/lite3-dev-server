@@ -76,7 +76,7 @@ def _decode(packet):
             'balanced': need_move == 0, 'initialization': initialization}
 
 
-class DogStateReceiver:
+class dogStateReceiver:
     """Receive UDP uploads or passive packet copies and expose cached feedback.
 
     ``start`` opens the socket. Transient capture-interface failures retry while
@@ -149,10 +149,10 @@ class DogStateReceiver:
         try:
             if self._interface is not None:
                 if __package__:
-                    from .dog_state_capture import PacketSocket
+                    from .dog_state_capture import packetSocket
                 else:
-                    from dog_state_capture import PacketSocket
-                candidate = PacketSocket(self._host, self._port, self._interface)
+                    from dog_state_capture import packetSocket
+                candidate = packetSocket(self._host, self._port, self._interface)
             else:
                 candidate = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 # Exclusive UDP ownership prevents stealing a ROS receiver's packets.

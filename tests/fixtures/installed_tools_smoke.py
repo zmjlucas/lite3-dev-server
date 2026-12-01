@@ -10,7 +10,7 @@ import tempfile
 import threading
 from urllib.request import ProxyHandler, build_opener
 
-from lite3_dev_server import Deg, DevClient
+from lite3_dev_server import deg, devClient
 
 
 def main():
@@ -69,7 +69,7 @@ def main():
     try:
         url = lines.get(timeout=10).strip()
         assert url.startswith('http://127.0.0.1:'), url
-        status = DevClient(url).status()
+        status = devClient(url).status()
         assert status.environment == 'dev'
         assert status.dog.simulated and status.arm.simulated
         reader = build_opener(ProxyHandler({}))
@@ -90,10 +90,10 @@ def main():
     from lite3_dev_server_tools.launcher import SERVER, SERVER_BUNDLE
     from lite3_dev_server_tools.build_info import write_deployment_manifest
     from lite3_dev_server_tools.testing import simulated_server
-    with simulated_server() as url, DevClient(url) as robot:
+    with simulated_server() as url, devClient(url) as robot:
         assert robot.status().dog.simulated
         robot.acquire('installed-context')
-        robot.arm_jog('elbow', Deg(1))
+        robot.arm_jog('elbow', deg(1))
         assert robot.arm_state().position_deg.elbow == 1
     with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-') as directory:
         deployed = Path(directory)

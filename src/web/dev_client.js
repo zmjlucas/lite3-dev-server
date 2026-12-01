@@ -2,9 +2,9 @@
 (function (root) {
   'use strict';
 
-  class Lite3DevClient {
-    constructor(fetchRequest = root.fetch.bind(root)) {
-      this.fetchRequest = fetchRequest;
+  class lite3DevClient {
+    constructor(fetch_request = root.fetch.bind(root)) {
+      this.fetch_request = fetch_request;
     }
 
     async request(action, body, options = {}) {
@@ -13,7 +13,7 @@
       const headers = {Accept: 'application/json'};
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       try {
-        const response = await this.fetchRequest('/api/' + action, {
+        const response = await this.fetch_request('/api/' + action, {
           method: body === undefined ? 'GET' : 'POST', headers,
           body: body === undefined ? undefined : JSON.stringify(body),
           cache: 'no-store', redirect: 'error', signal: controller.signal,
@@ -42,19 +42,19 @@
     release(lease, options) { return this.request('control/release', {lease}, options); }
     estop(options) { return this.request('control/estop', {}, options); }
     reset(revision, options) { return this.request('control/reset', {revision}, options); }
-    stand(lease, seq) { return this.standUp(lease, seq); }
-    standUp(lease, seq) { return this.request('dog/stand-up', {lease, seq}); }
-    standUpIfNot(lease, seq) { return this.request('dog/stand-up-if-not', {lease, seq}); }
-    lieDown(lease, seq) { return this.request('dog/lie-down', {lease, seq}); }
-    lieDownIfNot(lease, seq) { return this.request('dog/lie-down-if-not', {lease, seq}); }
+    stand(lease, seq) { return this.stand_up(lease, seq); }
+    stand_up(lease, seq) { return this.request('dog/stand-up', {lease, seq}); }
+    stand_up_if_not(lease, seq) { return this.request('dog/stand-up-if-not', {lease, seq}); }
+    lie_down(lease, seq) { return this.request('dog/lie-down', {lease, seq}); }
+    lie_down_if_not(lease, seq) { return this.request('dog/lie-down-if-not', {lease, seq}); }
     velocity(lease, seq, {vx = 0, vy = 0, yaw = 0, ttl = 0.4} = {}) {
       return this.request('dog/velocity', {lease, seq, vx, vy, yaw, ttl});
     }
-    setSpeed(lease, seq, level = 'low') {
+    set_speed(lease, seq, level = 'low') {
       if (!['low', 'medium', 'high'].includes(level)) throw new Error('Invalid speed level');
       return this.request('dog/set-speed', {lease, seq, level});
     }
-    dogAction(lease, seq, values) {
+    dog_action(lease, seq, values) {
       const {name, speed, duration} = values;
       if (['forward', 'backward'].includes(name)) {
         if (Object.hasOwn(values, 'speed')) throw new Error('Translation speed uses the selected level');
@@ -63,18 +63,18 @@
       return this.request('dog/action', {lease, seq, name, speed, duration});
     }
     stop(lease, options) { return this.request('dog/stop', lease ? {lease} : {}, options); }
-    armJog(lease, seq, {joint, delta, speed, acceleration}) {
+    arm_jog(lease, seq, {joint, delta, speed, acceleration}) {
       return this.request('arm/jog', {lease, seq, joint, delta, speed, acceleration});
     }
-    armAction(lease, seq, {targets, duration, speed, acceleration}) {
+    arm_action(lease, seq, {targets, duration, speed, acceleration}) {
       return this.request('arm/action', {lease, seq, targets, duration, speed, acceleration});
     }
-    armState() { return this.request('arm/state', {}, {timeout: 6000}); }
-    armReconnect() { return this.request('arm/reconnect', {}, {timeout: 6000}); }
-    armOperation(id) { return this.request('arm/operation', {id}); }
-    armStop(lease, options) { return this.request('arm/stop', lease ? {lease} : {}, options); }
+    arm_state() { return this.request('arm/state', {}, {timeout: 6000}); }
+    arm_reconnect() { return this.request('arm/reconnect', {}, {timeout: 6000}); }
+    arm_operation(id) { return this.request('arm/operation', {id}); }
+    arm_stop(lease, options) { return this.request('arm/stop', lease ? {lease} : {}, options); }
   }
 
-  root.Lite3DevClient = Lite3DevClient;
-  if (typeof module !== 'undefined' && module.exports) module.exports = Lite3DevClient;
+  root.lite3DevClient = lite3DevClient;
+  if (typeof module !== 'undefined' && module.exports) module.exports = lite3DevClient;
 })(globalThis);

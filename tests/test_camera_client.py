@@ -7,9 +7,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
-from src.camera import CaptureController
-from src.control import ControlService
-from src.http_server import CameraHTTPServer
+from src.camera import captureController
+from src.control import controlService
+from src.http_server import cameraHttpServer
 
 
 JPEG = (Path(__file__).parent / 'fixtures/camera-frame.jpg').read_bytes()
@@ -21,9 +21,9 @@ CATALOG = {'sources': [{'id': 'camera-one', 'label': 'Camera one', 'device': '/d
 
 
 
-class CameraHTTPTests(unittest.TestCase):
+class cameraHttpTests(unittest.TestCase):
     def setUp(self):
-        self.control = ControlService(mode='disabled')
+        self.control = controlService(mode='disabled')
         self.addCleanup(self.control.close)
         detected = [dict(CATALOG['sources'][0], kind='sxw', pixel_format='MJPG'),
                     dict(CATALOG['sources'][0], id='camera-busy', available=False,
@@ -35,8 +35,8 @@ class CameraHTTPTests(unittest.TestCase):
 
         options = argparse.Namespace(source='v4l2', device='/dev/video4', wide_angle_host=None,
                                      depth=False, serial=None)
-        self.controller = CaptureController(options, discover=lambda: detected, capture_fn=capture)
-        self.server = CameraHTTPServer(0, self.controller.frames, controller=self.controller,
+        self.controller = captureController(options, discover=lambda: detected, capture_fn=capture)
+        self.server = cameraHttpServer(0, self.controller.frames, controller=self.controller,
                                        bind='127.0.0.1', control=self.control)
         self.worker = threading.Thread(target=self.server.serve_forever,
                                        kwargs={"poll_interval": .01}, daemon=True)
@@ -45,7 +45,7 @@ class CameraHTTPTests(unittest.TestCase):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.addCleanup(self.controller.shutdown)
-        self.client = sdk.CameraClient('http://127.0.0.1:{}'.format(self.server.server_port))
+        self.client = sdk.cameraClient('http://127.0.0.1:{}'.format(self.server.server_port))
 
 
     def test_real_stream_yields_new_frames_and_ends_on_capture_error(self):

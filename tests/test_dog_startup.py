@@ -4,17 +4,17 @@ from unittest.mock import patch
 
 from src import control, dog_state
 from tests.dog_hardware_fixture import captured_startup
-from test_control import Clock, DatagramSink
+from test_control import testClock, datagramSink
 from test_dog_state import legacy_state_packet
 
 
-class StartupPostureTests(unittest.TestCase):
+class startupPostureTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
-        self.receiver = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
-        self.service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=self.receiver)
+        self.clock = testClock()
+        self.receiver = dog_state.dogStateReceiver('127.0.0.1', clock=self.clock)
+        self.service = control.controlService(clock=self.clock, dog_host='127.0.0.1', dog_state=self.receiver)
         self.addCleanup(self.service.close)
-        self.sink = DatagramSink()
+        self.sink = datagramSink()
         transport = patch.object(control.socket, 'socket', return_value=self.sink)
         transport.start()
         self.addCleanup(transport.stop)
@@ -27,7 +27,7 @@ class StartupPostureTests(unittest.TestCase):
     def stand(self):
         try:
             return self.service.dispatch('dog/stand-up-if-not', dict(lease=self.lease, seq=1))
-        except control.ControlError as error:
+        except control.controlError as error:
             self.fail('Fresh captured cold-start feedback must allow a guarded stand: {}'.format(error))
 
     def toggles(self):

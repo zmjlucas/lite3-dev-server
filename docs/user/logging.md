@@ -1,6 +1,6 @@
 # Errors, diagnostics, and logging
 
-Control and camera clients report the original failure through `DevClientError`, `CameraClientError`, or a managed action's `reason`. HTTP status and error codes remain available on the corresponding exception. The `lite3-control` command prints its result as JSON on stdout and sends logs to stderr.
+Control and camera clients report the original failure through `devClientError`, `cameraClientError`, or a managed action's `reason`. HTTP status and error codes remain available on the corresponding exception. The `lite3-control` command prints its result as JSON on stdout and sends logs to stderr.
 
 When an HTTP connection is refused, times out, loses its network connection, or fails name resolution, the SDK logs a diagnosis to stderr. It suggests checking the service and network route, and includes an SSH tunnel command for USB hotspot setups. The message is queued when the connection fails. Managed calls give pending diagnostics up to 50 ms to appear after cleanup. Concurrent writes to stderr can interleave with a traceback. The diagnosis is a possible explanation based on the exception; the SDK does not inspect the network route or start a tunnel.
 

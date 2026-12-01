@@ -7,12 +7,12 @@ import time
 import unittest
 from unittest import mock
 
-from src.arm_motion import ArmMotionGateway
+from src.arm_motion import armMotionGateway
 from src.remote import arm_worker
-from tests.test_r5_full_control import FakeTransport, finish
+from tests.test_r5_full_control import fakeTransport, finish
 
 
-class ManualClock:
+class manualClock:
     def __init__(self):
         self.now = 100.0
 
@@ -20,7 +20,7 @@ class ManualClock:
         return self.now
 
 
-class TimedTransport(FakeTransport):
+class timedTransport(fakeTransport):
     def __init__(self, clock):
         super().__init__()
         self.clock = clock
@@ -51,7 +51,7 @@ def wait_for_sample(transport, timestamp):
     raise AssertionError('target was not submitted at the requested time')
 
 
-class SmoothTargetTests(unittest.TestCase):
+class smoothTargetTests(unittest.TestCase):
     def setUp(self):
         interval = mock.patch('src.arm_motion.VERIFY_INTERVAL', .005)
         interval.start()
@@ -59,9 +59,9 @@ class SmoothTargetTests(unittest.TestCase):
         interval = mock.patch('src.arm_motion.UPDATE_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
-        self.clock = ManualClock()
-        self.transport = TimedTransport(self.clock)
-        self.gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=self.transport)
+        self.clock = manualClock()
+        self.transport = timedTransport(self.clock)
+        self.gateway = armMotionGateway('/dev/testR5', clock=self.clock, transport=self.transport)
         self.addCleanup(self.gateway.close)
         operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=12), .05, 1000)
         wait_for_targets(self.transport, 1)
@@ -84,18 +84,18 @@ class SmoothTargetTests(unittest.TestCase):
         self.assertEqual(self.gateway.operation(operation['operation_id']).get('planned_duration'), 2)
 
 
-class MotionRaceTests(unittest.TestCase):
+class motionRaceTests(unittest.TestCase):
     def test_stop_during_in_flight_write_admits_no_further_writes(self):
         entered, release = threading.Event(), threading.Event()
 
-        class BlockingTransport(FakeTransport):
+        class blockingTransport(fakeTransport):
             def write_targets(self, targets, speed, acceleration=10):
                 entered.set()
                 release.wait(2)
                 super().write_targets(targets, speed, acceleration)
 
-        transport = BlockingTransport()
-        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        transport = blockingTransport()
+        gateway = armMotionGateway('/dev/testR5', transport=transport)
         self.addCleanup(gateway.close)
         operation = gateway.action(dict(b=90, s=0, e=0, w=0, h=20), 1, time.monotonic() + 2)
         self.assertTrue(entered.wait(1))
@@ -108,9 +108,9 @@ class MotionRaceTests(unittest.TestCase):
         self.assertEqual(len(transport.targets), 1)
 
 
-class WorkerProtocolTests(unittest.TestCase):
+class workerProtocolTests(unittest.TestCase):
     def test_feedback_maps_controller_gripper_angle_to_public_h_degrees(self):
-        class Port:
+        class serialPort:
             def __init__(self, frame):
                 self.data = io.BytesIO(frame)
                 self.requests = []
@@ -125,8 +125,8 @@ class WorkerProtocolTests(unittest.TestCase):
             def read(self, count):
                 return self.data.read(count)
 
-        port = Port(b'{"T":1051,"b":0,"s":0,"e":0,"w":0,"t":-0.773126317}\n')
-        session = arm_worker.SerialSession('/dev/testR5')
+        port = serialPort(b'{"T":1051,"b":0,"s":0,"e":0,"w":0,"t":-0.773126317}\n')
+        session = arm_worker.serialSession('/dev/testR5')
         session._port = port
         state = session._query()
         self.assertEqual(port.requests, [b'{"T":105}\n'])
@@ -136,7 +136,7 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assertNotIn('gripper_position_deg', state)
 
     def test_feedback_requires_a_finite_gripper_value(self):
-        class Port:
+        class serialPort:
             def __init__(self, value):
                 frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0}
                 if value is not None:
@@ -154,8 +154,8 @@ class WorkerProtocolTests(unittest.TestCase):
 
         for value in (None, True, 'bad', math.nan, math.inf):
             with self.subTest(value=value):
-                session = arm_worker.SerialSession('/dev/testR5')
-                session._port = Port(value)
+                session = arm_worker.serialSession('/dev/testR5')
+                session._port = serialPort(value)
                 with self.assertRaises(ValueError):
                     session._query()
 
@@ -170,7 +170,7 @@ class WorkerProtocolTests(unittest.TestCase):
         outgoing = io.BytesIO()
         fake = mock.Mock()
         fake.write_targets.side_effect = lambda target, speed, acceleration: arm_worker.motion_targets(target, speed, acceleration)
-        with mock.patch.object(arm_worker, 'SerialSession', return_value=fake):
+        with mock.patch.object(arm_worker, 'serialSession', return_value=fake):
             arm_worker.serve('/dev/testR5', incoming, outgoing)
         replies = [json.loads(line) for line in outgoing.getvalue().splitlines()]
         self.assertEqual([item['ok'] for item in replies], [True, False, False])

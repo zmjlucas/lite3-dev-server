@@ -3,33 +3,33 @@ from typing import List, Mapping, Optional, get_args
 
 from . import _responses
 from ._wire import (
-    ControlStatus, DogActionName, MotionOperation, PreflightReason,
-    PreflightResult, TargetTransport,
+    controlStatus, dogActionName, motionOperation, preflightReason,
+    preflightResult, targetTransport,
 )
 from ._validation import _validate_parameters
 from ._posture import posture_source
 
 
-def check_preflight(status: ControlStatus, operation: MotionOperation, target: TargetTransport, *,
+def check_preflight(status: controlStatus, operation: motionOperation, target: targetTransport, *,
                     owns_lease: bool = False,
-                    parameters: Optional[Mapping[str, object]] = None) -> PreflightResult:
+                    parameters: Optional[Mapping[str, object]] = None) -> preflightResult:
     """Return blockers without I/O or mutation; a snapshot grants no ownership.
 
     ``owns_lease`` means the caller holds the private lease from acquisition.
     Check acquisition separately from preparation and action readiness. An
     acquisition response is checked with ``owns_lease=True``; a prospective
-    acquisition uses False. DevClient.preflight always checks prospective work.
+    acquisition uses False. devClient.preflight always checks prospective work.
     The server validates the current state again when a command arrives.
     ``parameters=None`` checks readiness; a mapping also checks request values.
     """
-    if target not in get_args(TargetTransport):
+    if target not in get_args(targetTransport):
         raise ValueError('target must be simulation or hardware')
-    if operation not in get_args(MotionOperation):
+    if operation not in get_args(motionOperation):
         raise ValueError('Unsupported preflight operation')
     if not isinstance(owns_lease, bool):
         raise ValueError('owns_lease must be boolean')
     status = _responses.control_status(status)
-    reasons: List[PreflightReason] = []
+    reasons: List[preflightReason] = []
 
     def block(code: str, message: str) -> None:
         reasons.append({'code': code, 'message': message})
@@ -79,7 +79,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                     feedback['observed'] != (target == 'hardware')):
                 block('feedback_unavailable', 'Fresh stationary posture feedback is required')
             if posture == destination and not operation.endswith('-if-not'):
-                hint = 'lieDownIfNot' if destination == 'lying' else 'standUpIfNot'
+                hint = 'lie_down_if_not' if destination == 'lying' else 'stand_up_if_not'
                 block('already_at_target', 'Dog is already {}. Call {}() explicitly.'.format(destination, hint))
         elif operation == 'dog/set-speed':
             if dog['phase'] not in ('disarmed', 'ready'):
@@ -95,7 +95,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                 block('dog_not_ready', 'Wait for idle readiness after explicit dog preparation')
             caps = dog.get('capabilities')
             if (not dog['actions_enabled'] or caps is None
-                    or not any(name in caps['actions'] for name in get_args(DogActionName))):
+                    or not any(name in caps['actions'] for name in get_args(dogActionName))):
                 block('capability_unavailable', 'Timed dog actions or their limits are unavailable')
             feedback = dog['feedback']
             if feedback['simulated'] != (target == 'simulation'):

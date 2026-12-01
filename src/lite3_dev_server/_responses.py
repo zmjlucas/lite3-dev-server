@@ -3,10 +3,10 @@ import math
 from typing import Callable, List, Mapping, Optional, cast, get_args
 
 from ._wire import (
-    AcquireResponse, ArmFeedbackJoint, ArmHardwareOperation, ArmJoint, ArmOperation, ArmReconnectResponse,
-    ArmState, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind, CameraSourceCatalog,
-    ControlMode, ControlStatus, DogActionName, DogActionStatus, DogCapabilities, DogPhase,
-    Environment, ErrorResponse, SpeedLevel, VelocityAxis, VelocityLimit,
+    acquireResponse, armFeedbackJoint, armHardwareOperation, armJoint, armOperation, armReconnectResponse,
+    armState, cameraBackend, cameraHealth, cameraHealthStatus, cameraKind, cameraSourceCatalog,
+    controlMode, controlStatus, dogActionName, dogActionStatus, dogCapabilities, dogPhase,
+    environment, errorResponse, speedLevel, velocityAxis, velocityLimit,
 )
 
 
@@ -151,21 +151,21 @@ def _nonnegative_integer(value: object, path: str) -> None:
 
 _CAMERA_SOURCE = _shape({
     'id': _lease, 'label': _string, 'device': _string,
-    'backend': _choice(*get_args(CameraBackend)), 'available': _boolean,
+    'backend': _choice(*get_args(cameraBackend)), 'available': _boolean,
     'error': _nullable(_string),
-}, {'kind': _choice(*get_args(CameraKind))})
+}, {'kind': _choice(*get_args(cameraKind))})
 _CAMERA_CATALOG = _shape({'sources': _list(_CAMERA_SOURCE), 'selected': _nullable(_string)})
 _CAMERA_HEALTH = _shape({
-    'source': _choice(*get_args(CameraBackend)), 'source_id': _nullable(_string),
-    'status': _choice(*get_args(CameraHealthStatus)),
+    'source': _choice(*get_args(cameraBackend)), 'source_id': _nullable(_string),
+    'status': _choice(*get_args(cameraHealthStatus)),
     'frame_age_s': _nullable(_nonnegative_number), 'error': _nullable(_string),
     'generation': _nonnegative_integer,
 })
 
 
 _ARM_DIAGNOSTIC_AXES = ('b', 'e', 'h')
-_ARM_POSITION = _shape(dict.fromkeys(get_args(ArmJoint), _number))
-_ARM_FEEDBACK = _shape(dict.fromkeys(get_args(ArmFeedbackJoint), _number))
+_ARM_POSITION = _shape(dict.fromkeys(get_args(armJoint), _number))
+_ARM_FEEDBACK = _shape(dict.fromkeys(get_args(armFeedbackJoint), _number))
 _ARM_SAMPLE = _shape({'position_deg': _ARM_FEEDBACK, 'sample_monotonic': _number})
 _ARM_CACHED_FEEDBACK = _shape({
     'position_deg': _ARM_FEEDBACK, 'sample_monotonic': _number,
@@ -210,22 +210,22 @@ _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
     'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified'),
     'reason': _nullable(_string), 'duration': _number,
-    'requested_targets': _shape({}, dict.fromkeys(get_args(ArmJoint), _number)),
+    'requested_targets': _shape({}, dict.fromkeys(get_args(armJoint), _number)),
     'acceleration_deg_s2': _positive,
     'target_position_deg': _nullable(_ARM_POSITION), 'commanded_position_deg': _nullable(_ARM_POSITION),
     'tolerance_deg': _nonnegative_number, 'observed_position_deg': _nullable(_ARM_FEEDBACK),
     'writes': _nonnegative_integer, 'hold_status': _choice('not_needed', 'unavailable'),
     'stop_verified': _literal(False),
-}, {'joint': _choice(*get_args(ArmJoint)), 'delta_deg': _number, 'speed_deg_s': _number,
+}, {'joint': _choice(*get_args(armJoint)), 'delta_deg': _number, 'speed_deg_s': _number,
     'controller_speed': _number, 'planned_duration': _nullable(_nonnegative_number)})
 
 
-def _HARDWARE_ARM_OPERATION(value: object, path: str) -> None:
+def _validate_hardware_arm_operation(value: object, path: str) -> None:
     _HARDWARE_ARM_OPERATION_FIELDS(value, path)
-    operation = cast(ArmHardwareOperation, value)
+    operation = cast(armHardwareOperation, value)
     requested = operation['requested_targets']
     jog_fields = {'joint', 'delta_deg', 'speed_deg_s'} & set(operation)
-    if (set(requested) - set(get_args(ArmJoint)) or
+    if (set(requested) - set(get_args(armJoint)) or
             (requested and jog_fields) or
             (not requested and jog_fields != {'joint', 'delta_deg', 'speed_deg_s'})):
         raise ValueError(path + ' has invalid arm operation fields')
@@ -249,16 +249,16 @@ def _arm_operation(value: object, path: str) -> None:
     if kind is not None and kind not in ('simulated_targets', 'hardware_targets'):
         raise ValueError(path + '.kind has an unsupported value')
     check = (_SIMULATED_ARM_OPERATION if kind == 'simulated_targets' else
-             _HARDWARE_ARM_OPERATION if kind == 'hardware_targets' else _ARM_DIAGNOSTIC_OPERATION)
+             _validate_hardware_arm_operation if kind == 'hardware_targets' else _ARM_DIAGNOSTIC_OPERATION)
     check(value, path)
 
 
 _ARM_CAPABILITIES = _shape({
-    'joints': _list(_choice(*get_args(ArmJoint))),
+    'joints': _list(_choice(*get_args(armJoint))),
     'asynchronous': _literal(True),
     'stop_verified': _literal(False),
     'gripper_feedback': _boolean,
-}, {'max_delta_deg': _shape({}, dict.fromkeys(get_args(ArmJoint), _number)),
+}, {'max_delta_deg': _shape({}, dict.fromkeys(get_args(armJoint), _number)),
     'max_speed_deg_s': _number, 'max_travel_deg': _number})
 _ARM_FIELDS: _Fields = {
     'motion_enabled': _boolean,
@@ -274,7 +274,7 @@ _ARM_OPTIONAL: _Fields = {
     'operation': _nullable(_arm_operation),
     'capabilities': _ARM_CAPABILITIES,
     'hardware_capabilities': _ARM_CAPABILITIES,
-    'hardware_operation': _nullable(_HARDWARE_ARM_OPERATION),
+    'hardware_operation': _nullable(_validate_hardware_arm_operation),
     'targets_initialized': _boolean,
     'gripper_initialized': _boolean,
 }
@@ -297,9 +297,9 @@ _DOG_POSTURE = _shape({
     'phase': _choice('running', 'completed', 'cancelled', 'fault'), 'reason': _nullable(_string),
 })
 _DOG_ACTION_FIELDS = _shape({
-    'speed_level': _nullable(_choice(*get_args(SpeedLevel))),
+    'speed_level': _nullable(_choice(*get_args(speedLevel))),
     'id': _string,
-    'name': _choice(*get_args(DogActionName)),
+    'name': _choice(*get_args(dogActionName)),
     'speed': _number,
     'duration': _number,
     'phase': _choice('running', 'completed', 'cancelled', 'fault'),
@@ -307,8 +307,8 @@ _DOG_ACTION_FIELDS = _shape({
     'remaining_s': _number,
 })
 _DOG_SEQUENCE_ACTION = _shape({
-    'speed_level': _nullable(_choice(*get_args(SpeedLevel))),
-    'id': _lease, 'name': _choice(*get_args(DogActionName)),
+    'speed_level': _nullable(_choice(*get_args(speedLevel))),
+    'id': _lease, 'name': _choice(*get_args(dogActionName)),
     'speed': _positive, 'duration': _positive,
     'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault'),
     'reason': _nullable(_string), 'remaining_s': _nonnegative_number,
@@ -341,10 +341,10 @@ def _dog_action_kind(value: object, path: str) -> None:
 
 
 _DOG_STATUS = _shape({
-    'speed_level': _choice(*get_args(SpeedLevel)),
-    'phase': _choice(*get_args(DogPhase)),
-    'velocity': _shape(dict.fromkeys(get_args(VelocityAxis), _number)),
-    'limits': _shape(dict.fromkeys(get_args(VelocityLimit), _number)),
+    'speed_level': _choice(*get_args(speedLevel)),
+    'phase': _choice(*get_args(dogPhase)),
+    'velocity': _shape(dict.fromkeys(get_args(velocityAxis), _number)),
+    'limits': _shape(dict.fromkeys(get_args(velocityLimit), _number)),
     'error': _nullable(_string),
     'stop_verified': _literal(False),
     'simulated': _boolean,
@@ -360,14 +360,14 @@ _DOG_STATUS = _shape({
     'raw_velocity_ready': _boolean,
     'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease)})
 _CONTROL_FIELDS: _Fields = {
-    'environment': _choice(*get_args(Environment)),
+    'environment': _choice(*get_args(environment)),
     'estop': _boolean,
     'safety_revision': _string,
     'lease_active': _boolean,
     'dog': _DOG_STATUS,
     'arm': _shape(_ARM_FIELDS, _ARM_OPTIONAL),
 }
-_CONTROL_STATUS = _shape(dict(_CONTROL_FIELDS, mode=_choice(*get_args(ControlMode))),
+_CONTROL_STATUS = _shape(dict(_CONTROL_FIELDS, mode=_choice(*get_args(controlMode))),
                          {'server_monotonic': _number})
 _ACQUIRE = _shape({'lease': _lease, 'status': _CONTROL_STATUS})
 _OBSERVED_ARM = _shape({
@@ -386,61 +386,61 @@ _GATEWAY_RECONNECT = _shape({
 _ERROR = _shape({'error': _string}, {'code': _string})
 
 
-def control_status(value: object) -> ControlStatus:
+def control_status(value: object) -> controlStatus:
     _CONTROL_STATUS(value, 'response')
-    arm = cast(ControlStatus, value)['arm']
+    arm = cast(controlStatus, value)['arm']
     if 'hardware_capabilities' in arm:
         arm['capabilities'] = arm['hardware_capabilities']
     if 'hardware_operation' in arm:
         arm['operation'] = arm['hardware_operation']
-    return cast(ControlStatus, value)
+    return cast(controlStatus, value)
 
 
-def dog_capabilities(value: object) -> DogCapabilities:
+def dog_capabilities(value: object) -> dogCapabilities:
     _DOG_CAPABILITIES(value, 'capabilities')
-    return cast(DogCapabilities, value)
+    return cast(dogCapabilities, value)
 
 
-def acquire(value: object) -> AcquireResponse:
+def acquire(value: object) -> acquireResponse:
     _ACQUIRE(value, 'response')
-    control_status(cast(AcquireResponse, value)['status'])
-    return cast(AcquireResponse, value)
+    control_status(cast(acquireResponse, value)['status'])
+    return cast(acquireResponse, value)
 
 
-def arm_state(value: object) -> ArmState:
+def arm_state(value: object) -> armState:
     fields = _object(value, 'response')
     check = _OBSERVED_ARM if fields.get('observed') is True else _UNOBSERVED_ARM
     check(value, 'response')
-    return cast(ArmState, value)
+    return cast(armState, value)
 
 
-def arm_reconnect(value: object) -> ArmReconnectResponse:
+def arm_reconnect(value: object) -> armReconnectResponse:
     fields = _object(value, 'response')
     check = _UNOBSERVED_ARM if 'observed' in fields else _GATEWAY_RECONNECT
     check(value, 'response')
-    return cast(ArmReconnectResponse, value)
+    return cast(armReconnectResponse, value)
 
 
-def arm_operation(value: object) -> ArmOperation:
+def arm_operation(value: object) -> armOperation:
     _arm_operation(value, 'response')
-    return cast(ArmOperation, value)
+    return cast(armOperation, value)
 
 
-def dog_action_status(value: object) -> DogActionStatus:
+def dog_action_status(value: object) -> dogActionStatus:
     _dog_action(value, 'response')
-    return cast(DogActionStatus, value)
+    return cast(dogActionStatus, value)
 
 
-def error_response(value: object) -> ErrorResponse:
+def error_response(value: object) -> errorResponse:
     _ERROR(value, 'response')
-    return cast(ErrorResponse, value)
+    return cast(errorResponse, value)
 
 
-def camera_sources(value: object) -> CameraSourceCatalog:
+def camera_sources(value: object) -> cameraSourceCatalog:
     _CAMERA_CATALOG(value, 'response')
-    return cast(CameraSourceCatalog, value)
+    return cast(cameraSourceCatalog, value)
 
 
-def camera_health(value: object) -> CameraHealth:
+def camera_health(value: object) -> cameraHealth:
     _CAMERA_HEALTH(value, 'response')
-    return cast(CameraHealth, value)
+    return cast(cameraHealth, value)
