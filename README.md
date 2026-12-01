@@ -36,4 +36,8 @@ If you are using a USB connection for Hotspot Wi-fi, you should use the followin
 lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 --existing-only --url-only --local-port 18080
 ```
 
+## Documentation
+
+Read the [user guides](https://zmjlucas.github.io/lite3-dev-server/) for simulation, arm control, and other tasks. See [writing the user documentation](docs/WRITING_USER_DOCS.md) to preview or update the site.
+
 The project uses the MIT license. See [LICENSE](LICENSE).
