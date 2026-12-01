@@ -2,6 +2,7 @@
 from pathlib import Path as _Path
 
 from ._build_info import BuildInfo, sdk_build_info as _sdk_build_info
+from ._logging import configure_logging, flush_logging
 from .api import (
     AcquireRequest, AcquireResponse, ArmActionRequest, ArmCachedFeedback, ArmCapabilities,
     ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
@@ -47,6 +48,6 @@ __all__ = [
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
     'PROTOCOL_VERSION', 'ResetRequest', 'SequencePolicy', 'SequenceResult', 'SimulatedArmOperation',
     'SetSpeed', 'SetSpeedRequest', 'SpeedLevel', 'StopRequest', 'TargetTransport', 'UnobservedArmState', 'VelocityAxis', 'VelocityLimit',
-    'VelocityRequest', 'check_preflight', 'validate_arm_jog', 'validate_dog_action',
+    'VelocityRequest', 'check_preflight', 'configure_logging', 'flush_logging', 'validate_arm_jog', 'validate_dog_action',
     'validate_speed_level', 'validate_velocity',
 ]

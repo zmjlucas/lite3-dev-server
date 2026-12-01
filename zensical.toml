@@ -6,15 +6,18 @@ repo_url = "https://github.com/zmjlucas/lite3-dev-server"
 repo_name = "zmjlucas/lite3-dev-server"
 docs_dir = "docs/user"
 site_dir = "site"
+extra_css = ["assets/stylesheets/branding.css"]
 nav = [
   { "Home" = "index.md" },
   { "Getting started" = "getting-started.md" },
   { "Robot arm" = "arm.md" },
+  { "Logging and diagnostics" = "logging.md" },
   { "DEVELOPMENT" = "development.md" },
 ]
 
 [project.theme]
 font = false
+logo = "assets/images/lite3-dev-server-banner.png"
 features = [
   "navigation.sections",
   "navigation.top",

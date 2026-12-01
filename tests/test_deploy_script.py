@@ -1,17 +1,22 @@
 """Exercise the deployment wrapper without connecting to a robot."""
 import os
 from pathlib import Path
-import shutil
+import select
 import subprocess
+import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
+if os.name != 'nt':
+    import pty
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'deploy.sh'
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'src' / 'deploy.py'
 
 
-@unittest.skipUnless(shutil.which('bash'), 'Deployment script requires Bash')
+@unittest.skipIf(os.name == 'nt', 'Deployment command fixtures require POSIX executables')
 class DeployScriptTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='lite3-deploy-test-')
@@ -22,17 +27,27 @@ class DeployScriptTests(unittest.TestCase):
         self.launcher = self.root / 'launcher.py'
         self.launcher.write_text(textwrap.dedent('''\
             import os
+            from pathlib import Path
             import sys
 
             args = sys.argv[1:]
             if args[0] == 'deploy':
+                if os.environ.get('FAKE_PROMPT') == '1':
+                    print('Sudo password: ', end='', flush=True)
+                    if sys.stdin.readline().strip() != 'test-response':
+                        sys.exit(91)
+                    print('accepted', flush=True)
                 if '--dry-run' in args:
                     print('Planned deployment')
                 elif os.environ.get('FAKE_FAILURE') == 'deploy':
                     sys.exit(19)
+                elif os.environ.get('FAKE_FAILURE') == 'missing-build':
+                    print('Upload completed without a build identifier')
                 else:
                     print('Deployed build: sha256:' + '2' * 64)
+                    Path(os.environ['FAKE_DEPLOY_MARKER']).touch()
             elif args[:2] == ['service', 'restart']:
+                Path(os.environ['FAKE_RESTART_MARKER']).touch()
                 if '--dry-run' in args:
                     print('Planned restart')
                 elif os.environ.get('FAKE_FAILURE') == 'restart':
@@ -61,6 +76,7 @@ class DeployScriptTests(unittest.TestCase):
                 sys.exit(90)
         ''')
         self.executable('ssh', '''\
+            import json
             import os
             import subprocess
             import sys
@@ -72,13 +88,23 @@ class DeployScriptTests(unittest.TestCase):
                 sys.exit(0)
             with open(os.environ['FAKE_SSH_LOG'], 'a', encoding='utf-8') as log:
                 log.write(repr(args) + '\\n')
-            if args[-1] == 'python3 -':
+            if args[-1] == 'python3 - backup':
+                sys.stdin.read()
+                if os.environ.get('FAKE_FAILURE') == 'backup':
+                    sys.exit(22)
+                print(json.dumps({'path': '/home/ysc/lite3-dev-server-backup-test.tar.gz',
+                                  'size': 1400000}))
+                sys.exit(0)
+            if args[-1] in ('python3 -', 'python3 - idle', 'python3 - commit'):
                 source = sys.stdin.read()
                 # The transport is simulated, while the remote Python code and
                 # the standard HTTP parser still process a real HTTP response.
                 setup = """
             import io, json, os, socket
-            body = json.dumps({'lease_active': os.environ.get('FAKE_ACTIVE') == '1',
+            active = (os.environ.get('FAKE_ACTIVE') == '1' or
+                      (os.environ.get('FAKE_ACTIVE_AFTER_DEPLOY') == '1' and
+                       os.path.exists(os.environ['FAKE_DEPLOY_MARKER'])))
+            body = json.dumps({'lease_active': active,
                                'dog': {'phase': 'disarmed'}, 'arm': {'operation': None,
                                'hardware_operation': {'phase': os.environ.get('FAKE_ARM_PHASE')}
                                if os.environ.get('FAKE_ARM_PHASE') else None}}).encode()
@@ -93,12 +119,17 @@ class DeployScriptTests(unittest.TestCase):
                 def close(self): pass
             socket.create_connection = lambda *args, **kwargs: FakeSocket()
             """
-                result = subprocess.run([sys.executable, '-c', setup + source])
+                command = [sys.executable, '-c', setup + source]
+                if args[-1] != 'python3 -':
+                    command.append(args[-1].split()[-1])
+                result = subprocess.run(command)
                 sys.exit(result.returncode)
             if args[-1] == 'bash -s':
                 sys.stdin.read()
             elif args[-1].startswith('systemctl show'):
-                print('inactive')
+                print(os.environ.get('FAKE_LEGACY_STATE', 'inactive'))
+            elif args[-1].startswith('sudo -v && sudo -n systemctl stop'):
+                pass
             else:
                 sys.exit(90)
         ''')
@@ -109,13 +140,19 @@ class DeployScriptTests(unittest.TestCase):
         path.write_text('#!/usr/bin/env python3\n' + textwrap.dedent(source), encoding='utf-8')
         path.chmod(0o755)
 
-    def run_deploy(self, *args, **settings):
+    def environment(self, **settings):
         env = os.environ.copy()
         env.update(PATH=str(self.bin) + os.pathsep + env['PATH'],
                    FAKE_LAUNCHER=str(self.launcher), FAKE_SSH_LOG=str(self.root / 'ssh.log'),
+                   FAKE_DEPLOY_MARKER=str(self.root / 'deployed'),
+                   FAKE_RESTART_MARKER=str(self.root / 'restarted'),
                    LITE3_DEV_SERVER_REPOSITORY='fixture-repository')
         env.update(settings)
-        return subprocess.run(['bash', str(SCRIPT), *args], env=env, text=True,
+        return env
+
+    def run_deploy(self, *args, **settings):
+        env = self.environment(**settings)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
 
     def test_success_reports_running_commit_and_hotspot_tunnel_for_selected_route(self):
@@ -124,7 +161,7 @@ class DeployScriptTests(unittest.TestCase):
         self.assertIn('✅', result.stdout)
         self.assertIn('Running dev-server commit: abcdef', result.stdout)
         self.assertNotIn('Running dev-server commit: 111111', result.stdout)
-        self.assertIn('Hotspot', result.stdout)
+        self.assertIn('hotspot', result.stdout.lower())
         self.assertIn('lite3-launcher view robot@example.test --jump gateway@example.test '
                       '--existing-only --url-only --local-port 18080', result.stdout)
         self.assertIn('http://127.0.0.1:18080', result.stdout)
@@ -135,6 +172,12 @@ class DeployScriptTests(unittest.TestCase):
         self.assertIn('❌', result.stdout + result.stderr)
         self.assertNotIn('✅', result.stdout + result.stderr)
         self.assertIn('Running dev-server commit: abcdef', result.stdout)
+
+    def test_reports_the_backup_path_and_readable_size(self):
+        result = self.run_deploy()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('/home/ysc/lite3-dev-server-backup-test.tar.gz', result.stdout)
+        self.assertIn('1.4 MB', result.stdout)
 
     def test_missing_running_identity_is_reported_without_inventing_a_commit(self):
         for value in ('unknown', 'abcdef-not-a-full-commit'):
@@ -157,6 +200,33 @@ class DeployScriptTests(unittest.TestCase):
         self.assertIn('Running dev-server commit: abcdef', result.stdout)
         self.assertNotIn('Deployed build:', result.stdout)
 
+    def test_control_that_becomes_active_after_upload_blocks_restart(self):
+        result = self.run_deploy(FAKE_ACTIVE_AFTER_DEPLOY='1')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('Deployed build:', result.stdout)
+        self.assertIn('Deployment stopped:', result.stderr)
+        self.assertFalse((self.root / 'restarted').exists())
+
+    def test_backup_failure_blocks_upload(self):
+        result = self.run_deploy(FAKE_FAILURE='backup')
+        self.assertEqual(result.returncode, 22, result.stderr)
+        self.assertFalse((self.root / 'deployed').exists())
+        self.assertFalse((self.root / 'restarted').exists())
+
+    def test_missing_build_identifier_blocks_restart(self):
+        result = self.run_deploy(FAKE_FAILURE='missing-build')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('[error]', result.stderr)
+        self.assertFalse((self.root / 'restarted').exists())
+
+    def test_active_legacy_service_is_stopped_with_a_warning(self):
+        result = self.run_deploy(FAKE_LEGACY_STATE='active')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('[warning]', result.stderr)
+        self.assertIn('systemctl stop lite3-camera-server.service',
+                      (self.root / 'ssh.log').read_text(encoding='utf-8'))
+        self.assertTrue((self.root / 'restarted').exists())
+
     def test_active_hardware_arm_operation_blocks_deployment(self):
         for phase in ('preflight', 'moving', 'stopping'):
             with self.subTest(phase=phase):
@@ -172,13 +242,67 @@ class DeployScriptTests(unittest.TestCase):
         self.assertIn('Running dev-server commit: unknown', result.stdout)
         self.assertFalse((self.root / 'ssh.log').exists())
 
+    def test_missing_git_gives_an_install_hint(self):
+        (self.bin / 'git').unlink()
+        (self.bin / 'python3').symlink_to(sys.executable)
+        env = self.environment(PATH=str(self.bin), FAKE_SOCKET_GONE='1')
+        result = subprocess.run([sys.executable, str(SCRIPT)], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Install Git', result.stderr)
+
     def test_dry_run_does_not_claim_that_a_deployment_occurred(self):
         result = self.run_deploy('--dry-run')
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('[info]', result.stdout)
+        self.assertIn('Cloning', result.stdout)
+        self.assertIn('fixture-repository', result.stdout)
+        self.assertLess(result.stdout.index('Cloning'), result.stdout.index('Upstream revision:'))
+        self.assertNotIn('\x1b[', result.stdout)
         self.assertNotIn('✅', result.stdout + result.stderr)
         self.assertNotIn('❌', result.stdout + result.stderr)
         self.assertNotIn('Running dev-server commit:', result.stdout)
         self.assertFalse((self.root / 'ssh.log').exists())
+
+    @unittest.skipIf(os.name == 'nt', 'The terminal check requires a POSIX pseudo-terminal')
+    def test_terminal_displays_colored_log_levels(self):
+        env = self.environment(TERM='xterm')
+        env.pop('NO_COLOR', None)
+        master, slave = pty.openpty()
+        try:
+            result = subprocess.run([sys.executable, str(SCRIPT), '--dry-run'], env=env, stdout=slave,
+                                    stderr=slave, timeout=15)
+            output = os.read(master, 65536).decode('utf-8')
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn('\x1b[', output)
+        self.assertIn('[info]', output)
+
+    @unittest.skipIf(os.name == 'nt', 'The prompt check requires POSIX pipe selection')
+    def test_password_prompt_is_visible_before_the_user_responds(self):
+        process = subprocess.Popen([sys.executable, str(SCRIPT)], env=self.environment(FAKE_PROMPT='1'),
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        output = b''
+        try:
+            deadline = time.monotonic() + 10
+            while b'Sudo password: ' not in output:
+                remaining = deadline - time.monotonic()
+                self.assertGreater(remaining, 0, output)
+                ready, _, _ = select.select([process.stdout], [], [], remaining)
+                self.assertTrue(ready, output)
+                chunk = os.read(process.stdout.fileno(), 4096)
+                self.assertTrue(chunk, output)
+                output += chunk
+            process.stdin.write(b'test-response\n')
+            process.stdin.flush()
+            remaining_output, stderr = process.communicate(timeout=15)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+        self.assertEqual(process.returncode, 0, (output + remaining_output, stderr))
 
 
 if __name__ == '__main__':

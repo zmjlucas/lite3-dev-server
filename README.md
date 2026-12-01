@@ -1,3 +1,5 @@
+![Lite3 Dev Server banner featuring a quadruped robot](docs/user/assets/images/lite3-dev-server-banner.png)
+
 # Lite3 Dev Server
 
 [![CI](https://github.com/zmjlucas/lite3-dev-server/actions/workflows/ci.yml/badge.svg)](https://github.com/zmjlucas/lite3-dev-server/actions/workflows/ci.yml)
@@ -28,13 +30,17 @@ Use `lite3-deploy` to automatically deploy the service to a Lite3 robot:
 lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1
 ```
 
-After the service is deployed, you are good to go. The client connection will be opened on initializing `AsyncManagedClient('http://192.168.1.103:8080')`.
+After deployment, create an `AsyncManagedClient('http://192.168.1.103:8080')`. The client connects when an operation is requested.
 
 If you are using a USB connection for Hotspot Wi-fi, you should use the following command to setup a SSH tunnel. The following command directs traffic from `localhost:18080` to `192.168.1.103:8080`:
 
 ```bash
 lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 --existing-only --url-only --local-port 18080
 ```
+
+## Errors and logging
+
+HTTP connection failures produce a separate diagnosis on stderr, including SSH tunnel guidance for USB hotspot routes. Managed results and exceptions retain their original error reasons. Warnings and errors use colored levels in interactive terminals; redirected output stays plain text. To include HTTP request events, call `lite3_dev_server.configure_logging(level="DEBUG")`. See the [logging guide](docs/user/logging.md) for configuration and troubleshooting.
 
 ## Documentation
 

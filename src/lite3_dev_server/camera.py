@@ -1,8 +1,9 @@
 """Synchronous camera HTTP v1 client; Python 3.8+, standard library only."""
 from email.message import Message
 from dataclasses import dataclass
-from http.client import HTTPException, HTTPMessage, HTTPResponse
+from http.client import HTTPException, HTTPMessage, HTTPResponse, IncompleteRead
 import json
+import logging
 import math
 import re
 import struct
@@ -14,11 +15,14 @@ from urllib.parse import quote, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from . import _responses
+from ._diagnostics import diagnose_http_error
+from ._logging import safe_log
 from .api import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, CameraHealth, CameraKind, CameraSourceCatalog
 from .client import _NoRedirect, _parse_json_float, _unique_json_object
 
 
 _Reply = TypeVar('_Reply')
+_LOGGER = logging.getLogger('lite3_dev_server.http')
 _HTTPResponse = Union[HTTPResponse, HTTPError]
 _FAILURES = (URLError, OSError, HTTPException, ValueError, RecursionError)
 _MAX_JSON = 65536
@@ -111,7 +115,7 @@ def _read_bounded(response: _HTTPResponse, maximum: int) -> bytes:
         chunk = response.read(min(65536, maximum + 1 - len(data)))
         if not chunk:
             if expected is not None and len(data) != expected:
-                raise ValueError('Truncated camera response')
+                raise IncompleteRead(bytes(data), expected - len(data))
             return bytes(data)
         data.extend(chunk)
     raise ValueError('Camera response exceeds the size limit')
@@ -142,8 +146,10 @@ class CameraStream(Iterator[bytes]):
     Each iterator is intended for consumption by one thread.
     """
 
-    def __init__(self, response: _HTTPResponse, boundary: bytes, max_frame_bytes: int) -> None:
+    def __init__(self, response: _HTTPResponse, boundary: bytes, max_frame_bytes: int,
+                 *, origin: Optional[str] = None) -> None:
         self._response = response
+        self._origin = origin
         self._boundary = b'--' + boundary
         self._max_frame_bytes = max_frame_bytes
         self._closed = False
@@ -179,7 +185,7 @@ class CameraStream(Iterator[bytes]):
         while len(data) < size:
             chunk = self._response.read(size - len(data))
             if not chunk:
-                raise ValueError('Truncated MJPEG frame')
+                raise IncompleteRead(bytes(data), size - len(data))
             data.extend(chunk)
         return bytes(data)
 
@@ -214,6 +220,7 @@ class CameraStream(Iterator[bytes]):
             return frame
         except _FAILURES as error:
             self.close()
+            diagnose_http_error(self._origin, error)
             raise CameraClientError('Camera stream failed: ' + str(error),
                                     _response_status(self._response)) from None
 
@@ -253,6 +260,7 @@ class CameraClient:
               request_timeout: Optional[float] = None) -> _HTTPResponse:
         response: Optional[_HTTPResponse] = None
         try:
+            safe_log(_LOGGER, logging.DEBUG, 'Camera request %s %s', 'POST' if body is not None else 'GET', path)
             headers = {'Accept': accept}
             data = None
             if body is not None:
@@ -266,8 +274,10 @@ class CameraClient:
                 response = rejected
             if _single_header(response.headers, CAMERA_PROTOCOL_HEADER) != CAMERA_PROTOCOL_VERSION:
                 raise ValueError('Unsupported Lite3 camera protocol version')
+            safe_log(_LOGGER, logging.DEBUG, 'Camera request %s returned HTTP %s', path, _response_status(response))
             return response
         except _FAILURES as error:
+            diagnose_http_error(self.url, error)
             status = _response_status(response) if response is not None else None
             if response is not None:
                 response.close()
@@ -287,6 +297,8 @@ class CameraClient:
                     _raise_rejection(value, status)
                 return validate(value)
             except _FAILURES as error:
+                if status == 200:
+                    diagnose_http_error(self.url, error)
                 raise CameraClientError('Invalid camera response: ' + str(error), status) from None
 
     def sources(self) -> CameraSourceCatalog:
@@ -328,6 +340,8 @@ class CameraClient:
         except BaseException as error:
             response.close()
             if isinstance(error, _FAILURES):
+                if _response_status(response) == 200:
+                    diagnose_http_error(self.url, error)
                 raise CameraClientError('Invalid camera response: ' + str(error),
                                         _response_status(response)) from None
             raise
@@ -341,6 +355,7 @@ class CameraClient:
                     raise ValueError('Empty JPEG snapshot')
                 return frame
             except _FAILURES as error:
+                diagnose_http_error(self.url, error)
                 raise CameraClientError('Camera snapshot failed: ' + str(error),
                                         _response_status(response)) from None
 
@@ -384,6 +399,7 @@ class CameraClient:
                     raise ValueError('Unexpected bytes after camera image')
                 return CameraFrame(data[:image_length], kind, response_source_id, depth)
             except _FAILURES as error:
+                diagnose_http_error(self.url, error)
                 raise CameraClientError('Invalid camera frame: ' + str(error),
                                         _response_status(response)) from None
 
@@ -499,7 +515,7 @@ class CameraClient:
             if (not re.fullmatch(rb"[0-9A-Za-z'()+_,./:=? -]{1,70}", boundary) or
                     boundary.endswith(b' ')):
                 raise ValueError('Invalid MJPEG boundary parameter')
-            return CameraStream(response, boundary, self.max_frame_bytes)
+            return CameraStream(response, boundary, self.max_frame_bytes, origin=self.url)
         except BaseException as error:
             response.close()
             if isinstance(error, _FAILURES):

@@ -1,0 +1,14 @@
+/* Frame the robot from the banner as the documentation logo. */
+.md-header__button.md-logo img,
+.md-nav .md-nav__title[for="__drawer"] .md-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 8.3% center;
+}
+
+.md-header__button.md-logo img {
+  width: 1.2rem;
+  height: 1.2rem;
+  transform: scale(1.3);
+}

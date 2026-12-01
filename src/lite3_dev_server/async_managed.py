@@ -1,5 +1,6 @@
 """Awaitable managed actions backed by the shared bounded execution engine."""
 import asyncio
+from contextvars import copy_context
 from functools import partial
 import sys
 from types import TracebackType
@@ -102,7 +103,9 @@ class AsyncManagedClient:
         loop = self._event_loop()
         if self._closed:
             raise RuntimeError('Async managed client is closed')
-        pending = loop.run_in_executor(None, partial(self._managed.get_camera_frame, kind, timeout=timeout))
+        context = copy_context()
+        pending = loop.run_in_executor(None, context.run,
+                                       partial(self._managed.get_camera_frame, kind, timeout=timeout))
         self._camera_pending.add(pending)
         try:
             try:
@@ -121,7 +124,8 @@ class AsyncManagedClient:
             raise RuntimeError('Async managed client is closed or already executing')
         steps, execution = self._managed._begin(actions, policy, timeout)
         try:
-            pending = loop.run_in_executor(None, self._managed._execute, steps, execution)
+            context = copy_context()
+            pending = loop.run_in_executor(None, context.run, self._managed._execute, steps, execution)
         except BaseException:
             self._managed._end(execution)
             raise

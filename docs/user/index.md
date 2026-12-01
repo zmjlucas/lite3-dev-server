@@ -6,6 +6,7 @@ Lite3 Dev Server connects your programs to a Lite3 robot, its cameras, and an R5
 
 - [Try the local simulator](getting-started.md) to open the control console without connecting a robot.
 - [Get to know the arm](arm.md) and try a joint movement in simulation.
+- [Read errors and configure logging](logging.md) for HTTP diagnostics and terminal output.
 - [Connect and deploy](https://github.com/zmjlucas/lite3-dev-server#quick-start) using the project's quick start.
 - [View and select cameras](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md) using the camera guide.
 

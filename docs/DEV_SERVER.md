@@ -48,7 +48,7 @@ The console labels the environment separately from control mode. It distinguishe
 
 The launcher captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
 
-After installing the Python package, use `lite3-deploy` to fetch upstream `main`, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. The command needs Bash, Git, Python 3, `ssh` and `scp`. It needs access to the upstream repository and the robot.
+After installing the Python package, use `lite3-deploy` to fetch upstream `main`, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, Git, `ssh` and `scp`. The perception host needs Python 3 and Bash. The command needs access to the upstream repository and the robot.
 
 ```bash
 lite3-deploy --dry-run
@@ -122,7 +122,7 @@ The decoder accepts two exact `0x0901` layouts: the legacy 200-byte `RobotState`
 
 The legacy startup report `basic_state=98` exposes `initialization="awaiting_first_stand"`, with `posture="unknown"` and `motion_ready=false`. On the inspected Deeprcs 2.0.153 firmware, this value masks posture while `first_back_zero_flag` is clear; the stand command handler sets that flag before physical completion. A fresh, balanced, stationary legacy report with gait 0 can therefore authorize one standing request. Both lying requests still require a known posture. The writer rechecks the same source immediately before dispatch and waits for newer stationary standing feedback before enabling movement. Native 208-byte state 98 remains unsupported. Wire layout recognition does not identify firmware version; the cold-start transition still requires hardware acceptance testing on each deployed firmware.
 
-Rejections include the posture stage, raw state values, feedback age and initialization state. Managed clients add SSH tunnel guidance to transport failures; HTTP posture conflicts retain the server diagnosis.
+Rejections include the posture stage, raw state values, feedback age and initialization state. Connection failures produce a separate logged diagnosis with SSH tunnel guidance. HTTP posture conflicts retain the server diagnosis.
 
 R5 is attached by USB to the perception host. Normally the server owns serial locally, avoiding per-command SSH. If the server runs on another Linux host and needs remote serial access to the perception host, configure `--arm-host ysc@192.168.1.103` with verified OpenSSH configuration/known hosts and noninteractive authentication. One fixed persistent helper handles serialized queries and target writes. Opening serial occurs on the first arm read or action; no background scan or automatic reconnect opens it. A failed session requires explicit `arm/reconnect` before another read or action. DTR/RTS are cleared before opening; opening may still reset a controller, so confirm its behavior on the device. Exclusive serial locking does not prevent unrelated software that ignores locks.
 

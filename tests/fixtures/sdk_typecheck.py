@@ -273,3 +273,9 @@ def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLe
 async def async_speed_level_actions(robot: AsyncManagedClient, level: SpeedLevel) -> SequenceResult:
     await robot.setSpeed(level)
     return await robot.run_sequence([SetSpeed(), DogAction('backward')], policy='completed_only')
+
+
+def logging_configuration() -> bool:
+    from lite3_dev_server import configure_logging, flush_logging
+    configure_logging(level='DEBUG', color=False)
+    return flush_logging(timeout=1.0)

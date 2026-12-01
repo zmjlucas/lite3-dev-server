@@ -1,11 +1,13 @@
 """Cold boot state 98 must permit one guarded stand before managed movement."""
 import asyncio
+from contextlib import redirect_stderr
+from io import StringIO
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
 from src import control, dog_state
-from src.lite3_dev_server import AsyncManagedClient, DogAction
+from src.lite3_dev_server import AsyncManagedClient, DogAction, flush_logging
 from src.lite3_dev_server.preflight import check_preflight
 from tests.dog_hardware_fixture import captured_startup, hardware_controller
 from test_control import Clock, DatagramSink
@@ -139,13 +141,17 @@ class StartupPostureTests(unittest.TestCase):
 class StartupManagedTests(unittest.TestCase):
     def test_transport_failure_retains_connection_hint(self):
         with hardware_controller() as (_, _, endpoint):
-            with patch.object(endpoint, 'open', side_effect=URLError('connection refused')):
+            diagnostic = StringIO()
+            failure = URLError(ConnectionRefusedError(61, 'connection refused'))
+            with redirect_stderr(diagnostic), patch.object(endpoint, 'open', side_effect=failure):
                 async def run():
                     async with AsyncManagedClient('http://offline.invalid') as robot:
                         return await robot.run(DogAction('forward'), timeout=1)
                 result = asyncio.run(run())
                 self.assertEqual(result.phase, 'unknown')
-                self.assertIn('SSH tunnel', result.reason)
+                self.assertEqual(result.reason, 'Control request failed: ' + str(failure))
+                self.assertTrue(flush_logging(timeout=1))
+            self.assertIn('SSH tunnel', diagnostic.getvalue())
 
     def test_async_forward_from_captured_startup_waits_for_standing(self):
         with hardware_controller() as (service, sink, endpoint):

@@ -18,6 +18,7 @@ from .api import (
 )
 from .camera import CameraClient, CameraFrame
 from .client import DevClient, DevClientError
+from ._logging import flush_diagnostics
 from .validation import _validate_parameters, validate_arm_jog, validate_dog_action, validate_speed_level
 
 
@@ -368,7 +369,6 @@ class ManagedClient:
             raise ValueError('lease_policy must be fail or wait')
         self._client = DevClient(url, timeout=request_timeout)
         self._camera = CameraClient(url)
-        self._url = url
         self._owner = owner
         self._request_timeout = request_timeout
         self._poll_interval = poll_interval
@@ -384,20 +384,8 @@ class ManagedClient:
                  body: Optional[Mapping[str, object]] = None) -> _Response:
         execution.check()
         remaining = execution.deadline - time.monotonic()
-        try:
-            return self._client._request(path, validate, body,
-                                         timeout=min(self._request_timeout, max(0.001, remaining)))
-        except DevClientError as error:
-            if error.code != 'transport_error':
-                raise
-            message = (
-                '{}\n\nIf you are using a Hotspot with usb connection, '
-                'create a SSH tunnel first using:\n'
-                'lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 '
-                '--existing-only --url-only --local-port 18080\n'
-                'and replace {} with `http://127.0.0.1:18080`.'.format(error, self._url)
-            )
-            raise DevClientError(message, error.status, error.code) from None
+        return self._client._request(path, validate, body,
+                                     timeout=min(self._request_timeout, max(0.001, remaining)))
 
     def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Prepare, submit once and await one action; timeout includes preparation."""
@@ -489,6 +477,9 @@ class ManagedClient:
             return SequenceResult('unknown', tuple(results), str(error))
         finally:
             self._end(execution)
+            # The lease cleanup is complete. Let a ready diagnostic reach the
+            # terminal before the caller handles the returned result.
+            flush_diagnostics(0.05)
 
     @staticmethod
     def _batch_limit(steps: Sequence[ManagedAction], state: ControlStatus) -> int:
