@@ -24,7 +24,7 @@ else:
 
 if TYPE_CHECKING:
     from typing import Any, Dict, Literal, Optional, Tuple, Union
-    from lite3_dev_server.api import (
+    from lite3_dev_server._wire import (
         AcquireResponse, ArmJoint, ControlMode, ControlStatus, DogPhase, Environment, VelocityAxis,
         VelocityLimit, ArmOperation, DogActionStatus, DogPostureName, DogPostureStatus, SpeedLevel,
     )

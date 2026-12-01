@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from typing import Any, Literal, Optional
-    from lite3_dev_server.api import (
+    from lite3_dev_server._wire import (
         ArmCachedFeedback, ArmGatewayReconnect, ArmObservationStatus, ArmSample, ObservedArmState,
     )
 

@@ -33,7 +33,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             for color in (False, True):
                 sdk.configure_logging(color=color)
                 stream = io.StringIO()
-                with redirect_stderr(stream), patch('lite3_dev_server.client.build_opener', return_value=Refused()):
+                with redirect_stderr(stream), patch('lite3_dev_server._client.build_opener', return_value=Refused()):
                     try:
                         sdk.DevClient('http://127.0.0.1:8080').status()
                     except sdk.DevClientError as error:
@@ -45,7 +45,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             structured = io.StringIO()
             logger = logging.getLogger('lite3_dev_server')
             logger.handlers = [logging.StreamHandler(structured)]
-            with patch('lite3_dev_server.client.build_opener', return_value=Refused()):
+            with patch('lite3_dev_server._client.build_opener', return_value=Refused()):
                 try:
                     sdk.DevClient('http://127.0.0.1:8080').status()
                 except sdk.DevClientError:

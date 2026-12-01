@@ -43,6 +43,10 @@ OBSERVER = r"""
   try {
     await until(() => $('connection').textContent.includes('在线'), 'status');
     assert($('environment')?.textContent.includes('dist'), 'distribution environment must be labeled separately');
+    for (const [short, name] of Object.entries({b: 'base', s: 'shoulder', e: 'elbow', w: 'wrist', h: 'hand'})) {
+      assert($('arm-target-' + short).parentElement.textContent.trim() === name, 'full target name: ' + name);
+      assert(joint(short).getAttribute('aria-label').startsWith(name + ' '), 'full joint label: ' + name);
+    }
     assert($('mode').textContent.includes('硬件'), 'distribution hardware mode must be shown');
     assert(!visible(joint('e')) && !visible($('arm-stop')) && !visible($('arm-operation')),
       'distribution must hide arm diagnostics');

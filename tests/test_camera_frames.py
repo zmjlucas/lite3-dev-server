@@ -71,7 +71,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
                     self.assertEqual((wide.image, arm.image, front.image),
                                      (b'wide-jpeg', b'arm-jpeg', b'front-jpeg'))
                     self.assertEqual(front.depth.data, DEPTH)
-                    self.assertEqual(sdk.CameraClient(self.url).sources()['selected'], 'front')
+                    self.assertEqual(sdk.CameraClient(self.url).sources().selected, 'front')
 
         asyncio.run(check())
         self.assertCountEqual(self.capture_starts, ['realsense', 'rtsp', 'v4l2'])

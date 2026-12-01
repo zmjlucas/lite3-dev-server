@@ -161,7 +161,7 @@ class ManagedEndpoint:
 class ManagedClientTests(unittest.TestCase):
     def setUp(self):
         self.endpoint = ManagedEndpoint()
-        patcher = patch('lite3_dev_server.client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -215,14 +215,14 @@ class ManagedClientTests(unittest.TestCase):
             return state, dog, speed, arm, sample, dog_action, operation
 
         state, dog, speed, arm, sample, dog_action, operation = asyncio.run(observe())
-        self.assertEqual((state['dog']['speed_level'], dog['speed_level'], speed),
+        self.assertEqual((state.dog.speed_level, dog.speed_level, speed),
                          ('medium', 'medium', 'medium'))
-        self.assertEqual(arm['position_deg']['e'], 0)
-        self.assertTrue(sample['observed'])
-        self.assertEqual(sample['position_deg']['e'], 3)
-        self.assertEqual(sample['position_deg']['h'], -44.3)
-        self.assertEqual(dog_action['id'], 'action-1')
-        self.assertEqual(operation['operation_id'], 'operation-1')
+        self.assertEqual(arm.position_deg.elbow, 0)
+        self.assertTrue(sample.observed)
+        self.assertEqual(sample.position_deg.elbow, 3)
+        self.assertEqual(sample.position_deg.hand, -44.3)
+        self.assertEqual(dog_action.id, 'action-1')
+        self.assertEqual(operation.operation_id, 'operation-1')
         self.assertEqual(self.endpoint.acquisitions, 0)
         self.assertEqual(self.endpoint.bodies('arm/state'), [{}])
         self.assertEqual(self.endpoint.bodies('dog/action/status'), [{'id': 'action-1'}])
@@ -238,7 +238,7 @@ class ManagedClientTests(unittest.TestCase):
             [sdk.SetSpeed('medium'), DogAction('forward'), sdk.SetSpeed(), DogAction('backward')],
             policy='completed_only', timeout=1)
         self.assertEqual(result.phase, 'completed', result)
-        self.assertEqual([step.status['dog']['speed_level'] for step in result.results],
+        self.assertEqual([step.status.dog.speed_level for step in result.results],
                          ['medium', 'medium', 'low', 'low'])
         self.assertEqual(self.endpoint.count('dog/stand-up-if-not'), 1)
         self.assertEqual(self.endpoint.bodies('dog/set-speed'), [

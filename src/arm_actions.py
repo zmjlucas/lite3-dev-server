@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from typing import Callable, Dict, Optional
-    from lite3_dev_server.api import ArmJoint, SimulatedArmOperation
+    from lite3_dev_server._wire import ArmJoint, SimulatedArmOperation
 
 
 class SimulatedArmActions:

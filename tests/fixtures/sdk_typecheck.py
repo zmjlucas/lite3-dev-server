@@ -1,7 +1,7 @@
 """Static consumer fixture. Copy outside the checkout to check the installed SDK."""
-from typing import Dict, Optional, Tuple
+from typing import Optional, Tuple
 from lite3_dev_server import (
-    ArmCapabilities, ArmJoint, ArmOperation, ControlStatus, DevClient, DevClientError,
+    ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogFeedback, DogPhase,
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
@@ -21,20 +21,20 @@ def isolated_simulation() -> ControlStatus:
 def status_phase(url: str) -> Optional[DogPhase]:
     with DevClient(url) as robot:
         state = robot.status()
-        if state['mode'] == 'disabled':
+        if state.mode == 'disabled':
             return None
-        return state['dog']['phase']
+        return state.dog.phase
 
 
 def jog_in_simulation(robot: DevClient, joint: ArmJoint) -> Optional[ControlStatus]:
     state = robot.status()
-    if state['mode'] != 'hardware':
+    if state.mode != 'hardware':
         return None
-    environment: Environment = state['environment']
-    if environment != 'dev' or not state['arm']['simulated']:
+    environment: Environment = state.environment
+    if environment != 'dev' or not state.arm.simulated:
         return None
     acquired = robot.acquire('typed-client')
-    if acquired['status']['arm']['motion_enabled']:
+    if acquired.status.arm.motion_enabled:
         return robot.arm_jog(joint, delta=Deg(0.5))
     return robot.release()
 
@@ -46,50 +46,48 @@ def arm_elbow(robot: DevClient) -> Optional[float]:
         if error.status == 503:
             return None
         raise
-    positions = state['position_deg']
-    if state['observed'] and positions is not None:
-        return positions['e']
+    positions = state.position_deg
+    if state.observed and positions is not None:
+        return positions.elbow
     return None
 
 
 def arm_diagnostics_capabilities(robot: DevClient) -> Optional[ArmCapabilities]:
     state = robot.status()
-    if state['mode'] == 'hardware' and state['environment'] == 'dev' and not state['arm']['simulated']:
-        return state['arm'].get('capabilities')
+    if state.mode == 'hardware' and state.environment == 'dev' and not state.arm.simulated:
+        return state.arm.capabilities
     return None
 
 
 def poll_arm_operation(robot: DevClient, operation_id: str) -> ArmOperation:
     operation = robot.arm_operation(operation_id)
-    if operation['phase'] in ('preflight', 'moving') and robot.lease is not None:
+    if operation.phase in ('preflight', 'moving') and robot.lease is not None:
         robot.heartbeat()
     return operation
 
 
 def cancel_arm_operation(robot: DevClient) -> Optional[ArmOperation]:
-    return robot.arm_stop()['arm'].get('operation')
+    return robot.arm_stop().arm.operation
 
 
 def start_dog_action(robot: DevClient, name: DogActionName) -> Optional[DogActionStatus]:
     state = robot.status()
-    if state['mode'] != 'hardware':
+    if state.mode != 'hardware':
         return None
-    feedback: DogFeedback = state['dog']['feedback']
-    if not state['dog']['actions_enabled'] or not feedback['fresh']:
+    feedback: DogFeedback = state.dog.feedback
+    if not state.dog.actions_enabled or not feedback.fresh:
         return None
-    return robot.dog_action(name, duration=1.0)['dog']['action']
+    return robot.dog_action(name, duration=1.0).dog.action
 
 
 def dog_action_request(lease: str, seq: int, name: DogActionName) -> DogActionRequest:
-    request: DogActionRequest = {'lease': lease, 'seq': seq, 'name': name, 'duration': 1.0}
-    if name in ('turn_left', 'turn_right'):
-        request['speed'] = .2
-    return request
+    speed = .2 if name in ('turn_left', 'turn_right') else None
+    return DogActionRequest(lease=lease, seq=seq, name=name, duration=1.0, speed=speed)
 
 
 def lookup_dog_action(robot: DevClient, action_id: str) -> DogActionStatus:
-    request: DogActionStatusRequest = {'id': action_id}
-    return robot.dog_action_status(request['id'])
+    request = DogActionStatusRequest(id=action_id)
+    return robot.dog_action_status(request.id)
 
 
 def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
@@ -116,7 +114,7 @@ async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult
             await robot.aclose()
             return SequenceResult(result.phase, (result,), result.reason)
         sequence: SequenceResult = await robot.run_sequence(
-            [ArmJog('e', Deg(.5)), ArmJog('e', Deg(-.5))], policy='completed_only', timeout=15)
+            [ArmJog('elbow', Deg(.5)), ArmJog('elbow', Deg(-.5))], policy='completed_only', timeout=15)
         return sequence
 
 
@@ -139,11 +137,11 @@ def managed_evidence(result: ActionResult) -> Tuple[
 def guarded_action(url: str, target: TargetTransport) -> PreflightResult:
     with DevClient(url, target=target) as robot:
         decision = robot.preflight('acquire')
-        if not decision['ok']:
+        if not decision.ok:
             return decision
         acquired = robot.acquire('guarded-client')
-        decision = robot.preflight('dog/stand', status=acquired['status'])
-        if decision['ok']:
+        decision = robot.preflight('dog/stand', status=acquired.status)
+        if decision.ok:
             robot.stand()
         return decision
 
@@ -166,19 +164,18 @@ async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
 
 
 def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:
-    validate_dog_action(name, duration=1., capabilities=state['dog'].get('capabilities'),
-                        limits=state['dog']['limits'], speed_level=state['dog']['speed_level'])
-    validate_velocity(vx=.1, limits=state['dog']['limits'])
-    validate_arm_jog('e', 1., capabilities=state['arm'].get('capabilities'))
-    parameters: Dict[str, object] = {'name': name, 'duration': 1.}
-    if name in ('turn_left', 'turn_right'):
-        parameters['speed'] = .2
+    validate_dog_action(name, duration=1., capabilities=state.dog.capabilities,
+                        limits=state.dog.limits, speed_level=state.dog.speed_level)
+    validate_velocity(vx=.1, limits=state.dog.limits)
+    validate_arm_jog('elbow', 1., capabilities=state.arm.capabilities)
+    speed = .2 if name in ('turn_left', 'turn_right') else None
+    parameters = DogAction(name, speed=speed, duration=1.)
     return check_preflight(state, 'dog/action', 'simulation', owns_lease=True, parameters=parameters)
 
 
 def error_details(error: DevClientError) -> Optional[str]:
     if isinstance(error, PreflightError):
-        return error.result['reasons'][0]['code']
+        return error.result.reasons[0].code
     code: Optional[str] = error.code
     return code
 
@@ -190,33 +187,33 @@ def installed_build() -> BuildInfo:
 
 
 def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
-    arm = robot.status()['arm']
-    commissioning: Optional[ArmCommissioning] = arm.get('commissioning')
-    if commissioning is None or arm.get('reconnect_required'):
+    arm = robot.status().arm
+    commissioning: Optional[ArmCommissioning] = arm.commissioning
+    if commissioning is None or arm.reconnect_required:
         return None
-    return arm.get('cached_feedback')
+    return arm.cached_feedback
 
 
 def wait_simulated_targets(robot: DevClient) -> Optional[ArmOperation]:
-    accepted: ControlStatus = robot.arm_action({'b': Deg(10.), 'e': Deg(-5.)}, duration=3.,
+    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), elbow=Deg(-5.)), duration=3.,
                                                tolerance=Deg(2.))
-    operation = accepted['arm'].get('operation')
+    operation = accepted.arm.operation
     assert operation is not None
     try:
-        return robot.wait_arm_operation(operation['operation_id'], timeout=5., renew_lease=True)
+        return robot.wait_arm_operation(operation.operation_id, timeout=5., renew_lease=True)
     except DevClientTimeout as error:
         operation_id: str = error.operation_id
-        assert operation_id == operation['operation_id']
+        assert operation_id == operation.operation_id
         return error.operation
 
 
 def arm_action_request(lease: str, seq: int) -> ArmActionRequest:
-    return {'lease': lease, 'seq': seq, 'targets': {'b': 5., 'h': -3.}, 'duration': 2.}
+    return ArmActionRequest(lease=lease, seq=seq, targets=ArmJointValues(base=5., hand=-3.), duration=2.)
 
 
 def camera_health(camera: CameraClient) -> CameraHealthStatus:
     health: CameraHealth = camera.health()
-    return health['status']
+    return health.status
 
 
 def camera_snapshot(camera: CameraClient) -> Optional[bytes]:
@@ -224,7 +221,7 @@ def camera_snapshot(camera: CameraClient) -> Optional[bytes]:
         return camera.snapshot()
     except CameraFrameUnavailable as error:
         health: CameraHealth = error.health
-        status: CameraHealthStatus = health['status']
+        status: CameraHealthStatus = health.status
         if status in ('starting', 'stale', 'error'):
             return None
         raise
@@ -240,7 +237,7 @@ def first_camera_frame(camera: CameraClient) -> bytes:
 
 def select_camera(camera: CameraClient, source: CameraSource) -> CameraSourceCatalog:
     try:
-        return camera.select_source(source['id'])
+        return camera.select_source(source.id)
     except CameraClientError as error:
         status: Optional[int] = error.status
         if status == 409:
@@ -264,8 +261,9 @@ async def read_async_camera(robot: AsyncManagedClient) -> bytes:
     return frame.image
 def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLevel) -> SequenceResult:
     validate_speed_level(level)
-    request: SetSpeedRequest = {'lease': 'lease', 'seq': 1, 'level': level}
-    robot.setSpeed(request['level'])
+    request = SetSpeedRequest(lease='lease', seq=1, level=level)
+    assert request.level is not None
+    robot.setSpeed(request.level)
     managed.setSpeed()
     return managed.run_sequence([SetSpeed(level), DogAction('forward', duration=.5)],
                                 policy='completed_only')

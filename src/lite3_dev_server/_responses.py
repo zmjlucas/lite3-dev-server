@@ -2,7 +2,7 @@
 import math
 from typing import Callable, List, Mapping, Optional, cast, get_args
 
-from .api import (
+from ._wire import (
     AcquireResponse, ArmFeedbackJoint, ArmHardwareOperation, ArmJoint, ArmOperation, ArmReconnectResponse,
     ArmState, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind, CameraSourceCatalog,
     ControlMode, ControlStatus, DogActionName, DogActionStatus, DogCapabilities, DogPhase,

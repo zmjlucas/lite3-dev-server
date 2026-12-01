@@ -12,7 +12,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.assertTrue(hasattr(sdk, 'AsyncManagedClient'), 'SDK must export AsyncManagedClient')
         self.endpoint = ManagedEndpoint()
-        self.patcher = patch('lite3_dev_server.client.build_opener', return_value=self.endpoint)
+        self.patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         self.patcher.start()
         self.client = sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                              poll_interval=.002, heartbeat_interval=.01)
@@ -40,7 +40,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         result = await pending
         self.assertEqual(result.phase, 'completed')
         self.assertEqual(result.action_id, 'action-1')
-        self.assertEqual(result.status['dog']['phase'], 'disarmed')
+        self.assertEqual(result.status.dog.phase, 'disarmed')
 
     async def test_task_cancel_waits_for_cleanup_and_client_can_be_reused(self):
         self.endpoint.complete = False
@@ -62,14 +62,14 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             self.client.get_status(), self.client.get_dog_status(), self.client.get_speed(),
             self.client.get_arm_status(), self.client.get_arm_state(),
             self.client.get_dog_action_status('action-1'), self.client.get_arm_operation('operation-1'))
-        self.assertEqual((status['dog']['speed_level'], dog['speed_level'], gear),
+        self.assertEqual((status.dog.speed_level, dog.speed_level, gear),
                          ('medium', 'medium', 'medium'))
-        self.assertEqual(arm['position_deg']['e'], 0)
-        self.assertEqual(sample['position_deg']['e'], 3)
-        self.assertEqual(sample['position_deg']['h'], -44.3)
-        self.assertTrue(sample['observed'])
-        self.assertEqual(action['id'], 'action-1')
-        self.assertEqual(operation['operation_id'], 'operation-1')
+        self.assertEqual(arm.position_deg.elbow, 0)
+        self.assertEqual(sample.position_deg.elbow, 3)
+        self.assertEqual(sample.position_deg.hand, -44.3)
+        self.assertTrue(sample.observed)
+        self.assertEqual(action.id, 'action-1')
+        self.assertEqual(operation.operation_id, 'operation-1')
         with self.assertRaises(sdk.DevClientError) as error:
             await self.client.get_dog_action_status('missing')
         self.assertEqual(error.exception.status, 404)
@@ -99,7 +99,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.endpoint.complete = True
         self.assertEqual((await run).phase, 'completed')
         release.set()
-        self.assertEqual((await read)['position_deg']['w'], 4)
+        self.assertEqual((await read).position_deg.wrist, 4)
 
     async def test_failed_arm_observation_leaves_an_active_action_running(self):
         self.endpoint.complete = False

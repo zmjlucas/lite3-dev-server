@@ -138,21 +138,21 @@
       <p id="arm-operation" class="mono muted" data-arm-diagnostics hidden>当前无动作。</p>
       <p id="arm-caption" class="muted">读取会建立串口 / SSH 会话；失败后须手动重连。</p>
       <table aria-label="机械臂关节状态"><thead><tr><th>关节</th><th>角度 °</th><th id="arm-jog-mode" data-arm-diagnostics hidden>点动</th></tr></thead><tbody>
-        <tr><td>基座 b</td><td id="joint-b" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="b" data-delta="-1" disabled aria-label="基座减一度">−</button><button data-joint="b" data-delta="1" disabled aria-label="基座加一度">+</button></td></tr>
-        <tr><td>肩 s</td><td id="joint-s" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="s" data-delta="-1" disabled aria-label="肩减一度">−</button><button data-joint="s" data-delta="1" disabled aria-label="肩加一度">+</button></td></tr>
-        <tr><td>肘 e</td><td id="joint-e" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="e" data-delta="-1" disabled aria-label="肘减一度">−</button><button data-joint="e" data-delta="1" disabled aria-label="肘加一度">+</button></td></tr>
-        <tr><td>腕 w</td><td id="joint-w" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="w" data-delta="-1" disabled aria-label="腕减一度">−</button><button data-joint="w" data-delta="1" disabled aria-label="腕加一度">+</button></td></tr>
-        <tr><td>夹爪 h</td><td id="joint-h" class="mono">未知</td><td data-arm-diagnostics hidden><button data-joint="h" data-delta="-1" disabled aria-label="夹爪减一度">−</button><button data-joint="h" data-delta="1" disabled aria-label="夹爪加一度">+</button></td></tr>
+        <tr><td>基座 base</td><td id="joint-b" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="b" data-delta="-1" disabled aria-label="基座减一度">−</button><button data-joint="b" data-delta="1" disabled aria-label="基座加一度">+</button></td></tr>
+        <tr><td>肩 shoulder</td><td id="joint-s" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="s" data-delta="-1" disabled aria-label="肩减一度">−</button><button data-joint="s" data-delta="1" disabled aria-label="肩加一度">+</button></td></tr>
+        <tr><td>肘 elbow</td><td id="joint-e" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="e" data-delta="-1" disabled aria-label="肘减一度">−</button><button data-joint="e" data-delta="1" disabled aria-label="肘加一度">+</button></td></tr>
+        <tr><td>腕 wrist</td><td id="joint-w" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="w" data-delta="-1" disabled aria-label="腕减一度">−</button><button data-joint="w" data-delta="1" disabled aria-label="腕加一度">+</button></td></tr>
+        <tr><td>夹爪 hand</td><td id="joint-h" class="mono">未知</td><td data-arm-diagnostics hidden><button data-joint="h" data-delta="-1" disabled aria-label="夹爪减一度">−</button><button data-joint="h" data-delta="1" disabled aria-label="夹爪加一度">+</button></td></tr>
       </tbody></table>
       <div data-arm-diagnostics hidden>
         <h3>机械臂动作</h3>
         <div class="row action-controls">
           <label>角度单位<select id="arm-unit" required><option value="">请选择单位</option><option value="deg">角度 (°)</option><option value="rad">弧度 (rad)</option></select></label>
-          <label>b<input id="arm-target-b" type="number" step="any" placeholder="保持"></label>
-          <label>s<input id="arm-target-s" type="number" step="any" placeholder="保持"></label>
-          <label>e<input id="arm-target-e" type="number" step="any" placeholder="保持"></label>
-          <label>w<input id="arm-target-w" type="number" step="any" placeholder="保持"></label>
-          <label>h<input id="arm-target-h" type="number" step="any" placeholder="夹爪"></label>
+          <label>base<input id="arm-target-b" type="number" step="any" placeholder="保持"></label>
+          <label>shoulder<input id="arm-target-s" type="number" step="any" placeholder="保持"></label>
+          <label>elbow<input id="arm-target-e" type="number" step="any" placeholder="保持"></label>
+          <label>wrist<input id="arm-target-w" type="number" step="any" placeholder="保持"></label>
+          <label>hand<input id="arm-target-h" type="number" step="any" placeholder="夹爪"></label>
           <label>最短时长 (秒)<input id="arm-duration" type="number" min="0" step="any" value="1" required></label>
           <label>目标速度 (所选单位/秒)<input id="arm-action-speed" type="number" min="0" step="any" placeholder="默认"></label>
           <label>加速度 (所选单位/秒²)<input id="arm-acceleration" type="number" min="0" step="any" required></label>
@@ -238,7 +238,7 @@ function render() {
     const supported = arm.simulated || capabilities?.joints?.includes(button.dataset.joint);
     button.disabled = !armDiagnostics || !usable || !lease || motionBusy || armBusy || armActive || Boolean(hold) || !arm.motion_enabled || !supported || !$('arm-unit').value || (!arm.simulated && arm.targets_initialized === false);
     const increment = $('arm-unit').value === 'rad' ? '0.01745 rad' : '1°';
-    button.setAttribute('aria-label', `${button.dataset.joint} ${Number(button.dataset.delta) > 0 ? '+' : '−'}${increment}`);
+    button.setAttribute('aria-label', `${({b: 'base', s: 'shoulder', e: 'elbow', w: 'wrist', h: 'hand'})[button.dataset.joint]} ${Number(button.dataset.delta) > 0 ? '+' : '−'}${increment}`);
   }
   $('arm-state').disabled = !hasEnvironment() || state.mode === 'disabled' || armBusy || armActive;
   $('arm-reconnect').disabled = $('arm-state').disabled;

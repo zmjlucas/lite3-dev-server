@@ -231,19 +231,19 @@ from lite3_dev_server import CameraClient, CameraFrameUnavailable
 
 camera = CameraClient("http://192.168.1.103:8080")
 health = camera.health()
-print(health["status"], health["frame_age_s"], health["error"])
+print(health.status, health.frame_age_s, health.error)
 
 try:
     jpeg = camera.snapshot()
 except CameraFrameUnavailable as error:
-    print(error.health["status"], error.health["error"])
+    print(error.health.status, error.health.error)
 else:
     Path("snapshot.jpg").write_bytes(jpeg)
 ```
 
 `health()` returns `CameraHealth` even when the service responds with HTTP 503. Its `status` is `starting` while awaiting the first frame, `live` for a usable frame, `stale` after frame expiry, or `error` for a capture failure. It also reports `source`, nullable `source_id`, nullable `frame_age_s`, nullable `error`, and `generation`. Frame age measures elapsed time at the server; it does not establish end-to-end image latency.
 
-When `snapshot()` or `stream()` initially receives that 503 health response, it raises `CameraFrameUnavailable`. The exception carries the full typed `health` and `status == 503`. Other request, protocol, parsing and transport failures raise `CameraClientError`, with an HTTP `status` when available. The SDK validates known JSON fields and preserves additive fields.
+When `snapshot()` or `stream()` initially receives that 503 health response, it raises `CameraFrameUnavailable`. The exception carries the full typed `health` and `status == 503`. Other request, protocol, parsing and transport failures raise `CameraClientError`, with an HTTP `status` when available. The SDK validates known JSON fields and returns the fields defined by its dataclasses.
 
 ```python
 try:
@@ -253,7 +253,7 @@ try:
             Path("latest.jpg").write_bytes(jpeg)
             break
 except CameraFrameUnavailable as error:
-    print(error.health["status"], error.health["error"])
+    print(error.health.status, error.health.error)
 ```
 
 `CameraStream` yields each JPEG as `bytes`. Exiting `with` releases the response connection, including early breaks and application exceptions. Explicit `close()` is also available. A server multipart terminator ends iteration and closes the stream; capture failure, frame expiry, and source switching can each cause this. Inspect `health()` afterward and open another stream when your application is ready. Truncated/malformed streams raise `CameraClientError` and close the response. The SDK leaves retry timing to the application.
@@ -266,13 +266,13 @@ Source selection is a separate, explicit request:
 from lite3_dev_server import CameraClientError
 
 catalog = camera.sources()  # CameraSourceCatalog, containing CameraSource entries
-for source in catalog["sources"]:
-    print(source["id"], source["label"], source["available"], source["error"])
+for source in catalog.sources:
+    print(source.id, source.label, source.available, source.error)
 
 def select_camera(source_id: str) -> None:
     try:
         selected = camera.select_source(source_id)  # Use an ID from this catalog.
-        print(selected["selected"])
+        print(selected.selected)
     except CameraClientError as error:
         print(error.status, str(error))  # Includes the server's unavailable-device reason.
 ```

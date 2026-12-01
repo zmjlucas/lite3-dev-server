@@ -14,7 +14,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import lite3_dev_server
 from lite3_dev_server import (
-    ArmJog, AsyncManagedClient, CameraClient, CameraFrameUnavailable, Deg, DevClient, DevClientError,
+    ArmJog, ArmTargets, ArmPosition, Velocity, AsyncManagedClient, CameraClient, CameraFrameUnavailable, Deg, DevClient, DevClientError,
     ManagedClient, PreflightError, validate_dog_action,
 )
 
@@ -48,29 +48,29 @@ def check_cli(origin):
     result = invoke(action + ['--transport', 'simulated', '--execute'])
     assert result['result']['dog']['action']['phase'] == 'completed'
     assert not result['result']['lease_active']
-    initial_elbow = DevClient(origin).arm_state()['position_deg']['e']
-    result = invoke(['arm', 'jog', 'e', '--delta', '1', '--speed', '2', '--unit', 'deg',
+    initial_elbow = DevClient(origin).arm_state().position_deg.elbow
+    result = invoke(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '2', '--unit', 'deg',
                      '--transport', 'simulated', '--execute'])
-    assert result['result']['arm']['position_deg']['e'] == initial_elbow + 1
+    assert result['result']['arm']['position_deg']['elbow'] == initial_elbow + 1
     assert not invoke([])['result']['lease_active']
 
 
 async def check_async_managed(origin):
     async with AsyncManagedClient(origin) as robot:
-        result = await robot.run(ArmJog('e', Deg(.5)), timeout=5)
+        result = await robot.run(ArmJog('elbow', Deg(.5)), timeout=5)
         assert result.phase == 'completed', result
-        sequence = await robot.run_sequence([ArmJog('e', Deg(-.5))], policy='completed_only', timeout=5)
+        sequence = await robot.run_sequence([ArmJog('elbow', Deg(-.5))], policy='completed_only', timeout=5)
         assert sequence.phase == 'completed', sequence
-        assert sequence.results[0].status['arm']['position_deg']['e'] == 1.5
+        assert sequence.results[0].status.arm.position_deg.elbow == 1.5
         assert await robot.get_speed() == 'medium'
-        assert (await robot.get_dog_status())['speed_level'] == 'medium'
-        assert (await robot.get_arm_status())['position_deg']['e'] == 1.5
+        assert (await robot.get_dog_status()).speed_level == 'medium'
+        assert (await robot.get_arm_status()).position_deg.elbow == 1.5
         sample = await robot.get_arm_state()
-        assert sample['observed'] is False
-        assert sample['position_deg']['h'] == -3.
+        assert sample.observed is False
+        assert sample.position_deg.hand == -3.
     with ManagedClient(origin) as robot:
         assert await robot.get_speed() == 'medium'
-        assert (await robot.get_arm_state())['position_deg']['e'] == 1.5
+        assert (await robot.get_arm_state()).position_deg.elbow == 1.5
 
 
 def main():
@@ -103,10 +103,10 @@ def main():
             assert response.headers['X-Lite3-Build'] == deployed['build_id']
         camera = CameraClient(origin)
         health = camera.health()
-        assert health['source'] == 'none'
-        assert health['status'] == 'starting'
-        assert health['frame_age_s'] is None
-        assert camera.sources() == {'sources': [], 'selected': None}
+        assert health.source == 'none'
+        assert health.status == 'starting'
+        assert health.frame_age_s is None
+        assert camera.sources().sources == [] and camera.sources().selected is None
         for read_frame in (camera.snapshot, camera.stream):
             try:
                 read_frame()
@@ -115,32 +115,32 @@ def main():
                 assert error.health == health
             else:
                 raise AssertionError('Camera without capture returned a frame')
-        assert validate_dog_action('turn_left', .1, 1.) == {'vx': 0., 'vy': 0., 'yaw': -.1}
+        assert validate_dog_action('turn_left', .1, 1.) == Velocity(vx=0., vy=0., yaw=-.1)
         with DevClient(origin, target='hardware') as wrong_target:
-            assert not wrong_target.preflight('acquire')['ok']
+            assert not wrong_target.preflight('acquire').ok
             try:
                 wrong_target.acquire()
             except PreflightError as error:
                 assert error.status is None and error.code is None
-                assert error.result['reasons'][0]['code'] == 'transport_mismatch'
+                assert error.result.reasons[0].code == 'transport_mismatch'
             else:
                 raise AssertionError('Hardware target acquired simulated service')
         with DevClient(origin, target='simulation') as robot:
             status = robot.status()
-            assert status['mode'] == 'hardware'
-            assert status['environment'] == 'dev'
-            assert status['dog']['simulated']
+            assert status.mode == 'hardware'
+            assert status.environment == 'dev'
+            assert status.dog.simulated
             acquired = robot.acquire('installed-wheel')
-            assert acquired['status']['lease_active']
-            assert robot.preflight('dog/stand', status=acquired['status'])['ok']
-            assert not robot.preflight('dog/action', status=acquired['status'])['ok']
+            assert acquired.status.lease_active
+            assert robot.preflight('dog/stand', status=acquired.status).ok
+            assert not robot.preflight('dog/action', status=acquired.status).ok
             try:
                 robot.dog_action_status('unknown-action')
             except DevClientError as error:
                 assert error.status == 404
             else:
                 raise AssertionError('Unknown dog action resolved')
-            assert robot.lease == acquired['lease']
+            assert robot.lease == acquired.lease
             observer = DevClient(origin)
             try:
                 observer.acquire('conflicting-wheel-client')
@@ -149,30 +149,30 @@ def main():
                 assert error.code == 'conflict'
             else:
                 raise AssertionError('Second client acquired an occupied lease')
-            robot.arm_jog('e', Deg(1))
-            assert robot.arm_state()['position_deg']['e'] == 1
-            accepted = robot.arm_action({'b': Deg(5), 'h': Deg(-3)}, duration=.15)
-            operation = accepted['arm']['operation']
+            robot.arm_jog('elbow', Deg(1))
+            assert robot.arm_state().position_deg.elbow == 1
+            accepted = robot.arm_action(ArmTargets(base=Deg(5), hand=Deg(-3)), duration=.15)
+            operation = accepted.arm.operation
             assert operation is not None
-            result = robot.wait_arm_operation(operation['operation_id'], timeout=3)
-            assert result['phase'] == 'completed'
-            assert robot.arm_state()['position_deg'] == dict(b=5., s=0., e=1., w=0., h=-3.)
-            assert robot.setSpeed('medium')['dog']['speed_level'] == 'medium'
+            result = robot.wait_arm_operation(operation.operation_id, timeout=3)
+            assert result.phase == 'completed'
+            assert robot.arm_state().position_deg == ArmPosition(base=5., shoulder=0., elbow=1., wrist=0., hand=-3.)
+            assert robot.setSpeed('medium').dog.speed_level == 'medium'
             robot.stand()
             deadline = time.monotonic() + 10
-            while not robot.preflight('dog/action')['ok']:
+            while not robot.preflight('dog/action').ok:
                 assert time.monotonic() < deadline, 'Preparation timed out'
                 robot.heartbeat()
                 time.sleep(.1)
-            assert robot.forward(duration=.2)['dog']['action']['phase'] == 'running'
-            assert not robot.arm_stop()['lease_active']
+            assert robot.forward(duration=.2).dog.action.phase == 'running'
+            assert not robot.arm_stop().lease_active
             assert robot.lease is None
-            assert robot.estop()['estop']
-            revision = robot.status()['safety_revision']
-            assert not robot.reset(revision)['estop']
+            assert robot.estop().estop
+            revision = robot.status().safety_revision
+            assert not robot.reset(revision).estop
         with ManagedClient(origin, owner='installed-managed-wheel') as managed:
             result = managed.run_sequence(
-                [ArmJog('e', delta=Deg(1.0)), ArmJog('e', delta=Deg(-0.5))],
+                [ArmJog('elbow', delta=Deg(1.0)), ArmJog('elbow', delta=Deg(-0.5))],
                 policy='completed_only', timeout=10,
             )
             assert result.phase == 'completed', result
@@ -184,12 +184,12 @@ def main():
                 assert step.operation is None
                 assert step.cleanup_error is None, step
                 assert step.status is not None
-            assert result.results[0].status['arm']['position_deg']['e'] == 2
-            assert result.results[1].status['arm']['position_deg']['e'] == 1.5
+            assert result.results[0].status.arm.position_deg.elbow == 2
+            assert result.results[1].status.arm.position_deg.elbow == 1.5
         asyncio.run(check_async_managed(origin))
         with DevClient(origin) as observer:
-            assert observer.arm_state()['position_deg']['e'] == 1.5
-            assert not observer.status()['lease_active']
+            assert observer.arm_state().position_deg.elbow == 1.5
+            assert not observer.status().lease_active
         check_cli(origin)
         print('PASS: installed SDK provenance, camera, preflight, actions, managed sequence and CLI')
     finally:

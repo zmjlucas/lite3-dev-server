@@ -22,7 +22,7 @@ class CLIOfflineTests(unittest.TestCase):
         command = ['dog', 'forward', '--duration', '1', '--transport', 'simulated']
         cases = [command, ['--exec'] + command, ['dog', '--exec'] + command[1:],
                  command + ['--exec'], command + ['--execut'],
-                 ['arm', 'jog', 'e', '--delta', '1', '--speed', '1', '--transport', 'simulated'],
+                 ['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1', '--transport', 'simulated'],
                  ['reset', '--revision', 'observed', '--transport', 'simulated'],
                  ['dog', 'set-speed', '--transport', 'simulated']]
         for arguments in cases:
@@ -30,14 +30,15 @@ class CLIOfflineTests(unittest.TestCase):
                 self.assert_argument_error(arguments)
 
     def test_arm_motion_requires_unit_and_previews_converted_degrees(self):
-        base = ['arm', 'action', '--b', str(math.pi / 2), '--speed', str(math.pi),
+        base = ['arm', 'action', '--base', str(math.pi / 2), '--speed', str(math.pi),
                 '--acceleration', str(math.pi / 2), '--duration', '1', '--transport', 'simulated', '--dry-run']
         self.assert_argument_error(base)
         code, output, _ = self.invoke(base + ['--unit', 'rad'])
         self.assertEqual(code, 0, output)
         requests = json.loads(output)['result']['requests']
         body = next(item['body'] for item in requests if item['path'] == '/api/arm/action')
-        self.assertAlmostEqual(body['targets']['b'], 90)
+        self.assertAlmostEqual(body['targets']['base'], 90)
+        self.assertNotIn('b', body['targets'])
         self.assertAlmostEqual(body['speed'], 180)
         self.assertAlmostEqual(body['acceleration'], 90)
         self.assertEqual(body['tolerance'], 1.)
@@ -47,10 +48,12 @@ class CLIOfflineTests(unittest.TestCase):
         body = next(item['body'] for item in requests if item['path'] == '/api/arm/action')
         self.assertAlmostEqual(body['tolerance'], 2.)
         self.assert_argument_error(base + ['--unit', 'rad', '--tolerance', '-1'])
-        code, output, diagnostic = self.invoke(['arm', 'jog', 'e', '--delta', '0.5', '--speed', '2',
+        code, output, diagnostic = self.invoke(['arm', 'jog', 'elbow', '--delta', '0.5', '--speed', '2',
                                                 '--unit', 'deg', '--transport', 'simulated', '--dry-run'])
         self.assertEqual(code, 0, output)
         self.assertIn('unit', diagnostic.lower())
+        self.assert_argument_error(['arm', 'jog', 'e', '--delta', '1', '--speed', '1', '--unit', 'deg',
+                                    '--transport', 'simulated', '--dry-run'])
 
         operation = {'operation_id': 'arm-1', 'phase': 'commanded_unverified',
                      'reason': 'target outside tolerance'}
@@ -62,7 +65,7 @@ class CLIOfflineTests(unittest.TestCase):
         with self.assertRaises(cli._ExecutionError) as error:
             cli._arm_jog(args, client, cli._Cancellation())
         self.assertIs(error.exception.result, operation)
-        code, output, diagnostic = self.invoke(['arm', 'action', '--b', '13', '--unit', 'rad',
+        code, output, diagnostic = self.invoke(['arm', 'action', '--base', '13', '--unit', 'rad',
                                                 '--duration', '1', '--transport', 'simulated', '--dry-run'])
         self.assertEqual(code, 0, output)
         self.assertIn('unit', diagnostic.lower())

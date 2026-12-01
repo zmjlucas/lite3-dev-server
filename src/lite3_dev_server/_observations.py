@@ -1,8 +1,8 @@
 """Typed observation methods shared by the managed clients."""
 from typing import Callable, TypeVar
 
-from .api import ArmOperation, ArmState, ArmStatus, ControlStatus, DogActionStatus, DogStatus, SpeedLevel
-from .client import DevClient
+from ._wire import ArmOperation, ArmState, ArmStatus, ControlStatus, DogActionStatus, DogStatus, SpeedLevel
+from ._client import DevClient
 
 
 _Response = TypeVar('_Response')

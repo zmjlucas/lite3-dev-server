@@ -12,11 +12,11 @@ from urllib.parse import urlsplit
 
 from .angles import Deg, Rad, _degrees
 
-from .api import ArmJoint, ControlStatus, DogActionName
-from .client import DevClient, DevClientError
-from .preflight import check_preflight
+from ._wire import ArmJoint, ControlStatus, DogActionName
+from ._client import DevClient, DevClientError
+from ._preflight import check_preflight
 from ._logging import cli_stderr, safe_log
-from .validation import validate_arm_jog, validate_dog_action
+from ._validation import validate_arm_jog, validate_dog_action
 
 
 _DOG_ACTIONS = ('forward', 'backward', 'turn_left', 'turn_right')
@@ -44,6 +44,27 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
     parser.add_argument('--dry-run', action='store_true', default=False if root else argparse.SUPPRESS,
                         help='validate and print requests offline')
 
+
+_JOINTS = {'base': 'b', 'shoulder': 's', 'elbow': 'e', 'wrist': 'w', 'hand': 'h'}
+_JOINT_NAMES = {short: name for name, short in _JOINTS.items()}
+
+
+def _display(value: object) -> object:
+    """Render protocol joint identifiers with their complete public names."""
+    if isinstance(value, list):
+        return [_display(item) for item in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key == 'joint' and isinstance(item, str) and item in _JOINT_NAMES:
+                item = _JOINT_NAMES[item]
+            elif key == 'joints' and isinstance(item, list):
+                item = [_JOINT_NAMES.get(joint, joint) if isinstance(joint, str) else joint for joint in item]
+            else:
+                item = _display(item)
+            result[_JOINT_NAMES.get(key, key)] = item
+        return result
+    return value
 
 def _parser() -> argparse.ArgumentParser:
     # Disable abbreviation on every level: --exec must never authorize motion.
@@ -73,15 +94,16 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--level', choices=('low', 'medium', 'high'), default='low',
                                    help='forward/backward gear (default: low)')
             if group == 'arm' and name == 'jog':
-                child.add_argument('joint', choices=('b', 's', 'e', 'w', 'h'))
+                child.add_argument('joint', choices=tuple(_JOINTS))
                 child.add_argument('--delta', type=float, required=True, help='relative angle in --unit')
                 child.add_argument('--speed', type=float, required=True, help='--unit per second')
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
             if group == 'arm' and name == 'operation':
                 child.add_argument('operation_id')
             if group == 'arm' and name == 'action':
-                for joint in ('b', 's', 'e', 'w', 'h'):
-                    child.add_argument('--' + joint, type=float, help='absolute {} target in --unit'.format(joint))
+                for full_name, joint in _JOINTS.items():
+                    child.add_argument('--' + full_name, dest=joint, type=float,
+                                       help='absolute {} target in --unit'.format(full_name))
                 child.add_argument('--duration', type=float, required=True, help='requested duration in seconds')
                 child.add_argument('--speed', type=float, help='controller speed in --unit per second')
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
@@ -137,6 +159,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
         if args.tolerance_deg < 0:
             raise ValueError('--tolerance must be nonnegative')
         if args.command == 'arm.jog':
+            args.joint = _JOINTS[args.joint]
             args.angle_delta = factory(args.delta)
             if args.angle_speed is None:
                 raise ValueError('Arm jog requires --speed')
@@ -481,7 +504,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(_error(args.command if args else None, str(error), 'argument_error')))
         return 2
     if args.dry_run:
-        print(json.dumps(dict(ok=True, command=args.command, result=_preview(args, client)), allow_nan=False))
+        print(json.dumps(_display(dict(ok=True, command=args.command, result=_preview(args, client))), allow_nan=False))
         return 0
     output: Dict[str, object] = {}
     code = 0
@@ -515,5 +538,5 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
                 interrupted['cleanup_error'] = output['cleanup_error']
             output = interrupted
             code = 128 + cancellation.number
-    print(json.dumps(output, allow_nan=False))
+    print(json.dumps(_display(output), allow_nan=False))
     return code

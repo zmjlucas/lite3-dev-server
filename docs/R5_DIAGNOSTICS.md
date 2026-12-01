@@ -2,7 +2,7 @@
 
 The default `dist` server in `hardware` mode exposes R5 control alongside the dog. The R5 connects by USB serial to the server host, or through the optional `--arm-host` SSH worker. Both devices share the control lease, heartbeat, stop and emergency-stop lifecycle. A dog action ending, a velocity TTL expiring, a stop, a release or a lease expiry revokes that lease and cancels further arm target submissions.
 
-R5 uses full five-joint `T=122` target messages. A `T=105` query returns joint feedback in radians; the serial worker converts the controller's `t` field to the public gripper field `h` and returns all five angles in degrees. Feedback angles can differ from command coordinates. The first hardware `arm/action` requires all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Restarting, reconnecting, or a transport error clears the remembered targets, requiring another complete action.
+R5 uses full five-joint `T=122` target messages. A `T=105` query returns joint feedback in radians; the serial worker converts the controller's `t` field to the SDK gripper field `hand` and returns all five angles in degrees. Feedback angles can differ from command coordinates. The first hardware `arm/action` requires all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Restarting, reconnecting, or a transport error clears the remembered targets, requiring another complete action.
 
 Absolute targets, relative jogs, requested speed, acceleration and duration accept finite values without the former commissioning envelope or software joint limits. The initial command uses controller speed 10°/s and acceleration 10°/s² by default. Pass `speed` and `acceleration` to choose other positive values. The initial action's duration is a local waiting interval; the controller receives the full initial target once.
 
@@ -13,27 +13,27 @@ The former `--arm-motion-profile` option has been removed. When updating an exis
 ## Python SDK
 
 ```python
-from lite3_dev_server import Deg, DevClient
+from lite3_dev_server import ArmTargets, Deg, DevClient
 
 with DevClient('http://127.0.0.1:8080', target='hardware') as robot:
-    print(robot.status()['arm'])
+    print(robot.status().arm)
     robot.acquire('r5-operator')
     # Supply the intended absolute values for all five joints.
-    accepted = robot.arm_action({'b': Deg(0), 's': Deg(0), 'e': Deg(0), 'w': Deg(0), 'h': Deg(45)},
+    accepted = robot.arm_action(ArmTargets(base=Deg(0), shoulder=Deg(0), elbow=Deg(0), wrist=Deg(0), hand=Deg(45)),
                                 duration=1, speed=Deg(10), acceleration=Deg(10))
-    operation = accepted['arm']['operation']
-    result = robot.wait_arm_operation(operation['operation_id'], timeout=10)
-    print(result['phase'], result['commanded_position_deg'])
-    accepted = robot.arm_jog('s', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
-    print(robot.wait_arm_operation(accepted['arm']['operation']['operation_id'], timeout=10))
+    operation = accepted.arm.operation
+    result = robot.wait_arm_operation(operation.operation_id, timeout=10)
+    print(result.phase, result.commanded_position_deg)
+    accepted = robot.arm_jog('shoulder', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
+    print(robot.wait_arm_operation(accepted.arm.operation.operation_id, timeout=10))
 ```
 
 The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a degree value has absolute magnitude below `pi/4` or a radian value exceeds `4*pi`; `Deg(0)` also warns. See [arm units](user/arm.md#choose-an-angle-unit). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
 
 ```bash
-lite3-control --transport real arm action --unit deg --b 0 --s 0 --e 0 --w 0 --h 45 \
+lite3-control --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
   --duration 1 --speed 10 --acceleration 10 --dry-run
-lite3-control --transport real arm jog s --unit deg --delta 5 --speed 2 --acceleration 10 --dry-run
+lite3-control --transport real arm jog shoulder --unit deg --delta 5 --speed 2 --acceleration 10 --dry-run
 ```
 
 Replace `--dry-run` with `--execute` only when intending to send hardware motion. Operation polling renews the lease while the CLI waits. Increase `--wait-timeout` for a longer planned duration; its default is 15 seconds. `arm/reconnect` clears the transport latch and remembered targets.

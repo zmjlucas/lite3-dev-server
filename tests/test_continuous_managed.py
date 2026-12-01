@@ -49,7 +49,7 @@ class ContinuousManagedTests(unittest.TestCase):
         self.control.start()
         self.addCleanup(self.control.close)
         self.endpoint = ControlEndpoint(self.control)
-        patcher = patch('lite3_dev_server.client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 

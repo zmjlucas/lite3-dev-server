@@ -107,20 +107,20 @@ class Endpoint:
 class DevClientTests(unittest.TestCase):
     def setUp(self):
         self.endpoint = Endpoint()
-        patcher = patch(DevClient.__module__ + '.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = DevClient('http://127.0.0.1:8080/', timeout=0.75)
 
-    def test_arm_state_exposes_all_joint_feedback_under_h(self):
+    def test_arm_state_exposes_full_joint_names_including_hand(self):
         self.endpoint.response = {
             'observed': True, 'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4, 'h': -44.3},
             'motion_enabled': True, 'reason': None,
         }
         state = self.client.arm_state()
-        self.assertEqual(state['position_deg']['h'], -44.3)
-        self.assertNotIn('t', state['position_deg'])
-        self.assertNotIn('gripper_position_deg', state)
+        self.assertEqual(state.position_deg.hand, -44.3)
+        self.assertFalse(hasattr(state.position_deg, 'h'))
+        self.assertFalse(hasattr(state, 'gripper_position_deg'))
 
     def test_control_protocol_rejects_pre_feedback_servers(self):
         self.endpoint.versions = ('2',)
@@ -131,7 +131,7 @@ class DevClientTests(unittest.TestCase):
             self.client.acquire()
         self.assertEqual([call[0].full_url.split('/api/')[1] for call in self.endpoint.calls], ['status'])
         self.endpoint.versions = ('3',)
-        self.assertEqual(self.client.status()['mode'], 'hardware')
+        self.assertEqual(self.client.status().mode, 'hardware')
 
     def test_direct_arm_operation_rejects_inconsistent_completed_feedback(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}
@@ -145,7 +145,7 @@ class DevClientTests(unittest.TestCase):
         with self.assertRaises(DevClientError):
             self.client.arm_operation('arm-1')
         operation['observed_position_deg']['h'] = -44.3
-        self.assertEqual(self.client.arm_operation('arm-1')['phase'], 'completed')
+        self.assertEqual(self.client.arm_operation('arm-1').phase, 'completed')
         operation['requested_targets']['extra'] = 1
         with self.assertRaises(DevClientError):
             self.client.arm_operation('arm-1')
@@ -176,11 +176,13 @@ class DevClientTests(unittest.TestCase):
 
 
     def test_commands_use_one_increasing_sequence_and_expected_units(self):
+        self.client.timeout = 0.5
         self.client.acquire()
+        self.assertEqual(self.endpoint.calls[-1][2], 0.5)
         self.client.stand()
         self.assertTrue(self.endpoint.calls[-1][0].full_url.endswith('/api/dog/stand-up'))
         self.client.velocity(vx=0.1, vy=-0.05, yaw=0.2, ttl=0.3)
-        self.client.arm_jog('b', Deg(-1), speed=Deg(2))
+        self.client.arm_jog('base', Deg(-1), speed=Deg(2))
         bodies = [call[1] for call in self.endpoint.calls if call[1] is not None
                   and not call[0].full_url.endswith('/api/control/acquire')]
         self.assertEqual(bodies, [

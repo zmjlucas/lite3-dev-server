@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from typing import Dict
-    from lite3_dev_server.api import ArmFeedbackJoint, ObservedArmState
+    from lite3_dev_server._wire import ArmFeedbackJoint, ObservedArmState
 
 MOTION_BLOCK_REASON = "Hardware arm motion is disabled."
 LIMITS_DEG: 'Dict[ArmFeedbackJoint, float]' = {"b": 180.0, "s": 90.0, "e": 90.0, "w": 90.0, "h": 45.0}

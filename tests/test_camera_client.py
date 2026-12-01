@@ -58,7 +58,7 @@ class CameraHTTPTests(unittest.TestCase):
             self.controller.frames.fail('Disconnected')
             self.assertEqual(list(stream), [])
             self.assertTrue(stream.closed)
-        self.assertEqual(self.client.health()['status'], 'error')
+        self.assertEqual(self.client.health().status, 'error')
 
 
 if __name__ == '__main__':
