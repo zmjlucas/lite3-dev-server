@@ -48,7 +48,7 @@ The console labels the environment separately from control mode. It distinguishe
 
 The launcher captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
 
-After installing the Python package, use `lite3-deploy` to fetch upstream `main`, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. The command needs Bash, Git, Python 3, `ssh` and `scp`. It needs access to the upstream repository and the robot.
+After installing the Python package, use `lite3-deploy` to fetch upstream `main`, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, Git, `ssh` and `scp`. The perception host needs Python 3 and Bash. The command needs access to the upstream repository and the robot.
 
 ```bash
 lite3-deploy --dry-run

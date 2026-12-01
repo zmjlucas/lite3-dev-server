@@ -23,13 +23,13 @@ def main():
     assert launcher.is_file(), 'The wheel must install lite3-launcher'
     assert deployer.is_file(), 'The wheel must install lite3-deploy'
 
+    result = subprocess.run([str(deployer), '--help'], check=True, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    assert '--target' in result.stdout and '--dry-run' in result.stdout, result.stdout
+    result = subprocess.run([str(deployer), '--invalid-option'], text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    assert result.returncode == 2, (result.returncode, result.stderr)
     if os.name != 'nt':
-        result = subprocess.run([str(deployer), '--help'], check=True, text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-        assert '--target' in result.stdout and '--dry-run' in result.stdout, result.stdout
-        result = subprocess.run([str(deployer), '--invalid-option'], text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-        assert result.returncode == 2, (result.returncode, result.stderr)
         with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-cli-') as directory:
             root = Path(directory)
             fake_launcher = root / 'launcher.py'
@@ -50,7 +50,8 @@ def main():
             result = subprocess.run(
                 [str(deployer), '--target', 'robot@example.test', '--jump', 'gateway@example.test', '--dry-run'],
                 env=env, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
-            deploy, restart = (json.loads(line) for line in result.stdout.splitlines() if line.startswith('['))
+            deploy, restart = (json.loads(line[len('[info] '):]) for line in result.stdout.splitlines()
+                               if line.startswith('[info] ['))
             assert deploy[:4] == ['deploy', 'robot@example.test', '--jump', 'gateway@example.test'], deploy
             assert restart[:5] == ['service', 'restart', 'robot@example.test', '--jump', 'gateway@example.test'], restart
             assert deploy[-1] == restart[-1] == '--dry-run', (deploy, restart)
