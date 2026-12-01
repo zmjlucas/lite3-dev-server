@@ -276,6 +276,10 @@ async def async_speed_level_actions(robot: AsyncManagedClient, level: SpeedLevel
     return await robot.run_sequence([SetSpeed(), DogAction('backward')], policy='completed_only')
 
 
+async def set_autonomous_mode(robot: AsyncManagedClient, enabled: bool) -> ActionResult:
+    return await robot.setAutonomous(enabled)
+
+
 async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedClient) -> None:
     for observer in (robot, async_robot):
         status: ControlStatus = await observer.get_status()

@@ -1,4 +1,4 @@
-"""Run exactly 82 core tests within a five-second process budget."""
+"""Run exactly 95 core tests within a five-second process budget."""
 from pathlib import Path
 import subprocess
 import sys
@@ -7,7 +7,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 82
+TEST_COUNT = 95
 TIME_LIMIT = 5.0
 
 

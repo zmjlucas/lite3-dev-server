@@ -7,7 +7,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
 from .managed import (ActionResult, DogPosture, SetSpeed, LeasePolicy, ManagedAction, ManagedClient,
-                      SequencePolicy, SequenceResult)
+                      SequencePolicy, SequenceResult, _SetAutonomous)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
 from .api import CameraKind, SpeedLevel
@@ -159,6 +159,10 @@ class AsyncManagedClient(ManagedObservations):
 
     async def setSpeed(self, level: SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
         return await self.run(SetSpeed(level), timeout=timeout)
+
+    async def setAutonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
+        """Select autonomous or manual mode without starting motion."""
+        return await self.run(_SetAutonomous(enabled), timeout=timeout)
 
     async def standUp(self, *, timeout: float = 30.0) -> ActionResult:
         return await self.run(DogPosture('standUp'), timeout=timeout)

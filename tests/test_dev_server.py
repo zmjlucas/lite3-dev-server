@@ -57,6 +57,10 @@ class DevHTTPTests(unittest.TestCase):
         status, body = self.post('control/acquire', b'{"owner":"operator"}')
         self.assertEqual((status, body['code']), (503, 'unavailable'))
 
+    def test_autonomous_mode_route_uses_normal_lease_validation(self):
+        status, body = self.post('dog/set-autonomous', b'{"lease":"expired","seq":1,"enabled":true}')
+        self.assertEqual((status, body['code']), (409, 'conflict'))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -55,4 +55,6 @@ Forward and backward use the selected gear: `low`, `medium` or `high`, with nomi
 
 Read the current gear with `await robot.get_speed()` and dog feedback with `await robot.get_dog_status()`. For arm angles, use `await robot.get_arm_state()` and check its `observed` field. These queries can run while an action is active and do not acquire control. See [managed observation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#managed-observation) for the full set of methods.
 
+To send an explicit mode switch, use `await robot.setAutonomous(True)` for autonomous mode or `await robot.setAutonomous(False)` for manual mode. The dog must be idle with fresh, stationary feedback. Hardware returns `commanded_unverified` because the physical mode cannot be confirmed from current feedback; later actions may select another mode.
+
 SDK 0.5.0 requires server protocol 3 and explicit angle units for arm actions. On supported cold-start feedback, the client prepares standing once and waits for fresh standing confirmation before movement. See the [arm guide](arm.md#choose-an-angle-unit) and the [action and posture guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for usage and hardware requirements.

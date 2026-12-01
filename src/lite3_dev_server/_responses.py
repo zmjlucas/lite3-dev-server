@@ -353,6 +353,10 @@ _DOG_STATUS = _shape({
     'action': _nullable(_dog_action),
     'actions_enabled': _boolean,
 }, {'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE),
+    'autonomous_action': _nullable(_shape({
+        'id': _lease, 'enabled': _boolean, 'phase': _choice('running', 'completed', 'cancelled', 'fault'),
+        'reason': _nullable(_string),
+    })),
     'raw_velocity_ready': _boolean,
     'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease)})
 _CONTROL_FIELDS: _Fields = {
