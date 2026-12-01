@@ -17,13 +17,13 @@ First [install the tools](getting-started.md#install-the-tools). Save the follow
 ```python
 import asyncio
 
-from lite3_dev_server import ArmJog, AsyncManagedClient
+from lite3_dev_server import ArmJog, AsyncManagedClient, Deg
 from lite3_dev_server_tools.testing import simulated_server
 
 
 async def main(url):
     async with AsyncManagedClient(url) as robot:
-        result = await robot.run(ArmJog("e", delta=1.0, speed=1.0))
+        result = await robot.run(ArmJog("e", delta=Deg(1.0), speed=Deg(1.0)))
         if result.phase != "completed":
             raise RuntimeError((result.phase, result.reason))
         print("Result:", result.phase)
@@ -40,6 +40,12 @@ The simulated elbow target changes by one degree. On success, the example prints
 Result: completed
 Elbow target: 1.0
 ```
+
+## Choose an angle unit
+
+Wrap every explicitly supplied arm angle, angular speed, and angular acceleration in `Deg(...)` or `Rad(...)`. Use the same wrapper throughout one action. For example, `ArmJog("e", Rad(math.pi / 2), speed=Rad(math.pi))` uses radians and radians per second. Different actions in a sequence can use different units. The SDK converts to degrees for the server; feedback fields ending in `_deg` remain degrees. Duration remains in seconds.
+
+The SDK emits a `UserWarning` when `abs(x) < pi / 4` in `Deg(x)` or `abs(x) > 4 * pi` in `Rad(x)`. The warning asks you to check the unit and does not reject the value. This includes `Deg(0)`; the exact threshold values do not warn. In the browser, choose the unit before moving the arm. Changing the unit clears the previous angular inputs. In the CLI, supply `--unit deg` or `--unit rad` for each arm action or jog.
 
 ## When using the physical arm
 

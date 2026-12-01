@@ -130,6 +130,44 @@ async function checkGearControls() {
     'missing gear capability blocks timed translations');
 }
 
+async function checkArmUnits() {
+  const state = {mode: 'hardware', environment: 'dev', lease_active: true, estop: false,
+    dog: {phase: 'disarmed'}, arm: {simulated: true, motion_enabled: true, position_deg: {}}};
+  const calls = [];
+  const page = browserPage('control', {armAction: async (lease, seq, values) => {
+    calls.push({lease, seq, values}); return state;
+  }});
+  page.context.updateState(state);
+  vm.runInContext("lease = 'owned'; render()", page.context);
+  assert.equal(page.elements.get('arm-action-start').disabled, true, 'unit must be chosen before motion');
+  const unit = page.elements.get('arm-unit');
+  unit.value = 'rad'; unit.listeners.change();
+  const target = page.elements.get('arm-target-b');
+  target.value = String(Math.PI / 2);
+  page.document.getElementById('arm-duration').value = '1';
+  page.elements.get('arm-action-speed').value = String(Math.PI);
+  page.elements.get('arm-acceleration').value = String(Math.PI / 2);
+  page.elements.get('arm-action-start').listeners.click();
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].values.targets.b, 90);
+  assert.equal(calls[0].values.speed, 180);
+  assert.equal(calls[0].values.acceleration, 90);
+  unit.value = 'deg'; unit.listeners.change();
+  assert.equal(target.value, '', 'changing units clears previous target values');
+  assert.equal(page.elements.get('arm-action-speed').value, '', 'changing units clears angular speeds');
+  assert.equal(page.elements.get('arm-acceleration').value, '', 'changing units clears acceleration');
+  target.value = '0'; target.listeners.input();
+  assert.match(page.elements.get('arm-unit-warning').textContent, /单位/);
+  target.value = String(Math.PI / 4); target.listeners.input();
+  assert.equal(page.elements.get('arm-unit-warning').textContent, '');
+  unit.value = 'rad'; unit.listeners.change();
+  target.value = String(4 * Math.PI); target.listeners.input();
+  assert.equal(page.elements.get('arm-unit-warning').textContent, '');
+  target.value = String(-4 * Math.PI - 0.01); target.listeners.input();
+  assert.match(page.elements.get('arm-unit-warning').textContent, /单位/);
+}
+
 async function main() {
   const calls = [];
   const client = new DevClient(async (url, options) => {
@@ -217,6 +255,7 @@ async function main() {
   await checkConsoleResponseShapes();
   await checkCameraCatalogShape();
   await checkGearControls();
+  await checkArmUnits();
   console.log('PASS: browser client requests, protocol validation, response shapes, errors and timeout');
 }
 

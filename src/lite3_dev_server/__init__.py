@@ -3,6 +3,7 @@ from pathlib import Path as _Path
 
 from ._build_info import BuildInfo, sdk_build_info as _sdk_build_info
 from ._logging import configure_logging, flush_logging
+from .angles import Angle, Deg, Rad
 from .api import (
     AcquireRequest, AcquireResponse, ArmActionRequest, ArmCachedFeedback, ArmCapabilities,
     ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
@@ -31,7 +32,7 @@ BUILD_INFO = _sdk_build_info(_Path(__file__).resolve().parent)
 __version__ = BUILD_INFO.version
 
 __all__ = [
-    'BUILD_INFO', 'BuildInfo', '__version__',
+    'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad',
     'AcquireRequest', 'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmActionRequest', 'ArmCachedFeedback',
     'ArmCapabilities', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmFeedbackJoint',
     'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJogRequest', 'ArmJoint', 'ArmObservationStatus',

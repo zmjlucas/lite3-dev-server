@@ -3,7 +3,7 @@ from typing import Dict, Optional, Tuple
 from lite3_dev_server import (
     ArmCapabilities, ArmJoint, ArmOperation, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogFeedback, DogPhase,
-    Environment, ActionResult, ArmJog, AsyncManagedClient, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
+    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
@@ -35,7 +35,7 @@ def jog_in_simulation(robot: DevClient, joint: ArmJoint) -> Optional[ControlStat
         return None
     acquired = robot.acquire('typed-client')
     if acquired['status']['arm']['motion_enabled']:
-        return robot.arm_jog(joint, delta=0.5)
+        return robot.arm_jog(joint, delta=Deg(0.5))
     return robot.release()
 
 
@@ -116,14 +116,14 @@ async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult
             await robot.aclose()
             return SequenceResult(result.phase, (result,), result.reason)
         sequence: SequenceResult = await robot.run_sequence(
-            [ArmJog('e', .5), ArmJog('e', -.5)], policy='completed_only', timeout=15)
+            [ArmJog('e', Deg(.5)), ArmJog('e', Deg(-.5))], policy='completed_only', timeout=15)
         return sequence
 
 
 def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[ManagedPhase, Tuple[ActionResult, ...]]:
     with ManagedClient(url) as robot:
         sequence: SequenceResult = robot.run_sequence(
-            [ArmJog(joint, delta=0.5), ArmJog(joint, delta=-0.5)],
+            [ArmJog(joint, delta=Deg(0.5)), ArmJog(joint, delta=Deg(-0.5))],
             policy='completed_only', timeout=10,
         )
         phase: ManagedPhase = sequence.phase
@@ -198,7 +198,7 @@ def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
 
 
 def wait_simulated_targets(robot: DevClient) -> Optional[ArmOperation]:
-    accepted: ControlStatus = robot.arm_action({'b': 10., 'e': -5.}, duration=3.)
+    accepted: ControlStatus = robot.arm_action({'b': Deg(10.), 'e': Deg(-5.)}, duration=3.)
     operation = accepted['arm'].get('operation')
     assert operation is not None
     try:

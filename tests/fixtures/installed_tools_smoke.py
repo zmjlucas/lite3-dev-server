@@ -10,7 +10,7 @@ import tempfile
 import threading
 from urllib.request import ProxyHandler, build_opener
 
-from lite3_dev_server import DevClient
+from lite3_dev_server import Deg, DevClient
 
 
 def main():
@@ -93,7 +93,7 @@ def main():
     with simulated_server() as url, DevClient(url) as robot:
         assert robot.status()['dog']['simulated']
         robot.acquire('installed-context')
-        robot.arm_jog('e', 1)
+        robot.arm_jog('e', Deg(1))
         assert robot.arm_state()['position_deg']['e'] == 1
     with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-') as directory:
         deployed = Path(directory)

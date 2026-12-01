@@ -12,6 +12,7 @@ from types import TracebackType
 from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union, cast
 
 from . import _responses
+from .angles import Angle, _degrees
 from .api import (
     ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
     ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation, SpeedLevel,
@@ -56,22 +57,28 @@ class DogPosture:
 
 @dataclass(frozen=True)
 class ArmJog:
-    """Relative joint degrees and requested degrees per second."""
+    """Relative joint motion with explicit, consistent angular units."""
 
     joint: ArmJoint
-    delta: float
-    speed: float = 1.0
-    acceleration: Optional[float] = None
+    delta: Angle
+    speed: Optional[Angle] = None
+    acceleration: Optional[Angle] = None
+
+    def __post_init__(self) -> None:
+        _validate(self)
 
 
 @dataclass(frozen=True)
 class ArmAction:
     """Absolute joint targets and a requested duration in seconds."""
 
-    targets: Mapping[ArmJoint, float]
+    targets: Mapping[ArmJoint, Angle]
     duration: float
-    speed: Optional[float] = None
-    acceleration: Optional[float] = None
+    speed: Optional[Angle] = None
+    acceleration: Optional[Angle] = None
+
+    def __post_init__(self) -> None:
+        _validate(self)
 
 
 ManagedAction = Union[DogAction, DogPosture, SetSpeed, ArmJog, ArmAction]
@@ -128,25 +135,39 @@ def _validate(action: ManagedAction) -> None:
         if action.name not in _POSTURE_PATHS:
             raise ValueError('Unsupported dog posture operation')
     elif isinstance(action, ArmJog):
-        validate_arm_jog(action.joint, action.delta, action.speed)
-        if action.acceleration is not None:
-            _number(action.acceleration, 'acceleration')
+        _validate_parameters('arm/jog', _arm_parameters(action))
     elif isinstance(action, ArmAction):
         if not isinstance(action.targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
-        _validate_parameters('arm/action', dict(_arm_options(action), targets=dict(action.targets),
-                                                duration=action.duration))
+        _validate_parameters('arm/action', _arm_parameters(action))
     else:
         raise ValueError('Expected a DogAction, DogPosture, SetSpeed, ArmJog or ArmAction')
 
 
-def _arm_options(action: Union[ArmJog, ArmAction]) -> Dict[str, float]:
-    options: Dict[str, float] = {}
-    if isinstance(action, ArmAction) and action.speed is not None:
-        options['speed'] = action.speed
+def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
+    if isinstance(action, ArmAction):
+        targets = dict(action.targets)
+        angles = list(targets.values())
+    else:
+        targets = {}
+        angles = [action.delta]
+    if action.speed is not None:
+        angles.append(action.speed)
     if action.acceleration is not None:
-        options['acceleration'] = action.acceleration
-    return options
+        angles.append(action.acceleration)
+    converted = iter(_degrees(angles))
+    if isinstance(action, ArmAction):
+        values: Dict[str, object] = {'targets': {joint: next(converted) for joint in targets},
+                                     'duration': action.duration}
+    else:
+        values = {'joint': action.joint, 'delta': next(converted)}
+    if action.speed is not None:
+        values['speed'] = next(converted)
+    elif isinstance(action, ArmJog):
+        values['speed'] = 1.0
+    if action.acceleration is not None:
+        values['acceleration'] = next(converted)
+    return values
 
 
 def _available(state: ControlStatus) -> None:
@@ -187,7 +208,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                 raise _Abort('fault', arm['reason'] or 'Arm motion is disabled on this target')
             if isinstance(action, ArmAction):
                 if arm['simulated']:
-                    positions.update(action.targets)
+                    positions.update(cast(Dict[ArmJoint, float], _arm_parameters(action)['targets']))
                 else:
                     caps = arm.get('capabilities')
                     if caps is None or 'max_delta_deg' in caps:
@@ -201,7 +222,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
             if arm['simulated']:
                 if action.joint not in positions:
                     raise _Abort('fault', 'Simulated arm target is unavailable')
-                positions[action.joint] += action.delta
+                positions[action.joint] += cast(float, _arm_parameters(action)['delta'])
                 if not math.isfinite(positions[action.joint]):
                     raise _Abort('fault', 'Simulated arm target must be finite')
             else:
@@ -211,7 +232,9 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                 if not initialized:
                     raise _Abort('fault', 'Set all five joint targets with arm/action first')
                 try:
-                    validate_arm_jog(action.joint, action.delta, action.speed, capabilities=caps)
+                    parameters = _arm_parameters(action)
+                    validate_arm_jog(action.joint, cast(float, parameters['delta']),
+                                     cast(float, parameters['speed']), capabilities=caps)
                 except ValueError as error:
                     raise _Abort('fault', str(error)) from None
 
@@ -440,6 +463,8 @@ class ManagedClient:
             _validate(action)
         steps = tuple(replace(action, targets=dict(action.targets)) if isinstance(action, ArmAction) else action
                       for action in steps)
+        for action in steps:
+            _validate(action)
         with self._condition:
             if self._closed or self._active is not None:
                 raise RuntimeError('Managed client is closed or already executing')
@@ -936,8 +961,9 @@ class ManagedClient:
             step.status = self._request(execution, 'status', _responses.control_status)
             _capabilities((action,), step.status)
             previous_arm = step.status['arm'].get('operation')
-            step.status = self._motion(step, execution, 'arm/action',
-                                       dict(_arm_options(action), targets=dict(action.targets), duration=action.duration))
+            parameters = _arm_parameters(action)
+            targets = cast(Dict[ArmJoint, float], parameters['targets'])
+            step.status = self._motion(step, execution, 'arm/action', parameters)
             step.operation = step.status['arm'].get('operation')
             operation = step.operation
             if (operation is None or not operation['operation_id'] or
@@ -945,11 +971,11 @@ class ManagedClient:
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             if operation.get('kind') == 'hardware_targets':
                 hardware = cast(ArmHardwareOperation, operation)
-                if hardware['requested_targets'] != dict(action.targets) or hardware['duration'] != action.duration:
+                if hardware['requested_targets'] != targets or hardware['duration'] != action.duration:
                     raise _Abort('unknown', 'Arm submission acknowledged different targets')
             elif operation.get('kind') == 'simulated_targets':
                 target_positions = cast('SimulatedArmOperation', operation)['target_position_deg']
-                if any(target_positions[joint] != value for joint, value in action.targets.items()):
+                if any(target_positions[joint] != value for joint, value in targets.items()):
                     raise _Abort('unknown', 'Simulated arm submission acknowledged different targets')
             else:
                 raise _Abort('unknown', 'Arm submission acknowledged an incompatible operation')
@@ -961,10 +987,10 @@ class ManagedClient:
             previous_arm = step.status['arm'].get('operation')
             simulated = step.status['arm']['simulated']
             positions = step.status['arm']['position_deg']
-            target = positions[action.joint] + action.delta if simulated and positions is not None else None
-            step.status = self._motion(step, execution, 'arm/jog',
-                                       dict(_arm_options(action), joint=action.joint,
-                                            delta=action.delta, speed=action.speed))
+            parameters = _arm_parameters(action)
+            delta, speed = cast(float, parameters['delta']), cast(float, parameters['speed'])
+            target = positions[action.joint] + delta if simulated and positions is not None else None
+            step.status = self._motion(step, execution, 'arm/jog', parameters)
             if simulated:
                 returned = step.status['arm']
                 if (not returned['simulated'] or returned['position_deg'] is None or
@@ -979,7 +1005,7 @@ class ManagedClient:
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             diagnostic = cast(Union[ArmDiagnosticOperation, ArmHardwareOperation], operation)
             if ((diagnostic.get('joint'), diagnostic.get('delta_deg'), diagnostic.get('speed_deg_s')) !=
-                    (action.joint, action.delta, action.speed)):
+                    (action.joint, delta, speed)):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             step.action_id = operation['operation_id']
         step.check(execution)

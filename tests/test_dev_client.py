@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from lite3_dev_server import DevClient, DevClientError
+from lite3_dev_server import Deg, DevClient, DevClientError
 
 
 def protocol_headers(versions=('2',)):
@@ -135,7 +135,7 @@ class DevClientTests(unittest.TestCase):
         self.client.stand()
         self.assertTrue(self.endpoint.calls[-1][0].full_url.endswith('/api/dog/stand-up'))
         self.client.velocity(vx=0.1, vy=-0.05, yaw=0.2, ttl=0.3)
-        self.client.arm_jog('b', -1, speed=2)
+        self.client.arm_jog('b', Deg(-1), speed=Deg(2))
         bodies = [call[1] for call in self.endpoint.calls[1:]]
         self.assertEqual(bodies, [
             {'lease': 'opaque-lease', 'seq': 1},
