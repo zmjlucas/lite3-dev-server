@@ -3,14 +3,14 @@ import unittest
 from unittest.mock import patch
 
 from src import control, dog_state
-from tests.test_control import testClock, datagramSink, prepare_dog
+from tests.test_control import TestClock, DatagramSink, prepare_dog
 from tests.test_dog_state import state_packet
 
 
-class dogActionTests(unittest.TestCase):
+class DogActionTests(unittest.TestCase):
     def setUp(self):
-        self.clock = testClock()
-        self.service = control.controlService(clock=self.clock, environment='dev', simulate=True)
+        self.clock = TestClock()
+        self.service = control.ControlService(clock=self.clock, environment='dev', simulate=True)
         self.addCleanup(self.service.close)
 
     def ready(self, service=None):
@@ -59,9 +59,9 @@ class dogActionTests(unittest.TestCase):
                 self.assertFalse(state['lease_active'])
 
     def test_stale_feedback_stops_while_normal_walking_is_accepted(self):
-        sink = datagramSink()
-        feedback = dog_state.dogStateReceiver('127.0.0.1', clock=self.clock)
-        service = control.controlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
+        sink = DatagramSink()
+        feedback = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        service = control.ControlService(clock=self.clock, dog_host='127.0.0.1', dog_state=feedback)
         self.addCleanup(service.close)
         with patch.object(control.socket, 'socket', return_value=sink):
             lease = self.ready(service)

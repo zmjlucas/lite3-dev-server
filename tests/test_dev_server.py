@@ -5,18 +5,18 @@ import unittest
 from unittest.mock import patch
 
 from src import control
-from src.application import controlApplication
-from src.camera import latestFrame
-from src.http_server import cameraRequestHandler
+from src.application import ControlApplication
+from src.camera import LatestFrame
+from src.http_server import CameraRequestHandler
 from src.lite3_dev_server._build_info import UNKNOWN_BUILD
-from fixtures.http_connection import memoryConnection
-from tests.test_control import testClock
+from fixtures.http_connection import MemoryConnection
+from tests.test_control import TestClock
 
 
-class devHttpTests(unittest.TestCase):
+class DevHttpTests(unittest.TestCase):
     def setUp(self):
-        self.clock = testClock()
-        self.control = control.controlService(clock=self.clock, environment='dev', simulate=True)
+        self.clock = TestClock()
+        self.control = control.ControlService(clock=self.clock, environment='dev', simulate=True)
         self.addCleanup(self.control.close)
 
     def post(self, action, body=b'{}', headers=()):
@@ -24,10 +24,10 @@ class devHttpTests(unittest.TestCase):
                   ('Content-Length', str(len(body))), *headers]
         header_lines = '\r\n'.join('{}: {}'.format(*field) for field in fields)
         raw = 'POST /api/{} HTTP/1.1\r\n{}\r\n\r\n'.format(action, header_lines)
-        conn = memoryConnection(raw.encode() + body)
-        host = SimpleNamespace(frames=latestFrame('none'), application=controlApplication(self.control),
+        conn = MemoryConnection(raw.encode() + body)
+        host = SimpleNamespace(frames=LatestFrame('none'), application=ControlApplication(self.control),
                                build_info=UNKNOWN_BUILD)
-        cameraRequestHandler(conn, ('127.0.0.1', 1), host)
+        CameraRequestHandler(conn, ('127.0.0.1', 1), host)
 
         head, payload = bytes(conn.output).split(b'\r\n\r\n', 1)
         return int(head.split()[1]), json.loads(payload)

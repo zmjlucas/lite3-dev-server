@@ -10,7 +10,7 @@ from unittest.mock import patch
 from src.lite3_dev_server import cli
 
 
-class cliOfflineTests(unittest.TestCase):
+class CliOfflineTests(unittest.TestCase):
     def invoke(self, arguments):
         output, diagnostic = io.StringIO(), io.StringIO()
         with redirect_stdout(output), redirect_stderr(diagnostic):
@@ -61,9 +61,9 @@ class cliOfflineTests(unittest.TestCase):
             'arm': {'simulated': False, 'operation': operation}})
         args = SimpleNamespace(command='arm.action', angle_targets={}, duration=1,
                                angle_speed=None, angle_acceleration=None,
-                               angle_tolerance=cli.deg(1), wait_timeout=1)
-        with self.assertRaises(cli._executionError) as error:
-            cli._arm_jog(args, client, cli._cancellation())
+                               angle_tolerance=cli.Deg(1), wait_timeout=1)
+        with self.assertRaises(cli._ExecutionError) as error:
+            cli._arm_jog(args, client, cli._Cancellation())
         self.assertIs(error.exception.result, operation)
         code, output, diagnostic = self.invoke(['arm', 'action', '--base', '13', '--unit', 'rad',
                                                 '--duration', '1', '--transport', 'simulated', '--dry-run'])

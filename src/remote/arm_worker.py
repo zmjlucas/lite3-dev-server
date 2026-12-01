@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from typing import Dict
-    from lite3_dev_server._wire import armFeedbackJoint, observedArmState
+    from lite3_dev_server._wire import ArmFeedbackJoint, ObservedArmState
 
 MOTION_BLOCK_REASON = "Hardware arm motion is disabled."
-LIMITS_DEG: 'Dict[armFeedbackJoint, float]' = {"b": 180.0, "s": 90.0, "e": 90.0, "w": 90.0, "h": 45.0}
+LIMITS_DEG: 'Dict[ArmFeedbackJoint, float]' = {"b": 180.0, "s": 90.0, "e": 90.0, "w": 90.0, "h": 45.0}
 MAX_LINE = 4096
 MAX_QUERY_BYTES = 16384
 MAX_REQUEST = 512
@@ -52,7 +52,7 @@ def motion_targets(targets, speed, acceleration=10.0):
     return result, speed, acceleration
 
 
-def observed_state(position: 'Dict[armFeedbackJoint, float]') -> 'observedArmState':
+def observed_state(position: 'Dict[ArmFeedbackJoint, float]') -> 'ObservedArmState':
     return {
         "position_deg": position,
         "observed": True,
@@ -74,7 +74,7 @@ def decode_json(data):
     return json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
 
 
-class serialSession:
+class SerialSession:
     """Own a single lazy serial open, latched closed on any query failure."""
 
     def __init__(self, device, timeout=0.8, strict_feedback=False):
@@ -103,7 +103,7 @@ class serialSession:
         self._port.port = self.device
         self._port.open()
 
-    def read_state(self) -> 'observedArmState':
+    def read_state(self) -> 'ObservedArmState':
         if self._closed or self._failed:
             raise RuntimeError("Arm session unavailable; explicit reconnect required.")
         try:
@@ -115,7 +115,7 @@ class serialSession:
             self._close_port()
             raise
 
-    def _query(self) -> 'observedArmState':
+    def _query(self) -> 'ObservedArmState':
         # Reject buffered observations from earlier reads; never return a cache.
         self._port.reset_input_buffer()
         request = b'{"T":105}\n'
@@ -147,7 +147,7 @@ class serialSession:
                 continue
             if self.strict_feedback and self._port.in_waiting:
                 raise ValueError("Ambiguous additional arm feedback.")
-            position: 'Dict[armFeedbackJoint, float]' = {}
+            position: 'Dict[ArmFeedbackJoint, float]' = {}
             for axis in LIMITS_DEG:
                 radians = finite_number(value.get("t" if axis == "h" else axis))
                 position[axis] = math.degrees(radians)
@@ -188,7 +188,7 @@ class serialSession:
 
 
 def serve(device, incoming, outgoing):
-    session = serialSession(device)
+    session = SerialSession(device)
     try:
         while True:
             line = incoming.readline(MAX_REQUEST + 1)

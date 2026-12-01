@@ -1,9 +1,9 @@
 """Public SDK interface."""
 from ._public import (
-    cameraClient as cameraClient,
-    cameraClientError as cameraClientError,
-    cameraFrame as cameraFrame,
-    cameraFrameUnavailable as cameraFrameUnavailable,
-    cameraStream as cameraStream,
-    depthFrame as depthFrame,
+    CameraClient as CameraClient,
+    CameraClientError as CameraClientError,
+    CameraFrame as CameraFrame,
+    CameraFrameUnavailable as CameraFrameUnavailable,
+    CameraStream as CameraStream,
+    DepthFrame as DepthFrame,
 )

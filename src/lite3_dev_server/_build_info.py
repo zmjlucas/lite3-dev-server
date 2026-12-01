@@ -7,24 +7,24 @@ import subprocess
 from typing import Iterable, NamedTuple, Optional, Tuple
 
 
-class buildInfo(NamedTuple):
+class BuildInfo(NamedTuple):
     version: str
     source_commit: Optional[str]
     source_dirty: Optional[bool]
     build_id: str
 
 
-UNKNOWN_BUILD = buildInfo('unknown', None, None, 'unknown')
+UNKNOWN_BUILD = BuildInfo('unknown', None, None, 'unknown')
 _VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
 
 
-def read_manifest(path: Path, files: Optional[Iterable[Tuple[str, bytes]]] = None) -> Optional[buildInfo]:
+def read_manifest(path: Path, files: Optional[Iterable[Tuple[str, bytes]]] = None) -> Optional[BuildInfo]:
     """Ignore absent or malformed provenance; never trust it as header text."""
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(data, dict) or set(data) != set(buildInfo._fields) | {'files'}:
+        if not isinstance(data, dict) or set(data) != set(BuildInfo._fields) | {'files'}:
             return None
-        version, commit, dirty, build_id = (data[field] for field in buildInfo._fields)
+        version, commit, dirty, build_id = (data[field] for field in BuildInfo._fields)
         if not isinstance(version, str) or not re.fullmatch(_VERSION + r'|unknown', version):
             return None
         if commit is not None and (not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit)):
@@ -33,7 +33,7 @@ def read_manifest(path: Path, files: Optional[Iterable[Tuple[str, bytes]]] = Non
             return None
         if not isinstance(build_id, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', build_id):
             return None
-        info = buildInfo(version, commit, dirty, build_id)
+        info = BuildInfo(version, commit, dirty, build_id)
         contents = list(source_files(path.parent) if files is None else files)
         if data['files'] != sorted(name for name, _ in contents) or with_files(info, contents).build_id != build_id:
             return None
@@ -42,7 +42,7 @@ def read_manifest(path: Path, files: Optional[Iterable[Tuple[str, bytes]]] = Non
         return None
 
 
-def write_manifest(path: Path, info: buildInfo,
+def write_manifest(path: Path, info: BuildInfo,
                    files: Optional[Iterable[Tuple[str, bytes]]] = None) -> None:
     data = info._asdict()
     data['files'] = sorted(name for name, _ in (source_files(path.parent) if files is None else files))
@@ -78,7 +78,7 @@ def _release_version(root: Path) -> str:
     return version
 
 
-def with_files(info: buildInfo, files: Iterable[Tuple[str, bytes]]) -> buildInfo:
+def with_files(info: BuildInfo, files: Iterable[Tuple[str, bytes]]) -> BuildInfo:
     """Identify a captured payload using its already established provenance."""
     digest = hashlib.sha256()
     digest.update(json.dumps([info.version, info.source_commit, info.source_dirty],
@@ -90,14 +90,14 @@ def with_files(info: buildInfo, files: Iterable[Tuple[str, bytes]]) -> buildInfo
     return info._replace(build_id='sha256:' + digest.hexdigest())
 
 
-def capture_build(root: Path, files: Iterable[Tuple[str, bytes]]) -> buildInfo:
+def capture_build(root: Path, files: Iterable[Tuple[str, bytes]]) -> BuildInfo:
     """Fingerprint the supplied byte snapshot together with its source revision."""
     commit, dirty = _source_revision(root)
-    return with_files(buildInfo(_release_version(root), commit, dirty, 'unknown'), files)
+    return with_files(BuildInfo(_release_version(root), commit, dirty, 'unknown'), files)
 
 
 def source_build_info(root: Path, files: Iterable[Tuple[str, bytes]],
-                      manifest: Optional[buildInfo]) -> buildInfo:
+                      manifest: Optional[BuildInfo]) -> BuildInfo:
     """Preserve a validated archive identity when its release still agrees."""
     if manifest is not None and manifest.version == _release_version(root):
         return manifest
@@ -110,7 +110,7 @@ def source_files(directory: Path) -> Iterable[Tuple[str, bytes]]:
             yield path.relative_to(directory).as_posix(), path.read_bytes()
 
 
-def sdk_build_info(package: Path) -> buildInfo:
+def sdk_build_info(package: Path) -> BuildInfo:
     manifest = read_manifest(package / '_build.json')
     root = package.parent.parent
     if package == root / 'src' / 'lite3_dev_server' and (root / 'VERSION').is_file():

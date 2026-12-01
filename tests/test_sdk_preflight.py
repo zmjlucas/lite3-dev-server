@@ -9,11 +9,11 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
 import control
-from test_dev_client import httpResponse
-from tests.test_control import testClock
+from test_dev_client import HttpResponse
+from tests.test_control import TestClock
 
 
-class serviceEndpoint:
+class ServiceEndpoint:
     """Exercise the real control state machine through the client's HTTP boundary."""
     def __init__(self, service):
         self.service = service
@@ -25,21 +25,21 @@ class serviceEndpoint:
         body = json.loads(request.data) if request.data else None
         self.calls.append((action, body))
         value = self.service.status() if action == 'status' else self.service.dispatch(action, body)
-        return httpResponse(self.transform(action, value))
+        return HttpResponse(self.transform(action, value))
 
 
-class guardedClientTests(unittest.TestCase):
+class GuardedClientTests(unittest.TestCase):
     def setUp(self):
-        self.clock = testClock()
-        self.service = control.controlService(environment='dev', simulate=True, clock=self.clock)
+        self.clock = TestClock()
+        self.service = control.ControlService(environment='dev', simulate=True, clock=self.clock)
         self.addCleanup(self.service.close)
-        self.endpoint = serviceEndpoint(self.service)
+        self.endpoint = ServiceEndpoint(self.service)
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def client(self, target='simulation'):
-        return sdk.devClient('http://127.0.0.1:8080', target=target)
+        return sdk.DevClient('http://127.0.0.1:8080', target=target)
 
     def prepare(self, client):
         client.stand()
@@ -62,7 +62,7 @@ class guardedClientTests(unittest.TestCase):
         client = self.client('hardware')
         result = client.preflight('acquire')
         self.assertFalse(result.ok)
-        with self.assertRaises(sdk.preflightError) as error:
+        with self.assertRaises(sdk.PreflightError) as error:
             client.acquire()
         self.assertFalse(error.exception.result.ok)
         self.assertIsNone(error.exception.status)

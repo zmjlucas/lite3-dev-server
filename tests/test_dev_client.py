@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from lite3_dev_server import deg, devClient, devClientError
+from lite3_dev_server import Deg, DevClient, DevClientError
 
 
 def protocol_headers(versions=('3',)):
@@ -19,7 +19,7 @@ def protocol_headers(versions=('3',)):
     return headers
 
 
-class httpResponse(io.BytesIO):
+class HttpResponse(io.BytesIO):
     def __init__(self, body, versions=('3',)):
         super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
         self.headers = protocol_headers(versions)
@@ -77,7 +77,7 @@ def arm_operation():
     }
 
 
-class endpoint:
+class Endpoint:
     def __init__(self):
         self.calls = []
         self.failure = None
@@ -91,7 +91,7 @@ class endpoint:
         if self.failure:
             raise self.failure
         if self.response is not None:
-            return httpResponse(self.response, self.versions)
+            return HttpResponse(self.response, self.versions)
         action = request.full_url.split('/api/', 1)[1]
         if action == 'control/acquire':
             value = {'lease': self.lease, 'status': control_status(lease_active=True)}
@@ -101,16 +101,16 @@ class endpoint:
             ))
         if action == 'dog/set-speed':
             value['dog']['speed_level'] = body['level']
-        return httpResponse(value, self.versions)
+        return HttpResponse(value, self.versions)
 
 
-class devClientTests(unittest.TestCase):
+class DevClientTests(unittest.TestCase):
     def setUp(self):
-        self.endpoint = endpoint()
+        self.endpoint = Endpoint()
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.client = devClient('http://127.0.0.1:8080/', timeout=0.75)
+        self.client = DevClient('http://127.0.0.1:8080/', timeout=0.75)
 
     def test_arm_state_exposes_full_joint_names_including_hand(self):
         self.endpoint.response = {
@@ -124,10 +124,10 @@ class devClientTests(unittest.TestCase):
 
     def test_control_protocol_rejects_pre_feedback_servers(self):
         self.endpoint.versions = ('2',)
-        with self.assertRaises(devClientError):
+        with self.assertRaises(DevClientError):
             self.client.status()
         self.endpoint.calls.clear()
-        with self.assertRaises(devClientError):
+        with self.assertRaises(DevClientError):
             self.client.acquire()
         self.assertEqual([call[0].full_url.split('/api/')[1] for call in self.endpoint.calls], ['status'])
         self.endpoint.versions = ('3',)
@@ -142,18 +142,18 @@ class devClientTests(unittest.TestCase):
                      'tolerance_deg': 1., 'observed_position_deg': dict(target, h=-40),
                      'writes': 1, 'hold_status': 'unavailable', 'stop_verified': False}
         self.endpoint.response = operation
-        with self.assertRaises(devClientError):
+        with self.assertRaises(DevClientError):
             self.client.arm_operation('arm-1')
         operation['observed_position_deg']['h'] = -44.3
         self.assertEqual(self.client.arm_operation('arm-1').phase, 'completed')
         operation['requested_targets']['extra'] = 1
-        with self.assertRaises(devClientError):
+        with self.assertRaises(DevClientError):
             self.client.arm_operation('arm-1')
         del operation['requested_targets']['extra']
         operation['requested_targets']['b'] = 5
         operation['target_position_deg']['b'] = operation['commanded_position_deg']['b'] = 5
         operation.update(joint='h', delta_deg=-45, speed_deg_s=10)
-        with self.assertRaises(devClientError):
+        with self.assertRaises(DevClientError):
             self.client.arm_operation('arm-1')
 
     def test_set_speed_and_translation_payloads_share_owned_sequence(self):
@@ -182,7 +182,7 @@ class devClientTests(unittest.TestCase):
         self.client.stand()
         self.assertTrue(self.endpoint.calls[-1][0].full_url.endswith('/api/dog/stand-up'))
         self.client.velocity(vx=0.1, vy=-0.05, yaw=0.2, ttl=0.3)
-        self.client.arm_jog('base', deg(-1), speed=deg(2))
+        self.client.arm_jog('base', Deg(-1), speed=Deg(2))
         bodies = [call[1] for call in self.endpoint.calls if call[1] is not None
                   and not call[0].full_url.endswith('/api/control/acquire')]
         self.assertEqual(bodies, [
@@ -215,7 +215,7 @@ class devClientTests(unittest.TestCase):
                 self.endpoint.versions = versions
                 requests = len(self.endpoint.calls)
                 try:
-                    with self.assertRaises(devClientError):
+                    with self.assertRaises(DevClientError):
                         self.client.velocity(vx=0.1)
                     self.assertIsNone(self.client.lease)
                     self.assertEqual(len(self.endpoint.calls), requests + 1)

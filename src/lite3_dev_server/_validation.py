@@ -5,17 +5,17 @@ from typing import Dict, Literal, Mapping, Optional, Tuple, cast, get_args
 from . import _responses
 from ._records import _JOINT_FROM_WIRE
 from ._wire import (
-    armCapabilities, armJoint, controlStatus, dogActionName, dogCapabilities,
-    motionOperation, speedLevel, velocityAxis, velocityLimit,
+    ArmCapabilities, ArmJoint, ControlStatus, DogActionName, DogCapabilities,
+    MotionOperation, SpeedLevel, VelocityAxis, VelocityLimit,
 )
 
 
-_VELOCITY_LIMITS: Dict[velocityLimit, float] = {'vx': .2, 'vy': .1, 'yaw': .3, 'ttl': .5}
-_ACTION_AXES: Dict[dogActionName, Tuple[velocityAxis, int]] = {
+_VELOCITY_LIMITS: Dict[VelocityLimit, float] = {'vx': .2, 'vy': .1, 'yaw': .3, 'ttl': .5}
+_ACTION_AXES: Dict[DogActionName, Tuple[VelocityAxis, int]] = {
     'forward': ('vx', 1), 'backward': ('vx', -1),
     'turn_left': ('yaw', -1), 'turn_right': ('yaw', 1),
 }
-_JOINT_LIMITS: Dict[armJoint, float] = {'b': 180., 's': 90., 'e': 90., 'w': 90., 'h': 45.}
+_JOINT_LIMITS: Dict[ArmJoint, float] = {'b': 180., 's': 90., 'e': 90., 'w': 90., 'h': 45.}
 
 
 def _finite(value: object, field: str) -> float:
@@ -43,7 +43,7 @@ def _range(value: object, field: str, low: float, high: float, positive: bool = 
     return number
 
 
-def _limits(actual: Optional[Mapping[velocityLimit, float]]) -> Dict[velocityLimit, float]:
+def _limits(actual: Optional[Mapping[VelocityLimit, float]]) -> Dict[VelocityLimit, float]:
     limits = dict(_VELOCITY_LIMITS)
     if actual is not None:
         for axis, maximum in limits.items():
@@ -53,17 +53,17 @@ def _limits(actual: Optional[Mapping[velocityLimit, float]]) -> Dict[velocityLim
     return limits
 
 
-def validate_speed_level(level: speedLevel) -> None:
+def validate_speed_level(level: SpeedLevel) -> None:
     """Accept the three protocol speed levels without coercion."""
-    if not isinstance(level, str) or level not in get_args(speedLevel):
+    if not isinstance(level, str) or level not in get_args(SpeedLevel):
         raise ValueError('speed level must be low, medium or high')
 
 
-def validate_dog_action(name: dogActionName, speed: Optional[float] = None,
+def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
                         duration: float = 1., *,
-                        capabilities: Optional[dogCapabilities] = None,
-                        limits: Optional[Mapping[velocityLimit, float]] = None,
-                        speed_level: speedLevel = 'low') -> Dict[velocityAxis, float]:
+                        capabilities: Optional[DogCapabilities] = None,
+                        limits: Optional[Mapping[VelocityLimit, float]] = None,
+                        speed_level: SpeedLevel = 'low') -> Dict[VelocityAxis, float]:
     """Validate timed action parameters and return nominal directional speeds.
 
     Translations use the selected level's nominal speed; turns default to .2
@@ -77,7 +77,7 @@ def validate_dog_action(name: dogActionName, speed: Optional[float] = None,
     if translation and speed is not None:
         raise ValueError('forward/backward do not accept numeric speed; use set_speed(level)')
     max_duration = 10.
-    levels: Dict[speedLevel, float] = {'low': .5, 'medium': 1.3, 'high': 2.5}
+    levels: Dict[SpeedLevel, float] = {'low': .5, 'medium': 1.3, 'high': 2.5}
     max_speed = levels[speed_level] if translation else _limits(limits)['yaw']
     if capabilities is not None:
         caps = _responses.dog_capabilities(capabilities)
@@ -89,24 +89,24 @@ def validate_dog_action(name: dogActionName, speed: Optional[float] = None,
     resolved = max_speed if translation else _range(
         .2 if speed is None else speed, 'speed', 0., max_speed, positive=True)
     _range(duration, 'duration', 0., max_duration, positive=True)
-    velocity: Dict[velocityAxis, float] = {'vx': 0., 'vy': 0., 'yaw': 0.}
+    velocity: Dict[VelocityAxis, float] = {'vx': 0., 'vy': 0., 'yaw': 0.}
     velocity[axis] = sign * resolved
     return velocity
 
 
 def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: float = .3, *,
-                      limits: Optional[Mapping[velocityLimit, float]] = None) -> None:
+                      limits: Optional[Mapping[VelocityLimit, float]] = None) -> None:
     """Validate velocity/TTL offline or against tighter service limits."""
     maxima = _limits(limits)
-    values: Dict[velocityAxis, float] = {'vx': vx, 'vy': vy, 'yaw': yaw}
+    values: Dict[VelocityAxis, float] = {'vx': vx, 'vy': vy, 'yaw': yaw}
     for axis, value in values.items():
         _range(value, axis, -maxima[axis], maxima[axis])
     _range(ttl, 'ttl', 0., maxima['ttl'], positive=True)
 
 
-def validate_arm_jog(joint: armJoint, delta: float, speed: float = 2., *,
-                     capabilities: Optional[armCapabilities] = None,
-                     position_deg: Optional[Mapping[armJoint, float]] = None) -> None:
+def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = 2., *,
+                     capabilities: Optional[ArmCapabilities] = None,
+                     position_deg: Optional[Mapping[ArmJoint, float]] = None) -> None:
     """Validate finite jog values and any limits advertised by an older server."""
     if not isinstance(joint, str) or joint not in _JOINT_LIMITS:
         raise ValueError('Unsupported arm joint')
@@ -131,8 +131,8 @@ def validate_arm_jog(joint: armJoint, delta: float, speed: float = 2., *,
         _finite(target, 'joint target')
 
 
-def _validate_parameters(operation: motionOperation, parameters: Mapping[str, object],
-                         status: Optional[controlStatus] = None) -> None:
+def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, object],
+                         status: Optional[ControlStatus] = None) -> None:
     fields = {
         'acquire': (), 'dog/stand': (), 'dog/stand-up': (), 'dog/stand-up-if-not': (),
         'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
@@ -153,13 +153,13 @@ def _validate_parameters(operation: motionOperation, parameters: Mapping[str, ob
     if 'tolerance' in parameters:
         _range(parameters['tolerance'], 'tolerance', 0., float('inf'))
     if operation == 'dog/set-speed':
-        validate_speed_level(cast(speedLevel, parameters.get('level', 'low')))
+        validate_speed_level(cast(SpeedLevel, parameters.get('level', 'low')))
         if status is not None and status['dog'].get('capabilities') is None:
             raise ValueError('Target speed level capability is unavailable')
     elif operation == 'dog/action':
         if status is not None and status['dog'].get('capabilities') is None:
             raise ValueError('Target speed level capability is unavailable')
-        validate_dog_action(cast(dogActionName, parameters['name']),
+        validate_dog_action(cast(DogActionName, parameters['name']),
                             cast(Optional[float], parameters.get('speed')), cast(float, parameters['duration']),
                             capabilities=status['dog'].get('capabilities') if status else None,
                             limits=status['dog']['limits'] if status else None,
@@ -169,7 +169,7 @@ def _validate_parameters(operation: motionOperation, parameters: Mapping[str, ob
                           cast(float, parameters['yaw']), cast(float, parameters['ttl']),
                           limits=status['dog']['limits'] if status else None)
     elif operation == 'arm/jog':
-        validate_arm_jog(cast(armJoint, parameters['joint']), cast(float, parameters['delta']),
+        validate_arm_jog(cast(ArmJoint, parameters['joint']), cast(float, parameters['delta']),
                          cast(float, parameters['speed']),
                          capabilities=status['arm'].get('capabilities') if status else None,
                          position_deg=status['arm']['position_deg'] if status else None)
@@ -178,5 +178,5 @@ def _validate_parameters(operation: motionOperation, parameters: Mapping[str, ob
         if not isinstance(targets, dict) or not targets or set(targets) - set(_JOINT_LIMITS):
             raise ValueError('targets must contain supported arm joints')
         _maximum(parameters['duration'], 'duration')
-        for joint, value in cast(Dict[armJoint, object], targets).items():
+        for joint, value in cast(Dict[ArmJoint, object], targets).items():
             _finite(value, joint)

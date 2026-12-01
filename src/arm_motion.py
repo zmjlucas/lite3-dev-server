@@ -7,10 +7,10 @@ import threading
 import time
 
 try:
-    from .arm_gateway import armGateway, armGatewayError, FEEDBACK_FRESH_S
+    from .arm_gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S
     from .remote.arm_worker import finite_number, validate_device
 except ImportError:  # Direct src/server.py deployment.
-    from arm_gateway import armGateway, armGatewayError, FEEDBACK_FRESH_S
+    from arm_gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S
     from remote.arm_worker import finite_number, validate_device
 
 
@@ -81,11 +81,11 @@ def _smooth_fraction(fraction):
     return fraction ** 3 * (10.0 + fraction * (-15.0 + 6.0 * fraction))
 
 
-class _cancelled(Exception):
+class _Cancelled(Exception):
     pass
 
 
-class _operation:
+class _Operation:
     def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
                  acceleration=10.0, tolerance=1.0):
         self.requested = requested
@@ -108,7 +108,7 @@ class _operation:
             self.state.update(joint=joint, delta_deg=delta, speed_deg_s=speed)
 
 
-class armMotionGateway:
+class ArmMotionGateway:
     """One motion owner; cancellation prevents starting additional target writes.
 
     A serial or SSH write already submitted when cancellation arrives can still
@@ -118,7 +118,7 @@ class armMotionGateway:
     def __init__(self, device, host=None, clock=time.monotonic, transport=None):
         self.device = validate_device(device)
         self._clock = clock
-        self._transport = transport if transport is not None else armGateway(device=device, host=host, clock=clock)
+        self._transport = transport if transport is not None else ArmGateway(device=device, host=host, clock=clock)
         self._gate = threading.Condition()
         self._active = None
         self._last = None
@@ -142,11 +142,11 @@ class armMotionGateway:
 
     def _available(self):
         if self._closed:
-            raise armGatewayError('Arm gateway is closed.')
+            raise ArmGatewayError('Arm gateway is closed.')
         if self._failed:
-            raise armGatewayError('Arm transport failed; explicit reconnect required.')
+            raise ArmGatewayError('Arm transport failed; explicit reconnect required.')
         if self._busy or self._active is not None:
-            raise armGatewayError('Arm gateway is busy.')
+            raise ArmGatewayError('Arm gateway is busy.')
 
     def read_state(self):
         with self._gate:
@@ -162,7 +162,7 @@ class armMotionGateway:
                 self._failed = True
                 self._targets = None
                 self._reason = 'Arm read failed; explicit reconnect required.'
-            raise armGatewayError(self._reason) from None
+            raise ArmGatewayError(self._reason) from None
         finally:
             with self._gate:
                 self._busy = False
@@ -171,9 +171,9 @@ class armMotionGateway:
     def reconnect(self):
         with self._gate:
             if self._closed:
-                raise armGatewayError('Arm gateway is closed.')
+                raise ArmGatewayError('Arm gateway is closed.')
             if self._busy or self._active:
-                raise armGatewayError('Arm gateway is busy.')
+                raise ArmGatewayError('Arm gateway is busy.')
             self._busy = True
             self._targets = None
         try:
@@ -188,7 +188,7 @@ class armMotionGateway:
             with self._gate:
                 self._failed = True
                 self._reason = 'Arm reconnect failed; explicit reconnect required.'
-            raise armGatewayError(self._reason) from None
+            raise ArmGatewayError(self._reason) from None
         finally:
             with self._gate:
                 self._busy = False
@@ -205,9 +205,9 @@ class armMotionGateway:
         with self._gate:
             self._available()
             if not math.isfinite(operation.lease_deadline) or operation.lease_deadline <= self._clock():
-                raise armGatewayError('Arm lease expired.')
+                raise ArmGatewayError('Arm lease expired.')
             if self._targets is None and (operation.joint is not None or set(operation.requested) != JOINTS):
-                raise armGatewayError('Set all five joint targets using arm/action first.')
+                raise ArmGatewayError('Set all five joint targets using arm/action first.')
             self._active = operation
             worker = threading.Thread(target=self._run, args=(operation,), name='r5-motion', daemon=True)
             try:
@@ -234,7 +234,7 @@ class armMotionGateway:
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
-        return self._start(_operation(values, duration, lease_deadline, speed=speed,
+        return self._start(_Operation(values, duration, lease_deadline, speed=speed,
                                       acceleration=acceleration, tolerance=tolerance))
 
     def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=1.0):
@@ -252,7 +252,7 @@ class armMotionGateway:
         duration = abs(delta) / speed
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
-        return self._start(_operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance))
+        return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance))
 
     def _cancel(self, operation, reason):
         if not operation.cancel.is_set():
@@ -282,7 +282,7 @@ class armMotionGateway:
         if self._clock() >= operation.lease_deadline:
             self._cancel(operation, 'lease_expired')
         if operation.cancel.is_set():
-            raise _cancelled()
+            raise _Cancelled()
 
     def _write(self, operation, targets, speed):
         with self._gate:
@@ -388,7 +388,7 @@ class armMotionGateway:
                 phase = 'completed'
             else:
                 reason = 'Arm feedback did not reach the target within tolerance before verification timed out.'
-        except _cancelled:
+        except _Cancelled:
             phase = 'cancelled'
         except Exception as error:
             phase = 'fault'
@@ -404,7 +404,7 @@ class armMotionGateway:
                 if phase in ('completed', 'commanded_unverified'):
                     try:
                         self._check(operation)
-                    except _cancelled:
+                    except _Cancelled:
                         phase = 'cancelled'
                         reason = None
                 operation.state.update(phase=phase, reason=reason or operation.state['reason'])

@@ -6,12 +6,12 @@ import sys
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
-from ._managed import (actionResult, dogPosture, setSpeed, leasePolicy, managedAction, managedClient,
-                      sequencePolicy, sequenceResult, _setAutonomous)
+from ._managed import (ActionResult, DogPosture, SetSpeed, LeasePolicy, ManagedAction, ManagedClient,
+                      SequencePolicy, SequenceResult, _SetAutonomous)
 from ._async_utils import drain as _drain
-from ._observations import managedObservations
-from ._wire import cameraKind, speedLevel
-from ._camera import cameraFrame
+from ._observations import ManagedObservations
+from ._wire import CameraKind, SpeedLevel
+from ._camera import CameraFrame
 
 
 if TYPE_CHECKING:
@@ -22,7 +22,7 @@ else:
 _Result = TypeVar('_Result')
 
 
-class _runWaiter(_Future):
+class _RunWaiter(_Future):
     """Task.cancel() signals the execution before the worker can leave its queue."""
 
     def __init__(self, cancel_execution: Callable[[], None]) -> None:
@@ -36,12 +36,12 @@ class _runWaiter(_Future):
             return super().cancel(msg)
         return super().cancel()
 
-    def completed(self, pending: 'asyncio.Future[sequenceResult]') -> None:
+    def completed(self, pending: 'asyncio.Future[SequenceResult]') -> None:
         if not self.done():
             self.set_result(None)
 
 
-class asyncManagedClient(managedObservations):
+class AsyncManagedClient(ManagedObservations):
     """One active managed run, with nonblocking waits and scoped cancellation.
 
     Use async with, or await aclose(). The client binds to its first event loop.
@@ -51,14 +51,14 @@ class asyncManagedClient(managedObservations):
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
                  request_timeout: float = 0.5, poll_interval: float = 0.05,
-                 heartbeat_interval: float = 0.4, lease_policy: leasePolicy = 'fail') -> None:
-        self._managed = managedClient(url, owner=owner, request_timeout=request_timeout,
+                 heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail') -> None:
+        self._managed = ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                       poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,
                                       lease_policy=lease_policy)
         self._observer = self._managed._observer
         self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._pending: Optional['asyncio.Future[sequenceResult]'] = None
-        self._camera_pending: Set['asyncio.Future[cameraFrame]'] = set()
+        self._pending: Optional['asyncio.Future[SequenceResult]'] = None
+        self._camera_pending: Set['asyncio.Future[CameraFrame]'] = set()
         self._observation_pending: Set['asyncio.Future[Any]'] = set()
         self._closed = False
 
@@ -85,14 +85,14 @@ class asyncManagedClient(managedObservations):
         finally:
             self._observation_pending.discard(pending)
 
-    async def run(self, action: managedAction, *, timeout: float = 30.0) -> actionResult:
+    async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Await one action and its cleanup; timeout includes queueing and preparation."""
         result = await self.run_sequence((action,), policy='completed_only', timeout=timeout)
         if result.results:
             return result.results[-1]
-        return actionResult(result.phase, reason=result.reason)
+        return ActionResult(result.phase, reason=result.reason)
 
-    async def get_camera_frame(self, kind: cameraKind, *, timeout: float = 10.0) -> cameraFrame:
+    async def get_camera_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
         """Read a named camera without blocking the event loop."""
         loop = self._event_loop()
         if self._closed:
@@ -110,8 +110,8 @@ class asyncManagedClient(managedObservations):
         finally:
             self._camera_pending.discard(pending)
 
-    async def run_sequence(self, actions: Sequence[managedAction], *, policy: sequencePolicy,
-                           timeout: float = 60.0) -> sequenceResult:
+    async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
+                           timeout: float = 60.0) -> SequenceResult:
         """Await steps in order, advancing only after completed results."""
         loop = self._event_loop()
         if self._closed or self._pending is not None:
@@ -124,7 +124,7 @@ class asyncManagedClient(managedObservations):
             self._managed._end(execution)
             raise
         self._pending = pending
-        waiter = _runWaiter(execution.cancelled.set)
+        waiter = _RunWaiter(execution.cancelled.set)
         pending.add_done_callback(waiter.completed)
         try:
             try:
@@ -157,26 +157,26 @@ class asyncManagedClient(managedObservations):
         if cancelled:
             raise asyncio.CancelledError()
 
-    async def set_speed(self, level: speedLevel = 'low', *, timeout: float = 30.0) -> actionResult:
-        return await self.run(setSpeed(level), timeout=timeout)
+    async def set_speed(self, level: SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(SetSpeed(level), timeout=timeout)
 
-    async def set_autonomous(self, enabled: bool, *, timeout: float = 30.0) -> actionResult:
+    async def set_autonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
         """Select autonomous or manual mode without starting motion."""
-        return await self.run(_setAutonomous(enabled), timeout=timeout)
+        return await self.run(_SetAutonomous(enabled), timeout=timeout)
 
-    async def stand_up(self, *, timeout: float = 30.0) -> actionResult:
-        return await self.run(dogPosture('standUp'), timeout=timeout)
+    async def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('standUp'), timeout=timeout)
 
-    async def stand_up_if_not(self, *, timeout: float = 30.0) -> actionResult:
-        return await self.run(dogPosture('standUpIfNot'), timeout=timeout)
+    async def stand_up_if_not(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('standUpIfNot'), timeout=timeout)
 
-    async def lie_down(self, *, timeout: float = 30.0) -> actionResult:
-        return await self.run(dogPosture('lieDown'), timeout=timeout)
+    async def lie_down(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('lieDown'), timeout=timeout)
 
-    async def lie_down_if_not(self, *, timeout: float = 30.0) -> actionResult:
-        return await self.run(dogPosture('lieDownIfNot'), timeout=timeout)
+    async def lie_down_if_not(self, *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(DogPosture('lieDownIfNot'), timeout=timeout)
 
-    async def __aenter__(self) -> 'asyncManagedClient':
+    async def __aenter__(self) -> 'AsyncManagedClient':
         self._event_loop()
         if self._closed:
             raise RuntimeError('Async managed client is closed')

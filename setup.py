@@ -30,7 +30,7 @@ def write_tools_manifest(directory, info):
     builds.write_manifest(directory / '_build.json', builds.with_files(info, files), files)
 
 
-class buildPy(build_py):
+class BuildPy(build_py):
     def run(self):
         if getattr(self, 'editable_mode', False):
             return super().run()
@@ -51,7 +51,7 @@ class buildPy(build_py):
         write_tools_manifest(tools_output, tools_info)
 
 
-class sdistCommand(sdist):
+class SdistCommand(sdist):
     def make_release_tree(self, base_dir, files):
         info = builds.sdk_build_info(PACKAGE)
         tools_info = bundle.server_build_info(PACKAGE.parent)
@@ -61,4 +61,4 @@ class sdistCommand(sdist):
         write_tools_manifest(directory, tools_info)
 
 
-setup(cmdclass={'build_py': buildPy, 'sdist': sdistCommand})
+setup(cmdclass={'build_py': BuildPy, 'sdist': SdistCommand})

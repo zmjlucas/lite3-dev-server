@@ -1,14 +1,14 @@
 """Simulation target timing and ownership; no device transport is opened."""
 import unittest
 
-from src.control import controlService
-from tests.test_control import testClock
+from src.control import ControlService
+from tests.test_control import TestClock
 
 
-class simulatedArmActionTests(unittest.TestCase):
+class SimulatedArmActionTests(unittest.TestCase):
     def setUp(self):
-        self.clock = testClock()
-        self.service = controlService(environment='dev', simulate=True, clock=self.clock)
+        self.clock = TestClock()
+        self.service = ControlService(environment='dev', simulate=True, clock=self.clock)
         self.addCleanup(self.service.close)
         self.lease = self.service.dispatch('control/acquire', {'owner': 'simulation'})['lease']
 
@@ -25,7 +25,7 @@ class simulatedArmActionTests(unittest.TestCase):
         for action in ('arm/stop', 'dog/stop', 'control/estop', 'control/release', 'control/reset',
                        'expired', 'shutdown'):
             with self.subTest(action=action):
-                service = controlService(environment='dev', simulate=True, clock=self.clock)
+                service = ControlService(environment='dev', simulate=True, clock=self.clock)
                 self.addCleanup(service.close)
                 lease = service.dispatch('control/acquire', {'owner': 'cancellation'})['lease']
                 op = service.dispatch('arm/action', dict(lease=lease, seq=1,

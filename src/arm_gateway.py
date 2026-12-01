@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import Any, Literal, Optional
     from lite3_dev_server._wire import (
-        armCachedFeedback, armGatewayReconnect, armObservationStatus, armSample, observedArmState,
+        ArmCachedFeedback, ArmGatewayReconnect, ArmObservationStatus, ArmSample, ObservedArmState,
     )
 
 if TYPE_CHECKING or not __package__:  # Direct src/server.py deployment.
@@ -27,15 +27,15 @@ else:
                                     validate_device)
 
 
-class armGatewayError(RuntimeError):
+class ArmGatewayError(RuntimeError):
     """An arm transport or operation failed."""
 
 
 FEEDBACK_FRESH_S = 0.25
 
 
-def cached_feedback(sample: 'Optional[armSample]', source: 'Literal["local_serial", "ssh_serial"]',
-                    now: float, connected: bool) -> 'Optional[armCachedFeedback]':
+def cached_feedback(sample: 'Optional[ArmSample]', source: 'Literal["local_serial", "ssh_serial"]',
+                    now: float, connected: bool) -> 'Optional[ArmCachedFeedback]':
     """Copy the last observation using the gateway host's query-start clock."""
     if sample is None:
         return None
@@ -55,7 +55,7 @@ def _validate_host(host):
     return host
 
 
-class armGateway:
+class ArmGateway:
     """One lazy worker owner; failures require explicit reconnect, never retry.
 
     This lock is private to arm reads. Neither the dog watchdog nor stop handling
@@ -72,14 +72,14 @@ class armGateway:
         # Status never waits for the I/O lock or for a worker to exit.
         self._state_lock = threading.Lock()
         self._clock = clock
-        self._sample: 'Optional[armSample]' = None
+        self._sample: 'Optional[ArmSample]' = None
         self._connected = False
         self._process = None
         self._failed = False
         self._closed = False
         self._request_id = 0
 
-    def status(self) -> 'armObservationStatus':
+    def status(self) -> 'ArmObservationStatus':
         with self._state_lock:
             connected = self._connected and not self._failed and not self._closed
             return {
@@ -114,11 +114,11 @@ class armGateway:
     def _wait(self, stream, event, deadline):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise armGatewayError("Arm read timed out; explicit reconnect required.")
+            raise ArmGatewayError("Arm read timed out; explicit reconnect required.")
         with selectors.DefaultSelector() as selector:
             selector.register(stream, event)
             if not selector.select(remaining):
-                raise armGatewayError("Arm read timed out; explicit reconnect required.")
+                raise ArmGatewayError("Arm read timed out; explicit reconnect required.")
 
     def _exchange(self, deadline, action="read_state", **values):
         self._request_id += 1
@@ -132,7 +132,7 @@ class armGateway:
             except BlockingIOError:
                 continue
             if count <= 0:
-                raise armGatewayError("Arm worker closed; explicit reconnect required.")
+                raise ArmGatewayError("Arm worker closed; explicit reconnect required.")
             sent += count
         response = bytearray()
         while True:
@@ -142,23 +142,23 @@ class armGateway:
             except BlockingIOError:
                 continue
             if not chunk:
-                raise armGatewayError("Arm worker closed; explicit reconnect required.")
+                raise ArmGatewayError("Arm worker closed; explicit reconnect required.")
             response.extend(chunk)
             if len(response) > MAX_LINE:
-                raise armGatewayError("Arm response exceeded limit; explicit reconnect required.")
+                raise ArmGatewayError("Arm response exceeded limit; explicit reconnect required.")
             if b"\n" in response:
                 if response.count(b"\n") != 1 or not response.endswith(b"\n"):
                     raise ValueError("Unsolicited arm worker output.")
                 value = decode_json(bytes(response))
                 if (not isinstance(value, dict) or type(value.get("id")) is not int or
                         value["id"] != self._request_id or value.get("ok") is not True):
-                    raise armGatewayError("Arm worker request failed; explicit reconnect required.")
+                    raise ArmGatewayError("Arm worker request failed; explicit reconnect required.")
                 return self._validate_reply(value) if action == "read_state" else None
 
-    def _validate_reply(self, reply: 'Any') -> 'observedArmState':
+    def _validate_reply(self, reply: 'Any') -> 'ObservedArmState':
         if (not isinstance(reply, dict) or type(reply.get("id")) is not int or
                 reply["id"] != self._request_id or reply.get("ok") is not True):
-            raise armGatewayError("Arm feedback unavailable; explicit reconnect required.")
+            raise ArmGatewayError("Arm feedback unavailable; explicit reconnect required.")
         state = reply.get("state")
         if (not isinstance(state, dict) or state.get("observed") is not True or
                 state.get("motion_enabled") is not False):
@@ -168,17 +168,17 @@ class armGateway:
             raise ValueError("Invalid arm position fields.")
         return observed_state({axis: finite_number(position[axis]) for axis in LIMITS_DEG})
 
-    def read_state(self) -> 'observedArmState':
+    def read_state(self) -> 'ObservedArmState':
         if os.name == "nt":
-            raise armGatewayError("Hardware arm gateway is unsupported on Windows; run it on a POSIX host.")
+            raise ArmGatewayError("Hardware arm gateway is unsupported on Windows; run it on a POSIX host.")
         deadline = time.monotonic() + self.timeout
         if not self._lock.acquire(timeout=self.timeout):
-            raise armGatewayError("Arm gateway is busy; read timed out.")
+            raise ArmGatewayError("Arm gateway is busy; read timed out.")
         try:
             if self._closed:
-                raise armGatewayError("Arm gateway is closed.")
+                raise ArmGatewayError("Arm gateway is closed.")
             if self._failed:
-                raise armGatewayError("Arm gateway failed; explicit reconnect required.")
+                raise ArmGatewayError("Arm gateway failed; explicit reconnect required.")
             try:
                 started = self._clock()
                 if self._process is None:
@@ -192,7 +192,7 @@ class armGateway:
                 with self._state_lock:
                     self._failed = True
                 self._stop_process()
-                raise armGatewayError("Arm read failed; explicit reconnect required.") from None
+                raise ArmGatewayError("Arm read failed; explicit reconnect required.") from None
         finally:
             self._lock.release()
 
@@ -200,10 +200,10 @@ class armGateway:
         targets, speed, acceleration = motion_targets(targets, speed, acceleration)
         deadline = time.monotonic() + self.timeout
         if not self._lock.acquire(timeout=self.timeout):
-            raise armGatewayError("Arm gateway is busy; write timed out.")
+            raise ArmGatewayError("Arm gateway is busy; write timed out.")
         try:
             if self._closed or self._failed:
-                raise armGatewayError("Arm gateway unavailable; explicit reconnect required.")
+                raise ArmGatewayError("Arm gateway unavailable; explicit reconnect required.")
             try:
                 if self._process is None:
                     self._start()
@@ -215,7 +215,7 @@ class armGateway:
                 with self._state_lock:
                     self._failed = True
                 self._stop_process()
-                raise armGatewayError("Arm write failed; explicit reconnect required.") from None
+                raise ArmGatewayError("Arm write failed; explicit reconnect required.") from None
         finally:
             self._lock.release()
 
@@ -242,12 +242,12 @@ class armGateway:
             if process.stdout is not None:
                 process.stdout.close()
 
-    def reconnect(self) -> 'armGatewayReconnect':
+    def reconnect(self) -> 'ArmGatewayReconnect':
         # Explicit reconnect resets the failure latch but remains lazy: the next
         # explicit read is the only action that may open serial or SSH.
         with self._lock:
             if self._closed:
-                raise armGatewayError("Arm gateway is closed.")
+                raise ArmGatewayError("Arm gateway is closed.")
             self._stop_process()
             with self._state_lock:
                 self._failed = False

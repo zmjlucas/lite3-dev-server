@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
 
-  class lite3DevClient {
+  class Lite3DevClient {
     constructor(fetch_request = root.fetch.bind(root)) {
       this.fetch_request = fetch_request;
     }
@@ -75,6 +75,6 @@
     arm_stop(lease, options) { return this.request('arm/stop', lease ? {lease} : {}, options); }
   }
 
-  root.lite3DevClient = lite3DevClient;
-  if (typeof module !== 'undefined' && module.exports) module.exports = lite3DevClient;
+  root.Lite3DevClient = Lite3DevClient;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Lite3DevClient;
 })(globalThis);

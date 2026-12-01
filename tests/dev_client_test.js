@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const devClient = require('../src/web/dev_client.js');
+const Lite3DevClient = require('../src/web/dev_client.js');
 
 function reply(body, status = 200, protocol = '3') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
@@ -26,7 +26,7 @@ function browser_page(name, api = {}) {
     addEventListener() {}
   };
   const context = vm.createContext({
-    lite3DevClient: function () { return {status: () => new Promise(() => {}), ...api}; },
+    Lite3DevClient: function () { return {status: () => new Promise(() => {}), ...api}; },
     document, window: {addEventListener() {}}, setTimeout() {}, clearTimeout() {},
     AbortController, fetch: () => new Promise(() => {}), Option: function () {}
   });
@@ -171,7 +171,7 @@ async function check_arm_units() {
 
 async function main() {
   const calls = [];
-  const client = new devClient(async (url, options) => {
+  const client = new Lite3DevClient(async (url, options) => {
     calls.push({url, ...options, body: options.body && JSON.parse(options.body)});
     return reply({mode: 'hardware', environment: 'dev', lease: 'owned'});
   });
@@ -202,7 +202,8 @@ async function main() {
     assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, level});
   }
   assert.equal(client.setSpeed, undefined);
-  assert.equal(globalThis.Lite3DevClient, undefined);
+  assert.equal(globalThis.Lite3DevClient, Lite3DevClient);
+  assert.equal(globalThis.lite3DevClient, undefined);
   for (const name of ['forward', 'backward', 'turn_left', 'turn_right']) {
     const values = {name, duration: 1};
     if (name.startsWith('turn_')) values.speed = .2;
@@ -235,23 +236,23 @@ async function main() {
     if (call.method === 'POST') assert.equal(call.headers['Content-Type'], 'application/json');
   }
 
-  const current = new devClient(async () => reply({mode: 'disabled', future: true}));
+  const current = new Lite3DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
   for (const protocol of [null, '1', '2', '3, 3', '', ' 3', '3 ']) {
-    const incompatible = new devClient(async () => reply({}, 200, protocol));
+    const incompatible = new Lite3DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }
   for (const body of [null, [], 3]) {
-    await assert.rejects(new devClient(async () => reply(body)).status(), /object/i);
+    await assert.rejects(new Lite3DevClient(async () => reply(body)).status(), /object/i);
   }
   let attempts = 0;
-  const rejected = new devClient(async () => {
+  const rejected = new Lite3DevClient(async () => {
     attempts++;
     return reply({error: 'Lease expired', code: 'conflict'}, 409);
   });
   await assert.rejects(rejected.stand('stale', 1), error => error.status === 409 && error.message === 'Lease expired');
   assert.equal(attempts, 1, 'commands must never retry automatically');
-  const timed_out = new devClient((url, options) => new Promise((resolve, reject) => {
+  const timed_out = new Lite3DevClient((url, options) => new Promise((resolve, reject) => {
     options.signal.addEventListener('abort', () => reject(new Error('aborted')));
   }));
   await assert.rejects(timed_out.request('status', undefined, {timeout: 5}), /aborted/);

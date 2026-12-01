@@ -6,18 +6,18 @@ Native deployment defaults to `dist` with hardware control for both the Lite3 an
 
 Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later and uses the standard library at runtime. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
 
-Use snake case for project functions, methods and ordinary variables. Classes and SDK type aliases use lower camel case, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
+Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
-Use `asyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. For example, start a temporary local simulation and run an action:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. For example, start a temporary local simulation and run an action:
 
 ```python
 import asyncio
-from lite3_dev_server import asyncManagedClient, dogAction
+from lite3_dev_server import AsyncManagedClient, DogAction
 from lite3_dev_server_tools.testing import simulated_server
 
 async def main(url):
-    async with asyncManagedClient(url) as robot:
-        result = await robot.run(dogAction('forward', duration=1.0))
+    async with AsyncManagedClient(url) as robot:
+        result = await robot.run(DogAction('forward', duration=1.0))
         if result.phase != 'completed':
             raise RuntimeError((result.phase, result.reason))
 
@@ -27,9 +27,9 @@ with simulated_server() as url:
 
 Managed sequences require `policy='completed_only'` and stop on any other outcome, including `commanded_unverified`. Multi-step sequences hold one lease; consecutive dog actions are scheduled together on the server for continuous transitions. The server must advertise `dog.capabilities.max_sequence_actions` for a multi-step sequence containing dog actions. A dog's stop instruction sequence finishes before the client reports `completed`. Completion describes the software lifecycle; physical stopping remains unverified. Cancelling an awaiting Task requests lease-scoped cleanup and waits for it before propagating `CancelledError`. [Async actions, sequences and cancellation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#managed-actions-and-sequences)
 
-`managedClient` remains available for synchronous callers. `devClient` exposes each HTTP operation for explicit lifecycle control. [Synchronous compatibility](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#synchronous-compatibility) · [Low-level SDK](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control)
+`ManagedClient` remains available for synchronous callers. `DevClient` exposes each HTTP operation for explicit lifecycle control. [Synchronous compatibility](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#synchronous-compatibility) · [Low-level SDK](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control)
 
-Select `devClient(url, target="simulation")` or `target="hardware"` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
+Select `DevClient(url, target="simulation")` or `target="hardware"` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
 
 Installation provides `lite3-control` (or `python -m lite3_dev_server`). Run `lite3-control --help` for commands, or `lite3-control --url http://127.0.0.1:8080` to query status. Motion requires an explicit `--transport simulated|real` and the complete `--execute` flag. `--dry-run` validates and prints requests offline. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
@@ -39,11 +39,11 @@ Use `stand_up()` and `lie_down()` for strict posture changes, or explicitly call
 
 Use `await robot.set_autonomous(True)` or `await robot.set_autonomous(False)` to send an explicit mode switch while the dog is idle. Hardware returns `commanded_unverified` because its physical mode is not observable from the available feedback. Later actions can select the mode they need. [Mode switching](DEV_SERVER.md#managed-actions-and-sequences)
 
-Use `devClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
+Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
 `arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
 
-`cameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
+`CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 
 The launcher, simulation and tests use the Python standard library. The same distribution includes `lite3-sim`, `lite3-launcher`, and the `lite3_dev_server_tools.testing` module. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
 
@@ -221,7 +221,7 @@ py -3 -B scripts/check.py
 py -3 -B tests/camera_browser_smoke.py
 py -3 -B tests/camera_sources_browser_smoke.py
 # Optional explicit browser path:
-py -3 -B tests/camera_browser_smoke.py --browser 'C:\bpfProgram Files\Google\Chrome\Application\chrome.exe'
+py -3 -B tests/camera_browser_smoke.py --browser 'C:\BpfProgram Files\Google\Chrome\Application\chrome.exe'
 ```
 
 CI is configured to run offline tests on Linux, macOS, and Windows, with browser playback checks on all three. Native Windows tests include deployment file handles and junction refusal. Remote Bash and POSIX signal integration tests run on Linux/macOS and are skipped on Windows; the Windows suite still exercises launcher commands, anonymous HTTP access, interrupt cleanup, and HTTP streaming.
@@ -267,7 +267,7 @@ tests/           Unit tests and the optional Chrome test
 
 Reserve `scripts/` for repository maintenance scripts. Runtime helpers belong in `src/remote/`. Offline camera inputs and browser fixtures belong in `tests/fixtures/` and are not deployed.
 
-HTTP requests reach `controlApplication`, which coordinates `controlService` and arm gateways. Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `build_info.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. Device modules keep Python 3.6 syntax and avoid runtime imports of the Python 3.8 SDK.
+HTTP requests reach `ControlApplication`, which coordinates `ControlService` and arm gateways. Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `build_info.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. Device modules keep Python 3.6 syntax and avoid runtime imports of the Python 3.8 SDK.
 
 Setuptools maps the runtime modules in `src/` to the installed `lite3_dev_server_tools` package. The SDK remains in `lite3_dev_server`. Both packages use the same distribution; runtime files have one source tree for installation and deployment.
 

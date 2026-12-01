@@ -7,7 +7,7 @@ import warnings
 from ._logging import _color_diagnostic, _diagnostic_color_enabled
 
 
-class _angleWarningText(str):
+class _AngleWarningText(str):
     def _lite3_diagnostic_color(self) -> bool:
         return _diagnostic_color_enabled()
 
@@ -48,11 +48,11 @@ def _check_value(value: float, unit: str) -> None:
         finite = False
     if not finite:
         raise ValueError('{} value must be a finite number'.format(unit))
-    suspicious = abs(value) < math.pi / 4 if unit == 'deg' else abs(value) > 4 * math.pi
+    suspicious = abs(value) < math.pi / 4 if unit == 'Deg' else abs(value) > 4 * math.pi
     if suspicious:
-        other_unit = 'rad' if unit == 'deg' else 'deg'
-        other_name = 'radians' if unit == 'deg' else 'degrees'
-        message = _angleWarningText(
+        other_unit = 'Rad' if unit == 'Deg' else 'Deg'
+        other_name = 'radians' if unit == 'Deg' else 'degrees'
+        message = _AngleWarningText(
             '{}({}) has a suspicious magnitude.\n\n'
             'Possible Solution: check the angle unit; use {}(...) if the value is in {}.'
             .format(unit, value, other_unit, other_name))
@@ -61,39 +61,39 @@ def _check_value(value: float, unit: str) -> None:
 
 
 @dataclass(frozen=True)
-class deg:
+class Deg:
     """Degrees, degrees per second, or degrees per second squared."""
 
     value: float
 
     def __post_init__(self) -> None:
-        _check_value(self.value, 'deg')
+        _check_value(self.value, 'Deg')
 
 
 @dataclass(frozen=True)
-class rad:
+class Rad:
     """Radians, radians per second, or radians per second squared."""
 
     value: float
 
     def __post_init__(self) -> None:
-        _check_value(self.value, 'rad')
+        _check_value(self.value, 'Rad')
 
 
-angle = Union[deg, rad]
+Angle = Union[Deg, Rad]
 
 
-def _degrees(values: Sequence[angle]) -> List[float]:
+def _degrees(values: Sequence[Angle]) -> List[float]:
     """Validate one action's angular values and return protocol degrees."""
     unit = None
     result = []
     for value in values:
-        if type(value) not in (deg, rad):
-            raise TypeError('Arm angular values must be wrapped in deg(...) or rad(...)')
+        if type(value) not in (Deg, Rad):
+            raise TypeError('Arm angular values must be wrapped in Deg(...) or Rad(...)')
         if unit is not None and type(value) is not unit:
             raise ValueError('All angular values in one arm action must use the same unit')
         unit = type(value)
-        converted = float(value.value) if isinstance(value, deg) else math.degrees(value.value)
+        converted = float(value.value) if isinstance(value, Deg) else math.degrees(value.value)
         if not math.isfinite(converted):
             raise ValueError('Arm angular value is outside the finite degree range')
         result.append(converted)

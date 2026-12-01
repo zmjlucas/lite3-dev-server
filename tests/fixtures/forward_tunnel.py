@@ -6,7 +6,7 @@ import sys
 import time
 
 
-class forwarder(socketserver.BaseRequestHandler):
+class Forwarder(socketserver.BaseRequestHandler):
     def handle(self):
         try:
             with socket.create_connection(("127.0.0.1", self.server.remote_port), timeout=1) as remote:
@@ -27,7 +27,7 @@ class forwarder(socketserver.BaseRequestHandler):
 if __name__ == "__main__":
     local_port, remote_port = map(int, sys.argv[1:3])
     time.sleep(float(sys.argv[3]))
-    with socketserver.ThreadingTCPServer(("127.0.0.1", local_port), forwarder) as server:
+    with socketserver.ThreadingTCPServer(("127.0.0.1", local_port), Forwarder) as server:
         server.daemon_threads = True
         server.remote_port = remote_port
         server.serve_forever()

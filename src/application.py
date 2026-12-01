@@ -2,33 +2,33 @@
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
-    from control import controlError
+    from control import ControlError
 else:
-    from .control import controlError
+    from .control import ControlError
 
 if TYPE_CHECKING:
     from typing import Any, Optional, Union
-    from arm_gateway import armGateway
-    from arm_motion import armMotionGateway
-    from control import controlService
+    from arm_gateway import ArmGateway
+    from arm_motion import ArmMotionGateway
+    from control import ControlService
     from lite3_dev_server._wire import (
-        acquireResponse, armGatewayReconnect, armOperation, armReconnectResponse, armState,
-        controlStatus, dogActionStatus, observedArmState, unobservedArmState,
+        AcquireResponse, ArmGatewayReconnect, ArmOperation, ArmReconnectResponse, ArmState,
+        ControlStatus, DogActionStatus, ObservedArmState, UnobservedArmState,
     )
 
-    controlResult = Union[acquireResponse, controlStatus, armState, armReconnectResponse, armOperation, dogActionStatus]
+    ControlResult = Union[AcquireResponse, ControlStatus, ArmState, ArmReconnectResponse, ArmOperation, DogActionStatus]
 
 
-class controlApplication:
-    def __init__(self, control: 'controlService',
-                 arm_gateway: 'Optional[Union[armGateway, armMotionGateway]]' = None) -> None:
+class ControlApplication:
+    def __init__(self, control: 'ControlService',
+                 arm_gateway: 'Optional[Union[ArmGateway, ArmMotionGateway]]' = None) -> None:
         self.control = control
         self.arm_gateway = arm_gateway
 
-    def status(self) -> 'controlStatus':
+    def status(self) -> 'ControlStatus':
         return self._with_arm_observation(self.control.status())
 
-    def _with_arm_observation(self, status: 'controlStatus') -> 'controlStatus':
+    def _with_arm_observation(self, status: 'ControlStatus') -> 'ControlStatus':
         # In the global readonly mode the observation gateway belongs here.
         if self.arm_gateway is not None and not self.control.arm_diagnostics:
             observation = self.arm_gateway.status()
@@ -40,36 +40,36 @@ class controlApplication:
             })
         return status
 
-    def snapshot(self) -> 'controlStatus':
+    def snapshot(self) -> 'ControlStatus':
         return self._with_arm_observation(self.control.snapshot())
 
-    def dispatch(self, action: str, body: 'Any') -> 'controlResult':
+    def dispatch(self, action: str, body: 'Any') -> 'ControlResult':
         if not isinstance(body, dict):
-            raise controlError("invalid_request", "Expected a JSON object")
+            raise ControlError("invalid_request", "Expected a JSON object")
         if action not in ("arm/state", "arm/reconnect"):
             result = self.control.dispatch(action, body)
             if "status" in result:
-                acquired = cast('acquireResponse', result)
+                acquired = cast('AcquireResponse', result)
                 self._with_arm_observation(acquired["status"])
             elif "arm" in result:
-                self._with_arm_observation(cast('controlStatus', result))
+                self._with_arm_observation(cast('ControlStatus', result))
             return result
         if body:
-            raise controlError("invalid_request", "This operation takes an empty object")
+            raise ControlError("invalid_request", "This operation takes an empty object")
 
         if self.arm_gateway is None:
             status = self.control.status()
             if status["mode"] == "disabled":
-                raise controlError("conflict", "Control is disabled")
+                raise ControlError("conflict", "Control is disabled")
             arm = status["arm"]
-            return cast('unobservedArmState', dict(arm, observed=False))
+            return cast('UnobservedArmState', dict(arm, observed=False))
 
         gateway = self.arm_gateway
-        observation: 'Union[observedArmState, armGatewayReconnect]'
+        observation: 'Union[ObservedArmState, ArmGatewayReconnect]'
         try:
             observation = gateway.read_state() if action == "arm/state" else gateway.reconnect()
         except (OSError, RuntimeError) as error:
-            raise controlError("unavailable", str(error)) from error
+            raise ControlError("unavailable", str(error)) from error
         # A stop can arrive during serial I/O. Take a fresh control snapshot afterwards.
         current = self.control.status()
         if not current["arm"]["motion_enabled"]:

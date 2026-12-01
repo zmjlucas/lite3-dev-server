@@ -8,72 +8,72 @@ PROTOCOL_VERSION = '3'
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
 CAMERA_PROTOCOL_VERSION = '1'
 
-cameraBackend = Literal['realsense', 'v4l2', 'rtsp', 'none']
-cameraHealthStatus = Literal['starting', 'live', 'stale', 'error']
-cameraKind = Literal['wide_angle', 'arm', 'depth']
+CameraBackend = Literal['realsense', 'v4l2', 'rtsp', 'none']
+CameraHealthStatus = Literal['starting', 'live', 'stale', 'error']
+CameraKind = Literal['wide_angle', 'arm', 'depth']
 
 
-class _optionalCameraSource(TypedDict, total=False):
-    kind: cameraKind
+class _OptionalCameraSource(TypedDict, total=False):
+    kind: CameraKind
 
 
-class cameraSource(_optionalCameraSource):
+class CameraSource(_OptionalCameraSource):
     id: str
     label: str
     device: str
-    backend: cameraBackend
+    backend: CameraBackend
     available: bool
     error: Optional[str]
 
 
-class cameraSourceCatalog(TypedDict):
-    sources: List[cameraSource]
+class CameraSourceCatalog(TypedDict):
+    sources: List[CameraSource]
     selected: Optional[str]
 
 
-class cameraHealth(TypedDict):
-    source: cameraBackend
+class CameraHealth(TypedDict):
+    source: CameraBackend
     source_id: Optional[str]
-    status: cameraHealthStatus
+    status: CameraHealthStatus
     frame_age_s: Optional[float]
     error: Optional[str]
     generation: int
 
 
-class _optionalErrorCode(TypedDict, total=False):
+class _OptionalErrorCode(TypedDict, total=False):
     code: str
 
 
-class errorResponse(_optionalErrorCode):
+class ErrorResponse(_OptionalErrorCode):
     """HTTP error envelope. A semantic code, when present, is stable across messages."""
 
     error: str
 
 
-environment = Literal['dev', 'dist']
-controlMode = Literal['disabled', 'readonly', 'hardware']
-targetTransport = Literal['simulation', 'hardware']
-motionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
+Environment = Literal['dev', 'dist']
+ControlMode = Literal['disabled', 'readonly', 'hardware']
+TargetTransport = Literal['simulation', 'hardware']
+MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
                           'dog/lie-down', 'dog/lie-down-if-not', 'dog/set-speed', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
-dogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'error']
-speedLevel = Literal['low', 'medium', 'high']
-dogActionName = Literal['forward', 'backward', 'turn_left', 'turn_right']
-dogPostureName = Literal['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot']
-posture = Literal['lying', 'standing', 'unknown']
-velocityAxis = Literal['vx', 'vy', 'yaw']
-velocityLimit = Literal['vx', 'vy', 'yaw', 'ttl']
-armJoint = Literal['b', 's', 'e', 'w', 'h']
-armFeedbackJoint = Literal['b', 's', 'e', 'w', 'h']
+DogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'error']
+SpeedLevel = Literal['low', 'medium', 'high']
+DogActionName = Literal['forward', 'backward', 'turn_left', 'turn_right']
+DogPostureName = Literal['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot']
+Posture = Literal['lying', 'standing', 'unknown']
+VelocityAxis = Literal['vx', 'vy', 'yaw']
+VelocityLimit = Literal['vx', 'vy', 'yaw', 'ttl']
+ArmJoint = Literal['b', 's', 'e', 'w', 'h']
+ArmFeedbackJoint = Literal['b', 's', 'e', 'w', 'h']
 
 
-class _optionalDogFeedback(TypedDict, total=False):
-    posture: posture
+class _OptionalDogFeedback(TypedDict, total=False):
+    posture: Posture
     sample_monotonic: Optional[float]
     balanced: Optional[bool]
     initialization: Literal['awaiting_first_stand', 'initialized', 'unknown']
 
 
-class dogFeedback(_optionalDogFeedback):
+class DogFeedback(_OptionalDogFeedback):
     observed: bool
     simulated: bool
     fresh: bool
@@ -86,10 +86,10 @@ class dogFeedback(_optionalDogFeedback):
     reason: Optional[str]
 
 
-class dogActionStatus(TypedDict):
-    speed_level: Optional[speedLevel]
+class DogActionStatus(TypedDict):
+    speed_level: Optional[SpeedLevel]
     id: str
-    name: dogActionName
+    name: DogActionName
     speed: float
     duration: float
     phase: Literal['running', 'completed', 'cancelled', 'fault']
@@ -97,10 +97,10 @@ class dogActionStatus(TypedDict):
     remaining_s: float
 
 
-class dogSequenceActionStatus(TypedDict):
-    speed_level: Optional[speedLevel]
+class DogSequenceActionStatus(TypedDict):
+    speed_level: Optional[SpeedLevel]
     id: str
-    name: dogActionName
+    name: DogActionName
     speed: float
     duration: float
     phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault']
@@ -108,73 +108,73 @@ class dogSequenceActionStatus(TypedDict):
     remaining_s: float
 
 
-class dogSequenceStatus(TypedDict):
+class DogSequenceStatus(TypedDict):
     id: str
     phase: Literal['running', 'completed', 'cancelled', 'fault']
-    actions: List[dogSequenceActionStatus]
+    actions: List[DogSequenceActionStatus]
     zeroed_at: Optional[float]
 
 
-class dogActionCapability(TypedDict):
+class DogActionCapability(TypedDict):
     axis: Literal['vx', 'yaw']
     sign: Literal[-1, 1]
     max_speed: float
-    speed_unit: Literal['m/s', 'rad/s']
+    speed_unit: Literal['m/s', 'Rad/s']
 
 
-class dogPostureStatus(TypedDict):
+class DogPostureStatus(TypedDict):
     id: str
-    name: dogPostureName
+    name: DogPostureName
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
 
 
-class dogAutonomousStatus(TypedDict):
+class DogAutonomousStatus(TypedDict):
     id: str
     enabled: bool
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
 
 
-class _optionalDogCapabilities(TypedDict, total=False):
+class _OptionalDogCapabilities(TypedDict, total=False):
     max_sequence_actions: int
 
 
-class dogCapabilities(_optionalDogCapabilities):
-    speed_levels: Dict[speedLevel, float]
-    actions: Dict[dogActionName, dogActionCapability]
+class DogCapabilities(_OptionalDogCapabilities):
+    speed_levels: Dict[SpeedLevel, float]
+    actions: Dict[DogActionName, DogActionCapability]
     max_duration: float
 
 
-class _optionalDogStatus(TypedDict, total=False):
+class _OptionalDogStatus(TypedDict, total=False):
     raw_velocity_ready: bool
-    capabilities: dogCapabilities
-    posture_action: Optional[dogPostureStatus]
-    autonomous_action: Optional[dogAutonomousStatus]
-    sequence: Optional[dogSequenceStatus]
+    capabilities: DogCapabilities
+    posture_action: Optional[DogPostureStatus]
+    autonomous_action: Optional[DogAutonomousStatus]
+    sequence: Optional[DogSequenceStatus]
     stop_revision: Optional[str]
 
 
-class dogStatus(_optionalDogStatus):
-    speed_level: speedLevel
-    phase: dogPhase
-    velocity: Dict[velocityAxis, float]
-    limits: Dict[velocityLimit, float]
+class DogStatus(_OptionalDogStatus):
+    speed_level: SpeedLevel
+    phase: DogPhase
+    velocity: Dict[VelocityAxis, float]
+    limits: Dict[VelocityLimit, float]
     error: Optional[str]
     stop_verified: Literal[False]
     simulated: bool
     motion_enabled: bool
-    feedback: dogFeedback
-    action: Optional[dogActionStatus]
+    feedback: DogFeedback
+    action: Optional[DogActionStatus]
     actions_enabled: bool
 
 
-class armSample(TypedDict):
-    position_deg: Dict[armFeedbackJoint, float]
+class ArmSample(TypedDict):
+    position_deg: Dict[ArmFeedbackJoint, float]
     sample_monotonic: float
 
 
-class armCachedFeedback(armSample):
+class ArmCachedFeedback(ArmSample):
     """Last observation; times use the gateway host's monotonic clock."""
 
     source: Literal['local_serial', 'ssh_serial']
@@ -183,21 +183,21 @@ class armCachedFeedback(armSample):
     observed: Literal[True]
 
 
-class armCommissioning(TypedDict):
+class ArmCommissioning(TypedDict):
     state: Literal['unavailable', 'simulated', 'readonly', 'pending_preflight',
                    'ready', 'recommission_required', 'closed']
     profile_loaded: bool
     nonce_consumed: bool
 
 
-class armObservationStatus(TypedDict):
+class ArmObservationStatus(TypedDict):
     connected: bool
     reconnect_required: bool
-    commissioning: armCommissioning
-    cached_feedback: Optional[armCachedFeedback]
+    commissioning: ArmCommissioning
+    cached_feedback: Optional[ArmCachedFeedback]
 
 
-class armDiagnosticOperation(TypedDict):
+class ArmDiagnosticOperation(TypedDict):
     operation_id: str
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled',
                    'fault', 'commanded_unverified']
@@ -205,15 +205,15 @@ class armDiagnosticOperation(TypedDict):
     joint: Literal['b', 'e', 'h']
     delta_deg: float
     speed_deg_s: float
-    observed_start: Optional[armSample]
-    observed_end: Optional[armSample]
-    targets_written: List[Dict[armJoint, float]]
+    observed_start: Optional[ArmSample]
+    observed_end: Optional[ArmSample]
+    targets_written: List[Dict[ArmJoint, float]]
     hold_status: Literal['not_needed', 'requested', 'written', 'unavailable']
     observed_stationary: Optional[bool]
     stop_verified: Literal[False]
 
 
-class simulatedArmOperation(TypedDict):
+class SimulatedArmOperation(TypedDict):
     operation_id: str
     kind: Literal['simulated_targets']
     simulated: Literal[True]
@@ -222,128 +222,128 @@ class simulatedArmOperation(TypedDict):
     duration: float
     elapsed_s: float
     progress: float
-    start_position_deg: Dict[armJoint, float]
-    target_position_deg: Dict[armJoint, float]
-    position_deg: Dict[armJoint, float]
+    start_position_deg: Dict[ArmJoint, float]
+    target_position_deg: Dict[ArmJoint, float]
+    position_deg: Dict[ArmJoint, float]
     stop_verified: Literal[False]
 
 
-class _optionalArmHardwareJog(TypedDict, total=False):
-    joint: armJoint
+class _OptionalArmHardwareJog(TypedDict, total=False):
+    joint: ArmJoint
     delta_deg: float
     speed_deg_s: float
     controller_speed: float
     planned_duration: Optional[float]
 
 
-class armHardwareOperation(_optionalArmHardwareJog):
+class ArmHardwareOperation(_OptionalArmHardwareJog):
     operation_id: str
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified']
     reason: Optional[str]
     duration: float
-    requested_targets: Dict[armJoint, float]
+    requested_targets: Dict[ArmJoint, float]
     acceleration_deg_s2: float
-    target_position_deg: Optional[Dict[armJoint, float]]
-    commanded_position_deg: Optional[Dict[armJoint, float]]
+    target_position_deg: Optional[Dict[ArmJoint, float]]
+    commanded_position_deg: Optional[Dict[ArmJoint, float]]
     tolerance_deg: float
-    observed_position_deg: Optional[Dict[armJoint, float]]
+    observed_position_deg: Optional[Dict[ArmJoint, float]]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
 
 
-armOperation = Union[armDiagnosticOperation, simulatedArmOperation, armHardwareOperation]
+ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation, ArmHardwareOperation]
 
 
-class _optionalArmLimits(TypedDict, total=False):
-    max_delta_deg: Dict[armJoint, float]
+class _OptionalArmLimits(TypedDict, total=False):
+    max_delta_deg: Dict[ArmJoint, float]
     max_speed_deg_s: float
     max_travel_deg: float
 
 
-class armCapabilities(_optionalArmLimits):
-    joints: List[armJoint]
+class ArmCapabilities(_OptionalArmLimits):
+    joints: List[ArmJoint]
     asynchronous: Literal[True]
     stop_verified: Literal[False]
     gripper_feedback: bool
 
 
-class _optionalArmStatus(TypedDict, total=False):
+class _OptionalArmStatus(TypedDict, total=False):
     # Additions to protocol v1; older servers may omit these fields.
     connected: bool
     reconnect_required: bool
-    commissioning: armCommissioning
-    cached_feedback: Optional[armCachedFeedback]
-    operation: Optional[armOperation]
-    capabilities: armCapabilities
-    hardware_capabilities: armCapabilities
-    hardware_operation: Optional[armHardwareOperation]
+    commissioning: ArmCommissioning
+    cached_feedback: Optional[ArmCachedFeedback]
+    operation: Optional[ArmOperation]
+    capabilities: ArmCapabilities
+    hardware_capabilities: ArmCapabilities
+    hardware_operation: Optional[ArmHardwareOperation]
     targets_initialized: bool
     gripper_initialized: bool
 
 
-class armStatus(_optionalArmStatus):
+class ArmStatus(_OptionalArmStatus):
     motion_enabled: bool
     reason: Optional[str]
-    position_deg: Optional[Dict[armJoint, float]]
+    position_deg: Optional[Dict[ArmJoint, float]]
     simulated: bool
 
 
-class _optionalControlStatus(TypedDict, total=False):
+class _OptionalControlStatus(TypedDict, total=False):
     server_monotonic: float
 
 
-class controlStatus(_optionalControlStatus):
-    mode: controlMode
-    environment: environment
+class ControlStatus(_OptionalControlStatus):
+    mode: ControlMode
+    environment: Environment
     estop: bool
     safety_revision: str
     lease_active: bool
-    dog: dogStatus
-    arm: armStatus
+    dog: DogStatus
+    arm: ArmStatus
 
 
-class preflightReason(TypedDict):
+class PreflightReason(TypedDict):
     code: str
     message: str
 
 
-class preflightResult(TypedDict):
+class PreflightResult(TypedDict):
     ok: bool
-    operation: motionOperation
-    target: targetTransport
-    reasons: List[preflightReason]
-    status: controlStatus
+    operation: MotionOperation
+    target: TargetTransport
+    reasons: List[PreflightReason]
+    status: ControlStatus
 
 
-class acquireResponse(TypedDict):
+class AcquireResponse(TypedDict):
     lease: str
-    status: controlStatus
+    status: ControlStatus
 
 
-class _optionalArmSample(TypedDict, total=False):
+class _OptionalArmSample(TypedDict, total=False):
     sample_monotonic: float
 
 
-class observedArmState(_optionalArmSample):
+class ObservedArmState(_OptionalArmSample):
     """Controller-reported positions in degrees for all five joints."""
 
-    position_deg: Dict[armFeedbackJoint, float]
+    position_deg: Dict[ArmFeedbackJoint, float]
     observed: Literal[True]
     motion_enabled: bool
     reason: Optional[str]
 
 
-class unobservedArmState(armStatus):
+class UnobservedArmState(ArmStatus):
     observed: Literal[False]
 
 
-armState = Union[observedArmState, unobservedArmState]
+ArmState = Union[ObservedArmState, UnobservedArmState]
 
 
-class armGatewayReconnect(TypedDict):
+class ArmGatewayReconnect(TypedDict):
     """A reconnect clears the gateway latch and leaves the transport unopened."""
 
     connected: Literal[False]
@@ -352,72 +352,72 @@ class armGatewayReconnect(TypedDict):
     reason: str
 
 
-armReconnectResponse = Union[armGatewayReconnect, unobservedArmState]
+ArmReconnectResponse = Union[ArmGatewayReconnect, UnobservedArmState]
 
 
-class acquireRequest(TypedDict):
+class AcquireRequest(TypedDict):
     owner: str
 
 
-class leaseRequest(TypedDict):
+class LeaseRequest(TypedDict):
     lease: str
 
 
-class motionRequest(leaseRequest):
+class MotionRequest(LeaseRequest):
     seq: int
 
 
-class stopRequest(TypedDict, total=False):
+class StopRequest(TypedDict, total=False):
     lease: str
 
 
-class resetRequest(TypedDict):
+class ResetRequest(TypedDict):
     revision: str
 
 
-class velocityRequest(motionRequest):
+class VelocityRequest(MotionRequest):
     vx: float
     vy: float
     yaw: float
     ttl: float
 
 
-class _optionalDogActionRequest(motionRequest, total=False):
+class _OptionalDogActionRequest(MotionRequest, total=False):
     speed: float
 
 
-class dogActionRequest(_optionalDogActionRequest):
-    name: dogActionName
+class DogActionRequest(_OptionalDogActionRequest):
+    name: DogActionName
     duration: float
 
 
-class setSpeedRequest(motionRequest, total=False):
-    level: speedLevel
+class SetSpeedRequest(MotionRequest, total=False):
+    level: SpeedLevel
 
 
-class dogActionStatusRequest(TypedDict):
+class DogActionStatusRequest(TypedDict):
     id: str
 
 
-class _optionalArmMotionRequest(TypedDict, total=False):
+class _OptionalArmMotionRequest(TypedDict, total=False):
     acceleration: float
     tolerance: float
 
 
-class armJogRequest(motionRequest, _optionalArmMotionRequest):
-    joint: armJoint
+class ArmJogRequest(MotionRequest, _OptionalArmMotionRequest):
+    joint: ArmJoint
     delta: float
     speed: float
 
 
-class armOperationRequest(TypedDict):
+class ArmOperationRequest(TypedDict):
     id: str
 
 
-class _optionalArmActionRequest(_optionalArmMotionRequest, total=False):
+class _OptionalArmActionRequest(_OptionalArmMotionRequest, total=False):
     speed: float
 
 
-class armActionRequest(motionRequest, _optionalArmActionRequest):
-    targets: Dict[armJoint, float]
+class ArmActionRequest(MotionRequest, _OptionalArmActionRequest):
+    targets: Dict[ArmJoint, float]
     duration: float

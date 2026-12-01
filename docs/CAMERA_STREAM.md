@@ -181,7 +181,7 @@ If a selection fails, read the source error and check the connection, permission
 
 ### Python camera SDK
 
-Install the SDK from this checkout with `python -m pip install .` (Python 3.8+). `cameraClient` uses the existing camera HTTP endpoints and standard-library networking. It connects directly to the configured HTTP(S) origin, with redirects and environment proxies disabled. You can use the LAN address below or an existing tunnel at `http://127.0.0.1:18080`.
+Install the SDK from this checkout with `python -m pip install .` (Python 3.8+). `CameraClient` uses the existing camera HTTP endpoints and standard-library networking. It connects directly to the configured HTTP(S) origin, with redirects and environment proxies disabled. You can use the LAN address below or an existing tunnel at `http://127.0.0.1:18080`.
 
 The managed clients provide the same named frame call for each camera:
 
@@ -189,10 +189,10 @@ The managed clients provide the same named frame call for each camera:
 import asyncio
 from io import BytesIO
 from PIL import Image  # Optional: pip install Pillow
-from lite3_dev_server import asyncManagedClient
+from lite3_dev_server import AsyncManagedClient
 
 async def main():
-    async with asyncManagedClient("http://127.0.0.1:18080") as robot:
+    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
         wide, arm, front = await asyncio.gather(
             robot.get_camera_frame("wide_angle"),
             robot.get_camera_frame("arm"),
@@ -221,29 +221,29 @@ valid = raw != 0
 meters = raw.astype(np.float32) * depth.scale
 ```
 
-`managedClient.get_camera_frame(...)` and `cameraClient.get_frame(...)` offer the same frame contract for synchronous code. The SDK itself needs neither Pillow nor NumPy. `timeout` on these calls bounds the wait for a camera to start (default 10 seconds); the camera client's socket timeout also applies. The asynchronous client runs camera requests in workers and waits for each worker when a request is cancelled or the client closes.
+`ManagedClient.get_camera_frame(...)` and `CameraClient.get_frame(...)` offer the same frame contract for synchronous code. The SDK itself needs neither Pillow nor NumPy. `timeout` on these calls bounds the wait for a camera to start (default 10 seconds); the camera client's socket timeout also applies. The asynchronous client runs camera requests in workers and waits for each worker when a request is cancelled or the client closes.
 
-Named calls start a source when necessary, wait for its first frame, and report unavailable or ambiguous cameras through `cameraClientError`. Active captures and resolved source IDs are reused for subsequent reads. Named calls leave the viewer selection unchanged. Frames from different cameras are independently captured, so a group of results is not time-synchronized. Running multiple captures increases CPU, memory, USB and network usage; supported combinations and frame rates depend on the hardware. A depth request requires the RealSense backend; V4L2 supplies RGB only. Wide-angle capture requires the server's `--wide-angle-host` option. Update both the server and SDK for concurrent named reads. On RealSense, depth capture is enabled even without `--depth`; that option controls the browser's false-color preview.
+Named calls start a source when necessary, wait for its first frame, and report unavailable or ambiguous cameras through `CameraClientError`. Active captures and resolved source IDs are reused for subsequent reads. Named calls leave the viewer selection unchanged. Frames from different cameras are independently captured, so a group of results is not time-synchronized. Running multiple captures increases CPU, memory, USB and network usage; supported combinations and frame rates depend on the hardware. A depth request requires the RealSense backend; V4L2 supplies RGB only. Wide-angle capture requires the server's `--wide-angle-host` option. Update both the server and SDK for concurrent named reads. On RealSense, depth capture is enabled even without `--depth`; that option controls the browser's false-color preview.
 
 ```python
 from pathlib import Path
-from lite3_dev_server import cameraClient, cameraFrameUnavailable
+from lite3_dev_server import CameraClient, CameraFrameUnavailable
 
-camera = cameraClient("http://192.168.1.103:8080")
+camera = CameraClient("http://192.168.1.103:8080")
 health = camera.health()
 print(health.status, health.frame_age_s, health.error)
 
 try:
     jpeg = camera.snapshot()
-except cameraFrameUnavailable as error:
+except CameraFrameUnavailable as error:
     print(error.health.status, error.health.error)
 else:
     Path("snapshot.jpg").write_bytes(jpeg)
 ```
 
-`health()` returns `cameraHealth` even when the service responds with HTTP 503. Its `status` is `starting` while awaiting the first frame, `live` for a usable frame, `stale` after frame expiry, or `error` for a capture failure. It also reports `source`, nullable `source_id`, nullable `frame_age_s`, nullable `error`, and `generation`. Frame age measures elapsed time at the server; it does not establish end-to-end image latency.
+`health()` returns `CameraHealth` even when the service responds with HTTP 503. Its `status` is `starting` while awaiting the first frame, `live` for a usable frame, `stale` after frame expiry, or `error` for a capture failure. It also reports `source`, nullable `source_id`, nullable `frame_age_s`, nullable `error`, and `generation`. Frame age measures elapsed time at the server; it does not establish end-to-end image latency.
 
-When `snapshot()` or `stream()` initially receives that 503 health response, it raises `cameraFrameUnavailable`. The exception carries the full typed `health` and `status == 503`. Other request, protocol, parsing and transport failures raise `cameraClientError`, with an HTTP `status` when available. The SDK validates known JSON fields and returns the fields defined by its dataclasses.
+When `snapshot()` or `stream()` initially receives that 503 health response, it raises `CameraFrameUnavailable`. The exception carries the full typed `health` and `status == 503`. Other request, protocol, parsing and transport failures raise `CameraClientError`, with an HTTP `status` when available. The SDK validates known JSON fields and returns the fields defined by its dataclasses.
 
 ```python
 try:
@@ -252,20 +252,20 @@ try:
             # Pass these bytes to your application's decoder or image processor.
             Path("latest.jpg").write_bytes(jpeg)
             break
-except cameraFrameUnavailable as error:
+except CameraFrameUnavailable as error:
     print(error.health.status, error.health.error)
 ```
 
-`cameraStream` yields each JPEG as `bytes`. Exiting `with` releases the response connection, including early breaks and application exceptions. Explicit `close()` is also available. A server multipart terminator ends iteration and closes the stream; capture failure, frame expiry, and source switching can each cause this. Inspect `health()` afterward and open another stream when your application is ready. Truncated/malformed streams raise `cameraClientError` and close the response. The SDK leaves retry timing to the application.
+`CameraStream` yields each JPEG as `bytes`. Exiting `with` releases the response connection, including early breaks and application exceptions. Explicit `close()` is also available. A server multipart terminator ends iteration and closes the stream; capture failure, frame expiry, and source switching can each cause this. Inspect `health()` afterward and open another stream when your application is ready. Truncated/malformed streams raise `CameraClientError` and close the response. The SDK leaves retry timing to the application.
 
 `timeout` defaults to 5 seconds and accepts finite values above zero through 10 seconds. It bounds individual blocking socket operations, including stream reads. `max_frame_bytes` limits each JPEG, and `max_depth_bytes` independently limits raw depth; both default to 16 MiB. JSON replies and per-frame headers are also bounded. The SDK returns the original JPEG bytes and requires no image-decoding dependency.
 
 Source selection is a separate, explicit request:
 
 ```python
-from lite3_dev_server import cameraClientError
+from lite3_dev_server import CameraClientError
 
-catalog = camera.sources()  # cameraSourceCatalog, containing cameraSource entries
+catalog = camera.sources()  # CameraSourceCatalog, containing CameraSource entries
 for source in catalog.sources:
     print(source.id, source.label, source.available, source.error)
 
@@ -273,11 +273,11 @@ def select_camera(source_id: str) -> None:
     try:
         selected = camera.select_source(source_id)  # Use an ID from this catalog.
         print(selected.selected)
-    except cameraClientError as error:
+    except CameraClientError as error:
         print(error.status, str(error))  # Includes the server's unavailable-device reason.
 ```
 
-**Calling `select_source()` changes the default camera for every viewer connected to that service.** Capture starts asynchronously; inspect health or handle `cameraFrameUnavailable` while the selected camera starts. Catalog availability is a point-in-time observation, and the server checks it again when selecting. Reading sources, health, snapshots or streams never selects a source or acquires a robot-control lease.
+**Calling `select_source()` changes the default camera for every viewer connected to that service.** Capture starts asynchronously; inspect health or handle `CameraFrameUnavailable` while the selected camera starts. Catalog availability is a point-in-time observation, and the server checks it again when selecting. Reading sources, health, snapshots or streams never selects a source or acquires a robot-control lease.
 
 ### Enable the Lite3 wide-angle camera
 
@@ -317,7 +317,7 @@ python3 src/launcher.py view ysc@192.168.1.103 --existing-only --url-only \
 
 Connection setup and readiness have a 15-second timeout. Use `--wait-timeout 30` for a longer SSH login or service restart (valid range: 1–300 seconds). While the remote listener is unavailable, the launcher retries the HTTP check. Expiry or an SSH failure exits with a nonzero status and cleans up the local tunnel. A protocol mismatch fails immediately. Run the command again after resolving the reported problem.
 
-This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--simulate`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available controls. `--no-open` verifies readiness and prints the viewer URL. `--url-only` requires `--existing-only`, suppresses browser opening and prints one URL to stdout after verification; diagnostics go to stderr. The process stays running to maintain the tunnel, so read or copy the URL while it runs instead of waiting for command substitution to finish. `--console` selects `/control`; omit it when producing a base URL for `devClient`.
+This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--simulate`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available controls. `--no-open` verifies readiness and prints the viewer URL. `--url-only` requires `--existing-only`, suppresses browser opening and prints one URL to stdout after verification; diagnostics go to stderr. The process stays running to maintain the tunnel, so read or copy the URL while it runs instead of waiting for command substitution to finish. `--console` selects `/control`; omit it when producing a base URL for `DevClient`.
 
 `--dry-run` prints the SSH command and URL without connecting or verifying the listener. With `--url-only --dry-run`, the inspection command goes to stderr and the prospective URL goes to stdout. Ctrl+C closes only the local tunnel; the existing service continues running.
 

@@ -296,7 +296,7 @@ def read_windows_deploy_source(path):
     from ctypes import wintypes
     import msvcrt
 
-    class fileInfo(ctypes.Structure):
+    class FileInfo(ctypes.Structure):
         _fields_ = [("attributes", wintypes.DWORD), ("creation", wintypes.FILETIME),
                     ("access", wintypes.FILETIME), ("write", wintypes.FILETIME),
                     ("volume", wintypes.DWORD), ("size_high", wintypes.DWORD),
@@ -310,7 +310,7 @@ def read_windows_deploy_source(path):
     create.restype = wintypes.HANDLE
     # The basic handle information works on FAT as well as NTFS.
     info = kernel.GetFileInformationByHandle
-    info.argtypes = [wintypes.HANDLE, ctypes.POINTER(fileInfo)]
+    info.argtypes = [wintypes.HANDLE, ctypes.POINTER(FileInfo)]
     info.restype = wintypes.BOOL
     close = kernel.CloseHandle
     close.argtypes = [wintypes.HANDLE]
@@ -331,7 +331,7 @@ def read_windows_deploy_source(path):
             if handle == ctypes.c_void_p(-1).value:
                 raise ctypes.WinError(ctypes.get_last_error())
             handles.append(handle)
-            attributes = fileInfo()
+            attributes = FileInfo()
             if not info(handle, ctypes.byref(attributes)):
                 raise ctypes.WinError(ctypes.get_last_error())
             if attributes.attributes & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT

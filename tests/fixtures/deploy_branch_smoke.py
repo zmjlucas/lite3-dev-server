@@ -15,7 +15,7 @@ SCRIPT = Path(__file__).resolve().parents[2] / 'src' / 'deploy.py'
 
 
 @unittest.skipIf(os.name == 'nt', 'Deployment command fixtures require POSIX executables')
-class deployBranchTests(unittest.TestCase):
+class DeployBranchTests(unittest.TestCase):
     def setUp(self):
         git = shutil.which('git')
         if not git:

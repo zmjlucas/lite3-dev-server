@@ -19,7 +19,7 @@ BUILD = 'sha256:' + 'a' * 64
 
 
 @unittest.skipIf(os.name == 'nt', 'These fixtures require POSIX executables and PTYs')
-class deployOutputTests(unittest.TestCase):
+class DeployOutputTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='lite3-output-test-')
         self.addCleanup(temporary.cleanup)

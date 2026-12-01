@@ -7,7 +7,7 @@ from unittest.mock import patch
 from src import launcher as client, server
 
 
-class devDeployTests(unittest.TestCase):
+class DevDeployTests(unittest.TestCase):
 
     def test_passive_feedback_interface_reaches_receiver_and_remote_service(self):
         for action in ('view', 'deploy'):

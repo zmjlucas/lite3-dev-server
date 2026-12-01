@@ -5,23 +5,23 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from tests.test_managed_client import managedEndpoint
-from tests.test_continuous_managed import controlEndpoint
-from tests.test_control import datagramSink
-from tests.test_dev_client import httpResponse
+from tests.test_managed_client import ManagedEndpoint
+from tests.test_continuous_managed import ControlEndpoint
+from tests.test_control import DatagramSink
+from tests.test_dev_client import HttpResponse
 from tests.test_dog_state import state_packet
-from src.control import controlService
-from src.dog_state import dogStateReceiver
+from src.control import ControlService
+from src.dog_state import DogStateReceiver
 import lite3_dev_server as sdk
 
 
-class asyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
+class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.assertTrue(hasattr(sdk, 'asyncManagedClient'), 'SDK must export AsyncManagedClient')
-        self.endpoint = managedEndpoint()
+        self.assertTrue(hasattr(sdk, 'AsyncManagedClient'), 'SDK must export AsyncManagedClient')
+        self.endpoint = ManagedEndpoint()
         self.patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         self.patcher.start()
-        self.client = sdk.asyncManagedClient('http://127.0.0.1:8080', request_timeout=.05,
+        self.client = sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                              poll_interval=.002, heartbeat_interval=.01)
 
     async def asyncTearDown(self):
@@ -35,7 +35,7 @@ class asyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.001)
 
     def start(self, timeout=1):
-        return asyncio.create_task(self.client.run(sdk.dogAction('forward'), timeout=timeout))
+        return asyncio.create_task(self.client.run(sdk.DogAction('forward'), timeout=timeout))
 
     async def test_await_keeps_event_loop_responsive_until_completion(self):
         self.endpoint.complete = False
@@ -61,7 +61,7 @@ class asyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         workers = [thread for path, _, thread in self.endpoint.calls if path == 'control/heartbeat']
         self.assertTrue(all(not worker.is_alive() for worker in workers))
         self.endpoint.complete = True
-        self.assertEqual((await self.client.run(sdk.dogAction('forward'))).phase, 'completed')
+        self.assertEqual((await self.client.run(sdk.DogAction('forward'))).phase, 'completed')
 
     async def test_observations_are_awaitable_and_preserve_feedback_and_lookup_errors(self):
         self.endpoint.state['dog']['speed_level'] = 'medium'
@@ -77,7 +77,7 @@ class asyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(sample.observed)
         self.assertEqual(action.id, 'action-1')
         self.assertEqual(operation.operation_id, 'operation-1')
-        with self.assertRaises(sdk.devClientError) as error:
+        with self.assertRaises(sdk.DevClientError) as error:
             await self.client.get_dog_action_status('missing')
         self.assertEqual(error.exception.status, 404)
         self.assertEqual(self.endpoint.acquisitions, 0)
@@ -125,7 +125,7 @@ class asyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             return original(request, timeout)
 
         self.endpoint.open = unavailable
-        with self.assertRaises(sdk.devClientError) as error:
+        with self.assertRaises(sdk.DevClientError) as error:
             await self.client.get_arm_state()
         self.assertEqual(error.exception.status, 503)
         self.assertFalse(run.done())
@@ -162,16 +162,16 @@ class asyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         await close
 
 
-class asyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
+class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.control = controlService(environment='dev', simulate=True)
+        self.control = ControlService(environment='dev', simulate=True)
         self.control.start()
         self.addCleanup(self.control.close)
-        self.endpoint = controlEndpoint(self.control)
+        self.endpoint = ControlEndpoint(self.control)
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.client = sdk.asyncManagedClient('http://127.0.0.1:8080', poll_interval=.002)
+        self.client = sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002)
 
     async def asyncTearDown(self):
         await self.client.aclose()
@@ -195,11 +195,11 @@ class asyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.endpoint.calls, [])
 
     async def test_cancel_releases_a_queued_mode_switch(self):
-        service = controlService(environment='dev', simulate=True)
+        service = ControlService(environment='dev', simulate=True)
         self.addCleanup(service.close)
-        endpoint = controlEndpoint(service)
+        endpoint = ControlEndpoint(service)
         with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
-            async with sdk.asyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as client:
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as client:
                 pending = asyncio.create_task(client.set_autonomous(True, timeout=2))
                 deadline = asyncio.get_running_loop().time() + 1
                 while service.status()['dog']['autonomous_action'] is None:
@@ -221,7 +221,7 @@ class asyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
             if request.full_url.endswith('/api/dog/set-autonomous'):
                 value = json.load(response)
                 value['dog']['autonomous_action']['enabled'] = False
-                return httpResponse(value)
+                return HttpResponse(value)
             return response
 
         self.endpoint.open = wrong_acknowledgement
@@ -230,16 +230,16 @@ class asyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.control.status()['lease_active'])
 
     async def test_hardware_command_reports_unverified_physical_mode(self):
-        receiver = dogStateReceiver('127.0.0.1')
+        receiver = DogStateReceiver('127.0.0.1')
         receiver._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
-        sink = datagramSink()
+        sink = DatagramSink()
         with patch.object(receiver, 'start'), patch('src.control.socket.socket', return_value=sink), \
                 patch('src.control.STOP_BURSTS', 1):
-            service = controlService(environment='dev', dog_host='127.0.0.1', dog_state=receiver)
+            service = ControlService(environment='dev', dog_host='127.0.0.1', dog_state=receiver)
             service.start()
             try:
-                with patch('lite3_dev_server._client.build_opener', return_value=controlEndpoint(service)):
-                    async with sdk.asyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                with patch('lite3_dev_server._client.build_opener', return_value=ControlEndpoint(service)):
+                    async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                         result = await client.set_autonomous(True, timeout=2)
             finally:
                 service.close()

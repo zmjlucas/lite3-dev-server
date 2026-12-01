@@ -17,7 +17,7 @@ else:
     from camera_sources import discover_sources
 
 
-class latestFrame:
+class LatestFrame:
     """Share the latest frame between the capture thread and all viewer requests."""
 
     def __init__(self, source, stale_after=2.0, source_id=None, kind=None):
@@ -332,7 +332,7 @@ def capture(options, frames, stop):
                     raise RuntimeError("The selected camera is unavailable. Refresh the source list.")
                 if len(matching) == 1:
                     options.pixel_format = matching[0]["pixel_format"]
-                    frames.identify(matching[0]["id"], captureController._kind(matching[0]))
+                    frames.identify(matching[0]["id"], CaptureController._kind(matching[0]))
                     options.camera_source_id = matching[0]["id"]
             if options.source == "rtsp":
                 source = wide_angle.capture_frames(options.wide_angle_host, options.quality, stop,
@@ -355,7 +355,7 @@ def capture(options, frames, stop):
             return
 
 
-class _captureSession:
+class _CaptureSession:
     def __init__(self, options, frames, stop, producer):
         self.options = options
         self.frames = frames
@@ -363,7 +363,7 @@ class _captureSession:
         self.producer = producer
 
 
-class captureController:
+class CaptureController:
     """Own one reusable capture per source and a default viewer selection."""
 
     def __init__(self, options, discover=None, capture_fn=None, stop_timeout=3.0):
@@ -371,7 +371,7 @@ class captureController:
         self.discover = discover or discover_sources
         self.capture_fn = capture_fn or capture
         self.stop_timeout = stop_timeout
-        self.frames = latestFrame(options.source)
+        self.frames = LatestFrame(options.source)
         self._sessions = []
         self._initial = None
         self._pending = {}
@@ -446,12 +446,12 @@ class captureController:
         options.camera_source_id = selected
         entry = next((item for item in detected if item["id"] == selected), None)
         kind = self._kind(entry) if entry else ("depth" if options.source == "realsense" else None)
-        frames = latestFrame(options.source, source_id=selected, kind=kind)
+        frames = LatestFrame(options.source, source_id=selected, kind=kind)
         stop = threading.Event()
         # The RTSP owner must finish reaping its child even if shutdown times out.
         producer = threading.Thread(target=self.capture_fn, args=(options, frames, stop),
                                     daemon=options.source != "rtsp")
-        session = _captureSession(options, frames, stop, producer)
+        session = _CaptureSession(options, frames, stop, producer)
         self._sessions.append(session)
         producer.start()
         return session
@@ -563,7 +563,7 @@ class captureController:
             if pending is None or pending.frames.snapshot()[0]["source_id"] is not None:
                 return None
             health = pending.frames.snapshot()[0]
-            frames = latestFrame(pending.frames.source, source_id=source_id, kind=pending.frames.kind)
+            frames = LatestFrame(pending.frames.source, source_id=source_id, kind=pending.frames.kind)
             if health["status"] in ("error", "stale"):
                 frames.fail(health["error"] or "The initial camera could not be identified.")
             return frames

@@ -394,7 +394,7 @@ def main():
             result['environment'] = 'dev' if simulated else 'dist'
         return result
 
-    class httpHandler(BaseHTTPRequestHandler):
+    class HttpHandler(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
@@ -562,7 +562,7 @@ def main():
                 fixture['phase'] = 'disarmed'
             self.reply(200, status())
 
-    with ThreadingHTTPServer(('127.0.0.1', 0), httpHandler) as server, tempfile.TemporaryDirectory(prefix='lite3-dev-chrome-') as profile:
+    with ThreadingHTTPServer(('127.0.0.1', 0), HttpHandler) as server, tempfile.TemporaryDirectory(prefix='lite3-dev-chrome-') as profile:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = subprocess.Popen([browser_path, '--headless', '--disable-gpu', '--disable-background-networking',
                                     '--disable-extensions', '--no-first-run', '--user-data-dir=' + profile,

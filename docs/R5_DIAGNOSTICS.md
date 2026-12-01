@@ -13,22 +13,22 @@ The former `--arm-motion-profile` option has been removed. When updating an exis
 ## Python SDK
 
 ```python
-from lite3_dev_server import armTargets, deg, devClient
+from lite3_dev_server import ArmTargets, Deg, DevClient
 
-with devClient('http://127.0.0.1:8080', target='hardware') as robot:
+with DevClient('http://127.0.0.1:8080', target='hardware') as robot:
     print(robot.status().arm)
     robot.acquire('r5-operator')
     # Supply the intended absolute values for all five joints.
-    accepted = robot.arm_action(armTargets(base=deg(0), shoulder=deg(0), elbow=deg(0), wrist=deg(0), hand=deg(45)),
-                                duration=1, speed=deg(10), acceleration=deg(10))
+    accepted = robot.arm_action(ArmTargets(base=Deg(0), shoulder=Deg(0), elbow=Deg(0), wrist=Deg(0), hand=Deg(45)),
+                                duration=1, speed=Deg(10), acceleration=Deg(10))
     operation = accepted.arm.operation
     result = robot.wait_arm_operation(operation.operation_id, timeout=10)
     print(result.phase, result.commanded_position_deg)
-    accepted = robot.arm_jog('shoulder', delta=deg(5), speed=deg(2), acceleration=deg(10))
+    accepted = robot.arm_jog('shoulder', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
     print(robot.wait_arm_operation(accepted.arm.operation.operation_id, timeout=10))
 ```
 
-The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `deg(...)` or `rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `deg(1)`. It warns when a degree value has absolute magnitude below `pi/4` or a radian value exceeds `4*pi`; `deg(0)` also warns. See [arm units](user/arm.md#choose-an-angle-unit). The SDK `target='hardware'` checks the reported transport and capability before motion. `managedClient` and `asyncManagedClient` also accept `armAction` and `armJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
+The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a degree value has absolute magnitude below `pi/4` or a radian value exceeds `4*pi`; `Deg(0)` also warns. See [arm units](user/arm.md#choose-an-angle-unit). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
 
 ```bash
 lite3-control --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
@@ -40,7 +40,7 @@ Replace `--dry-run` with `--execute` only when intending to send hardware motion
 
 ## Operation lifecycle
 
-Hardware operations return an ID immediately and then pass through `preflight` and `moving`. `planned_duration` is `null` during preflight and is measured in seconds when available. After the last target write, the server queries feedback until two consecutive fresh samples, at least 0.1 seconds apart, place each requested joint within `tolerance_deg` of its target. It then reports `completed`. A query taking more than 0.25 seconds is stale and resets the consecutive-sample check. An `armAction` checks its explicitly supplied joints; an `armJog` checks its selected joint. The operation includes `observed_position_deg`, `commanded_position_deg`, `tolerance_deg`, and `writes`.
+Hardware operations return an ID immediately and then pass through `preflight` and `moving`. `planned_duration` is `null` during preflight and is measured in seconds when available. After the last target write, the server queries feedback until two consecutive fresh samples, at least 0.1 seconds apart, place each requested joint within `tolerance_deg` of its target. It then reports `completed`. A query taking more than 0.25 seconds is stale and resets the consecutive-sample check. An `ArmAction` checks its explicitly supplied joints; an `ArmJog` checks its selected joint. The operation includes `observed_position_deg`, `commanded_position_deg`, `tolerance_deg`, and `writes`.
 
 The verification window lasts up to 30 seconds after the final target write, subject to the client's earlier deadline and the control lease. If feedback remains stale or outside tolerance, the result is `commanded_unverified`; malformed feedback or a transport failure produces `fault`. Feedback reflects the controller's reported position. Its source and physical stopping still require independent verification, and `stop_verified` remains `false`.
 

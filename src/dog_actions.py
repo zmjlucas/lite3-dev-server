@@ -49,7 +49,7 @@ def action_velocity(name, speed, duration, limits, level='low'):
     return velocity
 
 
-class dogActions:
+class DogActions:
     def __init__(self, clock):
         self._clock = clock
         self._current = None

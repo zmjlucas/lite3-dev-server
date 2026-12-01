@@ -5,20 +5,20 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from typing import Callable, Dict, Optional
-    from lite3_dev_server._wire import armJoint, simulatedArmOperation
+    from lite3_dev_server._wire import ArmJoint, SimulatedArmOperation
 
 
-class simulatedArmActions:
+class SimulatedArmActions:
     def __init__(self, clock: 'Callable[[], float]') -> None:
         self._clock = clock
         self._started = 0.0
-        self._current: 'Optional[simulatedArmOperation]' = None
+        self._current: 'Optional[SimulatedArmOperation]' = None
 
     @property
     def running(self) -> bool:
         return self._current is not None and self._current['phase'] == 'moving'
 
-    def start(self, positions: 'Dict[armJoint, float]', targets: 'Dict[armJoint, float]',
+    def start(self, positions: 'Dict[ArmJoint, float]', targets: 'Dict[ArmJoint, float]',
               duration: float) -> None:
         """Accept already validated targets while the control lock is held."""
         goal = dict(positions)
@@ -32,7 +32,7 @@ class simulatedArmActions:
             'position_deg': dict(positions), 'stop_verified': False,
         }
 
-    def advance(self, positions: 'Dict[armJoint, float]', now: float) -> None:
+    def advance(self, positions: 'Dict[ArmJoint, float]', now: float) -> None:
         """Advance only after the caller has checked expiry and cancellation."""
         op = self._current
         if op is None or not self.running:
@@ -50,5 +50,5 @@ class simulatedArmActions:
         if self._current is not None and self.running:
             self._current.update({'phase': 'cancelled', 'reason': reason})
 
-    def status(self) -> 'Optional[simulatedArmOperation]':
+    def status(self) -> 'Optional[SimulatedArmOperation]':
         return copy.deepcopy(self._current)

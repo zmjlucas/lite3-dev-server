@@ -49,7 +49,7 @@ def _color_diagnostic(text: str) -> str:
             solution + _RESET + ending)
 
 
-class _formatter(logging.Formatter):
+class _Formatter(logging.Formatter):
     def __init__(self, color: bool) -> None:
         super().__init__('%(asctime)s %(levelname)-8s %(name)s: %(message)s', datefmt='%H:%M:%S')
         self._color = color
@@ -68,7 +68,7 @@ class _formatter(logging.Formatter):
         return super().format(formatted)
 
 
-class _defaultHandler(logging.Handler):
+class _DefaultHandler(logging.Handler):
     """Write to stderr unless the application has configured a handler."""
 
     _lite3_default_handler = True
@@ -101,17 +101,17 @@ class _defaultHandler(logging.Handler):
         try:
             stream = getattr(self._thread_context, 'stream', sys.stderr)
             color = _supports_color(stream) if self.color is None else self.color
-            stream.write(_formatter(color).format(record) + '\n')
+            stream.write(_Formatter(color).format(record) + '\n')
             stream.flush()
         except Exception:
             self.handleError(record)
 
 
-def _default_handler() -> _defaultHandler:
+def _default_handler() -> _DefaultHandler:
     for handler in _LOGGER.handlers:
         if getattr(handler, '_lite3_default_handler', False):
             return handler  # type: ignore[return-value]
-    handler = _defaultHandler()
+    handler = _DefaultHandler()
     _LOGGER.addHandler(handler)
     return handler
 
@@ -127,7 +127,7 @@ def _diagnostic_color_enabled() -> bool:
 _Event = Tuple[logging.Logger, int, str, Tuple[object, ...], IO[str], Context]
 
 
-class _dispatcher:
+class _Dispatcher:
     """A bounded, best-effort queue; a stuck handler cannot block a request."""
 
     def __init__(self, cli: bool = False) -> None:
@@ -189,18 +189,18 @@ class _dispatcher:
         return True
 
 
-_SDK_DISPATCHER = _dispatcher()
-_WARNING_DISPATCHER = _dispatcher()
-_CLI_DISPATCHER = _dispatcher(cli=True)
+_SDK_DISPATCHER = _Dispatcher()
+_WARNING_DISPATCHER = _Dispatcher()
+_CLI_DISPATCHER = _Dispatcher(cli=True)
 
 
 def _after_fork() -> None:
     # The child inherits queues but not their worker threads.
     global _SDK_DISPATCHER, _WARNING_DISPATCHER, _CLI_DISPATCHER
     _HANDLER._thread_context = threading.local()
-    _SDK_DISPATCHER = _dispatcher()
-    _WARNING_DISPATCHER = _dispatcher()
-    _CLI_DISPATCHER = _dispatcher(cli=True)
+    _SDK_DISPATCHER = _Dispatcher()
+    _WARNING_DISPATCHER = _Dispatcher()
+    _CLI_DISPATCHER = _Dispatcher(cli=True)
 
 
 if hasattr(os, 'register_at_fork'):

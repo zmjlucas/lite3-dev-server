@@ -3,19 +3,19 @@ import unittest
 from unittest.mock import patch
 
 from src import control, dog_state
-from test_control import testClock, datagramSink
+from test_control import TestClock, DatagramSink
 from test_dog_state import state_packet
 
 
-class dogPostureTests(unittest.TestCase):
+class DogPostureTests(unittest.TestCase):
     def setUp(self):
-        self.clock = testClock()
-        self.receiver = dog_state.dogStateReceiver('127.0.0.1', clock=self.clock)
-        self.sink = datagramSink()
+        self.clock = TestClock()
+        self.receiver = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
+        self.sink = DatagramSink()
         transport = patch.object(control.socket, 'socket', return_value=self.sink)
         transport.start()
         self.addCleanup(transport.stop)
-        self.service = control.controlService(clock=self.clock, dog_host='127.0.0.1',
+        self.service = control.ControlService(clock=self.clock, dog_host='127.0.0.1',
                                               dog_state=self.receiver)
         self.addCleanup(self.service.close)
         self.lease = self.service.dispatch('control/acquire', {'owner': 'posture-test'})['lease']
@@ -59,7 +59,7 @@ class dogPostureTests(unittest.TestCase):
                                     (1, 'lie-down', 'lie_down_if_not')]:
             with self.subTest(route=route):
                 self.observe(basic)
-                with self.assertRaisesRegex(control.controlError, hint) as caught:
+                with self.assertRaisesRegex(control.ControlError, hint) as caught:
                     self.request(route)
                 self.assertEqual(caught.exception.code, 'conflict')
         self.assertEqual(self.toggles(), [])

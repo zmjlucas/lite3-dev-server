@@ -32,7 +32,7 @@ lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1
 
 The deployment uses the `main` branch by default. Add `--branch BRANCH` to select another upstream branch.
 
-After deployment, create an `asyncManagedClient('http://192.168.1.103:8080')`. The client connects when an operation is requested.
+After deployment, create an `AsyncManagedClient('http://192.168.1.103:8080')`. The client connects when an operation is requested.
 
 If you are using a USB connection for Hotspot Wi-fi, you should use the following command to setup a SSH tunnel. The following command directs traffic from `localhost:18080` to `192.168.1.103:8080`:
 

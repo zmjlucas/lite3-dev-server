@@ -4,11 +4,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src.arm_gateway import armGatewayError
-from src.arm_motion import armMotionGateway
+from src.arm_gateway import ArmGatewayError
+from src.arm_motion import ArmMotionGateway
 
 
-class fakeTransport:
+class FakeTransport:
     def __init__(self):
         self.position = {'b': 10., 's': 20., 'e': 30., 'w': 40., 'h': 0.}
         self.targets = []
@@ -26,7 +26,7 @@ class fakeTransport:
 
     def write_targets(self, targets, speed, acceleration=10):
         if self.failed:
-            raise armGatewayError('partial write')
+            raise ArmGatewayError('partial write')
         self.targets.append((dict(targets), speed, acceleration))
         self.position.update(targets)
 
@@ -51,19 +51,19 @@ def finish(gateway, operation, timeout=3):
     raise AssertionError('operation did not finish')
 
 
-class r5HardwareTests(unittest.TestCase):
+class R5HardwareTests(unittest.TestCase):
     def setUp(self):
         interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
-        self.transport = fakeTransport()
-        self.gateway = armMotionGateway('/dev/testR5', transport=self.transport)
+        self.transport = FakeTransport()
+        self.gateway = ArmMotionGateway('/dev/testR5', transport=self.transport)
         self.addCleanup(self.gateway.close)
 
     def test_first_absolute_action_enables_all_joints_and_verifies_feedback(self):
-        with self.assertRaisesRegex(armGatewayError, 'five'):
+        with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.jog('s', 25, 25, time.monotonic() + 2)
-        with self.assertRaisesRegex(armGatewayError, 'five'):
+        with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.action({'h': -30}, .05, time.monotonic() + 2)
         operation = self.gateway.action({'b': 170, 's': -100, 'e': 120, 'w': -120, 'h': -30},
                                         .05, time.monotonic() + 2, speed=55, acceleration=23)
@@ -91,7 +91,7 @@ class r5HardwareTests(unittest.TestCase):
         operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=15), .05, time.monotonic() + 2)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'fault')
         self.gateway.reconnect()
-        with self.assertRaisesRegex(armGatewayError, 'five'):
+        with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.jog('b', 1, 1, time.monotonic() + 2)
 
 

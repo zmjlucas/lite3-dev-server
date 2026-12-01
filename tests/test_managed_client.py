@@ -14,11 +14,11 @@ from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
-from lite3_dev_server import dogAction, managedClient
-from tests.test_dev_client import httpResponse, arm_operation, control_status, protocol_headers
+from lite3_dev_server import DogAction, ManagedClient
+from tests.test_dev_client import HttpResponse, arm_operation, control_status, protocol_headers
 
 
-class managedEndpoint:
+class ManagedEndpoint:
     """A tiny protocol peer with inspectable requests and explicit race gates."""
 
     def __init__(self):
@@ -155,18 +155,18 @@ class managedEndpoint:
                 value = self.state
             else:
                 raise AssertionError('Unexpected endpoint: ' + path)
-            return httpResponse(copy.deepcopy(value))
+            return HttpResponse(copy.deepcopy(value))
 
 
-class managedClientTests(unittest.TestCase):
+class ManagedClientTests(unittest.TestCase):
     def setUp(self):
-        self.endpoint = managedEndpoint()
+        self.endpoint = ManagedEndpoint()
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def client(self):
-        client = managedClient('http://127.0.0.1:8080', request_timeout=.05,
+        client = ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                poll_interval=.002, heartbeat_interval=.01)
         self.addCleanup(client.close)
         return client
@@ -189,7 +189,7 @@ class managedClientTests(unittest.TestCase):
         def run():
             try:
                 outcome.append(client.run_sequence(
-                    [dogAction('forward'), dogAction('backward')],
+                    [DogAction('forward'), DogAction('backward')],
                     policy='completed_only', timeout=.5))
             except BaseException as error:
                 outcome.append(error)
@@ -233,9 +233,9 @@ class managedClientTests(unittest.TestCase):
             asyncio.run(client.get_speed())
 
     def test_set_speed_sequence_uses_confirmed_level_without_standing_for_setter(self):
-        self.assertTrue(hasattr(sdk, 'setSpeed'), 'setSpeed action is required')
+        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
         result = self.client().run_sequence(
-            [sdk.setSpeed('medium'), dogAction('forward'), sdk.setSpeed(), dogAction('backward')],
+            [sdk.SetSpeed('medium'), DogAction('forward'), sdk.SetSpeed(), DogAction('backward')],
             policy='completed_only', timeout=1)
         self.assertEqual(result.phase, 'completed', result)
         self.assertEqual([step.status.dog.speed_level for step in result.results],
@@ -251,7 +251,7 @@ class managedClientTests(unittest.TestCase):
 
     def test_lost_command_reply_never_replays_and_releases_saved_token(self):
         self.endpoint.lose_reply = True
-        result = self.client().run_sequence([dogAction('forward'), dogAction('backward')],
+        result = self.client().run_sequence([DogAction('forward'), DogAction('backward')],
                                             policy='completed_only', timeout=.3)
         self.assertEqual(result.phase, 'unknown')
         self.assertEqual(len(result.results), 1)
@@ -277,7 +277,7 @@ class managedClientTests(unittest.TestCase):
                     if stopped.is_set() and error:
                         state['dog'].update(phase='error', error=error)
                     reply.close()
-                    return httpResponse(state)
+                    return HttpResponse(state)
             return reply
 
         self.endpoint.open = open
@@ -287,7 +287,7 @@ class managedClientTests(unittest.TestCase):
     def test_stop_failure_cannot_report_completed(self):
         _, stopped = self.stop_endpoint(error='Dog UDP send failed')
         stopped.set()
-        result = self.client().run(dogAction('forward'), timeout=.2)
+        result = self.client().run(DogAction('forward'), timeout=.2)
         self.assertEqual(result.phase, 'fault')
         self.assertIn('Dog UDP send failed', result.reason)
 

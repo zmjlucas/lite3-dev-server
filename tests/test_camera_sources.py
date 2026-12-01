@@ -20,7 +20,7 @@ def sources():
     ]
 
 
-class captureControllerTests(unittest.TestCase):
+class CaptureControllerTests(unittest.TestCase):
     def controller(self, sdk=False, wide=False):
         arguments = ["--depth", "--serial", "fixture-front"] if sdk else [
             "--source", "v4l2", "--device", "/dev/video4"]
@@ -37,7 +37,7 @@ class captureControllerTests(unittest.TestCase):
             self.started.set()
             stop.wait()
             self.events.append(("release", options.device))
-        controller = camera.captureController(server.parse_args(arguments), discover=sources,
+        controller = camera.CaptureController(server.parse_args(arguments), discover=sources,
                                               capture_fn=capture, stop_timeout=0.05)
         self.addCleanup(controller.shutdown)
         controller.start()
