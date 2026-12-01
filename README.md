@@ -1,3 +1,5 @@
+![Lite3 Dev Server banner featuring a quadruped robot](docs/user/assets/images/lite3-dev-server-banner.png)
+
 # Lite3 Dev Server
 
 [![CI](https://github.com/zmjlucas/lite3-dev-server/actions/workflows/ci.yml/badge.svg)](https://github.com/zmjlucas/lite3-dev-server/actions/workflows/ci.yml)
