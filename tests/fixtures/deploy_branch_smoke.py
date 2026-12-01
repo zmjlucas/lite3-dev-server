@@ -68,19 +68,19 @@ class DeployBranchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('MAIN BRANCH LAUNCHER', result.stdout)
         self.assertNotIn('FEATURE BRANCH LAUNCHER', result.stdout)
-        self.assertIn('(branch main)', result.stdout)
+        self.assertIn('@main', result.stdout)
 
     def test_uses_the_selected_branch(self):
         result = self.run_deploy('--dry-run', '--branch', 'feature/field-test')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('FEATURE BRANCH LAUNCHER', result.stdout)
         self.assertNotIn('MAIN BRANCH LAUNCHER', result.stdout)
-        self.assertIn('(branch feature/field-test)', result.stdout)
+        self.assertIn('@feature/field-test', result.stdout)
 
     def test_unknown_branch_does_not_contact_robot(self):
         result = self.run_deploy('--branch', 'missing')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('(branch missing)', result.stdout)
+        self.assertIn('@missing', result.stdout)
         self.assertIn('missing', result.stderr)
         self.assertFalse((self.root / 'ssh.log').exists())
 

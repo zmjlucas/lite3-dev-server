@@ -19,22 +19,58 @@ DEFAULT_REPOSITORY = 'https://github.com/zmjlucas/lite3-dev-server.git'
 SSH_WRAPPER = '''\
 #!/usr/bin/env python3
 import os
+import shlex
 import sys
 
 name = os.path.basename(sys.argv[0]).upper()
 binary = os.environ['LITE3_DEPLOY_' + name + '_BIN']
 options = ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60',
            '-o', 'ControlPath=' + os.environ['LITE3_DEPLOY_CONTROL_PATH']]
-os.execv(binary, [binary] + options + sys.argv[1:])
+command = [binary] + options + sys.argv[1:]
+if os.environ.get('LITE3_DEPLOY_VERBOSE') == '1':
+    message = '[command] ' + ' '.join(shlex.quote(part) for part in command)
+    if sys.stderr.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
+        message = '\\x1b[90m' + message + '\\x1b[0m'
+    print(message, file=sys.stderr, flush=True)
+os.execv(binary, command)
 '''
+LAUNCHER_TRACER = '''\
+import os
+import runpy
+import shlex
+import subprocess
+import sys
+
+sys.argv = sys.argv[1:]
+sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))
+
+class TracedPopen(subprocess.Popen):
+    def __init__(self, args, *popen_args, **kwargs):
+        if isinstance(args, (str, bytes, os.PathLike)):
+            text = os.fsdecode(args)
+        else:
+            text = ' '.join(shlex.quote(os.fsdecode(part)) for part in args)
+        message = '[command] ' + text
+        if sys.stderr.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
+            message = '\\x1b[90m' + message + '\\x1b[0m'
+        print(message, file=sys.stderr, flush=True)
+        super().__init__(args, *popen_args, **kwargs)
+
+subprocess.Popen = TracedPopen
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+
+
+def color_text(text, color, stream):
+    if stream.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
+        return '\x1b[{}m{}\x1b[0m'.format(color, text)
+    return text
 
 
 def level_prefix(level, stream):
     label = '[{}]'.format(level)
-    colors = {'info': '36', 'warning': '33', 'error': '31'}
-    if stream.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
-        return '\x1b[{}m{}\x1b[0m'.format(colors.get(level, '0'), label)
-    return label
+    colors = {'info': '36', 'notice': '35', 'warning': '33', 'error': '31'}
+    return color_text(label, colors.get(level, '0'), stream)
 
 
 class LogFormatter(logging.Formatter):
@@ -43,39 +79,96 @@ class LogFormatter(logging.Formatter):
         self.stream = stream
 
     def format(self, record):
-        return '{} {}'.format(level_prefix(record.levelname.lower(), self.stream), record.getMessage())
+        level = getattr(record, 'label', record.levelname.lower())
+        color = getattr(record, 'color', None)
+        if color:
+            return color_text('[{}] {}'.format(level, record.getMessage()), color, self.stream)
+        return '{} {}'.format(level_prefix(level, self.stream), record.getMessage())
 
 
-def stream_launcher(command, env):
+def log_command(command, verbose):
+    if verbose:
+        text = '[command] ' + ' '.join(shlex.quote(str(part)) for part in command)
+        print(color_text(text, '90', sys.stderr), file=sys.stderr, flush=True)
+
+
+SUPPRESSED_LAUNCHER_LINES = (
+    "Use the same launcher with 'service status <SSH-target>' to inspect the service.",
+    "Run 'service restart <SSH-target>' to apply the deployment now. Use the deployed --remote-port.",
+    'The launcher reports conflicting processes for you to resolve.',
+    "Run 'service logs <SSH-target>' to view recent logs.",
+    'Service management uses sudo to inspect all listener owners and the journal.',
+)
+ENABLED_LINE = 'Enabled lite3-dev-server.service for every boot.'
+RESTART_PREFIX = 'Restarted lite3-dev-server.service (PID '
+
+
+def wait_for_launcher_line(text):
+    """Buffer only lines needing formatting; let interactive prompts through."""
+    return (any(line.startswith(text) for line in SUPPRESSED_LAUNCHER_LINES + (ENABLED_LINE,))
+            or RESTART_PREFIX.startswith(text) or text.startswith(RESTART_PREFIX))
+
+
+def format_launcher_line(line, stream):
+    if line in SUPPRESSED_LAUNCHER_LINES:
+        return None
+    if line == ENABLED_LINE:
+        return color_text('[info] ' + line, '32', stream)
+    restart = re.fullmatch(
+        r'(Restarted lite3-dev-server\.service \(PID \d+\)\. HTTP ready on port \d+:) '
+        r'environment=([^,]+), mode=([^,]+), build=(\S+)', line)
+    if restart:
+        header, environment, mode, build = restart.groups()
+        return '{} {}\n       environment={}\n       mode={}\n       build={}'.format(
+            level_prefix('info', stream), header, environment, mode, build)
+    return level_prefix('info', stream) + ' ' + line
+
+
+def stream_launcher(command, env, verbose=False):
     """Show child output immediately and capture the deployed build identifier."""
+    if verbose:
+        command = command[:2] + [env['LITE3_DEPLOY_TRACER']] + command[2:]
+        env = dict(env, LITE3_DEPLOY_VERBOSE='0')
+    log_command(command, verbose)
     process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE)
     decoder = codecs.getincrementaldecoder('utf-8')('replace')
     pending = ''
-    at_start = True
+    emitted = False
     build = None
     try:
         while True:
             chunk = os.read(process.stdout.fileno(), 4096)
             parts = decoder.decode(chunk, final=not chunk).split('\n')
             for index, part in enumerate(parts):
-                if part:
-                    if at_start:
-                        sys.stdout.write(level_prefix('info', sys.stdout) + ' ')
+                pending += part
+                if emitted:
                     sys.stdout.write(part)
-                    pending += part
-                    at_start = False
                 if index < len(parts) - 1:
-                    sys.stdout.write('\n')
-                    match = re.fullmatch(r'Deployed build: (sha256:[0-9a-f]{64})', pending.rstrip('\r'))
+                    line = pending.rstrip('\r')
+                    if emitted:
+                        sys.stdout.write('\n')
+                    else:
+                        formatted = format_launcher_line(line, sys.stdout) if line else ''
+                        if formatted is not None:
+                            sys.stdout.write(formatted + '\n')
+                    match = re.fullmatch(r'Deployed build: (sha256:[0-9a-f]{64})', line)
                     if match:
                         build = match.group(1)
                     pending = ''
-                    at_start = True
+                    emitted = False
+                elif pending and not emitted and not wait_for_launcher_line(pending.rstrip('\r')):
+                    sys.stdout.write(level_prefix('info', sys.stdout) + ' ' + pending)
+                    emitted = True
             sys.stdout.flush()
             if not chunk:
                 break
-        if not at_start:
-            sys.stdout.write('\n')
+        if pending:
+            if emitted:
+                sys.stdout.write('\n')
+            else:
+                formatted = format_launcher_line(pending.rstrip('\r'), sys.stdout)
+                if formatted is not None:
+                    sys.stdout.write(formatted + '\n')
             sys.stdout.flush()
         returncode = process.wait()
     except BaseException:
@@ -125,17 +218,24 @@ def deploy(args):
                 wrapper = wrappers / name
                 wrapper.write_text(SSH_WRAPPER, encoding='utf-8')
                 wrapper.chmod(0o755)
+            tracer = work / 'trace_launcher.py'
+            tracer.write_text(LAUNCHER_TRACER, encoding='utf-8')
             env.update(PATH=str(wrappers) + os.pathsep + env.get('PATH', ''),
                        LITE3_DEPLOY_SSH_BIN=ssh, LITE3_DEPLOY_SCP_BIN=scp,
-                       LITE3_DEPLOY_CONTROL_PATH=control_path)
+                       LITE3_DEPLOY_CONTROL_PATH=control_path,
+                       LITE3_DEPLOY_TRACER=str(tracer),
+                       LITE3_DEPLOY_VERBOSE='1' if args.verbose else '0')
 
             source = work / 'source'
-            LOG.info('Cloning %s (branch %s)...', repository, args.branch)
-            subprocess.run([git, 'clone', '--quiet', '--depth', '1', '--branch', args.branch,
-                            '--', repository, str(source)], env=env, check=True)
-            revision = subprocess.check_output([git, '-C', str(source), 'rev-parse', 'HEAD'],
-                                               text=True, env=env).strip()
-            LOG.info('Upstream revision: %s', revision)
+            LOG.info('Cloning %s%s...', repository, color_text('@' + args.branch, '36', sys.stdout))
+            clone = [git, 'clone', '--quiet', '--depth', '1', '--branch', args.branch,
+                     '--', repository, str(source)]
+            log_command(clone, args.verbose)
+            subprocess.run(clone, env=env, check=True)
+            rev_parse = [git, '-C', str(source), 'rev-parse', 'HEAD']
+            log_command(rev_parse, args.verbose)
+            revision = subprocess.check_output(rev_parse, text=True, env=env).strip()
+            LOG.info('Upstream revision: %s', revision[:6])
             launcher = [sys.executable, '-B', str(source / 'src' / 'launcher.py')]
             upload = (launcher + ['deploy', args.target] + launcher_route +
                       ['--backend', 'realsense', '--wide-angle-host', '192.168.1.120',
@@ -145,14 +245,14 @@ def deploy(args):
 
             if args.dry_run:
                 LOG.info('Previewing deployment and service restart; no SSH connection will be made.')
-                stream_launcher(upload + ['--dry-run'], env)
-                stream_launcher(restart + ['--dry-run'], env)
+                stream_launcher(upload + ['--dry-run'], env, args.verbose)
+                stream_launcher(restart + ['--dry-run'], env, args.verbose)
             else:
-                LOG.info('Connecting to %s%s. SSH and sudo can ask for passwords.', args.target,
+                LOG.info('Connecting to %s%s.', args.target,
                          ' through ' + args.jump if args.jump else ' directly')
-                LOG.info('Profile: RealSense and wide-angle cameras; hardware control; dog state on eth0.')
                 LOG.info('Checking robot control before deployment...')
-                LOG.info('%s', remote_action(args.target, ssh_route, 'idle', helper, env))
+                idle = remote_action(args.target, ssh_route, 'idle', helper, env)
+                LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
                 LOG.info('Saving the previous deployment...')
                 backup = json.loads(remote_action(args.target, ssh_route, 'backup', helper, env))
                 if backup:
@@ -167,11 +267,12 @@ def deploy(args):
                     LOG.info('No previous deployment was found.')
 
                 LOG.info('Uploading files and installing the service...')
-                build = stream_launcher(upload, env)
+                build = stream_launcher(upload, env, args.verbose)
                 if not build:
                     raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
                 LOG.info('Checking robot control before restart...')
-                LOG.info('%s', remote_action(args.target, ssh_route, 'idle', helper, env))
+                idle = remote_action(args.target, ssh_route, 'idle', helper, env)
+                LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
                 legacy = subprocess.run(['ssh'] + ssh_route + [args.target,
                                         'systemctl show --property=ActiveState --value '
                                         'lite3-camera-server.service 2>/dev/null || true'],
@@ -184,7 +285,7 @@ def deploy(args):
                 elif legacy not in ('inactive', 'failed'):
                     raise RuntimeError('Cannot determine the legacy camera service state: ' + legacy)
                 LOG.info('Restarting the service and checking build %s...', build)
-                stream_launcher(restart + ['--expect-build', build], env)
+                stream_launcher(restart + ['--expect-build', build], env, args.verbose)
             code = 0
         except subprocess.CalledProcessError as error:
             code = error.returncode if error.returncode > 0 else 128 - error.returncode
@@ -200,11 +301,15 @@ def deploy(args):
                 if ssh:
                     control = [ssh, '-o', 'ControlPath=' + control_path] + ssh_route
                     try:
-                        checked = subprocess.run(control + ['-O', 'check', args.target],
+                        check = control + ['-O', 'check', args.target]
+                        log_command(check, args.verbose)
+                        checked = subprocess.run(check,
                                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
                         if checked.returncode == 0:
-                            result = subprocess.run(control + ['-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
-                                                    '-o', 'ConnectTimeout=5', args.target, 'python3 - commit'],
+                            commit = control + ['-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
+                                                '-o', 'ConnectTimeout=5', args.target, 'python3 - commit']
+                            log_command(commit, args.verbose)
+                            result = subprocess.run(commit,
                                                     input=helper, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                                     text=True, timeout=7)
                             if result.returncode == 0 and re.fullmatch(r'[0-9a-f]{6}', result.stdout.strip()):
@@ -212,21 +317,22 @@ def deploy(args):
                     except (OSError, subprocess.TimeoutExpired):
                         pass
                 if code == 0:
-                    LOG.info('✅ Deployment succeeded.')
+                    LOG.info('✔ Deployment succeeded.', extra={'color': '32'})
                 else:
                     LOG.error('❌ Deployment failed (exit %s).', code)
                 if code == 0 and running == 'unknown':
                     LOG.warning('The running dev-server commit could not be verified.')
-                LOG.info('Running dev-server commit: %s', running)
+                LOG.info('Running dev-server commit: %s\n', running)
                 tunnel = ['lite3-launcher', 'view', args.target] + launcher_route + [
                     '--existing-only', '--url-only', '--local-port', '18080']
-                LOG.info('For a USB hotspot, keep this SSH tunnel open:')
-                LOG.info('%s', ' '.join(shlex.quote(part) for part in tunnel))
-                LOG.info('Connect to http://127.0.0.1:18080 while the tunnel is open.')
+                LOG.info('If you are using a USB connection for Hotspot Wi-fi, use the following command '
+                         'to open a SSH tunnel:', extra={'label': 'notice'})
+                LOG.info('%s', ' '.join(shlex.quote(part) for part in tunnel), extra={'color': '32'})
             if ssh and not args.dry_run:
                 try:
-                    subprocess.run([ssh, '-o', 'ControlPath=' + control_path] + ssh_route +
-                                   ['-O', 'exit', args.target], stdout=subprocess.DEVNULL,
+                    close = [ssh, '-o', 'ControlPath=' + control_path] + ssh_route + ['-O', 'exit', args.target]
+                    log_command(close, args.verbose)
+                    subprocess.run(close, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, timeout=5)
                 except (OSError, subprocess.TimeoutExpired):
                     pass
@@ -243,6 +349,7 @@ def main(argv=None):
     parser.add_argument('--direct', dest='jump', action='store_const', const=None,
                         help='connect without a jump host')
     parser.add_argument('--dry-run', action='store_true', help='clone upstream and print planned commands')
+    parser.add_argument('--verbose', action='store_true', help='show executed commands')
     args = parser.parse_args(argv)
 
     LOG.setLevel(logging.INFO)
