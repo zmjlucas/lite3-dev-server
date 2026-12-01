@@ -14,7 +14,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import lite3_dev_server
 from lite3_dev_server import (
-    ArmJog, AsyncManagedClient, CameraClient, CameraFrameUnavailable, DevClient, DevClientError,
+    ArmJog, AsyncManagedClient, CameraClient, CameraFrameUnavailable, Deg, DevClient, DevClientError,
     ManagedClient, PreflightError, validate_dog_action,
 )
 
@@ -49,7 +49,7 @@ def check_cli(origin):
     assert result['result']['dog']['action']['phase'] == 'completed'
     assert not result['result']['lease_active']
     initial_elbow = DevClient(origin).arm_state()['position_deg']['e']
-    result = invoke(['arm', 'jog', 'e', '--delta', '1', '--speed', '2',
+    result = invoke(['arm', 'jog', 'e', '--delta', '1', '--speed', '2', '--unit', 'deg',
                      '--transport', 'simulated', '--execute'])
     assert result['result']['arm']['position_deg']['e'] == initial_elbow + 1
     assert not invoke([])['result']['lease_active']
@@ -57,9 +57,9 @@ def check_cli(origin):
 
 async def check_async_managed(origin):
     async with AsyncManagedClient(origin) as robot:
-        result = await robot.run(ArmJog('e', .5), timeout=5)
+        result = await robot.run(ArmJog('e', Deg(.5)), timeout=5)
         assert result.phase == 'completed', result
-        sequence = await robot.run_sequence([ArmJog('e', -.5)], policy='completed_only', timeout=5)
+        sequence = await robot.run_sequence([ArmJog('e', Deg(-.5))], policy='completed_only', timeout=5)
         assert sequence.phase == 'completed', sequence
         assert sequence.results[0].status['arm']['position_deg']['e'] == 1.5
 
@@ -140,9 +140,9 @@ def main():
                 assert error.code == 'conflict'
             else:
                 raise AssertionError('Second client acquired an occupied lease')
-            robot.arm_jog('e', 1)
+            robot.arm_jog('e', Deg(1))
             assert robot.arm_state()['position_deg']['e'] == 1
-            accepted = robot.arm_action({'b': 5, 'h': -3}, duration=.15)
+            accepted = robot.arm_action({'b': Deg(5), 'h': Deg(-3)}, duration=.15)
             operation = accepted['arm']['operation']
             assert operation is not None
             result = robot.wait_arm_operation(operation['operation_id'], timeout=3)
@@ -163,7 +163,7 @@ def main():
             assert not robot.reset(revision)['estop']
         with ManagedClient(origin, owner='installed-managed-wheel') as managed:
             result = managed.run_sequence(
-                [ArmJog('e', delta=1.0), ArmJog('e', delta=-0.5)],
+                [ArmJog('e', delta=Deg(1.0)), ArmJog('e', delta=Deg(-0.5))],
                 policy='completed_only', timeout=10,
             )
             assert result.phase == 'completed', result

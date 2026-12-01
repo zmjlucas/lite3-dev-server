@@ -10,6 +10,8 @@ from types import FrameType
 from typing import Callable, Dict, Iterator, List, Literal, NoReturn, Optional, Sequence, TypeVar, cast
 from urllib.parse import urlsplit
 
+from .angles import Deg, Rad, _degrees
+
 from .api import ArmJoint, ControlStatus, DogActionName
 from .client import DevClient, DevClientError
 from .preflight import check_preflight
@@ -72,17 +74,19 @@ def _parser() -> argparse.ArgumentParser:
                                    help='forward/backward gear (default: low)')
             if group == 'arm' and name == 'jog':
                 child.add_argument('joint', choices=('b', 's', 'e', 'w', 'h'))
-                child.add_argument('--delta', type=float, required=True, help='relative degrees')
-                child.add_argument('--speed', type=float, required=True, help='degrees per second')
-                child.add_argument('--acceleration', type=float, help='degrees per second squared')
+                child.add_argument('--delta', type=float, required=True, help='relative angle in --unit')
+                child.add_argument('--speed', type=float, required=True, help='--unit per second')
+                child.add_argument('--acceleration', type=float, help='--unit per second squared')
             if group == 'arm' and name == 'operation':
                 child.add_argument('operation_id')
             if group == 'arm' and name == 'action':
                 for joint in ('b', 's', 'e', 'w', 'h'):
-                    child.add_argument('--' + joint, type=float, help='absolute {} target in degrees'.format(joint))
+                    child.add_argument('--' + joint, type=float, help='absolute {} target in --unit'.format(joint))
                 child.add_argument('--duration', type=float, required=True, help='requested duration in seconds')
-                child.add_argument('--speed', type=float, help='controller speed in degrees per second')
-                child.add_argument('--acceleration', type=float, help='degrees per second squared')
+                child.add_argument('--speed', type=float, help='controller speed in --unit per second')
+                child.add_argument('--acceleration', type=float, help='--unit per second squared')
+            if group == 'arm' and name in ('jog', 'action'):
+                child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
     for name in ('estop', 'reset'):
         child = commands.add_parser(name, allow_abbrev=False)
         _common(child)
@@ -121,6 +125,30 @@ def _validate(args: argparse.Namespace) -> DevClient:
             raise ValueError('Control changes require the full --execute flag (or use --dry-run)')
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
+    if args.command in ('arm.jog', 'arm.action'):
+        if args.unit is None:
+            raise ValueError('Arm motion requires --unit deg or rad')
+        factory = Deg if args.unit == 'deg' else Rad
+        args.angle_speed = factory(args.speed) if args.speed is not None else None
+        args.angle_acceleration = factory(args.acceleration) if args.acceleration is not None else None
+        if args.command == 'arm.jog':
+            args.angle_delta = factory(args.delta)
+            if args.angle_speed is None:
+                raise ValueError('Arm jog requires --speed')
+            converted = iter(_degrees([args.angle_delta, args.angle_speed] + (
+                [args.angle_acceleration] if args.angle_acceleration is not None else [])))
+            args.delta, args.speed = next(converted), next(converted)
+        else:
+            args.angle_targets = {joint: factory(getattr(args, joint)) for joint in ('b', 's', 'e', 'w', 'h')
+                                  if getattr(args, joint) is not None}
+            converted = iter(_degrees(list(args.angle_targets.values()) + (
+                [args.angle_speed] if args.angle_speed is not None else []) + (
+                [args.angle_acceleration] if args.angle_acceleration is not None else [])))
+            args.targets = {joint: next(converted) for joint in args.angle_targets}
+            if args.angle_speed is not None:
+                args.speed = next(converted)
+        if args.angle_acceleration is not None:
+            args.acceleration = next(converted)
     if args.command == 'arm.jog':
         validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed)
         if args.delta == 0:
@@ -128,8 +156,6 @@ def _validate(args: argparse.Namespace) -> DevClient:
         if args.acceleration is not None:
             _positive(args.acceleration, float('inf'), '--acceleration')
     if args.command == 'arm.action':
-        args.targets = {joint: getattr(args, joint) for joint in ('b', 's', 'e', 'w', 'h')
-                        if getattr(args, joint) is not None}
         if not args.targets or not all(math.isfinite(value) for value in args.targets.values()):
             raise ValueError('Provide at least one finite arm target')
         _positive(args.duration, float('inf'), '--duration')
@@ -343,11 +369,11 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
 
 def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
     if args.command == 'arm.action':
-        state = cancellation.call(lambda: client.arm_action(args.targets, args.duration,
-                                                           speed=args.speed, acceleration=args.acceleration))
+        state = cancellation.call(lambda: client.arm_action(args.angle_targets, args.duration,
+                                                           speed=args.angle_speed, acceleration=args.angle_acceleration))
     else:
-        state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.delta,
-                                                        args.speed, acceleration=args.acceleration))
+        state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.angle_delta,
+                                                        args.angle_speed, acceleration=args.angle_acceleration))
     if state['arm']['simulated'] and args.command == 'arm.jog':
         return state
     operation = state['arm'].get('operation')

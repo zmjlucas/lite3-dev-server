@@ -53,4 +53,4 @@ asyncio.run(main())
 
 Forward and backward use the selected gear: `low`, `medium` or `high`, with nominal maximums of 0.5, 1.3 and 2.5 m/s. Supply `duration` for translation; turns also accept `speed` in rad/s. The managed client handles standing preparation, ownership and cleanup. Gear selection persists until another setter or a service restart.
 
-SDK 0.3.0 requires server protocol 2. Upgrade the SDK and deployed server together. On supported cold-start feedback, the client prepares standing once and waits for fresh standing confirmation before movement. See the [action and posture guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for hardware requirements and completion semantics.
+SDK 0.4.0 requires server protocol 2 and explicit angle units for arm actions. On supported cold-start feedback, the client prepares standing once and waits for fresh standing confirmation before movement. See the [arm guide](arm.md#choose-an-angle-unit) and the [action and posture guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for usage and hardware requirements.

@@ -13,27 +13,27 @@ The former `--arm-motion-profile` option has been removed. When updating an exis
 ## Python SDK
 
 ```python
-from lite3_dev_server import DevClient
+from lite3_dev_server import Deg, DevClient
 
 with DevClient('http://127.0.0.1:8080', target='hardware') as robot:
     print(robot.status()['arm'])
     robot.acquire('r5-operator')
     # Supply the intended absolute values for all five joints.
-    accepted = robot.arm_action({'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': 45},
-                                duration=1, speed=10, acceleration=10)
+    accepted = robot.arm_action({'b': Deg(0), 's': Deg(0), 'e': Deg(0), 'w': Deg(0), 'h': Deg(45)},
+                                duration=1, speed=Deg(10), acceleration=Deg(10))
     operation = accepted['arm']['operation']
     result = robot.wait_arm_operation(operation['operation_id'], timeout=10)
     print(result['phase'], result['commanded_position_deg'])
-    accepted = robot.arm_jog('s', delta=5, speed=2, acceleration=10)
+    accepted = robot.arm_jog('s', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
     print(robot.wait_arm_operation(accepted['arm']['operation']['operation_id'], timeout=10))
 ```
 
-The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration for long actions. In the browser, acquire control, enter all five absolute targets and send the action. The command-line interface provides the same operations:
+The SDK requires all explicitly supplied angles, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. It warns when a degree value has absolute magnitude below `pi/4` or a radian value exceeds `4*pi`; `Deg(0)` also warns. See [arm units](user/arm.md#choose-an-angle-unit). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration for long actions. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
 
 ```bash
-lite3-control --transport real arm action --b 0 --s 0 --e 0 --w 0 --h 45 \
+lite3-control --transport real arm action --unit deg --b 0 --s 0 --e 0 --w 0 --h 45 \
   --duration 1 --speed 10 --acceleration 10 --dry-run
-lite3-control --transport real arm jog s --delta 5 --speed 2 --acceleration 10 --dry-run
+lite3-control --transport real arm jog s --unit deg --delta 5 --speed 2 --acceleration 10 --dry-run
 ```
 
 Replace `--dry-run` with `--execute` only when intending to send hardware motion. Operation polling renews the lease while the CLI waits. Increase `--wait-timeout` for a longer planned duration; its default is 15 seconds. `arm/reconnect` clears the transport latch and remembered targets.

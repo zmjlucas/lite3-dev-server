@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import math
 import unittest
 from unittest.mock import patch
 
@@ -26,6 +27,26 @@ class CLIOfflineTests(unittest.TestCase):
         for arguments in cases:
             with self.subTest(arguments=arguments):
                 self.assert_argument_error(arguments)
+
+    def test_arm_motion_requires_unit_and_previews_converted_degrees(self):
+        base = ['arm', 'action', '--b', str(math.pi / 2), '--speed', str(math.pi),
+                '--acceleration', str(math.pi / 2), '--duration', '1', '--transport', 'simulated', '--dry-run']
+        self.assert_argument_error(base)
+        code, output, _ = self.invoke(base + ['--unit', 'rad'])
+        self.assertEqual(code, 0, output)
+        requests = json.loads(output)['result']['requests']
+        body = next(item['body'] for item in requests if item['path'] == '/api/arm/action')
+        self.assertAlmostEqual(body['targets']['b'], 90)
+        self.assertAlmostEqual(body['speed'], 180)
+        self.assertAlmostEqual(body['acceleration'], 90)
+        code, output, diagnostic = self.invoke(['arm', 'jog', 'e', '--delta', '0.5', '--speed', '2',
+                                                '--unit', 'deg', '--transport', 'simulated', '--dry-run'])
+        self.assertEqual(code, 0, output)
+        self.assertIn('unit', diagnostic.lower())
+        code, output, diagnostic = self.invoke(['arm', 'action', '--b', '13', '--unit', 'rad',
+                                                '--duration', '1', '--transport', 'simulated', '--dry-run'])
+        self.assertEqual(code, 0, output)
+        self.assertIn('unit', diagnostic.lower())
 
 
     def assert_argument_error(self, arguments):

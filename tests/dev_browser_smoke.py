@@ -147,6 +147,8 @@ OBSERVER = r"""
     assert(visible(joint('e')) && visible($('arm-stop')) && visible($('arm-operation')),
       'hardware arm controls are visible');
     $('acquire').click();
+    $('arm-unit').value = 'deg';
+    $('arm-unit').dispatchEvent(new Event('change'));
     await until(() => !$('arm-action-start').disabled, 'hardware target action available');
     assert(joint('s').disabled && !$('stand').disabled, 'initial targets are required and dog remains enabled');
     for (const [jointName, value] of Object.entries({b: 10, s: 20, e: 30, w: 40, h: 30})) {
@@ -154,6 +156,7 @@ OBSERVER = r"""
     }
     $('arm-action-speed').value = '12';
     $('arm-acceleration').value = '8';
+    $('arm-jog-speed').value = '2';
     $('arm-action-start').click();
     await until(async () => await count('arm/action') === 1 && !joint('s').disabled, 'initial gripper target');
     const initialTarget = (await calls()).find(row => row.action === 'arm/action').body;
@@ -172,7 +175,13 @@ OBSERVER = r"""
     assert($('environment').textContent.includes('dev') && $('mode').textContent.includes('硬件'),
       'simulation must keep the separate development and hardware labels');
     await ready();
+    $('arm-unit').value = 'rad';
+    $('arm-unit').dispatchEvent(new Event('change'));
+    assert($('arm-acceleration').value === '' && $('arm-jog-speed').value === '', 'switching units clears angular inputs');
+    $('arm-jog-speed').value = String(2 * Math.PI / 180);
+    $('arm-acceleration').value = String(8 * Math.PI / 180);
     assert(!joint('s').disabled && $('joint-h').textContent === '0.0', 'simulated shoulder and gripper targets available');
+    assert($('arm-jog-mode').textContent.includes('rad'), 'jog increment uses the selected display unit');
     joint('h').click();
     await until(async () => await count('arm/jog') === 2, 'simulated jog');
     const simulatedJog = (await calls()).filter(row => row.action === 'arm/jog')[1].body;

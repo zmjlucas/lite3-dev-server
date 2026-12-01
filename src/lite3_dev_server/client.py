@@ -19,6 +19,7 @@ from . import _responses
 from ._diagnostics import diagnose_http_error
 from ._logging import safe_log
 from ._transport import DeadlineHTTPHandler, DeadlineHTTPSHandler
+from .angles import Angle, _degrees
 from .api import (
     AcquireRequest, AcquireResponse, ArmJoint, ArmReconnectResponse, ArmState,
     ArmOperation, ArmOperationRequest,
@@ -513,12 +514,16 @@ class DevClient:
         body: ResetRequest = {'revision': revision}
         return self._request('control/reset', _responses.control_status, body, epoch)
 
-    def arm_jog(self, joint: ArmJoint, delta: float, speed: float = 2.0, *,
-                acceleration: Optional[float] = None) -> ControlStatus:
-        """Move a joint by relative degrees; renew the lease while hardware runs."""
-        values: Dict[str, object] = {'joint': joint, 'delta': delta, 'speed': speed}
+    def arm_jog(self, joint: ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
+                acceleration: Optional[Angle] = None) -> ControlStatus:
+        """Move a joint with explicit, consistent angular units."""
+        angles = [delta] + ([speed] if speed is not None else []) + (
+            [acceleration] if acceleration is not None else [])
+        converted = iter(_degrees(angles))
+        values: Dict[str, object] = {'joint': joint, 'delta': next(converted),
+                                     'speed': next(converted) if speed is not None else 2.0}
         if acceleration is not None:
-            values['acceleration'] = acceleration
+            values['acceleration'] = next(converted)
         return self._owned('arm/jog', values, motion=True)
 
     def arm_operation(self, operation_id: str) -> ArmOperation:
@@ -526,19 +531,25 @@ class DevClient:
         body: ArmOperationRequest = {'id': operation_id}
         return self._request('arm/operation', _responses.arm_operation, body)
 
-    def arm_action(self, targets: Mapping[ArmJoint, float], duration: float, *,
-                   speed: Optional[float] = None, acceleration: Optional[float] = None) -> ControlStatus:
+    def arm_action(self, targets: Mapping[ArmJoint, Angle], duration: float, *,
+                   speed: Optional[Angle] = None, acceleration: Optional[Angle] = None) -> ControlStatus:
         """Submit absolute targets with an acquired lease and positive duration.
 
         The first hardware action must include all five targets. Later actions
         preserve omitted joints' last submitted targets. Hardware completion
         reports command submission, while physical movement stays unverified.
         """
-        values: Dict[str, object] = {'targets': dict(targets), 'duration': duration}
+        if not isinstance(targets, Mapping):
+            raise ValueError('Arm action targets must be a mapping')
+        targets = dict(targets)
+        angles = list(targets.values()) + ([speed] if speed is not None else []) + (
+            [acceleration] if acceleration is not None else [])
+        converted = iter(_degrees(angles))
+        values: Dict[str, object] = {'targets': {joint: next(converted) for joint in targets}, 'duration': duration}
         if speed is not None:
-            values['speed'] = speed
+            values['speed'] = next(converted)
         if acceleration is not None:
-            values['acceleration'] = acceleration
+            values['acceleration'] = next(converted)
         return self._owned('arm/action', values, motion=True)
 
     def wait_arm_operation(self, operation_id: str, timeout: float = 30.0,
