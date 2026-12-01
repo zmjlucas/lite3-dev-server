@@ -3,8 +3,9 @@
 No operation retries or acquires ownership automatically. Explicit operation waits
 can renew an existing lease. Velocity TTL is independent of that lease heartbeat.
 """
-from http.client import HTTPException, HTTPMessage
+from http.client import HTTPException, HTTPMessage, IncompleteRead
 import json
+import logging
 import math
 import threading
 import time
@@ -15,6 +16,8 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from . import _responses
+from ._diagnostics import diagnose_http_error
+from ._logging import safe_log
 from ._transport import DeadlineHTTPHandler, DeadlineHTTPSHandler
 from .api import (
     AcquireRequest, AcquireResponse, ArmJoint, ArmReconnectResponse, ArmState,
@@ -28,6 +31,7 @@ from .validation import _validate_parameters
 
 
 _Response = TypeVar('_Response')
+_LOGGER = logging.getLogger('lite3_dev_server.http')
 
 
 class _WaitDeadlineExpired(TimeoutError):
@@ -189,6 +193,7 @@ class DevClient:
         # Never hold the ownership mutex during network I/O: even an arm read
         # within its timeout can outlast the server's control lease.
         try:
+            safe_log(_LOGGER, logging.DEBUG, 'Control request %s /api/%s', 'POST' if body is not None else 'GET', action)
             headers = {'Accept': 'application/json'}
             data = None
             if body is not None:
@@ -200,8 +205,14 @@ class DevClient:
             with self._opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
                 _check_protocol(response.headers.get_all(PROTOCOL_HEADER))
                 raw = response.read(self.MAX_RESPONSE + 1)
-            return validate(self._decode_response(raw))
+                remaining = getattr(response, 'length', None)
+                if isinstance(remaining, int) and remaining > 0 and len(raw) <= self.MAX_RESPONSE:
+                    raise IncompleteRead(raw, remaining)
+            result = validate(self._decode_response(raw))
+            safe_log(_LOGGER, logging.DEBUG, 'Control request /api/%s completed', action)
+            return result
         except HTTPError as error:
+            safe_log(_LOGGER, logging.DEBUG, 'Control request /api/%s rejected with HTTP %s', action, error.code)
             if forget_on_error:
                 self._forget(epoch)
             message = 'Control request rejected (HTTP {})'.format(error.code)
@@ -221,11 +232,13 @@ class DevClient:
             raise DevClientError(message, error.code, code) from None
         except (URLError, OSError, HTTPException, ValueError, RecursionError, DevClientError) as error:
             if deadline is not None and isinstance(error, OSError) and time.monotonic() >= deadline:
+                diagnose_http_error(self.url, error)
                 raise _WaitDeadlineExpired() from None
             if forget_on_error:
                 self._forget(epoch)
             if isinstance(error, DevClientError):
                 raise
+            diagnose_http_error(self.url, error)
             raise DevClientError('Control request failed: ' + str(error)) from None
 
     def _decode_response(self, raw: bytes) -> object:

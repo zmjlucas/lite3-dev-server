@@ -255,3 +255,9 @@ def read_depth(camera: CameraClient, robot: ManagedClient) -> Optional[float]:
 async def read_async_camera(robot: AsyncManagedClient) -> bytes:
     frame: CameraFrame = await robot.get_camera_frame('wide_angle')
     return frame.image
+
+
+def logging_configuration() -> bool:
+    from lite3_dev_server import configure_logging, flush_logging
+    configure_logging(level='DEBUG', color=False)
+    return flush_logging(timeout=1.0)

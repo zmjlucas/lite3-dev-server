@@ -2,9 +2,9 @@
 import argparse
 from contextlib import contextmanager
 import json
+import logging
 import math
 import signal
-import sys
 import time
 from types import FrameType
 from typing import Callable, Dict, Iterator, List, Literal, NoReturn, Optional, Sequence, TypeVar, cast
@@ -12,11 +12,13 @@ from urllib.parse import urlsplit
 
 from .api import ArmJoint, ControlStatus, DogActionName
 from .client import DevClient, DevClientError
+from ._logging import cli_stderr, safe_log
 from .validation import validate_arm_jog, validate_dog_action
 
 
 _DOG_ACTIONS = ('forward', 'backward', 'turn_left', 'turn_right')
 _Result = TypeVar('_Result')
+_LOGGER = logging.getLogger('lite3_dev_server.cli')
 
 
 class _Parser(argparse.ArgumentParser):
@@ -182,7 +184,7 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
 
 
 def _error(command: Optional[str], message: str, kind: str) -> Dict[str, object]:
-    print('lite3-control: ' + message, file=sys.stderr)
+    safe_log(_LOGGER, logging.ERROR, '%s', message)
     return dict(ok=False, command=command, kind=kind, error=message)
 
 
@@ -398,6 +400,11 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Print one JSON result and return 0, 1, 2, or 128 + interrupting signal."""
+    with cli_stderr():
+        return _main(argv)
+
+
+def _main(argv: Optional[Sequence[str]] = None) -> int:
     args = None
     try:
         args = _parser().parse_args(argv)
@@ -432,7 +439,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     output = _error(args.command, str(cleanup_error), 'execution_error')
                     code = 1
                 else:
-                    print('lite3-control: lease cleanup failed: ' + str(cleanup_error), file=sys.stderr)
+                    safe_log(_LOGGER, logging.ERROR, 'Lease cleanup failed: %s', cleanup_error)
                 output['cleanup_error'] = str(cleanup_error)
         if cancellation.number is not None:
             interrupted = _error(args.command, 'Interrupted by ' + signal.Signals(cancellation.number).name,
