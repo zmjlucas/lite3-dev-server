@@ -14,13 +14,31 @@ import struct
 import threading
 import time
 
-
 STATE_CODE = 0x0901
 STATE_SIZE = 208
 MAX_AGE = 0.5
 RECEIVE_TIMEOUT = 0.1
 DRAIN_BATCH = 64
 CAPTURE_RETRY_SECONDS = 1.0
+
+
+def posture_source(feedback, destination=None):
+    """Admission shared by the server request path and locked UDP send.
+
+    The standalone deployed server has no SDK dependency. Keep the SDK's
+    read-only preflight equivalent to this authoritative direction check.
+    """
+    if not feedback['fresh'] or not (feedback['observed'] or feedback['simulated']):
+        return None
+    posture = feedback.get('posture', 'unknown')
+    if posture in ('lying', 'standing'):
+        return posture
+    if (destination == 'standing' and feedback['observed'] and not feedback['simulated']
+            and feedback.get('initialization') == 'awaiting_first_stand'
+            and feedback['basic_state'] == 98 and feedback['gait_state'] == 0
+            and feedback['motion_state'] == 0 and feedback.get('balanced') is True):
+        return 'awaiting_first_stand'
+    return None
 
 
 def _decode(packet):
@@ -49,8 +67,13 @@ def _decode(packet):
               + struct.unpack_from('<2d', payload, ultrasound))
     if not all(math.isfinite(value) for value in values):
         raise ValueError('Nonfinite dog state telemetry')
+    # Deeprcs 2.0.153's verified legacy upload masks basic state with 98 until
+    # its first stand command is accepted. The native layout has no verified
+    # equivalent. This marker says nothing about physical stand completion.
+    initialization = ('awaiting_first_stand' if size == 200 and basic == 98 else
+                      'initialized' if basic in (1, 6) else 'unknown')
     return {'basic_state': basic, 'gait_state': gait, 'motion_state': motion,
-            'balanced': need_move == 0}
+            'balanced': need_move == 0, 'initialization': initialization}
 
 
 class DogStateReceiver:
@@ -172,15 +195,16 @@ class DogStateReceiver:
         with self._lock:
             return self._snapshot_locked()
 
-    def guarded_posture_send(self, expected, send):
+    def guarded_posture_send(self, expected, send, destination=None):
         """Hold telemetry publication until one bounded posture write completes.
 
-        The caller owns the control lock first. The callback only writes the
-        datagram; it must not acquire this receiver lock or wait for feedback.
+        The caller owns the control lock first. The callback checks ownership
+        deadlines and writes the datagram; it must not acquire this receiver
+        lock or wait for feedback. It may return None without sending.
         """
         with self._lock:
             feedback = self._snapshot_locked()
-            if not feedback['fresh'] or feedback['posture'] != expected:
+            if posture_source(feedback, destination) != expected:
                 raise ValueError('Dog posture changed or feedback expired before toggle dispatch')
             return send()
 
@@ -189,7 +213,7 @@ class DogStateReceiver:
         age = None if sample is None else max(0.0, self._clock() - self._received_at)
         fresh = sample is not None and age <= MAX_AGE and not self._closed
         ready = bool(fresh and sample['basic_state'] == 6
-                     and sample['gait_state'] == 0
+                     and sample['gait_state'] in (0, 4, 5)
                      and sample['motion_state'] in (0, 1) and sample['balanced'])
         standing = bool(ready and sample['motion_state'] == 0)
         posture = 'unknown'
@@ -202,8 +226,10 @@ class DogStateReceiver:
         if sample is not None:
             if not fresh:
                 reason = 'Dog state feedback is stale'
+            elif sample['initialization'] == 'awaiting_first_stand':
+                reason = 'Cold-start state 98 requires the first guarded stand request'
             elif not ready:
-                reason = 'Dog must be balanced in the low-speed standing or walking state'
+                reason = 'Dog must be balanced in a supported flat-gait standing or walking state'
         return {
             'observed': sample is not None,
             'simulated': False,
@@ -212,6 +238,8 @@ class DogStateReceiver:
             'basic_state': sample['basic_state'] if sample else None,
             'gait_state': sample['gait_state'] if sample else None,
             'motion_state': sample['motion_state'] if sample else None,
+            'balanced': sample['balanced'] if sample else None,
+            'initialization': sample['initialization'] if sample else 'unknown',
             'standing': standing,
             'motion_ready': ready,
             'posture': posture,

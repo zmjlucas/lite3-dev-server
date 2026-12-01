@@ -21,7 +21,7 @@ from src.lite3_dev_server import DevClient
 
 
 FORWARDER = Path(__file__).with_name("fixtures") / "forward_tunnel.py"
-PROTOCOLS = [("X-Lite3-Camera-Protocol", "1"), ("X-Lite3-Dev-Protocol", "1")]
+PROTOCOLS = [("X-Lite3-Camera-Protocol", "1"), ("X-Lite3-Dev-Protocol", "2")]
 
 
 class ExistingViewTests(unittest.TestCase):
@@ -138,7 +138,7 @@ class ExistingViewTests(unittest.TestCase):
 
     def test_incompatible_protocols_and_redirects_fail_without_url_or_browser(self):
         destination, redirected = self.http_server()
-        cases = [(200, [("X-Lite3-Camera-Protocol", "1"), ("X-Lite3-Dev-Protocol", "2")]),
+        cases = [(200, [("X-Lite3-Camera-Protocol", "1"), ("X-Lite3-Dev-Protocol", "3")]),
                  (302, PROTOCOLS + [("Location", "http://127.0.0.1:{}/healthz".format(destination.server_port))])]
         for status, headers in cases:
             with self.subTest(status=status, headers=headers):

@@ -4,7 +4,7 @@ from typing import Dict, List, Literal, Optional, TypedDict, Union
 
 # Every API response carries exactly one protocol version header.
 PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'
-PROTOCOL_VERSION = '1'
+PROTOCOL_VERSION = '2'
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
 CAMERA_PROTOCOL_VERSION = '1'
 
@@ -54,8 +54,9 @@ Environment = Literal['dev', 'dist']
 ControlMode = Literal['disabled', 'readonly', 'hardware']
 TargetTransport = Literal['simulation', 'hardware']
 MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
-                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
+                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/set-speed', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
 DogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'error']
+SpeedLevel = Literal['low', 'medium', 'high']
 DogActionName = Literal['forward', 'backward', 'turn_left', 'turn_right']
 DogPostureName = Literal['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot']
 Posture = Literal['lying', 'standing', 'unknown']
@@ -68,6 +69,8 @@ ArmFeedbackJoint = Literal['b', 's', 'e', 'w']
 class _OptionalDogFeedback(TypedDict, total=False):
     posture: Posture
     sample_monotonic: Optional[float]
+    balanced: Optional[bool]
+    initialization: Literal['awaiting_first_stand', 'initialized', 'unknown']
 
 
 class DogFeedback(_OptionalDogFeedback):
@@ -84,6 +87,7 @@ class DogFeedback(_OptionalDogFeedback):
 
 
 class DogActionStatus(TypedDict):
+    speed_level: Optional[SpeedLevel]
     id: str
     name: DogActionName
     speed: float
@@ -94,6 +98,7 @@ class DogActionStatus(TypedDict):
 
 
 class DogSequenceActionStatus(TypedDict):
+    speed_level: Optional[SpeedLevel]
     id: str
     name: DogActionName
     speed: float
@@ -129,11 +134,13 @@ class _OptionalDogCapabilities(TypedDict, total=False):
 
 
 class DogCapabilities(_OptionalDogCapabilities):
+    speed_levels: Dict[SpeedLevel, float]
     actions: Dict[DogActionName, DogActionCapability]
     max_duration: float
 
 
 class _OptionalDogStatus(TypedDict, total=False):
+    raw_velocity_ready: bool
     capabilities: DogCapabilities
     posture_action: Optional[DogPostureStatus]
     sequence: Optional[DogSequenceStatus]
@@ -141,6 +148,7 @@ class _OptionalDogStatus(TypedDict, total=False):
 
 
 class DogStatus(_OptionalDogStatus):
+    speed_level: SpeedLevel
     phase: DogPhase
     velocity: Dict[VelocityAxis, float]
     limits: Dict[VelocityLimit, float]
@@ -368,10 +376,17 @@ class VelocityRequest(MotionRequest):
     ttl: float
 
 
-class DogActionRequest(MotionRequest):
-    name: DogActionName
+class _OptionalDogActionRequest(MotionRequest, total=False):
     speed: float
+
+
+class DogActionRequest(_OptionalDogActionRequest):
+    name: DogActionName
     duration: float
+
+
+class SetSpeedRequest(MotionRequest, total=False):
+    level: SpeedLevel
 
 
 class DogActionStatusRequest(TypedDict):

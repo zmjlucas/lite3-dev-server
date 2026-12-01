@@ -36,8 +36,11 @@ class DevHTTPTests(unittest.TestCase):
         lease = self.control.dispatch('control/acquire', {'owner': 'actions'})['lease']
         prepare_dog(self.control, self.clock, lease)
         action = self.control.dispatch('dog/action', dict(lease=lease, seq=2, name='forward',
-                                                         speed=.1, duration=1))['dog']['action']
+                                                         duration=1))['dog']['action']
         self.control._tick()
+        for _ in range(3):
+            self.clock.advance(.21)
+            self.control._tick()
         self.clock.advance(2)
         before = self.control.snapshot()
         body = json.dumps({'id': action['id']}).encode()
@@ -61,7 +64,7 @@ class DevHTTPTests(unittest.TestCase):
     def test_dog_sequence_accepts_the_bounded_large_http_payload(self):
         lease = self.control.dispatch('control/acquire', {'owner': 'batch-test'})['lease']
         prepare_dog(self.control, self.clock, lease)
-        actions = [{'name': 'forward', 'speed': .1, 'duration': .1} for _ in range(128)]
+        actions = [{'name': 'forward', 'duration': .1} for _ in range(128)]
         body = json.dumps({'lease': lease, 'seq': 2, 'actions': actions,
                            'deadline_monotonic': self.clock() + 20}).encode()
         self.assertGreater(len(body), 4096)

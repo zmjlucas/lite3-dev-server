@@ -129,7 +129,7 @@ class ControlTests(unittest.TestCase):
     def test_staged_stand_protocol_and_velocity_wire_format(self):
         service, sink = self.hardware()
         lease = self.ready(service)
-        stage_codes = [p[0] for p in sink.packets if p[0] not in (0x21040001, 0x0140, 0x0145, 0x0141)]
+        stage_codes = [p[0] for p in sink.packets if p[0] not in (0x21040001, 0x0140, 0x0145, 0x0141, 0x21010130, 0x21010131, 0x21010135)]
         self.assertEqual(stage_codes, [0x21010D05, 0x21010202, 0x21010D06, 0x21010300, 0x21010C03])
         self.assertIn((0x21010202, 0, 0, ('127.0.0.1', 43893)), sink.packets)
         velocity = {'lease': lease, 'seq': 2, 'vx': .2, 'vy': -.1, 'yaw': .3, 'ttl': .5}

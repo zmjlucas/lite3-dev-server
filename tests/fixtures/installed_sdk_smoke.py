@@ -40,7 +40,7 @@ def check_cli(origin):
     assert result['command'] == 'status'
     assert not result['result']['lease_active']
     assert result['result']['dog']['simulated']
-    action = ['dog', 'forward', '--speed', '.1', '--duration', '.1']
+    action = ['dog', 'forward', '--duration', '.1']
     assert invoke(action + ['--transport', 'simulated'], 2)['kind'] == 'argument_error'
     assert invoke(action + ['--transport', 'real', '--execute'], 1)['kind'] == 'execution_error'
     preview = invoke(action + ['--url', 'http://offline.invalid', '--transport', 'simulated', '--dry-run'])
@@ -148,13 +148,14 @@ def main():
             result = robot.wait_arm_operation(operation['operation_id'], timeout=3)
             assert result['phase'] == 'completed'
             assert robot.arm_state()['position_deg'] == dict(b=5., s=0., e=1., w=0., h=-3.)
+            assert robot.setSpeed('medium')['dog']['speed_level'] == 'medium'
             robot.stand()
             deadline = time.monotonic() + 10
             while not robot.preflight('dog/action')['ok']:
                 assert time.monotonic() < deadline, 'Preparation timed out'
                 robot.heartbeat()
                 time.sleep(.1)
-            assert robot.forward(.05, .2)['dog']['action']['phase'] == 'running'
+            assert robot.forward(duration=.2)['dog']['action']['phase'] == 'running'
             assert not robot.arm_stop()['lease_active']
             assert robot.lease is None
             assert robot.estop()['estop']

@@ -431,8 +431,8 @@ class ContinuousManagedTests(unittest.TestCase):
                 time.sleep(.01)
             self.control.dispatch('dog/action/sequence', {
                 'lease': other_lease, 'seq': 2, 'deadline_monotonic': time.monotonic() + 2,
-                'actions': [{'name': 'forward', 'speed': .1, 'duration': .05},
-                            {'name': 'backward', 'speed': .1, 'duration': 1}],
+                'actions': [{'name': 'forward', 'duration': .05},
+                            {'name': 'backward', 'duration': 1}],
             })
         finally:
             poll_allowed.set()
@@ -487,7 +487,7 @@ class ContinuousManagedTests(unittest.TestCase):
         with patch('lite3_dev_server.client.build_opener', return_value=endpoint):
             client = ManagedClient('http://127.0.0.1:8080', poll_interval=.01, heartbeat_interval=.1)
             worker = threading.Thread(target=lambda: outcomes.append(client.run_sequence(
-                [DogAction('forward', duration=.05), DogPosture('standUpIfNot')],
+                [DogAction('turn_left', duration=.05), DogPosture('standUpIfNot')],
                 policy='completed_only', timeout=4)))
             worker.start()
             try:

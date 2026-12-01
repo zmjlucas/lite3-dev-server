@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const DevClient = require('../src/web/dev_client.js');
 
-function reply(body, status = 200, protocol = '1') {
+function reply(body, status = 200, protocol = '2') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
@@ -15,7 +15,9 @@ function browserPage(name, api = {}) {
     hidden: true,
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, {
-        textContent: '', addEventListener() {}, replaceChildren() {}, add() {}, removeAttribute() {}
+        textContent: '', value: id === 'dog-action-name' ? 'forward' : '', hidden: false,
+        listeners: {}, addEventListener(event, handler) { this.listeners[event] = handler; },
+        reportValidity() { return true; }, replaceChildren() {}, add() {}, removeAttribute() {}
       });
       return elements.get(id);
     },
@@ -88,6 +90,46 @@ async function checkCameraCatalogShape() {
   }
 }
 
+async function checkGearControls() {
+  let state = {mode: 'hardware', environment: 'dev', lease_active: true, estop: false,
+    dog: {phase: 'disarmed', motion_enabled: true, simulated: true, speed_level: 'low',
+      actions_enabled: false, capabilities: {speed_levels: {low: .5, medium: 1.3, high: 2.5}}},
+    arm: {simulated: true}};
+  const calls = [];
+  const page = browserPage('control', {
+    acquire: async () => ({lease: 'owned', status: state}),
+    setSpeed: async (lease, seq, level) => {
+      calls.push({lease, seq, level});
+      state = {...state, dog: {...state.dog, speed_level: level}};
+      return state;
+    }
+  });
+  page.context.updateState({...state, lease_active: false});
+  page.document.hidden = false;
+  await page.context.acquire();
+  assert.equal(page.document.getElementById('dog-action-speed-field').hidden, true,
+    'translations hide the numeric speed field');
+  assert.equal(page.elements.get('dog-set-speed').disabled, false,
+    'an idle lease can select a gear before stand preparation');
+  page.elements.get('dog-speed-level').value = 'high';
+  await page.elements.get('dog-set-speed').listeners.click();
+  assert.deepEqual(calls, [{lease: 'owned', seq: 1, level: 'high'}]);
+  assert.match(page.elements.get('dog-speed-status').textContent, /high.*2.5/);
+  page.elements.get('dog-action-name').value = 'turn_left';
+  page.elements.get('dog-action-name').listeners.change();
+  assert.equal(page.elements.get('dog-action-speed-field').hidden, false,
+    'turns retain their numeric rad/s field');
+  assert.equal(page.elements.get('dog-action-speed').value, '0.2');
+  page.context.updateState({...state, dog: {...state.dog, phase: 'ready', actions_enabled: true,
+    capabilities: {}}});
+  page.elements.get('dog-action-name').value = 'forward';
+  page.elements.get('dog-action-name').listeners.change();
+  assert.equal(page.elements.get('dog-set-speed').disabled, true,
+    'missing gear capability blocks setter submission');
+  assert.equal(page.elements.get('dog-action-start').disabled, true,
+    'missing gear capability blocks timed translations');
+}
+
 async function main() {
   const calls = [];
   const client = new DevClient(async (url, options) => {
@@ -115,11 +157,26 @@ async function main() {
   await client.armAction('owned', 9, {targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
   assert.equal(calls.at(-1).url, '/api/arm/action');
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
-  for (const [name, speed] of [['forward', 0.1], ['backward', 0.1], ['turn_left', 0.2], ['turn_right', 0.2]]) {
-    await client.dogAction('owned', 9, {name, speed, duration: 1});
-    assert.equal(calls.at(-1).url, '/api/dog/action');
-    assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, name, speed, duration: 1});
+  for (const [level, args] of [['low', []], ['medium', ['medium']], ['high', ['high']]]) {
+    await client.setSpeed('owned', 9, ...args);
+    assert.equal(calls.at(-1).url, '/api/dog/set-speed');
+    assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, level});
   }
+  for (const name of ['forward', 'backward', 'turn_left', 'turn_right']) {
+    const values = {name, duration: 1};
+    if (name.startsWith('turn_')) values.speed = .2;
+    await client.dogAction('owned', 10, values);
+    assert.equal(calls.at(-1).url, '/api/dog/action');
+    assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 10, ...values});
+  }
+  const beforeInvalid = calls.length;
+  for (const level of [0.5, null, 'LOW', 'fast']) {
+    await assert.rejects(async () => client.setSpeed('owned', 11, level), /level/i);
+  }
+  for (const name of ['forward', 'backward']) {
+    await assert.rejects(async () => client.dogAction('owned', 11, {name, speed: .1, duration: 1}), /speed/i);
+  }
+  assert.equal(calls.length, beforeInvalid, 'invalid gear and numeric translation fail before fetch');
   await client.stop(null, {keepalive: true});
   assert.equal(calls.at(-1).url, '/api/dog/stop');
   assert.deepEqual(calls.at(-1).body, {});
@@ -139,7 +196,7 @@ async function main() {
 
   const current = new DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
-  for (const protocol of [null, '2', '1, 1', '', ' 1', '1 ']) {
+  for (const protocol of [null, '1', '2, 2', '', ' 2', '2 ']) {
     const incompatible = new DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }
@@ -159,6 +216,7 @@ async function main() {
   await assert.rejects(timedOut.request('status', undefined, {timeout: 5}), /aborted/);
   await checkConsoleResponseShapes();
   await checkCameraCatalogShape();
+  await checkGearControls();
   console.log('PASS: browser client requests, protocol validation, response shapes, errors and timeout');
 }
 

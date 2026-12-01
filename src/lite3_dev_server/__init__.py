@@ -13,18 +13,18 @@ from .api import (
     DogFeedback, DogPhase, DogPostureName, DogPostureStatus, DogSequenceActionStatus,
     DogSequenceStatus, Posture, DogStatus, Environment, ErrorResponse, LeaseRequest, MotionOperation,
     MotionRequest, ObservedArmState, PreflightReason, PreflightResult, PROTOCOL_HEADER,
-    PROTOCOL_VERSION, ResetRequest, SimulatedArmOperation, StopRequest, TargetTransport,
+    PROTOCOL_VERSION, ResetRequest, SetSpeedRequest, SpeedLevel, SimulatedArmOperation, StopRequest, TargetTransport,
     UnobservedArmState, VelocityAxis, VelocityLimit, VelocityRequest,
 )
 from .camera import CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame
 from .client import DevClient, DevClientError, DevClientTimeout, PreflightError
 from .managed import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, LeasePolicy, ManagedAction, ManagedClient, ManagedPhase,
-    SequencePolicy, SequenceResult,
+    SetSpeed, SequencePolicy, SequenceResult,
 )
 from .async_managed import AsyncManagedClient
 from .preflight import check_preflight
-from .validation import validate_arm_jog, validate_dog_action, validate_velocity
+from .validation import validate_arm_jog, validate_dog_action, validate_speed_level, validate_velocity
 
 BUILD_INFO = _sdk_build_info(_Path(__file__).resolve().parent)
 __version__ = BUILD_INFO.version
@@ -46,7 +46,7 @@ __all__ = [
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionRequest', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
     'PROTOCOL_VERSION', 'ResetRequest', 'SequencePolicy', 'SequenceResult', 'SimulatedArmOperation',
-    'StopRequest', 'TargetTransport', 'UnobservedArmState', 'VelocityAxis', 'VelocityLimit',
+    'SetSpeed', 'SetSpeedRequest', 'SpeedLevel', 'StopRequest', 'TargetTransport', 'UnobservedArmState', 'VelocityAxis', 'VelocityLimit',
     'VelocityRequest', 'check_preflight', 'validate_arm_jog', 'validate_dog_action',
-    'validate_velocity',
+    'validate_speed_level', 'validate_velocity',
 ]

@@ -30,7 +30,7 @@ class ServiceManagerTests(unittest.TestCase):
         self.legacy = unit(pid='0', active='inactive', loaded='not-found')
         self.sockets = listener()
         self.commands = []
-        self.headers = {'X-Lite3-Dev-Protocol': '1', 'X-Lite3-Camera-Protocol': '1',
+        self.headers = {'X-Lite3-Dev-Protocol': '2', 'X-Lite3-Camera-Protocol': '1',
                         'X-Lite3-Build': 'sha256:new'}
         self.http_calls = []
         self.restart_effect = self.new_process

@@ -29,3 +29,28 @@ If port 8080 is in use, run `lite3-sim --port 0` and open the URL printed in the
 ## Try an arm movement
 
 Follow [Get to know the arm](arm.md) to move a simulated joint using Python. That example starts a separate temporary simulator. The camera preview has no image in this simulation.
+
+## Try a dog action
+
+With the simulator running, use the async SDK to select a gear and move:
+
+```python
+import asyncio
+from lite3_dev_server import AsyncManagedClient, DogAction, SetSpeed
+
+async def main():
+    async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+        result = await robot.run_sequence(
+            [SetSpeed('low'), DogAction('forward', duration=1.0),
+             DogAction('turn_left', speed=0.2, duration=0.5)],
+            policy='completed_only',
+        )
+        if result.phase != 'completed':
+            raise RuntimeError((result.phase, result.reason))
+
+asyncio.run(main())
+```
+
+Forward and backward use the selected gear: `low`, `medium` or `high`, with nominal maximums of 0.5, 1.3 and 2.5 m/s. Supply `duration` for translation; turns also accept `speed` in rad/s. The managed client handles standing preparation, ownership and cleanup. Gear selection persists until another setter or a service restart.
+
+SDK 0.3.0 requires server protocol 2. Upgrade the SDK and deployed server together. On supported cold-start feedback, the client prepares standing once and waits for fresh standing confirmation before movement. See the [action and posture guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for hardware requirements and completion semantics.

@@ -45,7 +45,7 @@ class DeadlineTests(unittest.TestCase):
 
     def server(self, kind, tls=False):
         body = json.dumps(control_status()).encode()
-        headers = ('HTTP/1.1 200 OK\r\nX-Lite3-Dev-Protocol: 1\r\n'
+        headers = ('HTTP/1.1 200 OK\r\nX-Lite3-Dev-Protocol: 2\r\n'
                    'Content-Length: {}\r\nConnection: close\r\n\r\n').format(len(body)).encode()
         workers = []
 

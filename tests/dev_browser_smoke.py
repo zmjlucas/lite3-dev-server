@@ -48,11 +48,22 @@ OBSERVER = r"""
       'distribution must hide arm diagnostics');
     assert(!$('acquire').disabled, 'control must be available when the server is online');
     assert($('dog-action-start')?.disabled, 'predefined actions require control and standing preparation');
+    $('acquire').click();
+    await until(() => !$('dog-set-speed').disabled, 'idle lease permits gear selection');
+    assert(await count('dog/stand-up-if-not') === 0, 'gear selection is available before stand preparation');
+    $('dog-speed-level').value = 'medium';
+    $('dog-set-speed').click();
+    await until(() => $('dog-speed-status').textContent.includes('medium'), 'selected gear acknowledged');
+    const selected = (await calls()).find(row => row.action === 'dog/set-speed').body;
+    assert(selected.level === 'medium' && selected.seq === 1, 'setter uses enum and lease sequence');
+    assert($('dog-action-start').disabled && await count('dog/action') === 0, 'setter keeps motion idle');
+    $('release').click();
+    await until(() => !$('acquire').disabled, 'release after gear selection');
     await ready();
     press();
     await until(async () => await count('dog/velocity') === 1, 'first velocity');
     assert($('dog-action-start').disabled, 'held drive blocks timed action');
-    await owned('dogAction', {name: 'forward', speed: 0.1, duration: 1});
+    await owned('dogAction', {name: 'forward', duration: 1});
     assert(await count('dog/action') === 0, 'held drive rejects competing owned actions');
     release();
     await until(async () => await count('dog/stop') >= 1, 'release stop');
@@ -178,11 +189,17 @@ OBSERVER = r"""
     await until(() => !$('dog-action-start').disabled, 'feedback enables predefined action');
     assert($('dog-feedback').textContent.includes('实测') && $('dog-feedback').textContent.includes('6 / 0 / 0'),
       'measured standing feedback must be visible separately from command phase');
-    $('dog-action-speed').value = '0.21';
+    assert($('dog-speed-status').textContent.includes('medium'), 'selected gear survives release and stop');
+    assert(!visible($('dog-action-speed')), 'translation hides numeric speed');
+    $('dog-action-name').value = 'turn_left';
+    $('dog-action-name').dispatchEvent(new Event('change'));
+    assert(visible($('dog-action-speed')), 'turn shows numeric speed');
+    $('dog-action-speed').value = '0.31';
     $('dog-action-start').click();
     await delay(100);
     assert(await count('dog/action') === 0, 'invalid action speed must not be submitted');
-    $('dog-action-speed').value = '0.1';
+    $('dog-action-name').value = 'forward';
+    $('dog-action-name').dispatchEvent(new Event('change'));
     $('dog-action-duration').value = '11';
     $('dog-action-start').click();
     await delay(100);
@@ -191,8 +208,10 @@ OBSERVER = r"""
     $('dog-action-start').click();
     await until(async () => await count('dog/action') === 1 && $('dog-action-status').textContent.includes('执行中'), 'forward starts');
     const firstAction = (await calls()).find(row => row.action === 'dog/action').body;
-    assert(firstAction.name === 'forward' && firstAction.speed === 0.1 && firstAction.duration === 1 &&
-      firstAction.seq === 2 && typeof firstAction.lease === 'string', 'action uses numeric defaults and shared lease sequence');
+    assert(firstAction.name === 'forward' && !Object.hasOwn(firstAction, 'speed') && firstAction.duration === 1 &&
+      firstAction.seq === 2 && typeof firstAction.lease === 'string', 'translation uses duration and shared lease sequence');
+    assert($('dog-action-status').textContent.includes('medium') && $('dog-action-status').textContent.includes('1.3'),
+      'translation displays locked gear and nominal maximum speed');
     assert(document.querySelector('[data-axis="vx"]').disabled && $('dog-action-start').disabled,
       'running action disables manual drive and repeat start');
     const heartbeats = await count('control/heartbeat');
@@ -249,7 +268,7 @@ OBSERVER = r"""
     await until(() => $('dog-feedback').textContent.includes('实测'), 'measured feedback restored');
     const cancellations = [
       ['turn_left', 0.2, () => window.dispatchEvent(new Event('blur'))],
-      ['backward', 0.1, () => {
+      ['backward', undefined, () => {
         Object.defineProperty(document, 'hidden', {configurable: true, value: true});
         document.dispatchEvent(new Event('visibilitychange'));
         delete document.hidden;
@@ -265,7 +284,8 @@ OBSERVER = r"""
       $('dog-action-start').click();
       await until(async () => await count('dog/action') === previous + 1 && $('dog-action-status').textContent.includes('执行中'), name + ' starts');
       const request = (await calls()).filter(row => row.action === 'dog/action').pop().body;
-      assert(request.name === name && request.speed === speed, 'action selection updates direction and default speed');
+      assert(request.name === name && request.speed === speed, 'action selection preserves turn speed and omits translation speed');
+      assert(visible($('dog-action-speed')) === name.startsWith('turn_'), 'numeric speed visibility follows action kind');
       const stops = await count('dog/stop');
       cancel();
       await until(async () => await count('dog/stop') === stops + 1 && !$('acquire').disabled, name + ' cancelled');
@@ -327,7 +347,7 @@ def main():
                'camera': True, 'dog_error': None, 'delay_status': False, 'delay_arm_failure': False,
                'status_offline': False, 'arm_environment': 'distribution',
                'dog_action': None, 'dog_feedback': 'measured', 'completion_heartbeat': False,
-               'delay_action': None, 'posture': 'lying', 'posture_action': None, 'targets_initialized': False}
+               'delay_action': None, 'posture': 'lying', 'posture_action': None, 'targets_initialized': False, 'speed_level': 'low'}
 
     def status():
         simulated = fixture['arm_environment'] == 'simulated'
@@ -351,6 +371,8 @@ def main():
                   'lease_active': fixture['lease'] is not None,
                   'dog': {'phase': fixture['phase'], 'velocity': {'vx': 0, 'vy': 0, 'yaw': 0},
                           'limits': {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3}, 'error': fixture['dog_error'],
+                          'speed_level': fixture['speed_level'],
+                          'capabilities': {'speed_levels': {'low': .5, 'medium': 1.3, 'high': 2.5}},
                           'stop_verified': False, 'simulated': simulated, 'motion_enabled': True,
                           'feedback': feedback, 'action': fixture['dog_action'], 'posture_action': fixture['posture_action'],
                           'actions_enabled': fixture['phase'] == 'ready' and feedback['motion_ready']},
@@ -368,7 +390,7 @@ def main():
             try:
                 self.send_response(code)
                 self.send_header('Content-Type', content_type)
-                self.send_header('X-Lite3-Dev-Protocol', '1')
+                self.send_header('X-Lite3-Dev-Protocol', '2')
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -461,6 +483,8 @@ def main():
                 fixture['phase'] = 'ready' if standing else 'disarmed'
                 fixture['posture_action'] = dict(id='posture-' + str(len(calls)), name=name,
                                                  phase='completed', reason=None)
+            elif action == 'dog/set-speed':
+                fixture['speed_level'] = body.get('level', 'low')
             elif action == 'dog/action':
                 delayed = fixture['delay_action']
                 fixture['delay_action'] = None
@@ -471,8 +495,11 @@ def main():
                     time.sleep(0.7)
                     self.reply(409, {'error': 'New action rejected'})
                     return
+                translating = body['name'] in ('forward', 'backward')
+                level = fixture['speed_level'] if translating else None
+                speed = {'low': .5, 'medium': 1.3, 'high': 2.5}[level] if translating else body['speed']
                 fixture['dog_action'] = dict(id='action-' + str(len(calls)), name=body['name'],
-                                             speed=body['speed'], duration=body['duration'],
+                                             speed=speed, speed_level=level, duration=body['duration'],
                                              phase='running', reason=None, remaining_s=body['duration'])
                 fixture['phase'] = 'moving'
                 if delayed == 'completed':

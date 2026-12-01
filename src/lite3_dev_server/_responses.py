@@ -1,4 +1,4 @@
-"""Validate known fields on v1 replies and preserve additive fields for callers."""
+"""Validate known fields on v2 replies and preserve additive fields for callers."""
 import math
 from typing import Callable, List, Mapping, Optional, cast, get_args
 
@@ -6,7 +6,7 @@ from .api import (
     AcquireResponse, ArmFeedbackJoint, ArmJoint, ArmOperation, ArmReconnectResponse,
     ArmState, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind, CameraSourceCatalog,
     ControlMode, ControlStatus, DogActionName, DogActionStatus, DogCapabilities, DogPhase,
-    Environment, ErrorResponse, VelocityAxis, VelocityLimit,
+    Environment, ErrorResponse, SpeedLevel, VelocityAxis, VelocityLimit,
 )
 
 
@@ -113,6 +113,12 @@ def _positive_integer(value: object, path: str) -> None:
     _integer(value, path)
     if cast(int, value) <= 0:
         raise ValueError('{} must be positive'.format(path))
+def _nominal_speed(expected: float) -> _Check:
+    def check(value: object, path: str) -> None:
+        _number(value, path)
+        if value != expected:
+            raise ValueError(path + ' has an unsupported nominal speed')
+    return check
 
 
 _DOG_CAPABILITIES = _shape({
@@ -125,6 +131,9 @@ _DOG_CAPABILITIES = _shape({
         )
     }),
     'max_duration': _positive,
+    'speed_levels': _shape({
+        'low': _nominal_speed(.5), 'medium': _nominal_speed(1.3), 'high': _nominal_speed(2.5),
+    }),
 }, {'max_sequence_actions': _positive_integer})
 
 
@@ -257,12 +266,15 @@ _DOG_FEEDBACK = _shape({
     'standing': _boolean,
     'motion_ready': _boolean,
     'reason': _nullable(_string),
-}, {'posture': _choice('lying', 'standing', 'unknown'), 'sample_monotonic': _nullable(_number)})
+}, {'posture': _choice('lying', 'standing', 'unknown'), 'sample_monotonic': _nullable(_number),
+    'balanced': _nullable(_boolean),
+    'initialization': _choice('awaiting_first_stand', 'initialized', 'unknown')})
 _DOG_POSTURE = _shape({
     'id': _string, 'name': _choice('standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'),
     'phase': _choice('running', 'completed', 'cancelled', 'fault'), 'reason': _nullable(_string),
 })
-_DOG_ACTION = _shape({
+_DOG_ACTION_FIELDS = _shape({
+    'speed_level': _nullable(_choice(*get_args(SpeedLevel))),
     'id': _string,
     'name': _choice(*get_args(DogActionName)),
     'speed': _number,
@@ -272,6 +284,7 @@ _DOG_ACTION = _shape({
     'remaining_s': _number,
 })
 _DOG_SEQUENCE_ACTION = _shape({
+    'speed_level': _nullable(_choice(*get_args(SpeedLevel))),
     'id': _lease, 'name': _choice(*get_args(DogActionName)),
     'speed': _positive, 'duration': _positive,
     'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault'),
@@ -281,6 +294,8 @@ _DOG_SEQUENCE_ACTION = _shape({
 
 def _dog_sequence_actions(value: object, path: str) -> None:
     _list(_DOG_SEQUENCE_ACTION)(value, path)
+    for index, entry in enumerate(cast(List[object], value)):
+        _dog_action_kind(entry, '{}[{}]'.format(path, index))
     if not 1 <= len(cast(List[object], value)) <= 128:
         raise ValueError('{} must contain 1 to 128 actions'.format(path))
 
@@ -289,7 +304,21 @@ _DOG_SEQUENCE = _shape({
     'id': _lease, 'phase': _choice('running', 'completed', 'cancelled', 'fault'),
     'actions': _dog_sequence_actions, 'zeroed_at': _nullable(_number),
 })
+
+
+def _dog_action(value: object, path: str) -> None:
+    _DOG_ACTION_FIELDS(value, path)
+    _dog_action_kind(value, path)
+
+
+def _dog_action_kind(value: object, path: str) -> None:
+    fields = _object(value, path)
+    if (fields['name'] in ('forward', 'backward')) != (fields['speed_level'] is not None):
+        raise ValueError(path + '.speed_level does not match the action kind')
+
+
 _DOG_STATUS = _shape({
+    'speed_level': _choice(*get_args(SpeedLevel)),
     'phase': _choice(*get_args(DogPhase)),
     'velocity': _shape(dict.fromkeys(get_args(VelocityAxis), _number)),
     'limits': _shape(dict.fromkeys(get_args(VelocityLimit), _number)),
@@ -298,9 +327,10 @@ _DOG_STATUS = _shape({
     'simulated': _boolean,
     'motion_enabled': _boolean,
     'feedback': _DOG_FEEDBACK,
-    'action': _nullable(_DOG_ACTION),
+    'action': _nullable(_dog_action),
     'actions_enabled': _boolean,
 }, {'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE),
+    'raw_velocity_ready': _boolean,
     'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease)})
 _CONTROL_FIELDS: _Fields = {
     'environment': _choice(*get_args(Environment)),
@@ -371,7 +401,7 @@ def arm_operation(value: object) -> ArmOperation:
 
 
 def dog_action_status(value: object) -> DogActionStatus:
-    _DOG_ACTION(value, 'response')
+    _dog_action(value, 'response')
     return cast(DogActionStatus, value)
 
 

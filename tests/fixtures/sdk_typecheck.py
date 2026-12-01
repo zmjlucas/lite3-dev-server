@@ -1,5 +1,5 @@
 """Static consumer fixture. Copy outside the checkout to check the installed SDK."""
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 from lite3_dev_server import (
     ArmCapabilities, ArmJoint, ArmOperation, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogFeedback, DogPhase,
@@ -8,6 +8,7 @@ from lite3_dev_server import (
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
+    SetSpeed, SetSpeedRequest, SpeedLevel, validate_speed_level,
 )
 from lite3_dev_server_tools.testing import simulated_server
 
@@ -76,11 +77,14 @@ def start_dog_action(robot: DevClient, name: DogActionName) -> Optional[DogActio
     feedback: DogFeedback = state['dog']['feedback']
     if not state['dog']['actions_enabled'] or not feedback['fresh']:
         return None
-    return robot.dog_action(name, speed=0.1, duration=1.0)['dog']['action']
+    return robot.dog_action(name, duration=1.0)['dog']['action']
 
 
 def dog_action_request(lease: str, seq: int, name: DogActionName) -> DogActionRequest:
-    return {'lease': lease, 'seq': seq, 'name': name, 'speed': 0.1, 'duration': 1.0}
+    request: DogActionRequest = {'lease': lease, 'seq': seq, 'name': name, 'duration': 1.0}
+    if name in ('turn_left', 'turn_right'):
+        request['speed'] = .2
+    return request
 
 
 def lookup_dog_action(robot: DevClient, action_id: str) -> DogActionStatus:
@@ -100,7 +104,7 @@ def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
 
 def managed_dog_action(url: str, name: DogActionName) -> ActionResult:
     with ManagedClient(url, owner='typed-managed-client', lease_policy='wait') as robot:
-        result: ActionResult = robot.run(DogAction(name, speed=0.1, duration=0.5), timeout=15)
+        result: ActionResult = robot.run(DogAction(name, duration=0.5), timeout=15)
         return result
 
 
@@ -162,12 +166,14 @@ async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
 
 
 def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:
-    validate_dog_action(name, .1, 1., capabilities=state['dog'].get('capabilities'),
-                        limits=state['dog']['limits'])
+    validate_dog_action(name, duration=1., capabilities=state['dog'].get('capabilities'),
+                        limits=state['dog']['limits'], speed_level=state['dog']['speed_level'])
     validate_velocity(vx=.1, limits=state['dog']['limits'])
     validate_arm_jog('e', 1., capabilities=state['arm'].get('capabilities'))
-    return check_preflight(state, 'dog/action', 'simulation', owns_lease=True,
-                           parameters={'name': name, 'speed': .1, 'duration': 1.})
+    parameters: Dict[str, object] = {'name': name, 'duration': 1.}
+    if name in ('turn_left', 'turn_right'):
+        parameters['speed'] = .2
+    return check_preflight(state, 'dog/action', 'simulation', owns_lease=True, parameters=parameters)
 
 
 def error_details(error: DevClientError) -> Optional[str]:
@@ -255,3 +261,15 @@ def read_depth(camera: CameraClient, robot: ManagedClient) -> Optional[float]:
 async def read_async_camera(robot: AsyncManagedClient) -> bytes:
     frame: CameraFrame = await robot.get_camera_frame('wide_angle')
     return frame.image
+def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLevel) -> SequenceResult:
+    validate_speed_level(level)
+    request: SetSpeedRequest = {'lease': 'lease', 'seq': 1, 'level': level}
+    robot.setSpeed(request['level'])
+    managed.setSpeed()
+    return managed.run_sequence([SetSpeed(level), DogAction('forward', duration=.5)],
+                                policy='completed_only')
+
+
+async def async_speed_level_actions(robot: AsyncManagedClient, level: SpeedLevel) -> SequenceResult:
+    await robot.setSpeed(level)
+    return await robot.run_sequence([SetSpeed(), DogAction('backward')], policy='completed_only')

@@ -20,7 +20,7 @@
           keepalive: Boolean(options.keepalive)
         });
         const protocol = response.headers.get('X-Lite3-Dev-Protocol');
-        if (protocol !== '1') throw new Error('Unsupported Lite3 protocol');
+        if (protocol !== '2') throw new Error('Unsupported Lite3 protocol');
         const data = await response.json();
         if (!response.ok) {
           const error = new Error(typeof data?.error === 'string' ? data.error : 'HTTP ' + response.status);
@@ -50,7 +50,16 @@
     velocity(lease, seq, {vx = 0, vy = 0, yaw = 0, ttl = 0.4} = {}) {
       return this.request('dog/velocity', {lease, seq, vx, vy, yaw, ttl});
     }
-    dogAction(lease, seq, {name, speed, duration}) {
+    setSpeed(lease, seq, level = 'low') {
+      if (!['low', 'medium', 'high'].includes(level)) throw new Error('Invalid speed level');
+      return this.request('dog/set-speed', {lease, seq, level});
+    }
+    dogAction(lease, seq, values) {
+      const {name, speed, duration} = values;
+      if (['forward', 'backward'].includes(name)) {
+        if (Object.hasOwn(values, 'speed')) throw new Error('Translation speed uses the selected level');
+        return this.request('dog/action', {lease, seq, name, duration});
+      }
       return this.request('dog/action', {lease, seq, name, speed, duration});
     }
     stop(lease, options) { return this.request('dog/stop', lease ? {lease} : {}, options); }

@@ -232,7 +232,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
     def _control_post(self):
         action = self.path.partition("?")[0][5:]
         allowed = {"control/acquire", "control/heartbeat", "control/release", "control/estop",
-                   "control/reset", "dog/stand", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
+                   "control/reset", "dog/stand", "dog/set-speed", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
                    "dog/stop", "arm/jog", "arm/state", "arm/reconnect", "arm/action", "arm/operation",
                    "arm/stop", "dog/stand-up", "dog/stand-up-if-not", "dog/lie-down", "dog/lie-down-if-not"}
         if action not in allowed:
@@ -283,7 +283,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("X-Lite3-Camera-Protocol", "1")
-        self.send_header("X-Lite3-Dev-Protocol", "1")
+        self.send_header("X-Lite3-Dev-Protocol", "2")
         build = self.server.build_info
         self.send_header("X-Lite3-Release", build.version)
         self.send_header("X-Lite3-Build", build.build_id)

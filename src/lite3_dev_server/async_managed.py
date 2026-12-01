@@ -5,8 +5,8 @@ import sys
 from types import TracebackType
 from typing import TYPE_CHECKING, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
-from .managed import ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy, SequenceResult
-from .api import CameraKind
+from .managed import ActionResult, DogPosture, SetSpeed, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy, SequenceResult
+from .api import CameraKind, SpeedLevel
 from .camera import CameraFrame
 
 
@@ -156,6 +156,9 @@ class AsyncManagedClient:
             cancelled = await _drain(camera) or cancelled
         if cancelled:
             raise asyncio.CancelledError()
+
+    async def setSpeed(self, level: SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
+        return await self.run(SetSpeed(level), timeout=timeout)
 
     async def standUp(self, *, timeout: float = 30.0) -> ActionResult:
         return await self.run(DogPosture('standUp'), timeout=timeout)

@@ -1,11 +1,11 @@
 """Pure parameter rules for SDK and CLI callers; the server remains authoritative."""
 import math
-from typing import Dict, Literal, Mapping, Optional, Tuple, cast
+from typing import Dict, Literal, Mapping, Optional, Tuple, cast, get_args
 
 from . import _responses
 from .api import (
     ArmCapabilities, ArmJoint, ControlStatus, DogActionName, DogCapabilities,
-    MotionOperation, VelocityAxis, VelocityLimit,
+    MotionOperation, SpeedLevel, VelocityAxis, VelocityLimit,
 )
 
 
@@ -52,30 +52,44 @@ def _limits(actual: Optional[Mapping[VelocityLimit, float]]) -> Dict[VelocityLim
     return limits
 
 
-def validate_dog_action(name: DogActionName, speed: float, duration: float, *,
-                        capabilities: Optional[DogCapabilities] = None,
-                        limits: Optional[Mapping[VelocityLimit, float]] = None) -> Dict[VelocityAxis, float]:
-    """Validate positive speed/duration and return the native velocity mapping.
+def validate_speed_level(level: SpeedLevel) -> None:
+    """Accept the three protocol speed levels without coercion."""
+    if not isinstance(level, str) or level not in get_args(SpeedLevel):
+        raise ValueError('speed level must be low, medium or high')
 
-    Defaults match the shipped offline contract: translation <= .2 m/s, turns
-    <= .3 rad/s, duration <= 10 s. Advertised limits can tighten these bounds.
-    Invalid parameters or capability metadata raise ValueError without I/O.
+
+def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
+                        duration: float = 1., *,
+                        capabilities: Optional[DogCapabilities] = None,
+                        limits: Optional[Mapping[VelocityLimit, float]] = None,
+                        speed_level: SpeedLevel = 'low') -> Dict[VelocityAxis, float]:
+    """Validate timed action parameters and return nominal directional speeds.
+
+    Translations use the selected level's nominal speed; turns default to .2
+    rad/s and retain numeric limits. Raw velocity limits apply to turns only.
     """
     if not isinstance(name, str) or name not in _ACTION_AXES:
         raise ValueError('Unsupported dog action')
+    validate_speed_level(speed_level)
     axis, sign = _ACTION_AXES[name]
-    max_speed = _limits(limits)[axis]
+    translation = axis == 'vx'
+    if translation and speed is not None:
+        raise ValueError('forward/backward do not accept numeric speed; use setSpeed(level)')
     max_duration = 10.
+    levels: Dict[SpeedLevel, float] = {'low': .5, 'medium': 1.3, 'high': 2.5}
+    max_speed = levels[speed_level] if translation else _limits(limits)['yaw']
     if capabilities is not None:
         caps = _responses.dog_capabilities(capabilities)
         if name not in caps['actions']:
             raise ValueError('Dog action is unavailable: ' + name)
-        max_speed = min(max_speed, caps['actions'][name]['max_speed'])
+        max_speed = (caps['speed_levels'][speed_level] if translation else
+                     min(max_speed, caps['actions'][name]['max_speed']))
         max_duration = min(max_duration, caps['max_duration'])
-    speed = _range(speed, 'speed', 0., max_speed, positive=True)
+    resolved = max_speed if translation else _range(
+        .2 if speed is None else speed, 'speed', 0., max_speed, positive=True)
     _range(duration, 'duration', 0., max_duration, positive=True)
     velocity: Dict[VelocityAxis, float] = {'vx': 0., 'vy': 0., 'yaw': 0.}
-    velocity[axis] = sign * speed
+    velocity[axis] = sign * resolved
     return velocity
 
 
@@ -121,22 +135,32 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
     fields = {
         'acquire': (), 'dog/stand': (), 'dog/stand-up': (), 'dog/stand-up-if-not': (),
         'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
-        'dog/action': ('name', 'speed', 'duration'), 'arm/jog': ('joint', 'delta', 'speed'),
+        'dog/action': ('name', 'duration'), 'dog/set-speed': (), 'arm/jog': ('joint', 'delta', 'speed'),
         'arm/action': ('targets', 'duration'),
     }
     required = set(fields[operation])
+    if operation == 'dog/action' and parameters.get('name') in ('turn_left', 'turn_right'):
+        required.add('speed')
     optional = ({'acceleration'} if operation == 'arm/jog' else
-                {'speed', 'acceleration'} if operation == 'arm/action' else set())
+                {'speed', 'acceleration'} if operation == 'arm/action' else
+                {'level'} if operation == 'dog/set-speed' else set())
     if not required.issubset(parameters) or set(parameters) - required - optional:
         raise ValueError('Unexpected or missing motion parameters')
-    for field in optional:
+    for field in optional - {'level'}:
         if field in parameters:
             _maximum(parameters[field], field)
-    if operation == 'dog/action':
+    if operation == 'dog/set-speed':
+        validate_speed_level(cast(SpeedLevel, parameters.get('level', 'low')))
+        if status is not None and status['dog'].get('capabilities') is None:
+            raise ValueError('Target speed level capability is unavailable')
+    elif operation == 'dog/action':
+        if status is not None and status['dog'].get('capabilities') is None:
+            raise ValueError('Target speed level capability is unavailable')
         validate_dog_action(cast(DogActionName, parameters['name']),
-                            cast(float, parameters['speed']), cast(float, parameters['duration']),
+                            cast(Optional[float], parameters.get('speed')), cast(float, parameters['duration']),
                             capabilities=status['dog'].get('capabilities') if status else None,
-                            limits=status['dog']['limits'] if status else None)
+                            limits=status['dog']['limits'] if status else None,
+                            speed_level=status['dog']['speed_level'] if status else 'low')
     elif operation == 'dog/velocity':
         validate_velocity(cast(float, parameters['vx']), cast(float, parameters['vy']),
                           cast(float, parameters['yaw']), cast(float, parameters['ttl']),

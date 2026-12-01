@@ -1,4 +1,4 @@
-"""Opt-in, bounded action execution over the v1 HTTP transport.
+"""Opt-in, bounded action execution over the v2 HTTP transport.
 
 Single actions use a private lease. Multi-step sequences retain one lease and
 schedule adjacent dog actions together. Uncertain results end execution.
@@ -14,11 +14,11 @@ from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, T
 from . import _responses
 from .api import (
     ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
-    ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation,
+    ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation, SpeedLevel,
 )
 from .camera import CameraClient, CameraFrame
 from .client import DevClient, DevClientError
-from .validation import _validate_parameters, validate_arm_jog, validate_dog_action
+from .validation import _validate_parameters, validate_arm_jog, validate_dog_action, validate_speed_level
 
 
 ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified']
@@ -32,11 +32,18 @@ _POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-no
 
 @dataclass(frozen=True)
 class DogAction:
-    """Timed translation (m/s) or turn (rad/s), with a positive speed."""
+    """Timed gear-controlled translation or turn with an optional rad/s speed."""
 
     name: DogActionName
-    speed: float = 0.1
+    speed: Optional[float] = None
     duration: float = 1.0
+
+
+@dataclass(frozen=True)
+class SetSpeed:
+    """Select the persistent gear for later forward/backward actions."""
+
+    level: SpeedLevel = 'low'
 
 
 @dataclass(frozen=True)
@@ -66,7 +73,7 @@ class ArmAction:
     acceleration: Optional[float] = None
 
 
-ManagedAction = Union[DogAction, DogPosture, ArmJog, ArmAction]
+ManagedAction = Union[DogAction, DogPosture, SetSpeed, ArmJog, ArmAction]
 
 
 @dataclass(frozen=True)
@@ -114,6 +121,8 @@ def _number(value: float, name: str, maximum: Optional[float] = None) -> None:
 def _validate(action: ManagedAction) -> None:
     if isinstance(action, DogAction):
         validate_dog_action(action.name, action.speed, action.duration)
+    elif isinstance(action, SetSpeed):
+        validate_speed_level(action.level)
     elif isinstance(action, DogPosture):
         if action.name not in _POSTURE_PATHS:
             raise ValueError('Unsupported dog posture operation')
@@ -127,7 +136,7 @@ def _validate(action: ManagedAction) -> None:
         _validate_parameters('arm/action', dict(_arm_options(action), targets=dict(action.targets),
                                                 duration=action.duration))
     else:
-        raise ValueError('Expected a DogAction, DogPosture, ArmJog or ArmAction')
+        raise ValueError('Expected a DogAction, DogPosture, SetSpeed, ArmJog or ArmAction')
 
 
 def _arm_options(action: Union[ArmJog, ArmAction]) -> Dict[str, float]:
@@ -150,18 +159,25 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     _available(state)
     positions = dict(state['arm']['position_deg'] or {})
     initialized = state['arm'].get('targets_initialized') is not False
+    selected = state['dog']['speed_level']
     for action in actions:
-        if isinstance(action, (DogAction, DogPosture)):
+        if isinstance(action, (DogAction, DogPosture, SetSpeed)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
             if isinstance(action, DogPosture):
                 if 'posture_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support posture operations')
                 continue
+            dog_caps = state['dog'].get('capabilities')
+            if dog_caps is None:
+                raise _Abort('fault', 'Target speed level capability is unavailable')
+            if isinstance(action, SetSpeed):
+                selected = action.level
+                continue
             try:
                 validate_dog_action(action.name, action.speed, action.duration,
-                                    capabilities=state['dog'].get('capabilities'),
-                                    limits=state['dog']['limits'])
+                                    capabilities=dog_caps, limits=state['dog']['limits'],
+                                    speed_level=selected)
             except ValueError as error:
                 raise _Abort('fault', str(error)) from None
         else:
@@ -299,8 +315,11 @@ class _Lease:
 
 
 class _Step:
-    def __init__(self, action: ManagedAction) -> None:
+    def __init__(self, action: ManagedAction, expected_speed: Optional[SpeedLevel] = None) -> None:
         self.action = action
+        self.expected_speed = expected_speed
+        self.batch_level: Optional[SpeedLevel] = None
+        self.batch_nominal = 0.0
         self.token: Optional[str] = None
         self.lease: Optional[_Lease] = None
         self.action_id: Optional[str] = None
@@ -369,6 +388,8 @@ class ManagedClient:
             return self._client._request(path, validate, body,
                                          timeout=min(self._request_timeout, max(0.001, remaining)))
         except DevClientError as error:
+            if error.code != 'transport_error':
+                raise
             message = (
                 '{}\n\nIf you are using a Hotspot with usb connection, '
                 'create a SSH tunnel first using:\n'
@@ -397,6 +418,8 @@ class ManagedClient:
             with self._condition:
                 self._camera_active -= 1
                 self._condition.notify_all()
+    def setSpeed(self, level: SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
+        return self.run(SetSpeed(level), timeout=timeout)
 
     def standUp(self, *, timeout: float = 30.0) -> ActionResult:
         return self.run(DogPosture('standUp'), timeout=timeout)
@@ -444,6 +467,7 @@ class ManagedClient:
 
     def _execute(self, steps: Sequence[ManagedAction], execution: _Execution) -> SequenceResult:
         results: List[ActionResult] = []
+        expected_speed: Optional[SpeedLevel] = None
         try:
             state = self._request(execution, 'status', _responses.control_status)
             execution.check()
@@ -452,10 +476,12 @@ class ManagedClient:
                 return self._execute_shared(steps, execution, state)
             for action in steps:
                 execution.check()
-                result = self._run_step(action, execution)
+                result = self._run_step(action, execution, expected_speed)
                 results.append(result)
                 if result.phase != 'completed':
                     return SequenceResult(result.phase, tuple(results), result.reason)
+                if isinstance(action, SetSpeed):
+                    expected_speed = action.level
             return SequenceResult('completed', tuple(results))
         except _Abort as error:
             return SequenceResult(error.phase, tuple(results), error.reason)
@@ -517,7 +543,11 @@ class ManagedClient:
                 (action_ids is not None and ids != action_ids)):
             raise _Abort('unknown', 'Dog sequence acknowledgement has unexpected action IDs')
         for entry, action in zip(entries, actions):
-            if (entry['name'], entry['speed'], entry['duration']) != (action.name, action.speed, action.duration):
+            translation = action.name in ('forward', 'backward')
+            speed = step.batch_nominal if translation else (.2 if action.speed is None else action.speed)
+            level = step.batch_level if translation else None
+            if (entry['name'], entry['speed'], entry['duration'], entry['speed_level']) != (
+                    action.name, speed, action.duration, level):
                 raise _Abort('unknown', 'Dog sequence acknowledgement has unexpected actions')
         phases = [entry['phase'] for entry in entries]
         completed = 0
@@ -554,10 +584,19 @@ class ManagedClient:
 
     def _run_batch(self, step: _Step, execution: _Execution, actions: Sequence[DogAction],
                    continue_from: Optional[str] = None) -> List[ActionResult]:
+        step.status = self._request(execution, 'status', _responses.control_status)
         assert step.status is not None
         _capabilities(actions, step.status)
+        self._check_speed(step)
+        step.batch_level = step.status['dog']['speed_level']
+        step.batch_nominal = step.status['dog']['capabilities']['speed_levels'][step.batch_level]
         previous = step.status['dog'].get('sequence')
-        payload = [{'name': action.name, 'speed': action.speed, 'duration': action.duration} for action in actions]
+        payload: List[Dict[str, object]] = []
+        for action in actions:
+            item: Dict[str, object] = {'name': action.name, 'duration': action.duration}
+            if action.name in ('turn_left', 'turn_right'):
+                item['speed'] = .2 if action.speed is None else action.speed
+            payload.append(item)
         server_time = step.status.get('server_monotonic')
         if server_time is None:
             raise _Abort('fault', 'Target does not expose its monotonic clock')
@@ -618,6 +657,7 @@ class ManagedClient:
         batch_offset = 0
         outcome: Optional[SequenceResult] = None
         previous_dog = False
+        expected_speed: Optional[SpeedLevel] = None
         last_zeroed_at: Optional[float] = None
         last_sequence_id: Optional[str] = None
         last_sequence_ids: Optional[Tuple[str, ...]] = None
@@ -627,13 +667,14 @@ class ManagedClient:
             index = 0
             while index < len(actions):
                 action = actions[index]
-                step = _Step(action)
+                step = _Step(action, expected_speed)
                 step.lease, step.token, step.status = lease, token, state
                 step.check(execution)
                 # A prior step can change posture, capability or stop state.
                 step.status = self._request(execution, 'status', _responses.control_status)
                 _capabilities((action,), step.status)
                 if isinstance(action, DogAction):
+                    self._check_speed(step)
                     batch: List[DogAction] = []
                     while index < len(actions) and isinstance(actions[index], DogAction) and len(batch) < limit:
                         batch.append(cast(DogAction, actions[index]))
@@ -677,6 +718,8 @@ class ManagedClient:
                     if result.phase != 'completed':
                         outcome = SequenceResult(result.phase, tuple(results), result.reason)
                         break
+                    if isinstance(action, SetSpeed):
+                        expected_speed = action.level
                 assert step.status is not None
                 state = step.status
             if outcome is None:
@@ -818,6 +861,7 @@ class ManagedClient:
                     step.status = reply['status']
                     execution.check()
                     _capabilities((step.action,), step.status)
+                    self._check_speed(step)
                     step.lease = _Lease(self._client, step.token, execution,
                                         self._heartbeat_interval, self._request_timeout, interrupt_release)
                     return
@@ -848,8 +892,22 @@ class ManagedClient:
             step.check(execution)
             step.status = self._request(execution, 'status', _responses.control_status)
 
+    @staticmethod
+    def _check_speed(step: _Step) -> None:
+        assert step.status is not None
+        actual = step.status['dog']['speed_level']
+        if step.expected_speed is not None and actual != step.expected_speed:
+            raise _Abort('fault', 'Speed level conflict: expected {}, observed {}'.format(
+                step.expected_speed, actual))
+
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
+        if isinstance(action, SetSpeed):
+            step.status = self._motion(step, execution, 'dog/set-speed', {'level': action.level})
+            if step.status['dog']['speed_level'] != action.level:
+                raise _Abort('unknown', 'SetSpeed submission did not acknowledge the requested speed level')
+            step.check(execution)
+            return step.result('completed')
         if isinstance(action, DogPosture):
             assert step.status is not None
             previous_posture = step.status['dog'].get('posture_action')
@@ -862,15 +920,24 @@ class ManagedClient:
             step.action_id = accepted_posture['id']
         elif isinstance(action, DogAction):
             self._prepare_dog(step, execution)
-            assert step.status is not None
+            step.status = self._request(execution, 'status', _responses.control_status)
+            _capabilities((action,), step.status)
+            self._check_speed(step)
             previous = step.status['dog']['action']
-            step.status = self._motion(step, execution, 'dog/action',
-                                       {'name': action.name, 'speed': action.speed, 'duration': action.duration})
+            translation = action.name in ('forward', 'backward')
+            selected = step.status['dog']['speed_level'] if translation else None
+            caps = step.status['dog']['capabilities']
+            speed = caps['speed_levels'][selected] if selected is not None else (
+                .2 if action.speed is None else action.speed)
+            values: Mapping[str, object] = {'name': action.name, 'duration': action.duration}
+            if not translation:
+                values = dict(values, speed=speed)
+            step.status = self._motion(step, execution, 'dog/action', values)
             accepted = step.status['dog']['action']
             if (accepted is None or not accepted['id'] or
                     (previous is not None and accepted['id'] == previous['id']) or
-                    (accepted['name'], accepted['speed'], accepted['duration']) !=
-                    (action.name, action.speed, action.duration)):
+                    (accepted['name'], accepted['speed'], accepted['duration'], accepted.get('speed_level')) !=
+                    (action.name, speed, action.duration, selected)):
                 raise _Abort('unknown', 'Dog submission did not acknowledge a new matching action')
             step.action_id = accepted['id']
         elif isinstance(action, ArmAction):
@@ -1002,8 +1069,9 @@ class ManagedClient:
             result = terminal
         return result
 
-    def _run_step(self, action: ManagedAction, execution: _Execution) -> ActionResult:
-        step = _Step(action)
+    def _run_step(self, action: ManagedAction, execution: _Execution,
+                  expected_speed: Optional[SpeedLevel] = None) -> ActionResult:
+        step = _Step(action, expected_speed)
         result: Optional[ActionResult] = None
         try:
             try:

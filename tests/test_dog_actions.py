@@ -20,20 +20,33 @@ class DogActionTests(unittest.TestCase):
         return lease
 
     def action(self, lease, service=None, **values):
-        body = dict(lease=lease, seq=2, name='forward', speed=.1, duration=1.0)
+        body = dict(lease=lease, seq=2, name='forward', duration=1.0)
         body.update(values)
+        if body['name'] in ('turn_left', 'turn_right'):
+            body.setdefault('speed', .1)
         return (service or self.service).dispatch('dog/action', body)
 
+    def start(self, service=None):
+        service = service or self.service
+        service._tick()
+        if service._drive_stage is not None:
+            for _ in range(3):
+                self.clock.advance(.21)
+                if service._dog_state is not None:
+                    service._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+                service.dispatch('control/heartbeat', {'lease': service._lease})
+                service._tick()
+
     def test_direction_actions_map_to_native_axes_and_complete_with_stop(self):
-        for name, vx, yaw in (('forward', .1, 0), ('backward', -.1, 0),
+        for name, vx, yaw in (('forward', .5, 0), ('backward', -.5, 0),
                               ('turn_left', 0, -.1), ('turn_right', 0, .1)):
             with self.subTest(name=name):
                 lease = self.ready()
                 state = self.action(lease, name=name)
-                self.assertEqual(state['dog']['velocity'], dict(vx=vx, vy=0, yaw=yaw))
                 self.assertEqual(state['dog']['action']['phase'], 'running')
                 self.assertFalse(state['dog']['actions_enabled'])
-                self.service._tick()
+                self.start()
+                self.assertEqual(self.service.status()['dog']['velocity'], dict(vx=vx, vy=0, yaw=yaw))
                 self.clock.advance(.9)
                 self.service.dispatch('control/heartbeat', {'lease': lease})
                 self.assertEqual(self.service.status()['dog']['action']['phase'], 'running')
@@ -54,10 +67,11 @@ class DogActionTests(unittest.TestCase):
             lease = self.ready(service)
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             self.action(lease, service, duration=5)
+            self.start(service)
             feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
             self.clock.advance(.1)
             service._tick()
-            self.assertIn((0x140, .1, 1, ('127.0.0.1', 43893)), sink.packets)
+            self.assertIn((0x21010130, 32767, 0, ('127.0.0.1', 43893)), sink.packets)
             self.clock.advance(.41)
             service._tick()
             self.assertEqual(service.status()['dog']['action']['phase'], 'fault')
@@ -65,7 +79,7 @@ class DogActionTests(unittest.TestCase):
 
     def test_lookup_keeps_completed_action_after_a_successor_starts(self):
         first = self.action(self.ready())['dog']['action']
-        self.service._tick()
+        self.start()
         self.clock.advance(1)
         self.service._tick()
         second = self.action(self.ready(), name='turn_left', speed=.2)['dog']['action']
@@ -86,7 +100,7 @@ class DogActionTests(unittest.TestCase):
         lease = self.ready()
         state = self.service.dispatch('dog/action/sequence', {
             'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
-                {'name': 'forward', 'speed': .1, 'duration': .3},
+                {'name': 'forward', 'duration': .3},
                 {'name': 'turn_left', 'speed': .2, 'duration': .4},
             ],
         })
@@ -94,9 +108,9 @@ class DogActionTests(unittest.TestCase):
         first, second = sequence['actions']
         self.assertEqual((first['phase'], second['phase']), ('running', 'queued'))
         self.assertNotEqual(first['id'], second['id'])
-        self.service._tick()
+        self.start()
         self.clock.advance(.31)
-        self.service._tick()
+        self.start()
         state = self.service.status()
         self.assertTrue(state['lease_active'])
         self.assertEqual(state['dog']['phase'], 'moving')
@@ -120,7 +134,7 @@ class DogActionTests(unittest.TestCase):
     def test_sequence_rejects_an_invalid_later_action_before_starting(self):
         lease = self.ready()
         request = {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
-            {'name': 'forward', 'speed': .1, 'duration': .3},
+            {'name': 'forward', 'duration': .3},
             {'name': 'turn_left', 'speed': 9, 'duration': .4},
         ]}
         with self.assertRaises(control.ControlError) as caught:
@@ -140,10 +154,10 @@ class DogActionTests(unittest.TestCase):
             lease = self.ready(service)
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
-                {'name': 'forward', 'speed': .1, 'duration': .5},
+                {'name': 'forward', 'duration': .5},
                 {'name': 'turn_left', 'speed': .2, 'duration': .4},
             ]})
-            service._tick()
+            self.start(service)
             self.clock.advance(.51)
             service._tick()
             state = service.status()
@@ -156,8 +170,8 @@ class DogActionTests(unittest.TestCase):
     def test_sequence_lease_expiry_cancels_pending_motion(self):
         lease = self.ready()
         self.service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
-            {'name': 'forward', 'speed': .1, 'duration': 5},
-            {'name': 'backward', 'speed': .1, 'duration': 1},
+            {'name': 'forward', 'duration': 5},
+            {'name': 'backward', 'duration': 1},
         ]})
         self.service._tick()
         self.clock.advance(2.01)
@@ -177,10 +191,10 @@ class DogActionTests(unittest.TestCase):
             lease = self.ready(service)
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
-                {'name': 'forward', 'speed': .1, 'duration': .3},
+                {'name': 'forward', 'duration': .3},
                 {'name': 'turn_left', 'speed': .2, 'duration': .4},
             ]})
-            service._tick()
+            self.start(service)
             sink.packets.clear()
             self.clock.advance(.29)
 
@@ -191,8 +205,8 @@ class DogActionTests(unittest.TestCase):
 
             sink.after_send = cross_deadline
             service._tick()
-            service._tick()
-            self.assertNotIn((0x140, .1, 1, ('127.0.0.1', 43893)), sink.packets)
+            self.start(service)
+            self.assertNotIn((0x21010130, 32767, 0, ('127.0.0.1', 43893)), sink.packets)
             self.assertIn((0x141, -.2, 1, ('127.0.0.1', 43893)), sink.packets)
             self.assertNotIn(control.VOICE, [packet[0] for packet in sink.packets])
 
@@ -206,10 +220,10 @@ class DogActionTests(unittest.TestCase):
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             service.dispatch('dog/action/sequence', {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
                 {'name': 'turn_left', 'speed': .2, 'duration': .3},
-                {'name': 'forward', 'speed': .1, 'duration': .001},
-                {'name': 'backward', 'speed': .1, 'duration': 1},
+                {'name': 'forward', 'duration': .001},
+                {'name': 'backward', 'duration': 1},
             ]})
-            service._tick()
+            self.start(service)
             sink.packets.clear()
             self.clock.advance(.31)
 
@@ -218,8 +232,8 @@ class DogActionTests(unittest.TestCase):
                     self.clock.advance(.002)
 
             sink.after_send = slow_zero_axis
-            service._tick()
-            forward = (0x140, .1, 1, ('127.0.0.1', 43893))
+            self.start(service)
+            forward = (0x21010130, 32767, 0, ('127.0.0.1', 43893))
             yaw_zero = (0x141, 0., 1, ('127.0.0.1', 43893))
             self.assertIn(forward, sink.packets)
             self.assertIn(yaw_zero, sink.packets[:sink.packets.index(forward)])
@@ -228,9 +242,9 @@ class DogActionTests(unittest.TestCase):
         lease = self.ready()
         self.service.dispatch('dog/action/sequence', {
             'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
-            'actions': [{'name': 'forward', 'speed': .1, 'duration': .3}],
+            'actions': [{'name': 'forward', 'duration': .3}],
         })
-        self.service._tick()
+        self.start()
         self.clock.advance(.31)
         before_writer = self.service.status()
         self.assertEqual(before_writer['dog']['sequence']['phase'], 'running')
@@ -251,9 +265,9 @@ class DogActionTests(unittest.TestCase):
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             first = service.dispatch('dog/action/sequence', {
                 'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
-                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+                'actions': [{'name': 'forward', 'duration': .1}],
             })['dog']['sequence']['id']
-            service._tick()
+            self.start(service)
             self.clock.advance(.11)
             feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
             service._tick()
@@ -275,9 +289,9 @@ class DogActionTests(unittest.TestCase):
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             first = service.dispatch('dog/action/sequence', {
                 'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
-                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+                'actions': [{'name': 'forward', 'duration': .1}],
             })['dog']['sequence']['id']
-            service._tick()
+            self.start(service)
             self.clock.advance(.11)
             feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
             service._tick()
@@ -303,9 +317,9 @@ class DogActionTests(unittest.TestCase):
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             first = service.dispatch('dog/action/sequence', {
                 'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
-                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+                'actions': [{'name': 'forward', 'duration': .1}],
             })['dog']['sequence']['id']
-            service._tick()
+            self.start(service)
             self.clock.advance(.11)
             feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
             service._tick()
@@ -332,9 +346,9 @@ class DogActionTests(unittest.TestCase):
         lease = self.ready()
         first = self.service.dispatch('dog/action/sequence', {
             'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
-            'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+            'actions': [{'name': 'forward', 'duration': .1}],
         })['dog']['sequence']['id']
-        self.service._tick()
+        self.start()
         self.clock.advance(.11)
         self.service._tick()
         self.service.dispatch('arm/jog', {'lease': lease, 'seq': 3, 'joint': 'e',
@@ -359,8 +373,8 @@ class DogActionTests(unittest.TestCase):
         lease = self.ready()
         self.service.dispatch('dog/action/sequence', {
             'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + .2,
-            'actions': [{'name': 'forward', 'speed': .1, 'duration': .3},
-                        {'name': 'backward', 'speed': .1, 'duration': .1}],
+            'actions': [{'name': 'forward', 'duration': .3},
+                        {'name': 'backward', 'duration': .1}],
         })
         self.service._tick()
         self.clock.advance(.21)
@@ -382,9 +396,9 @@ class DogActionTests(unittest.TestCase):
             feedback._accept_datagram(state_packet(), ('127.0.0.1', 50000))
             service.dispatch('dog/action/sequence', {
                 'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20,
-                'actions': [{'name': 'forward', 'speed': .1, 'duration': .1}],
+                'actions': [{'name': 'forward', 'duration': .1}],
             })
-            service._tick()
+            self.start(service)
             sink.fail_codes.add(0x140)
             self.clock.advance(.11)
             service._tick()

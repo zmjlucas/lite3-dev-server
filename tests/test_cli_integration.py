@@ -58,8 +58,46 @@ class CLIIntegrationTests(unittest.TestCase):
         return code, json.loads(output.getvalue()), diagnostic.getvalue()
 
     def dog_arguments(self, duration=.1):
-        return ['--transport', 'simulated', 'dog', 'forward', '--speed', '.1',
+        return ['--transport', 'simulated', 'dog', 'forward',
                 '--duration', str(duration), '--execute']
+
+    def test_set_speed_persists_after_release_without_stand_or_motion(self):
+        for level, option in [('medium', ['--level', 'medium']), ('low', [])]:
+            with self.subTest(level=level):
+                self.calls.clear()
+                code, result, diagnostic = self.invoke(
+                    ['--transport', 'simulated', 'dog', 'set-speed', '--execute'] + option)
+                self.assertEqual(code, 0, diagnostic)
+                self.assertEqual(result['result']['dog']['speed_level'], level)
+                state = self.control.status()
+                self.assertEqual(state['dog']['speed_level'], level)
+                self.assertFalse(state['lease_active'])
+                self.assertEqual(self.calls, ['status', 'control/acquire', 'status', 'dog/set-speed', 'control/release'])
+                self.assertIsNone(state['dog']['action'])
+                self.assertEqual(state['dog']['feedback']['posture'], 'lying')
+
+    def test_set_speed_transport_mismatch_prevents_acquisition(self):
+        code, result, _ = self.invoke(['--transport', 'real', 'dog', 'set-speed', '--execute'])
+        self.assertEqual(code, 1)
+        self.assertIn('transport mismatch', result['error'])
+        self.assertEqual(self.calls, ['status'])
+
+    def test_gear_operations_missing_capability_prevent_acquisition(self):
+        status = self.control.status
+
+        def without_capability():
+            state = status()
+            state['dog'].pop('capabilities', None)
+            return state
+
+        self.control.status = without_capability
+        for action in [['set-speed'], ['forward', '--duration', '.1']]:
+            with self.subTest(action=action):
+                self.calls.clear()
+                code, result, _ = self.invoke(['--transport', 'simulated', 'dog'] + action + ['--execute'])
+                self.assertEqual(code, 1)
+                self.assertIn('capability', result['error'].lower())
+                self.assertEqual(self.calls, ['status'])
 
     def test_default_reads_only_status_and_arm_feedback_requires_explicit_command(self):
         code, result, diagnostic = self.invoke()

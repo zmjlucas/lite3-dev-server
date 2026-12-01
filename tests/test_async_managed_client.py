@@ -251,6 +251,18 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.endpoint.complete = True
         self.assertEqual((await pending).phase, 'completed')
 
+    async def test_set_speed_run_and_sequence_share_confirmed_gear(self):
+        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
+        result = await self.client.setSpeed()
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual(self.endpoint.count('dog/stand-up-if-not'), 0)
+        result = await self.client.run_sequence(
+            [sdk.SetSpeed('high'), sdk.DogAction('forward'), sdk.SetSpeed('low')],
+            policy='completed_only')
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual(result.results[1].status['dog']['action']['speed_level'], 'high')
+        self.assertEqual(result.results[1].status['dog']['action']['speed'], 2.5)
+
     async def test_sequence_halts_on_fault(self):
         self.endpoint.terminal_phase = 'fault'
         result = await self.client.run_sequence(

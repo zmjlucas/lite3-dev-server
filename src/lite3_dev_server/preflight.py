@@ -7,6 +7,7 @@ from .api import (
     PreflightResult, TargetTransport,
 )
 from .validation import _validate_parameters
+from ._posture import posture_source
 
 
 def check_preflight(status: ControlStatus, operation: MotionOperation, target: TargetTransport, *,
@@ -72,17 +73,23 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                 block('dog_busy', 'Stop current motion or wait for posture completion')
             feedback = dog['feedback']
             posture = feedback.get('posture', 'unknown')
-            if (not feedback['fresh'] or posture not in ('lying', 'standing') or
+            destination = 'lying' if operation.startswith('dog/lie-down') else 'standing'
+            if (posture_source(feedback, destination) is None or
                     feedback['simulated'] != (target == 'simulation') or
                     feedback['observed'] != (target == 'hardware')):
                 block('feedback_unavailable', 'Fresh stationary posture feedback is required')
-            destination = 'lying' if operation.startswith('dog/lie-down') else 'standing'
             if posture == destination and not operation.endswith('-if-not'):
                 hint = 'lieDownIfNot' if destination == 'lying' else 'standUpIfNot'
                 block('already_at_target', 'Dog is already {}. Call {}() explicitly.'.format(destination, hint))
+        elif operation == 'dog/set-speed':
+            if dog['phase'] not in ('disarmed', 'ready'):
+                block('dog_busy', 'Wait for idle dog control before setting speed')
+            if dog.get('capabilities') is None:
+                block('capability_unavailable', 'Speed level capability is unavailable')
         elif operation == 'dog/velocity':
-            if dog['phase'] not in ('ready', 'moving'):
-                block('dog_not_ready', 'Explicit dog preparation is required')
+            if (dog['phase'] not in ('ready', 'moving') or dog.get('raw_velocity_ready') is False
+                    or dog['feedback']['gait_state'] != 0):
+                block('dog_not_ready', 'Prepare low-speed autonomous mode before raw velocity')
         else:
             if dog['phase'] != 'ready':
                 block('dog_not_ready', 'Wait for idle readiness after explicit dog preparation')

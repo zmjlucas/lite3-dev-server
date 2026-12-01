@@ -21,10 +21,10 @@ from .api import (
     ArmOperation, ArmOperationRequest,
     ControlStatus, DogActionName, DogActionStatus, DogActionStatusRequest, LeaseRequest,
     MotionOperation, PreflightResult, PROTOCOL_HEADER, PROTOCOL_VERSION, ResetRequest,
-    StopRequest, TargetTransport,
+    SpeedLevel, StopRequest, TargetTransport,
 )
 from .preflight import check_preflight
-from .validation import _validate_parameters
+from .validation import _validate_parameters, validate_dog_action
 
 
 _Response = TypeVar('_Response')
@@ -226,7 +226,8 @@ class DevClient:
                 self._forget(epoch)
             if isinstance(error, DevClientError):
                 raise
-            raise DevClientError('Control request failed: ' + str(error)) from None
+            code = 'transport_error' if isinstance(error, (URLError, OSError, HTTPException)) else None
+            raise DevClientError('Control request failed: ' + str(error), code=code) from None
 
     def _decode_response(self, raw: bytes) -> object:
         if len(raw) > self.MAX_RESPONSE:
@@ -256,15 +257,23 @@ class DevClient:
             if epoch != self._epoch or self._lease is None:
                 raise DevClientError('Control operation was superseded by a session change')
             lease = self._lease
-        if motion and self._target is not None:
+        gear_operation = action in ('dog/set-speed', 'dog/action')
+        if motion and (self._target is not None or gear_operation):
             status = self._request('status', _responses.control_status, epoch=epoch)
-            decision = check_preflight(status, cast(MotionOperation, action), self._target,
-                                       owns_lease=True, parameters=values or {})
+            if self._target is None:
+                try:
+                    _validate_parameters(cast(MotionOperation, action), values or {}, status)
+                except ValueError as error:
+                    raise DevClientError(str(error)) from None
+                decision = None
+            else:
+                decision = check_preflight(status, cast(MotionOperation, action), self._target,
+                                           owns_lease=True, parameters=values or {})
             with self._lock:
                 if epoch != self._epoch or self._lease != lease:
                     raise DevClientError('Control operation was superseded by a session change')
                 self._observe_status(status, epoch, lease)
-            if not decision['ok']:
+            if decision is not None and not decision['ok']:
                 raise PreflightError(decision)
         with self._lock:
             if epoch != self._epoch or self._lease != lease:
@@ -275,6 +284,8 @@ class DevClient:
                 self._sequence += 1
                 body['seq'] = self._sequence
         result = self._request(action, _responses.control_status, body, epoch)
+        if action == 'dog/set-speed' and result['dog']['speed_level'] != body.get('level', 'low'):
+            raise DevClientError('SetSpeed submission did not acknowledge the requested speed level')
         with self._lock:
             if epoch != self._epoch:
                 raise DevClientError('Control operation was superseded by a session change')
@@ -399,14 +410,21 @@ class DevClient:
         """Submit m/s, m/s, rad/s for at most ttl seconds; no automatic renewal."""
         return self._owned('dog/velocity', {'vx': vx, 'vy': vy, 'yaw': yaw, 'ttl': ttl}, motion=True)
 
-    def dog_action(self, name: DogActionName, speed: float, duration: float) -> ControlStatus:
-        """Start one timed action after explicit stand and fresh standing feedback.
+    def setSpeed(self, level: SpeedLevel = 'low') -> ControlStatus:
+        """Select the gear for subsequent translations without preparing posture."""
+        return self._owned('dog/set-speed', {'level': level}, motion=True)
 
-        Speed is positive m/s for translation or rad/s for turns; duration is
-        positive seconds, at most 10. Returns immediately with dog.action. Send
-        explicit heartbeats while it runs; completion stops and revokes the lease.
-        """
-        return self._owned('dog/action', {'name': name, 'speed': speed, 'duration': duration}, motion=True)
+    def dog_action(self, name: DogActionName, speed: Optional[float] = None,
+                   duration: float = 1.0) -> ControlStatus:
+        """Start a gear-controlled translation or a numeric turn (default .2 rad/s)."""
+        try:
+            validate_dog_action(name, speed, duration)
+        except ValueError as error:
+            raise DevClientError(str(error)) from None
+        values: Dict[str, object] = {'name': name, 'duration': duration}
+        if name in ('turn_left', 'turn_right'):
+            values['speed'] = .2 if speed is None else speed
+        return self._owned('dog/action', values, motion=True)
 
     def dog_action_status(self, action_id: str) -> DogActionStatus:
         """Read an active or retained action without changing this client's lease.
@@ -423,13 +441,13 @@ class DevClient:
         body: DogActionStatusRequest = {'id': action_id}
         return self._request('dog/action/status', validate, body, forget_on_error=False)
 
-    def forward(self, speed: float = 0.1, duration: float = 1.0) -> ControlStatus:
-        """Start forward motion at positive speed (m/s), at most 0.2 m/s."""
-        return self.dog_action('forward', speed, duration)
+    def forward(self, duration: float = 1.0) -> ControlStatus:
+        """Start forward motion using the selected speed level."""
+        return self.dog_action('forward', duration=duration)
 
-    def backward(self, speed: float = 0.1, duration: float = 1.0) -> ControlStatus:
-        """Start backward motion at positive speed (m/s), at most 0.2 m/s."""
-        return self.dog_action('backward', speed, duration)
+    def backward(self, duration: float = 1.0) -> ControlStatus:
+        """Start backward motion using the selected speed level."""
+        return self.dog_action('backward', duration=duration)
 
     def turn_left(self, speed: float = 0.2, duration: float = 1.0) -> ControlStatus:
         """Start a left turn at positive speed (rad/s), at most 0.3 rad/s."""

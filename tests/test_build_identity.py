@@ -68,7 +68,7 @@ class RunningBuildTests(unittest.TestCase):
         with self.running() as origin:
             for path in ('/api/status', '/healthz', '/missing'):
                 headers = self.headers(origin, path)
-                self.assertEqual(headers.get_all('X-Lite3-Dev-Protocol'), ['1'])
+                self.assertEqual(headers.get_all('X-Lite3-Dev-Protocol'), ['2'])
                 self.assertEqual(headers.get_all('X-Lite3-Build'), [first.build_id])
                 self.assertEqual(headers['X-Lite3-Release'], first.version)
                 self.assertEqual(headers['X-Lite3-Source-Commit'], first.source_commit)
@@ -78,7 +78,7 @@ class RunningBuildTests(unittest.TestCase):
             self.assertEqual(self.headers(origin)['X-Lite3-Build'], first.build_id)
         with self.running() as origin:
             headers = self.headers(origin)
-            self.assertEqual(headers['X-Lite3-Dev-Protocol'], '1')
+            self.assertEqual(headers['X-Lite3-Dev-Protocol'], '2')
             self.assertEqual(headers['X-Lite3-Build'], second.build_id)
             self.assertEqual(headers['X-Lite3-Release'], second.version)
             self.assertEqual(headers['X-Lite3-Source-Commit'], second.source_commit)

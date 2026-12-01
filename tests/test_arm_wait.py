@@ -121,7 +121,7 @@ class ArmWaitHTTPDeadlineTests(unittest.TestCase):
 
                     def do_POST(self):
                         self.rfile.read(int(self.headers['Content-Length']))
-                        header = (b'HTTP/1.1 200 OK\r\nX-Lite3-Dev-Protocol: 1\r\n'
+                        header = (b'HTTP/1.1 200 OK\r\nX-Lite3-Dev-Protocol: 2\r\n'
                                   b'Content-Type: application/json\r\nContent-Length: ' +
                                   str(len(payload)).encode() + b'\r\nConnection: close\r\n')
                         try:

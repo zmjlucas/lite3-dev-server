@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .api import ArmJoint, ControlStatus, DogActionName
 from .client import DevClient, DevClientError
+from .preflight import check_preflight
 from .validation import validate_arm_jog, validate_dog_action
 
 
@@ -29,13 +30,13 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
                         default='http://127.0.0.1:8080' if root else argparse.SUPPRESS,
                         help='HTTP(S) service origin (default: http://127.0.0.1:8080)')
     parser.add_argument('--transport', choices=('simulated', 'real'),
-                        default=None if root else argparse.SUPPRESS, help='required transport for motion')
+                        default=None if root else argparse.SUPPRESS, help='required transport for control changes')
     parser.add_argument('--timeout', type=float, metavar='SECONDS', default=2. if root else argparse.SUPPRESS,
                         help='per-request timeout, at most 10 s (default: 2)')
     parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=15. if root else argparse.SUPPRESS,
                         help='per-stage wait limit in seconds (default: 15)')
     parser.add_argument('--execute', action='store_true', default=False if root else argparse.SUPPRESS,
-                        help='explicitly authorize motion or reset')
+                        help='explicitly authorize motion, gear selection or reset')
     parser.add_argument('--dry-run', action='store_true', default=False if root else argparse.SUPPRESS,
                         help='validate and print requests offline')
 
@@ -44,7 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     # Disable abbreviation on every level: --exec must never authorize motion.
     parser = _Parser(prog='lite3-control', allow_abbrev=False, description=(
         'Query service status by default. Execute one bounded dog action or R5 operation. '
-        'Results are JSON; motion requires --execute and --transport.'))
+        'Results are JSON; control changes require --execute and --transport.'))
     _common(parser, root=True)
     parser.set_defaults(command='status')
     commands = parser.add_subparsers()
@@ -54,14 +55,19 @@ def _parser() -> argparse.ArgumentParser:
         parent = commands.add_parser(group, allow_abbrev=False, help=help_text)
         _common(parent)
         children = parent.add_subparsers(required=True)
-        names = _DOG_ACTIONS + ('stop',) if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
+        names = _DOG_ACTIONS + ('set-speed', 'stop') if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
         for name in names:
             child = children.add_parser(name, allow_abbrev=False)
             _common(child)
             child.set_defaults(command=group + '.' + name)
             if group == 'dog' and name in _DOG_ACTIONS:
-                child.add_argument('--speed', type=float, required=True, help='positive m/s or rad/s for turns')
+                child.set_defaults(speed=None)
+                if name.startswith('turn_'):
+                    child.add_argument('--speed', type=float, required=True, help='positive rad/s, at most 0.3')
                 child.add_argument('--duration', type=float, required=True, help='seconds, at most 10')
+            if group == 'dog' and name == 'set-speed':
+                child.add_argument('--level', choices=('low', 'medium', 'high'), default='low',
+                                   help='forward/backward gear (default: low)')
             if group == 'arm' and name == 'jog':
                 child.add_argument('joint', choices=('b', 's', 'e', 'w', 'h'))
                 child.add_argument('--delta', type=float, required=True, help='relative degrees')
@@ -84,8 +90,8 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _is_motion(args: argparse.Namespace) -> bool:
-    return args.command in tuple('dog.' + name for name in _DOG_ACTIONS) + ('arm.jog', 'arm.action')
+def _requires_lease(args: argparse.Namespace) -> bool:
+    return args.command in tuple('dog.' + name for name in _DOG_ACTIONS) + ('dog.set-speed', 'arm.jog', 'arm.action')
 
 
 def _positive(value: float, maximum: float, name: str) -> None:
@@ -106,11 +112,11 @@ def _validate(args: argparse.Namespace) -> DevClient:
         raise ValueError('--url port must be between 1 and 65535')
     client = DevClient(args.url, timeout=args.timeout)
     _positive(args.wait_timeout, float('inf'), '--wait-timeout')
-    if _is_motion(args) or args.command == 'reset':
+    if _requires_lease(args) or args.command == 'reset':
         if args.transport is None:
-            raise ValueError('Motion and reset require explicit --transport simulated or real')
+            raise ValueError('Control changes require explicit --transport simulated or real')
         if not args.execute and not args.dry_run:
-            raise ValueError('Motion and reset require the full --execute flag (or use --dry-run)')
+            raise ValueError('Control changes require the full --execute flag (or use --dry-run)')
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
     if args.command == 'arm.jog':
@@ -142,13 +148,20 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
     def post(path: str, body: Dict[str, object], **metadata: object) -> None:
         requests.append(dict(method='POST', path='/api/' + path, body=body, **metadata))
 
-    if _is_motion(args):
+    if _requires_lease(args):
         post('control/acquire', {'owner': 'lite3-control'})
-        if args.command.startswith('dog.'):
+        if args.command == 'dog.set-speed':
+            requests.append({'method': 'GET', 'path': '/api/status'})
+            post('dog/set-speed', {'lease': '<SDK lease>', 'seq': '<SDK sequence>', 'level': args.level})
+        elif args.command.startswith('dog.'):
             post('dog/stand-up-if-not', {'lease': '<SDK lease>', 'seq': '<SDK sequence>'})
             post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='until standing readiness')
-            post('dog/action', {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                                'name': args.command.split('.')[1], 'speed': args.speed, 'duration': args.duration})
+            action_body: Dict[str, object] = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
+                                              'name': args.command.split('.')[1], 'duration': args.duration}
+            if args.speed is not None:
+                action_body['speed'] = args.speed
+            requests.append({'method': 'GET', 'path': '/api/status'})
+            post('dog/action', action_body)
             post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='while action is running')
         else:
             if args.command == 'arm.action':
@@ -252,6 +265,8 @@ def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
     if args.command.startswith('dog.'):
         if not state['dog']['motion_enabled']:
             raise DevClientError('Dog motion is unavailable')
+        if args.command in ('dog.forward', 'dog.backward') and state['dog'].get('capabilities') is None:
+            raise DevClientError('Speed level capability is unavailable')
     else:
         arm = state['arm']
         if not arm['motion_enabled']:
@@ -378,10 +393,27 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
     _check_transport(args, state)
     if args.command == 'status':
         return state
-    if _is_motion(args):
+    if _requires_lease(args):
         _check_motion(args, state)
+        if args.command == 'dog.set-speed':
+            preflight = check_preflight(state, 'dog/set-speed',
+                                        'simulation' if args.transport == 'simulated' else 'hardware',
+                                        parameters={'level': args.level})
+            blockers = [reason for reason in preflight['reasons'] if reason['code'] != 'lease_required']
+            if blockers:
+                raise DevClientError('; '.join(reason['message'] for reason in blockers))
         acquired = cancellation.call(client.acquire, 'lite3-control')
         _check_motion(args, acquired['status'])
+        if args.command == 'dog.set-speed':
+            preflight = check_preflight(acquired['status'], 'dog/set-speed',
+                                        'simulation' if args.transport == 'simulated' else 'hardware',
+                                        owns_lease=True, parameters={'level': args.level})
+            if not preflight['ok']:
+                raise DevClientError('; '.join(reason['message'] for reason in preflight['reasons']))
+            selected = cancellation.call(client.setSpeed, args.level)
+            if selected['dog']['speed_level'] != args.level:
+                raise _ExecutionError('Service acknowledged a different speed level', selected)
+            return selected
         if args.command.startswith('dog.'):
             return _dog_action(args, client, cancellation)
         return _arm_jog(args, client, cancellation)

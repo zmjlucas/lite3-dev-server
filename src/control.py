@@ -15,16 +15,18 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
     from arm_actions import SimulatedArmActions
-    from dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, action_capabilities, action_velocity, feedback_status
+    from dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS, action_capabilities, action_velocity, feedback_status
+    from dog_state import posture_source
 else:
     from .arm_actions import SimulatedArmActions
-    from .dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, action_capabilities, action_velocity, feedback_status
+    from .dog_actions import DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS, action_capabilities, action_velocity, feedback_status
+    from .dog_state import posture_source
 
 if TYPE_CHECKING:
     from typing import Any, Dict, Literal, Optional, Tuple, Union
     from lite3_dev_server.api import (
         AcquireResponse, ArmJoint, ControlMode, ControlStatus, DogPhase, Environment, VelocityAxis,
-        VelocityLimit, ArmOperation, DogActionStatus, DogPostureName, DogPostureStatus,
+        VelocityLimit, ArmOperation, DogActionStatus, DogPostureName, DogPostureStatus, SpeedLevel,
     )
 
     ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
@@ -44,6 +46,10 @@ STATIONARY = 0x21010D05
 MOVE = 0x21010D06
 LOW_GAIT = 0x21010300
 AUTONOMOUS = 0x21010C03
+MANUAL = 0x21010C02
+MANUAL_AXES = (('vx', 0x21010130), ('vy', 0x21010131), ('yaw', 0x21010135))
+MANUAL_PERIOD = 0.04
+DRIVE_PREPARE_TIMEOUT = 3.0
 AXES: 'Tuple[Tuple[VelocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
 LIMITS: 'Dict[VelocityLimit, float]' = {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
 JOINT_LIMITS: 'Dict[ArmJoint, float]' = {'b': 180.0, 's': 90.0, 'e': 90.0, 'w': 90.0, 'h': 45.0}
@@ -56,7 +62,7 @@ CONTINUATION_WINDOW = 2.0
 
 
 def _command(code, value=0):
-    return struct.pack('<III', code, value, 0)
+    return struct.pack('<III', code, value & 0xffffffff, 0)
 
 
 def _velocity(code, value):
@@ -134,6 +140,13 @@ class ControlService:
         self._phase: 'DogPhase' = 'disarmed'
         self._velocity: 'Dict[VelocityAxis, float]' = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
+        self._speed_level: 'SpeedLevel' = 'low'
+        self._drive_level: 'Optional[SpeedLevel]' = None
+        self._drive_stage: 'Optional[int]' = None
+        self._drive_deadline: 'Optional[float]' = None
+        self._drive_next_at = 0.0
+        self._drive_gait_sent_at: 'Optional[float]' = None
+        self._drive_velocity = dict(self._velocity)
         self._positions: 'Dict[ArmJoint, float]' = dict((name, 0.0) for name in JOINT_LIMITS)
         self._stage = 0
         self._stage_deadline = 0.0
@@ -145,8 +158,10 @@ class ControlService:
         self._posture_target: 'Optional[str]' = None
         self._posture_source = None
         self._posture_sent_at = None
+        self._posture_gait_sent_at = None
         self._posture_deadline = None
         self._simulated_posture = 'lying'
+        self._simulated_gait = 0
         self._simulated_sample_at = self._clock()
         self._simulated_transition = None
 
@@ -230,7 +245,11 @@ class ControlService:
                 'phase': self._phase,
                 'velocity': dict(self._velocity),
                 'limits': dict(LIMITS),
-                'capabilities': action_capabilities(LIMITS),
+                'capabilities': action_capabilities(LIMITS, self._speed_level),
+                'speed_level': self._speed_level,
+                'raw_velocity_ready': (self._phase in ('ready', 'moving') and self._drive_level is None
+                                       and self._drive_stage is None and not self._actions.running
+                                       and feedback['gait_state'] == 0),
                 'error': self._error,
                 'stop_verified': False,
                 'stop_revision': self._stop_revision,
@@ -406,7 +425,7 @@ class ControlService:
                 if self._posture_running():
                     raise ControlError('conflict', 'A posture transition is in progress')
                 feedback = self._feedback_locked()
-                posture = self._checked_posture(feedback)
+                posture = self._checked_posture(feedback, destination)
                 if posture == destination and not conditional:
                     hint = 'standUpIfNot' if destination == 'standing' else 'lieDownIfNot'
                     label = 'standing' if destination == 'standing' else 'lying down'
@@ -420,25 +439,42 @@ class ControlService:
                 self._posture_target = destination
                 self._posture_source = posture
                 self._posture_sent_at = None
+                self._posture_gait_sent_at = None
                 self._posture_deadline = self._clock() + POSTURE_TIMEOUT
                 self._stage = 0 if posture != destination else 1
                 self._stage_deadline = self._clock()
                 self._next_cycle = self._clock()
                 if posture == destination and (destination == 'lying' or
-                                               (self._phase == 'ready' and feedback['standing'])):
+                                               (self._phase == 'ready' and feedback['standing']
+                                                and feedback['gait_state'] == 0
+                                                and self._drive_level is None)):
                     if destination == 'lying':
                         self._phase = 'disarmed'
                     self._posture_action['phase'] = 'completed'
                 else:
                     self._phase = 'preparing'
+            elif action == 'dog/set-speed':
+                if not self._dog_enabled:
+                    raise ControlError('locked', 'Dog output is disabled')
+                self._fields(body, ('lease', 'seq', 'level'), ('lease', 'seq'))
+                sequence = self._motion_locked(body)
+                level = body.get('level', 'low')
+                if not isinstance(level, str) or level not in SPEED_LEVELS:
+                    raise ControlError('invalid_request', 'level must be low, medium or high')
+                if self._phase not in ('disarmed', 'ready') or self._actions.running or self._posture_running():
+                    raise ControlError('conflict', 'SetSpeed requires idle control')
+                self._sequence = sequence
+                self._speed_level = cast('SpeedLevel', level)
+                self._dog_sequence_owner = None
             elif action == 'dog/action':
                 if not self._dog_enabled:
                     raise ControlError('locked', 'Dog output is disabled')
-                self._fields(body, ('lease', 'seq', 'name', 'speed', 'duration'),
-                             ('lease', 'seq', 'name', 'speed', 'duration'))
+                translation = body.get('name') in ('forward', 'backward')
+                fields = ('lease', 'seq', 'name', 'duration') if translation else ('lease', 'seq', 'name', 'speed', 'duration')
+                self._fields(body, fields, fields)
                 sequence = self._motion_locked(body)
                 try:
-                    values = action_velocity(body['name'], body['speed'], body['duration'], LIMITS)
+                    values = action_velocity(body['name'], body.get('speed'), body['duration'], LIMITS, self._speed_level)
                 except ValueError as error:
                     raise ControlError('invalid_request', str(error)) from None
                 if self._phase != 'ready' or self._actions.running:
@@ -449,9 +485,10 @@ class ControlService:
                 self._sequence = sequence
                 self._generation += 1
                 self._dog_sequence_owner = None
-                self._velocity = values
                 self._velocity_deadline = None
-                self._actions.start(body['name'], body['speed'], body['duration'])
+                self._actions.start(body['name'], SPEED_LEVELS[self._speed_level] if translation else body['speed'],
+                                    body['duration'], self._speed_level if translation else None)
+                self._activate_drive(values, self._speed_level if translation else None)
                 self._phase = 'moving'
                 self._next_cycle = self._clock()
             elif action == 'dog/action/sequence':
@@ -467,13 +504,18 @@ class ControlService:
                 actions = body['actions']
                 if not isinstance(actions, list) or not 1 <= len(actions) <= MAX_SEQUENCE_ACTIONS:
                     raise ControlError('invalid_request', 'Dog sequence must contain 1 to {} actions'.format(MAX_SEQUENCE_ACTIONS))
-                velocities = []
+                velocities, normalized = [], []
                 for item in actions:
-                    self._fields(item, ('name', 'speed', 'duration'), ('name', 'speed', 'duration'))
+                    translation = isinstance(item, dict) and item.get('name') in ('forward', 'backward')
+                    item_fields = ('name', 'duration') if translation else ('name', 'speed', 'duration')
+                    self._fields(item, item_fields, item_fields)
                     try:
-                        velocities.append(action_velocity(item['name'], item['speed'], item['duration'], LIMITS))
+                        velocities.append(action_velocity(item['name'], item.get('speed'), item['duration'],
+                                                          LIMITS, self._speed_level))
                     except ValueError as error:
                         raise ControlError('invalid_request', str(error)) from None
+                    normalized.append(dict(item, speed=SPEED_LEVELS[self._speed_level] if translation else item['speed'],
+                                           speed_level=self._speed_level if translation else None))
                 self._expire_locked()
                 self._motion_locked(body)
                 now = self._clock()
@@ -499,9 +541,9 @@ class ControlService:
                 self._dog_sequence_owner = self._lease
                 self._dog_sequence_deadline = deadline
                 self._dog_sequence_finishing = False
-                self._velocity = velocities[0]
                 self._velocity_deadline = None
-                self._actions.start_sequence(actions)
+                self._actions.start_sequence(normalized)
+                self._activate_drive(velocities[0], normalized[0]['speed_level'])
                 self._phase = 'moving'
                 self._next_cycle = self._clock()
             elif action == 'dog/velocity':
@@ -517,6 +559,8 @@ class ControlService:
                     raise ControlError('invalid_request', 'ttl must be greater than zero')
                 if self._phase not in ('ready', 'moving'):
                     raise ControlError('conflict', 'Explicit dog preparation is required')
+                if self._feedback_locked()['gait_state'] != 0 or self._drive_level is not None:
+                    raise ControlError('conflict', 'Prepare low-speed autonomous mode before raw velocity')
                 if self._actions.running:
                     raise ControlError('conflict', 'Stop the current dog action before sending velocity')
                 self._sequence = sequence
@@ -611,6 +655,9 @@ class ControlService:
         self._lease_deadline = 0.0
         self._velocity = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
+        self._drive_level = None
+        self._drive_stage = None
+        self._drive_deadline = None
         self._stage = 0
         if self._arm_gateway is not None:
             self._arm_gateway.stop(reason)
@@ -634,16 +681,23 @@ class ControlService:
             self._stop_locked('sequence_deadline_elapsed', 'fault')
         elif self._actions.running:
             feedback = self._feedback_locked()
-            if self._actions.sequence_running and not feedback['motion_ready']:
+            if self._drive_deadline is not None and now >= self._drive_deadline:
+                self._stop_locked('Dog speed preparation timed out', 'fault')
+            elif self._actions.sequence_running and not feedback['motion_ready']:
                 self._stop_locked(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
+            elif self._drive_stage is None and feedback['gait_state'] != (
+                    SPEED_GAITS[self._drive_level][1] if self._drive_level is not None else 0):
+                self._stop_locked('Dog gait changed during the action', 'fault')
             elif self._actions.deadline is not None and now >= self._actions.deadline:
                 if self._actions.sequence_running:
                     if self._dog_sequence_finishing:
                         return
                     if self._actions.sequence_has_next:
                         next_action = self._actions.advance_sequence()
-                        self._velocity = action_velocity(next_action['name'], next_action['speed'],
-                                                         next_action['duration'], LIMITS)
+                        level = next_action['speed_level']
+                        values = action_velocity(next_action['name'], None if level else next_action['speed'],
+                                                 next_action['duration'], LIMITS, level or 'low')
+                        self._activate_drive(values, level)
                     else:
                         self._velocity = dict((name, 0.0) for name, _ in AXES)
                         self._dog_sequence_finishing = True
@@ -668,20 +722,28 @@ class ControlService:
             self._simulated_posture = self._simulated_transition[0]
             self._simulated_sample_at = self._simulated_transition[1]
             self._simulated_transition = None
-        sample_at = now if self.simulate and self._phase in ('ready', 'moving') else self._simulated_sample_at
-        return feedback_status(self.simulate, self._phase, self._dog_state,
-                               self._simulated_posture, sample_at)
+        sample_at = now if self.simulate and self._phase in ('preparing', 'ready', 'moving') else self._simulated_sample_at
+        phase = 'preparing' if self._drive_stage is not None else self._phase
+        return feedback_status(self.simulate, phase, self._dog_state,
+                               self._simulated_posture, sample_at, self._simulated_gait)
 
     def _posture_running(self):
         return self._posture_action is not None and self._posture_action['phase'] == 'running'
 
     @staticmethod
-    def _checked_posture(feedback):
-        if (not feedback['fresh'] or not (feedback['observed'] or feedback['simulated'])
-                or feedback.get('posture') not in ('lying', 'standing')):
-            raise ControlError('conflict', 'Fresh stationary posture feedback is required; '
-                               'unknown, moving and transitional states cannot authorize a toggle')
-        return feedback['posture']
+    def _checked_posture(feedback, destination=None):
+        source = posture_source(feedback, destination)
+        if source is None:
+            raise ControlError('conflict',
+                               'Posture preflight rejected for {}: {} '
+                               '(basic_state={}, gait_state={}, motion_state={}, age_s={}, '
+                               'initialization={})'.format(
+                                   destination or 'toggle', feedback.get('reason') or
+                                   'Fresh stationary posture feedback is required',
+                                   feedback.get('basic_state'), feedback.get('gait_state'),
+                                   feedback.get('motion_state'), feedback.get('age_s'),
+                                   feedback.get('initialization', 'unknown')))
+        return source
 
     def _posture_tick(self, generation):
         """Called by the writer under its lock; a toggle is never retried."""
@@ -695,7 +757,7 @@ class ControlService:
             if generation != self._generation:
                 return
             try:
-                current = self._checked_posture(self._feedback_locked())
+                current = self._checked_posture(self._feedback_locked(), self._posture_target)
                 if current != self._posture_source:
                     raise ControlError('conflict', 'Dog posture changed before toggle dispatch')
             except ControlError as error:
@@ -722,15 +784,78 @@ class ControlService:
                 code = (MOVE, LOW_GAIT, AUTONOMOUS)[self._stage - 1]
                 if not self._send(_command(code), generation):
                     return
+                if code == LOW_GAIT:
+                    self._posture_gait_sent_at = self._clock()
+                    if self.simulate:
+                        self._simulated_gait = 0
                 self._stage += 1
                 self._stage_deadline = self._clock() + .2
                 return
-            if not feedback['standing']:
+            if (not feedback['standing'] or feedback['gait_state'] != 0
+                    or self._posture_gait_sent_at is None or feedback.get('sample_monotonic') is None
+                    or feedback['sample_monotonic'] <= self._posture_gait_sent_at):
                 return
+            self._drive_level = None
+            self._drive_stage = None
+            self._drive_deadline = None
             self._phase = 'ready'
         else:
             self._phase = 'disarmed'
         self._posture_action.update(phase='completed', reason=None)
+
+    @staticmethod
+    def _zero_packets():
+        return (tuple(_command(code) for _, code in MANUAL_AXES)
+                + tuple(_velocity(code, 0.0) for _, code in AXES))
+
+    def _activate_drive(self, values, level):
+        """Retain a matching mode across segments; prepare changes at zero output."""
+        expected_gait = SPEED_GAITS[level][1] if level is not None else 0
+        prepare = self._drive_level != level or self._feedback_locked()['gait_state'] != expected_gait
+        self._drive_level = level
+        self._drive_stage = 0 if prepare else None
+        self._drive_deadline = self._clock() + DRIVE_PREPARE_TIMEOUT if prepare else None
+        self._drive_gait_sent_at = None
+        self._drive_next_at = self._clock()
+        self._drive_velocity = dict(values)
+        self._velocity = dict((name, 0.0) for name, _ in AXES) if prepare else dict(values)
+
+    def _drive_tick(self, generation):
+        """Prepare manual or autonomous mode, then require post-dispatch telemetry."""
+        if self._drive_stage is None:
+            return True
+        for packet in self._zero_packets():
+            if not self._send(packet, generation):
+                return False
+        now = self._clock()
+        if now < self._drive_next_at:
+            return False
+        gait_command, target_gait = SPEED_GAITS[self._drive_level or 'low']
+        stage = self._drive_stage
+        if stage < 3:
+            code = (MOVE, gait_command, MANUAL if self._drive_level is not None else AUTONOMOUS)[stage]
+            if not self._send(_command(code), generation) or generation != self._generation:
+                return False
+            if stage == 1:
+                self._drive_gait_sent_at = self._clock()
+                if self.simulate:
+                    self._simulated_gait = target_gait
+            elif stage == 2 and self.simulate:
+                # Model a new sample in the next writer stage, after gait dispatch.
+                self._simulated_sample_at = self._clock()
+            self._drive_stage += 1
+            self._drive_next_at = self._clock() + .2
+            return False
+        feedback = self._feedback_locked()
+        if (not feedback['standing'] or feedback['gait_state'] != target_gait
+                or feedback.get('sample_monotonic') is None
+                or self._drive_gait_sent_at is None
+                or feedback['sample_monotonic'] <= self._drive_gait_sent_at):
+            return False
+        self._drive_stage = None
+        self._drive_deadline = None
+        self._velocity = dict(self._drive_velocity)
+        return True
 
     def _send(self, packet, generation=None, posture=None):
         """Only the writer calls this; guarded writes cannot outlive their lease."""
@@ -754,8 +879,27 @@ class ControlService:
                 if posture is not None:
                     if self._dog_state is None:
                         raise ValueError('Dog state feedback is unavailable')
+
+                    def guarded_write():
+                        # Both locks are held here. Time may have advanced while
+                        # waiting for telemetry publication; do not re-enter its
+                        # lock through _expire_locked or snapshot in this callback.
+                        now = self._clock()
+                        if (generation != self._generation or self._lease is None
+                                or self._closed or self._estop or self._error
+                                or now >= self._lease_deadline or self._posture_deadline is None
+                                or now >= self._posture_deadline):
+                            return None
+                        return self._socket.sendto(packet, self._target)
+
                     sent = self._dog_state.guarded_posture_send(
-                        posture, lambda: self._socket.sendto(packet, self._target))
+                        posture, guarded_write,
+                        destination=self._posture_target)
+                    if sent is None:
+                        self._expire_locked()
+                        if generation == self._generation:
+                            self._stop_locked('Posture authorization expired before toggle dispatch', 'fault')
+                        return False
                 else:
                     sent = self._socket.sendto(packet, self._target)
                 if sent != len(packet):
@@ -783,14 +927,13 @@ class ControlService:
             else:
                 if self._phase not in ('preparing', 'ready', 'moving') or now < self._next_cycle:
                     return
-                self._next_cycle = now + PERIOD
+                self._next_cycle = now + (MANUAL_PERIOD if self._drive_level is not None else PERIOD)
         if stopping:
             # Cancel legacy voice actions that may have been started by another
             # controller before sending the remaining stop packets.
             # Failure of any datagram must not skip the remaining stop attempts.
-            for packet in (_command(VOICE, 0), _command(HEARTBEAT), _velocity(0x0140, 0.0),
-                           _velocity(0x0145, 0.0), _velocity(0x0141, 0.0),
-                           _command(STATIONARY)):
+            for packet in ((_command(VOICE, 0), _command(HEARTBEAT)) + self._zero_packets()
+                           + (_command(STATIONARY),)):
                 self._send(packet)
             with self._lock:
                 if generation == self._generation:
@@ -804,14 +947,28 @@ class ControlService:
             if generation != self._generation:
                 return
             if self._posture_running():
+                for packet in self._zero_packets():
+                    if not self._send(packet, generation):
+                        return
                 self._posture_tick(generation)
-            values = dict(self._velocity)
-        # Clear axes that are no longer active before enabling a new axis.
-        for name, code in sorted(AXES, key=lambda axis: values[axis[0]] != 0):
-            value = values[name]
-            if not self._send(_velocity(code, value), generation):
                 return
-            if value != 0:
+            if generation != self._generation:
+                return
+            manual = self._drive_level is not None
+            if not self._drive_tick(generation):
+                return
+            values = dict(self._velocity)
+            finishing = self._dog_sequence_finishing
+        # Clear unused axes before starting the next axis. Batch completion also
+        # requires zero writes on both command families.
+        packets = ([(packet, False) for packet in self._zero_packets()] if finishing else [
+            (_command(code, (32767 if values[name] > 0 else -32767) if values[name] else 0)
+             if manual else _velocity(code, values[name]), values[name] != 0)
+            for name, code in sorted(MANUAL_AXES if manual else AXES, key=lambda axis: values[axis[0]] != 0)])
+        for packet, nonzero in packets:
+            if not self._send(packet, generation):
+                return
+            if nonzero:
                 with self._lock:
                     if generation == self._generation:
                         self._actions.mark_started()
@@ -832,7 +989,7 @@ class ControlService:
                 with self._lock:
                     if self._closed and not self._stop_remaining:
                         break
-                    delay = PERIOD
+                    delay = MANUAL_PERIOD if self._drive_level is not None else PERIOD
                     if self._actions.deadline is not None:
                         delay = max(0.0, min(delay, self._actions.deadline - self._clock()))
                     if self._dog_sequence_deadline is not None:

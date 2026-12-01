@@ -55,6 +55,7 @@
   .readout { display: flex; flex-wrap: wrap; gap: 16px; margin: 10px 0; font: 12px ui-monospace, monospace; color: #546a5e; }
   .action-controls { align-items: end; margin: 12px 0; }
   .action-controls label { display: grid; gap: 5px; font-size: 12px; color: #546a5e; }
+  .action-controls [hidden] { display: none; }
   .action-controls input, .action-controls select { border: 1px solid #c9d4cf; border-radius: 7px; padding: 8px; background: white; color: #173a33; }
   .action-controls input { width: 102px; }
   #dog-feedback, #dog-action-status { overflow-wrap: anywhere; }
@@ -100,16 +101,23 @@
       <div id="posture-status" class="muted" role="status">等待姿态反馈。</div>
       <h3>定时动作</h3>
       <div class="row action-controls">
+        <label>前后档位<select id="dog-speed-level"><option value="low">low · 0.5 m/s</option><option value="medium">medium · 1.3 m/s</option><option value="high">high · 2.5 m/s</option></select></label>
+        <button id="dog-set-speed" disabled>设置档位</button>
+        <span id="dog-speed-status" class="muted" role="status">当前档位：等待状态</span>
+      </div>
+      <p class="muted">档位用于定时前进 / 后退；数值为标称最大速度，实体速度待现场测量。设置本身仅更新选择，停止和释放控制权后保留，服务重启恢复 low。</p>
+      <div class="row action-controls">
         <label>动作<select id="dog-action-name"><option value="forward">前进</option><option value="backward">后退</option><option value="turn_left">左转</option><option value="turn_right">右转</option></select></label>
-        <label><span id="dog-action-speed-label">速度 (m/s)</span><input id="dog-action-speed" type="number" min="0.01" max="0.2" step="0.01" value="0.1" required></label>
+        <label id="dog-action-speed-field" hidden><span>转向速度 (rad/s)</span><input id="dog-action-speed" type="number" min="0.01" max="0.3" step="0.01" value="0.2" required></label>
         <label>时长 (秒)<input id="dog-action-duration" type="number" min="0.1" max="10" step="0.1" value="1" required></label>
         <button id="dog-action-start" class="primary" disabled>开始动作</button>
       </div>
       <div id="dog-action-status" class="muted" role="status" aria-live="polite">当前无定时动作。</div>
       <div id="dog-feedback" class="muted">机器狗反馈：等待状态</div>
       <p class="muted">收到新鲜的稳定站立反馈后可开始。动作由服务端计时，完成后释放控制权。</p>
-      <h3>按住移动</h3>
-      <div class="drive-grid" aria-label="按住移动控制">
+      <h3>原始速度 · 按住移动</h3>
+      <p class="muted">按住控制使用独立的原始速度指令，速度由各按钮指定。前后档位仅作用于上方定时前后动作。</p>
+      <div class="drive-grid" aria-label="原始速度按住控制">
         <button data-axis="yaw" data-value="-0.15" disabled>yaw −<span>−0.15 rad/s</span></button>
         <button data-axis="vx" data-value="0.10" disabled>vx +<span>+0.10 m/s</span></button>
         <button data-axis="yaw" data-value="0.15" disabled>yaw +<span>+0.15 rad/s</span></button>
@@ -178,6 +186,11 @@ const unknownEnvironment = '服务端环境未知。请更新并重启服务后�
 function notice(message) { $('notice').textContent = message; }
 function hasEnvironment() { return state?.environment === 'dev' || state?.environment === 'dist'; }
 function canControl() { return connected && hasEnvironment() && state.mode === 'hardware' && !state.estop; }
+function hasSpeedLevels() {
+  const dog = state?.dog, levels = dog?.capabilities?.speed_levels;
+  return ['low', 'medium', 'high'].includes(dog?.speed_level) &&
+    ['low', 'medium', 'high'].every(level => Number.isFinite(levels?.[level]) && levels[level] > 0);
+}
 function render() {
   const dog = state?.dog || {}, arm = state?.arm || {};
   const capabilities = arm.hardware_capabilities || arm.capabilities;
@@ -204,10 +217,16 @@ function render() {
   const dogPhase = state?.estop ? '软件急停已锁定' : phaseLabels[dog.phase] || '等待状态';
   $('dog-phase').textContent = dog.simulated ? '模拟 · ' + dogPhase : dogPhase;
   for (const button of driveButtons) button.disabled = !usable || !lease || motionBusy || dogActionActive || dog.motion_enabled === false || !['ready', 'moving'].includes(dog.phase) || Boolean(hold && hold.button !== button);
-  $('dog-action-start').disabled = !usable || !lease || motionBusy || Boolean(hold) || dogActionActive || !dog.actions_enabled;
+  const turning = $('dog-action-name').value.startsWith('turn_');
+  const gearAvailable = hasSpeedLevels();
+  $('dog-action-speed-field').hidden = !turning;
+  $('dog-set-speed').disabled = postureBlocked || armActive || !gearAvailable;
+  $('dog-speed-level').disabled = $('dog-set-speed').disabled;
+  $('dog-speed-status').textContent = gearAvailable ? `当前档位：${dog.speed_level} · 标称最大 ${dog.capabilities.speed_levels[dog.speed_level]} m/s` : '档位能力不可用，请配套更新服务与控制台。';
+  $('dog-action-start').disabled = !usable || !lease || motionBusy || Boolean(hold) || dogActionActive || !dog.actions_enabled || (!turning && !gearAvailable);
   for (const id of ['dog-action-name', 'dog-action-speed', 'dog-action-duration']) $(id).disabled = motionBusy || dogActionActive;
   const action = dog.action;
-  $('dog-action-status').textContent = action ? `${actionNames[action.name] || action.name} · ${actionPhases[action.phase] || action.phase} · ${action.speed} ${action.name?.startsWith('turn_') ? 'rad/s' : 'm/s'} · ${action.duration} 秒${action.phase === 'running' && Number.isFinite(action.remaining_s) ? ' · 剩余 ' + action.remaining_s.toFixed(1) + ' 秒' : ''}${action.reason ? ' · ' + action.reason : ''}` : '当前无定时动作。';
+  $('dog-action-status').textContent = action ? `${actionNames[action.name] || action.name} · ${actionPhases[action.phase] || action.phase} · ${action.speed_level ? action.speed_level + ' · 标称最大 ' : ''}${action.speed} ${action.name?.startsWith('turn_') ? 'rad/s' : 'm/s'} · ${action.duration} 秒${action.phase === 'running' && Number.isFinite(action.remaining_s) ? ' · 剩余 ' + action.remaining_s.toFixed(1) + ' 秒' : ''}${action.reason ? ' · ' + action.reason : ''}` : '当前无定时动作。';
   const feedback = dog.feedback;
   const feedbackSource = feedback?.simulated ? '模拟反馈' : feedback?.observed ? '实测反馈' : '尚无实测反馈';
   const feedbackState = !feedback?.fresh ? '等待新鲜反馈' : feedback.standing ? '稳定站立' : feedback.motion_ready ? '运动状态有效' : '姿态未就绪';
@@ -224,7 +243,7 @@ function render() {
   $('arm-stop').disabled = !armDiagnostics || !connected || state?.mode !== 'hardware';
   $('arm-action-start').disabled = !armDiagnostics || !usable || !lease || motionBusy || armBusy || armActive || Boolean(hold) || !arm.motion_enabled;
   const limits = dog.limits || {};
-  if (state) $('dog-limits').textContent = `服务端速度上限：|vx| ≤ ${limits.vx ?? '—'} m/s · |vy| ≤ ${limits.vy ?? '—'} m/s · |yaw| ≤ ${limits.yaw ?? '—'} rad/s`;
+  if (state) $('dog-limits').textContent = `原始速度上限：|vx| ≤ ${limits.vx ?? '—'} m/s · |vy| ≤ ${limits.vy ?? '—'} m/s · |yaw| ≤ ${limits.yaw ?? '—'} rad/s`;
   const velocity = dog.velocity || {};
   $('dog-velocity').textContent = `最后接受的速度指令：vx ${velocity.vx ?? '—'} · vy ${velocity.vy ?? '—'} · yaw ${velocity.yaw ?? '—'}`;
   if (armDiagnostics) {
@@ -248,6 +267,7 @@ function updateState(value) {
   if (!value?.mode) return;
   const sourceChanged = value.environment !== state?.environment || value.mode !== state?.mode ||
     value.arm?.simulated !== state?.arm?.simulated;
+  if (value.dog?.speed_level !== state?.dog?.speed_level) $('dog-speed-level').value = value.dog?.speed_level || 'low';
   state = value;
   connected = true;
   if (sourceChanged) {
@@ -356,18 +376,24 @@ async function acquire() {
 async function owned(action, values = {}) {
   if (!canControl() || !lease || motionBusy || hold ||
       (state?.dog?.action?.phase === 'running' && !['armJog', 'armAction'].includes(action))) return;
+  if ((action === 'setSpeed' || (action === 'dogAction' && ['forward', 'backward'].includes(values.name))) && !hasSpeedLevels()) {
+    notice('档位能力不可用，请配套更新服务与控制台。');
+    return;
+  }
   const stamp = epoch;
   let request;
   motionBusy = true; render();
   try {
-    request = apiClient[action](lease, ++sequence, values);
+    request = apiClient[action](lease, ++sequence, action === 'setSpeed' ? values.level : values);
     if (action === 'dogAction') pendingDogAction = request;
     const data = await request;
     if (stamp === epoch) {
+      if (action === 'setSpeed' && data.dog?.speed_level !== values.level) throw new Error('服务端返回的档位与设置请求不一致');
       if (action === 'dogAction') dogActionId = data.dog?.action?.id || null;
       updateState(data);
       if (['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'].includes(action) && hasEnvironment()) notice(state.dog?.posture_action?.phase === 'completed' ? '已确认目标姿态。' : '姿态请求已接受，请等待动作完成并查看机器狗反馈。');
       if (action === 'dogAction' && lease) notice('定时动作已开始，页面持续发送心跳；切换窗口会请求停止。');
+      if (action === 'setSpeed') notice(`已选择 ${data.dog.speed_level} 档，后续定时前进 / 后退使用该档位。`);
     }
   } catch (error) { if (stamp === epoch) fail(error); }
   finally {
@@ -428,17 +454,20 @@ $('stand').addEventListener('click', () => owned('standUp'));
 $('stand-if-not').addEventListener('click', () => owned('standUpIfNot'));
 $('lie-down').addEventListener('click', () => owned('lieDown'));
 $('lie-down-if-not').addEventListener('click', () => owned('lieDownIfNot'));
+$('dog-set-speed').addEventListener('click', () => {
+  if (!$('dog-set-speed').disabled) return owned('setSpeed', {level: $('dog-speed-level').value});
+});
 $('dog-action-name').addEventListener('change', () => {
-  const turning = $('dog-action-name').value.startsWith('turn_');
-  $('dog-action-speed-label').textContent = turning ? '速度 (rad/s)' : '速度 (m/s)';
-  $('dog-action-speed').max = turning ? '0.3' : '0.2';
-  $('dog-action-speed').value = turning ? '0.2' : '0.1';
+  $('dog-action-speed').value = '0.2';
+  render();
 });
 $('dog-action-start').addEventListener('click', () => {
   if ($('dog-action-start').disabled) return;
-  for (const id of ['dog-action-speed', 'dog-action-duration']) if (!$(id).reportValidity()) return;
-  owned('dogAction', {name: $('dog-action-name').value, speed: Number($('dog-action-speed').value),
-    duration: Number($('dog-action-duration').value)});
+  const name = $('dog-action-name').value, turning = name.startsWith('turn_');
+  if (!$('dog-action-duration').reportValidity() || (turning && !$('dog-action-speed').reportValidity())) return;
+  const values = {name, duration: Number($('dog-action-duration').value)};
+  if (turning) values.speed = Number($('dog-action-speed').value);
+  owned('dogAction', values);
 });
 for (const button of jointButtons) button.addEventListener('click', () => {
   const speed = $('arm-jog-speed'), acceleration = $('arm-acceleration');

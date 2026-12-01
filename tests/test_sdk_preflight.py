@@ -8,7 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
 import control
-from test_dev_client import Response
+from test_dev_client import Response, control_status
 from tests.test_control import Clock
 
 
@@ -25,6 +25,36 @@ class ServiceEndpoint:
         self.calls.append((action, body))
         value = self.service.status() if action == 'status' else self.service.dispatch(action, body)
         return Response(self.transform(action, value))
+
+
+class SpeedPreflightTests(unittest.TestCase):
+    def test_selected_speed_uses_gear_capability_without_raw_velocity_clamp(self):
+        state = control_status(lease_active=True)
+        state['dog'].update(phase='ready', actions_enabled=True, speed_level='high')
+        state['dog']['limits']['vx'] = .01
+        decision = sdk.check_preflight(state, 'dog/action', 'simulation', owns_lease=True,
+                                       parameters={'name': 'forward', 'duration': 1.})
+        self.assertTrue(decision['ok'], decision)
+        self.assertEqual(sdk.validate_dog_action('backward', duration=1., speed_level='high',
+                                                capabilities=state['dog']['capabilities'],
+                                                limits=state['dog']['limits']),
+                         {'vx': -2.5, 'vy': 0., 'yaw': 0.})
+
+    def test_speed_setter_needs_idle_output_and_capability_without_posture(self):
+        state = control_status(lease_active=True)
+        state['dog']['feedback'].update(fresh=False, standing=False, motion_ready=False)
+        decision = sdk.check_preflight(state, 'dog/set-speed', 'simulation', owns_lease=True,
+                                       parameters={'level': 'medium'})
+        self.assertTrue(decision['ok'], decision)
+        for change in ({'phase': 'moving'}, {'motion_enabled': False}):
+            old = dict(state['dog'])
+            state['dog'].update(change)
+            self.assertFalse(sdk.check_preflight(state, 'dog/set-speed', 'simulation',
+                                                 owns_lease=True)['ok'])
+            state['dog'] = old
+        del state['dog']['capabilities']
+        self.assertFalse(sdk.check_preflight(state, 'dog/set-speed', 'simulation',
+                                             owns_lease=True)['ok'])
 
 
 class GuardedClientTests(unittest.TestCase):
@@ -79,8 +109,8 @@ class GuardedClientTests(unittest.TestCase):
         client = self.client()
         client.acquire()
         self.prepare(client)
-        with patch.dict(control.LIMITS, vx=.05):
-            for call in (lambda: client.forward(.1, 1.), lambda: client.velocity(vx=.1)):
+        with patch.dict(control.LIMITS, vx=.05, yaw=.05):
+            for call in (lambda: client.turn_left(.2), lambda: client.velocity(vx=.1)):
                 before = len(self.endpoint.calls)
                 with self.assertRaises(sdk.PreflightError):
                     call()

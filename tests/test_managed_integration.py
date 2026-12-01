@@ -10,7 +10,7 @@ import test_arm_integration as arm_integration
 from src.camera import LatestFrame
 from src.control import ControlService
 from src.http_server import CameraHTTPServer
-from src.lite3_dev_server import ArmAction, ArmJog, AsyncManagedClient, DogAction, ManagedClient
+from src.lite3_dev_server import ArmAction, ArmJog, AsyncManagedClient, DogAction, ManagedClient, SetSpeed
 
 
 class DispatchAudit:
@@ -75,7 +75,7 @@ class ManagedDogIntegrationTests(unittest.TestCase):
 
     def test_two_dog_actions_share_a_lease_and_preparation_through_http(self):
         result = self.managed.run_sequence(
-            [DogAction('forward', speed=.1, duration=.1),
+            [DogAction('forward', duration=.1),
              DogAction('turn_left', speed=.2, duration=.1)],
             policy='completed_only', timeout=30)
 
@@ -108,6 +108,25 @@ class ManagedDogIntegrationTests(unittest.TestCase):
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
         self.assertFalse(self.control.status()['lease_active'])
         self.assertIsNone(self.control._socket)
+
+    def test_speed_levels_persist_between_managed_steps_through_http(self):
+        result = self.managed.run_sequence(
+            [SetSpeed('medium'), DogAction('forward', duration=.05),
+             SetSpeed('high'), DogAction('backward', duration=.05), SetSpeed()],
+            policy='completed_only', timeout=30)
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual([step.status['dog']['speed_level'] for step in result.results],
+                         ['medium', 'medium', 'high', 'high', 'low'])
+        self.assertEqual([result.results[i].status['dog']['action']['speed'] for i in (1, 3)],
+                         [1.3, 2.5])
+        self.assertEqual(len(self.audit.calls('dog/stand-up-if-not')), 1)
+        self.assertEqual(len(self.audit.calls('dog/set-speed')), 3)
+        batches = self.audit.calls('dog/action/sequence')
+        self.assertEqual(len(batches), 2)
+        self.assertEqual(len(self.audit.calls('control/acquire')), 1)
+        self.assertTrue(all('speed' not in action for _, body in batches for action in body['actions']))
+        self.assertEqual(self.control.status()['dog']['speed_level'], 'low')
+        self.assertFalse(self.control.status()['lease_active'])
 
     def test_async_dog_completion_through_http(self):
         async def run():

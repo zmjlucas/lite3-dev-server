@@ -13,6 +13,7 @@ from urllib.error import HTTPError, URLError
 from src.dog_actions import action_capabilities
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+import lite3_dev_server as sdk
 from lite3_dev_server import DogAction, ManagedClient
 from tests.test_dev_client import Response, control_status, protocol_headers
 
@@ -51,8 +52,9 @@ class ManagedEndpoint:
         with self.lock:
             self.calls.append((path, body, threading.current_thread()))
             dog = self.state['dog']
-            dog.setdefault('capabilities', action_capabilities(dog['limits']))
             self.state['server_monotonic'] = time.monotonic()
+            if dog['feedback']['fresh']:
+                dog['feedback']['sample_monotonic'] = time.monotonic()
             if path == 'status':
                 action = dog['action']
                 if self.complete and action is not None and action['phase'] == 'running':
@@ -101,12 +103,22 @@ class ManagedEndpoint:
                 self.state['dog']['phase'] = 'ready'
                 self.state['dog']['actions_enabled'] = True
                 value = self.state
+            elif path == 'dog/set-speed':
+                self.state['dog']['speed_level'] = body['level']
+                for name in ('forward', 'backward'):
+                    self.state['dog']['capabilities']['actions'][name]['max_speed'] = {
+                        'low': .5, 'medium': 1.3, 'high': 2.5}[body['level']]
+                value = self.state
             elif path == 'dog/action':
                 self.submissions += 1
                 self.state['dog'].update(phase='moving', actions_enabled=False)
                 self.state['dog']['action'] = dict(
                     id='action-{}'.format(self.submissions), name=body['name'],
-                    speed=body['speed'], duration=body['duration'], phase='running',
+                    speed=(body.get('speed', {'low': .5, 'medium': 1.3, 'high': 2.5}[
+                        self.state['dog']['speed_level']])),
+                    speed_level=(self.state['dog']['speed_level']
+                                 if body['name'] in ('forward', 'backward') else None),
+                    duration=body['duration'], phase='running',
                     reason=None, remaining_s=body['duration'])
                 self.submitted.set()
                 if self.lose_reply:
@@ -115,7 +127,9 @@ class ManagedEndpoint:
             elif path == 'dog/action/sequence':
                 self.submissions += 1
                 actions = [dict(id='action-{}'.format(self.submissions + index), name=entry['name'],
-                                speed=entry['speed'], duration=entry['duration'],
+                                speed=entry.get('speed', {'low': .5, 'medium': 1.3, 'high': 2.5}[dog['speed_level']]),
+                                speed_level=dog['speed_level'] if entry['name'] in ('forward', 'backward') else None,
+                                duration=entry['duration'],
                                 phase='running' if index == 0 else 'queued', reason=None,
                                 remaining_s=entry['duration'])
                            for index, entry in enumerate(body['actions'])]
@@ -172,6 +186,104 @@ class ManagedClientTests(unittest.TestCase):
         self.addCleanup(worker.join, 1)
         self.addCleanup(client.cancel)
         return worker, outcome
+
+    def test_set_speed_sequence_uses_confirmed_level_without_standing_for_setter(self):
+        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
+        result = self.client().run_sequence(
+            [sdk.SetSpeed('medium'), DogAction('forward'), sdk.SetSpeed(), DogAction('backward')],
+            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual([step.status['dog']['speed_level'] for step in result.results],
+                         ['medium', 'medium', 'low', 'low'])
+        self.assertEqual(self.endpoint.count('dog/stand-up-if-not'), 1)
+        self.assertEqual(self.endpoint.bodies('dog/set-speed'), [
+            {'lease': 'lease-1', 'seq': 1, 'level': 'medium'},
+            {'lease': 'lease-1', 'seq': 4, 'level': 'low'}])
+        self.assertEqual(self.endpoint.acquisitions, 1)
+        self.assertTrue(all('speed' not in action for body in self.endpoint.bodies('dog/action/sequence')
+                            for action in body['actions']))
+
+    def test_set_speed_changed_before_batch_faults_before_any_motion(self):
+        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
+        original = self.endpoint.open
+        def changed(request, timeout):
+            reply = original(request, timeout)
+            if request.full_url.endswith('/api/status') and self.endpoint.count('dog/set-speed'):
+                state = json.loads(reply.getvalue())
+                state['dog']['speed_level'] = 'high'
+                reply.close()
+                return Response(state)
+            return reply
+        self.endpoint.open = changed
+        result = self.client().run_sequence([sdk.SetSpeed('medium'), DogAction('forward')],
+                                            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'fault', result)
+        self.assertIn('speed level conflict', result.reason.lower())
+        self.assertEqual(self.endpoint.count('dog/action'), 0)
+        self.assertEqual(self.endpoint.count('dog/stand-up-if-not'), 0)
+        self.assertEqual(self.endpoint.count('control/release'), 1)
+
+    def test_speed_change_during_preparation_faults_before_submission(self):
+        original = self.endpoint.open
+        def changed(request, timeout):
+            reply = original(request, timeout)
+            if request.full_url.endswith('/api/dog/stand-up-if-not'):
+                self.endpoint.state['dog']['speed_level'] = 'low'
+            return reply
+        self.endpoint.open = changed
+        result = self.client().run_sequence([sdk.SetSpeed('high'), DogAction('forward')],
+                                            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'fault', result)
+        self.assertIn('speed level conflict', result.reason.lower())
+        self.assertEqual(self.endpoint.count('dog/action'), 0)
+
+    def test_protocol_one_or_missing_gear_mapping_never_acquires(self):
+        original = self.endpoint.open
+        for invalid in ('protocol', 'capability'):
+            self.endpoint.calls.clear()
+            def old_server(request, timeout):
+                reply = original(request, timeout)
+                state = json.loads(reply.getvalue())
+                reply.close()
+                if invalid == 'capability':
+                    del state['dog']['capabilities']['speed_levels']
+                return Response(state, ('1',) if invalid == 'protocol' else ('2',))
+            self.endpoint.open = old_server
+            result = self.client().setSpeed('medium')
+            self.assertEqual(result.phase, 'unknown', result)
+            self.assertEqual(self.endpoint.count('control/acquire'), 0)
+
+    def test_set_speed_mismatched_ack_stops_sequence(self):
+        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
+        original = self.endpoint.open
+        def stale(request, timeout):
+            reply = original(request, timeout)
+            if request.full_url.endswith('/api/dog/set-speed'):
+                state = json.loads(reply.getvalue())
+                state['dog']['speed_level'] = 'low'
+                reply.close()
+                return Response(state)
+            return reply
+        self.endpoint.open = stale
+        result = self.client().run_sequence([sdk.SetSpeed('medium'), DogAction('forward')],
+                                            policy='completed_only', timeout=1)
+        self.assertEqual(result.phase, 'unknown', result)
+        self.assertIn('acknowledge', result.reason)
+        self.assertEqual(self.endpoint.count('dog/action'), 0)
+
+    def test_set_speed_requires_capability_before_acquiring(self):
+        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
+        del self.endpoint.state['dog']['capabilities']
+        result = self.client().setSpeed('high')
+        self.assertEqual(result.phase, 'fault', result)
+        self.assertEqual(self.endpoint.count('control/acquire'), 0)
+
+    def test_speed_arguments_fail_offline(self):
+        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
+        for action in [sdk.SetSpeed(.5), sdk.SetSpeed('HIGH'), DogAction('forward', speed=.1)]:
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                self.client().run(action)
+        self.assertEqual(self.endpoint.calls, [])
 
     def test_lost_command_reply_never_replays_and_releases_saved_token(self):
         self.endpoint.lose_reply = True
