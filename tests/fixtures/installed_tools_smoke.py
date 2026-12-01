@@ -1,4 +1,5 @@
 """Exercise installed console commands and deployment files outside the checkout."""
+import json
 import os
 from pathlib import Path
 import queue
@@ -17,8 +18,42 @@ def main():
     suffix = '.exe' if os.name == 'nt' else ''
     simulation = scripts / ('lite3-sim' + suffix)
     launcher = scripts / ('lite3-launcher' + suffix)
+    deployer = scripts / ('lite3-deploy' + suffix)
     assert simulation.is_file(), 'The wheel must install lite3-sim'
     assert launcher.is_file(), 'The wheel must install lite3-launcher'
+    assert deployer.is_file(), 'The wheel must install lite3-deploy'
+
+    if os.name != 'nt':
+        result = subprocess.run([str(deployer), '--help'], check=True, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        assert '--target' in result.stdout and '--dry-run' in result.stdout, result.stdout
+        result = subprocess.run([str(deployer), '--invalid-option'], text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        assert result.returncode == 2, (result.returncode, result.stderr)
+        with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-cli-') as directory:
+            root = Path(directory)
+            fake_launcher = root / 'launcher.py'
+            fake_launcher.write_text('import json, sys\nprint(json.dumps(sys.argv[1:]))\n', encoding='utf-8')
+            git = root / 'git'
+            git.write_text(
+                '#!/bin/sh\n'
+                'if [ "$1" = clone ]; then\n'
+                '  for destination do :; done\n'
+                '  mkdir -p "$destination/src"\n'
+                '  cp "$FAKE_LAUNCHER" "$destination/src/launcher.py"\n'
+                'else\n'
+                '  printf "fixture-revision\\n"\n'
+                'fi\n', encoding='utf-8')
+            git.chmod(0o755)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                       FAKE_LAUNCHER=str(fake_launcher), LITE3_DEV_SERVER_REPOSITORY='fixture-repository')
+            result = subprocess.run(
+                [str(deployer), '--target', 'robot@example.test', '--jump', 'gateway@example.test', '--dry-run'],
+                env=env, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+            deploy, restart = (json.loads(line) for line in result.stdout.splitlines() if line.startswith('['))
+            assert deploy[:4] == ['deploy', 'robot@example.test', '--jump', 'gateway@example.test'], deploy
+            assert restart[:5] == ['service', 'restart', 'robot@example.test', '--jump', 'gateway@example.test'], restart
+            assert deploy[-1] == restart[-1] == '--dry-run', (deploy, restart)
 
     for command in ('deploy', 'doctor', 'view'):
         result = subprocess.run(

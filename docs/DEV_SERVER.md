@@ -46,7 +46,16 @@ The console labels the environment separately from control mode. It distinguishe
 
 ## Deploy on the perception host
 
-Deployment captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
+The launcher captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
+
+After installing the Python package, use `lite3-deploy` to fetch upstream `main`, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. The command needs Bash, Git, Python 3, `ssh` and `scp`. It needs access to the upstream repository and the robot.
+
+```bash
+lite3-deploy --dry-run
+lite3-deploy
+```
+
+The dry run fetches upstream `main` and prints the deployment and restart commands. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
 
 Deploy from the checkout:
 

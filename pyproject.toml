@@ -20,6 +20,7 @@ dev = ["build>=1.2,<2", "mypy==1.14.1", "setuptools>=61", "wheel"]
 lite3-control = "lite3_dev_server.cli:main"
 lite3-sim = "lite3_dev_server_tools.simulation:main"
 lite3-launcher = "lite3_dev_server_tools.launcher:main"
+lite3-deploy = "lite3_dev_server_tools.deploy:main"
 
 [project.urls]
 Repository = "https://github.com/zmjlucas/lite3-dev-server"
