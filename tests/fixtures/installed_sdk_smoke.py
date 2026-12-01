@@ -62,6 +62,15 @@ async def check_async_managed(origin):
         sequence = await robot.run_sequence([ArmJog('e', Deg(-.5))], policy='completed_only', timeout=5)
         assert sequence.phase == 'completed', sequence
         assert sequence.results[0].status['arm']['position_deg']['e'] == 1.5
+        assert await robot.get_speed() == 'medium'
+        assert (await robot.get_dog_status())['speed_level'] == 'medium'
+        assert (await robot.get_arm_status())['position_deg']['e'] == 1.5
+        sample = await robot.get_arm_state()
+        assert sample['observed'] is False
+        assert sample['position_deg']['h'] == -3.
+    with ManagedClient(origin) as robot:
+        assert await robot.get_speed() == 'medium'
+        assert (await robot.get_arm_state())['position_deg']['e'] == 1.5
 
 
 def main():

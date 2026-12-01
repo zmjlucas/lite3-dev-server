@@ -4,9 +4,12 @@ from contextvars import copy_context
 from functools import partial
 import sys
 from types import TracebackType
-from typing import TYPE_CHECKING, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
-from .managed import ActionResult, DogPosture, SetSpeed, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy, SequenceResult
+from .managed import (ActionResult, DogPosture, SetSpeed, LeasePolicy, ManagedAction, ManagedClient,
+                      SequencePolicy, SequenceResult)
+from ._async_utils import drain as _drain
+from ._observations import ManagedObservations
 from .api import CameraKind, SpeedLevel
 from .camera import CameraFrame
 
@@ -38,33 +41,7 @@ class _RunWaiter(_Future):
             self.set_result(None)
 
 
-async def _drain(pending: 'asyncio.Future[_Result]') -> bool:
-    """Wait through repeated caller cancellation; the run owns its result/error."""
-    settled: 'asyncio.Future[None]' = asyncio.get_running_loop().create_future()
-
-    def completed(worker: 'asyncio.Future[_Result]') -> None:
-        if not settled.done():
-            settled.set_result(None)
-
-    # A completion-only signal keeps executor cancellation separate from cancellation
-    # of this cleanup waiter. The executor future is never cancelled by its callers.
-    pending.add_done_callback(completed)
-    cancelled = False
-    try:
-        while not pending.done():
-            try:
-                await asyncio.shield(settled)
-            except asyncio.CancelledError:
-                cancelled = True
-    finally:
-        pending.remove_done_callback(completed)
-    # Retrieve worker errors even when cancellation takes precedence for the caller.
-    if not pending.cancelled():
-        pending.exception()
-    return cancelled
-
-
-class AsyncManagedClient:
+class AsyncManagedClient(ManagedObservations):
     """One active managed run, with nonblocking waits and scoped cancellation.
 
     Use async with, or await aclose(). The client binds to its first event loop.
@@ -78,9 +55,11 @@ class AsyncManagedClient:
         self._managed = ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                       poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,
                                       lease_policy=lease_policy)
+        self._observer = self._managed._observer
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending: Optional['asyncio.Future[SequenceResult]'] = None
         self._camera_pending: Set['asyncio.Future[CameraFrame]'] = set()
+        self._observation_pending: Set['asyncio.Future[Any]'] = set()
         self._closed = False
 
     def _event_loop(self) -> asyncio.AbstractEventLoop:
@@ -90,6 +69,21 @@ class AsyncManagedClient:
         elif self._loop is not loop:
             raise RuntimeError('Async managed client belongs to a different event loop')
         return loop
+
+    async def _observe(self, operation: Callable[[], _Result]) -> _Result:
+        self._event_loop()
+        if self._closed:
+            raise RuntimeError('Async managed client is closed')
+        pending = asyncio.ensure_future(self._managed._observe(operation))
+        self._observation_pending.add(pending)
+        try:
+            try:
+                return await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                await _drain(pending)
+                raise
+        finally:
+            self._observation_pending.discard(pending)
 
     async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Await one action and its cleanup; timeout includes queueing and preparation."""
@@ -158,6 +152,8 @@ class AsyncManagedClient:
         cancelled = await _drain(pending) if pending is not None else False
         for camera in tuple(self._camera_pending):
             cancelled = await _drain(camera) or cancelled
+        for observation in tuple(self._observation_pending):
+            cancelled = await _drain(observation) or cancelled
         if cancelled:
             raise asyncio.CancelledError()
 

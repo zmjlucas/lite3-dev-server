@@ -1,5 +1,6 @@
 """Managed execution contracts at the validated HTTP boundary; no robot I/O."""
 import copy
+import asyncio
 import io
 import json
 from pathlib import Path
@@ -14,7 +15,7 @@ from urllib.error import HTTPError, URLError
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
 from lite3_dev_server import DogAction, ManagedClient
-from tests.test_dev_client import Response, control_status, protocol_headers
+from tests.test_dev_client import Response, arm_operation, control_status, protocol_headers
 
 
 class ManagedEndpoint:
@@ -81,6 +82,19 @@ class ManagedEndpoint:
                         self.state['lease_active'] = False
                         self.lease = None
                 value = self.state
+            elif path == 'arm/state':
+                value = {'observed': True, 'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4},
+                         'gripper_position_deg': None, 'motion_enabled': True, 'reason': None,
+                         'sample_monotonic': 123.4}
+            elif path == 'arm/operation':
+                if body != {'id': 'operation-1'}:
+                    raise self.error(path, 404, 'Unknown arm operation')
+                value = arm_operation()
+            elif path == 'dog/action/status':
+                if body != {'id': 'action-1'}:
+                    raise self.error(path, 404, 'Unknown dog action')
+                value = dict(id='action-1', name='forward', speed=1.3, speed_level='medium',
+                             duration=1., phase='completed', reason=None, remaining_s=0.)
             elif path == 'control/acquire':
                 if self.lease is not None:
                     raise self.error(path, 409, 'Control is owned')
@@ -185,6 +199,38 @@ class ManagedClientTests(unittest.TestCase):
         self.addCleanup(worker.join, 1)
         self.addCleanup(client.cancel)
         return worker, outcome
+
+    def test_awaitable_observation_reads_state_and_operations_without_control(self):
+        client = self.client()
+        self.endpoint.state['dog']['speed_level'] = 'medium'
+
+        async def observe():
+            state = await client.get_status()
+            dog = await client.get_dog_status()
+            speed = await client.get_speed()
+            arm = await client.get_arm_status()
+            sample = await client.get_arm_state()
+            dog_action = await client.get_dog_action_status('action-1')
+            operation = await client.get_arm_operation('operation-1')
+            return state, dog, speed, arm, sample, dog_action, operation
+
+        state, dog, speed, arm, sample, dog_action, operation = asyncio.run(observe())
+        self.assertEqual((state['dog']['speed_level'], dog['speed_level'], speed),
+                         ('medium', 'medium', 'medium'))
+        self.assertEqual(arm['position_deg']['e'], 0)
+        self.assertTrue(sample['observed'])
+        self.assertEqual(sample['position_deg']['e'], 3)
+        self.assertIsNone(sample['gripper_position_deg'])
+        self.assertEqual(dog_action['id'], 'action-1')
+        self.assertEqual(operation['operation_id'], 'operation-1')
+        self.assertEqual(self.endpoint.acquisitions, 0)
+        self.assertEqual(self.endpoint.bodies('arm/state'), [{}])
+        self.assertEqual(self.endpoint.bodies('dog/action/status'), [{'id': 'action-1'}])
+        self.assertEqual(self.endpoint.bodies('arm/operation'), [{'id': 'operation-1'}])
+
+        client.close()
+        with self.assertRaises(RuntimeError):
+            asyncio.run(client.get_speed())
 
     def test_set_speed_sequence_uses_confirmed_level_without_standing_for_setter(self):
         self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')

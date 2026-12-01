@@ -8,7 +8,7 @@ from lite3_dev_server import (
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
-    SetSpeed, SetSpeedRequest, SpeedLevel, validate_speed_level,
+    SetSpeed, SetSpeedRequest, SpeedLevel, validate_speed_level, ArmState, ArmStatus, DogStatus,
 )
 from lite3_dev_server_tools.testing import simulated_server
 
@@ -273,6 +273,18 @@ def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLe
 async def async_speed_level_actions(robot: AsyncManagedClient, level: SpeedLevel) -> SequenceResult:
     await robot.setSpeed(level)
     return await robot.run_sequence([SetSpeed(), DogAction('backward')], policy='completed_only')
+
+
+async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedClient) -> None:
+    for observer in (robot, async_robot):
+        status: ControlStatus = await observer.get_status()
+        dog: DogStatus = await observer.get_dog_status()
+        gear: SpeedLevel = await observer.get_speed()
+        arm: ArmStatus = await observer.get_arm_status()
+        sample: ArmState = await observer.get_arm_state()
+        action: DogActionStatus = await observer.get_dog_action_status('action-id')
+        operation: ArmOperation = await observer.get_arm_operation('operation-id')
+        assert status and dog and gear and arm and sample and action and operation
 
 
 def logging_configuration() -> bool:

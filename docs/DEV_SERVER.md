@@ -430,6 +430,26 @@ The async client runs the shared HTTP/polling engine in the event loop's default
 
 Successful dog runs and completed multi-step sequences include the final stop instruction sequence. Hardware arm results report submitted targets as `commanded_unverified`. Timeout, fault, cancellation and uncertain outcomes retain the available server evidence, which may still show a stopping operation. All physical stop verification fields retain their existing meaning.
 
+### Managed observation
+
+Both `AsyncManagedClient` and `ManagedClient` provide awaitable observation methods. They require no control lease and can be used while an action is running:
+
+```python
+async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+    gear = await robot.get_speed()               # 'low', 'medium' or 'high'
+    dog = await robot.get_dog_status()          # includes feedback and action
+    arm_status = await robot.get_arm_status()   # metadata and cached feedback
+    arm_state = await robot.get_arm_state()      # requests an arm sample
+    print(gear, dog['feedback'], arm_status.get('cached_feedback'))
+    print(arm_state['observed'], arm_state['position_deg'])
+```
+
+`get_status()` returns the complete `ControlStatus`; `get_dog_status()` and `get_arm_status()` return its dog and arm sections from their own current snapshot. `get_speed()` returns the selected gear; measured physical speed is unavailable. `get_arm_state()` requests a fresh hardware sample when an arm gateway is available; inspect `observed` before treating positions as hardware feedback. Simulation returns `observed=False` and its simulated targets. Cached feedback includes freshness metadata when available. Angular positions ending in `_deg` are in degrees.
+
+Use `get_dog_action_status(action_id)` and `get_arm_operation(operation_id)` to inspect the corresponding operation ID. Unknown IDs and unavailable feedback raise `DevClientError`. Current protocol 2 hardware feedback contains the four arm angles and reports the gripper angle as unavailable.
+
+Observation uses a separate HTTP client with a five-second request timeout so a failed read does not alter the managed action's lease. Requests run in the executor; closing either client waits for accepted reads, and cancellation waits for the read to finish before propagating. Executor queueing and operating-system hostname resolution can extend that time. The arm gateway serializes hardware access, so concurrent live reads can wait behind arm operations. As with other asynchronous methods, `AsyncManagedClient` binds observations to its event loop. For `ManagedClient`, its action methods remain synchronous and its observation methods are awaited inside an event loop.
+
 ### Synchronous compatibility
 
 `ManagedClient` remains available for synchronous applications and existing callers. It accepts the same constructor arguments and action values and returns the same result types. Its `run()` and `run_sequence()` methods block the calling thread. Use `with` or `close()` for cleanup:

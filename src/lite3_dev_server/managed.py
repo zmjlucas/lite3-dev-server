@@ -4,6 +4,8 @@ Single actions use a private lease. Multi-step sequences retain one lease and
 schedule adjacent dog actions together. Uncertain results end execution.
 Software completion retains evidence about unverified physical stopping.
 """
+import asyncio
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 import math
 import threading
@@ -17,6 +19,8 @@ from .api import (
     ArmDiagnosticOperation, ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
     ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation, SpeedLevel,
 )
+from ._async_utils import drain
+from ._observations import ManagedObservations
 from .camera import CameraClient, CameraFrame
 from .client import DevClient, DevClientError
 from ._logging import flush_diagnostics
@@ -369,7 +373,7 @@ class _Step:
         return action is not None and action['id'] == self.action_id and action['phase'] in _TERMINAL
 
 
-class ManagedClient:
+class ManagedClient(ManagedObservations):
     """Run explicitly requested actions with bounded preparation, renewal and cleanup.
 
     `run_sequence` requires policy='completed_only' and retains one lease.
@@ -391,6 +395,9 @@ class ManagedClient:
         if lease_policy not in ('fail', 'wait'):
             raise ValueError('lease_policy must be fail or wait')
         self._client = DevClient(url, timeout=request_timeout)
+        # Serial observations can take longer than the motion heartbeat budget.
+        # A separate observer cannot alter the action client's ownership state.
+        self._observer = DevClient(url, timeout=5.0)
         self._camera = CameraClient(url)
         self._owner = owner
         self._request_timeout = request_timeout
@@ -400,7 +407,38 @@ class ManagedClient:
         self._condition = threading.Condition()
         self._active: Optional[_Execution] = None
         self._camera_active = 0
+        self._observations_active = 0
         self._closed = False
+
+    async def _observe(self, operation: Callable[[], _Response]) -> _Response:
+        loop = asyncio.get_running_loop()
+        with self._condition:
+            if self._closed:
+                raise RuntimeError('Managed client is closed')
+            self._observations_active += 1
+
+        def finished() -> None:
+            with self._condition:
+                self._observations_active -= 1
+                self._condition.notify_all()
+
+        def read() -> _Response:
+            try:
+                return operation()
+            finally:
+                finished()
+
+        try:
+            context = copy_context()
+            pending = loop.run_in_executor(None, context.run, read)
+        except BaseException:
+            finished()
+            raise
+        try:
+            return await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            await drain(pending)
+            raise
 
     def _request(self, execution: _Execution, path: str,
                  validate: Callable[[object], _Response],
@@ -1163,12 +1201,12 @@ class ManagedClient:
                 self._active.cancelled.set()
 
     def close(self) -> None:
-        """Cancel active motion and wait for its cleanup and camera requests."""
+        """Cancel active motion and wait for cleanup, camera and observation requests."""
         with self._condition:
             self._closed = True
             if self._active is not None:
                 self._active.cancelled.set()
-            while self._active is not None or self._camera_active:
+            while self._active is not None or self._camera_active or self._observations_active:
                 self._condition.wait()
 
     def __enter__(self) -> 'ManagedClient':
