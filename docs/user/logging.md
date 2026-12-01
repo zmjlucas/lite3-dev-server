@@ -4,13 +4,13 @@ Control and camera clients report the original failure through `DevClientError`,
 
 When an HTTP connection is refused, times out, loses its network connection, or fails name resolution, the SDK logs a diagnosis to stderr. It suggests checking the service and network route, and includes an SSH tunnel command for USB hotspot setups. The message is queued when the connection fails. Managed calls give pending diagnostics up to 50 ms to appear after cleanup. Concurrent writes to stderr can interleave with a traceback. The diagnosis is a possible explanation based on the exception; the SDK does not inspect the network route or start a tunnel.
 
-Replace `USER`, `ROBOT_IP`, and, when needed, `GATEWAY_IP` with the SSH account and addresses for your setup. Keep the tunnel terminal open. The launcher chooses the route automatically on macOS; `--jump USER@GATEWAY_IP` is available when a jump host is needed. Configure the client to use `http://127.0.0.1:18080` while using that tunnel.
+The diagnostic's SSH command is an example using `ysc@192.168.1.103` and the jump host `ysc@192.168.2.1`. Replace these with the SSH account and addresses for your setup. Keep the tunnel terminal open. The launcher chooses the route automatically on macOS; `--jump USER@GATEWAY_IP` is available when a jump host is needed. Configure the client to use `http://127.0.0.1:18080` while using that tunnel.
 
 A server rejection, such as a posture or lease conflict, retains the server's reason and does not trigger SSH advice. Response validation and TLS certificate failures also keep their own errors.
 
 ## Log output
 
-By default, warning and error logs go to stderr. Interactive terminals show colored log levels; redirected output is plain text. Set `NO_COLOR=1` to disable automatic colors.
+By default, warning and error logs go to stderr. On interactive terminals, diagnostic warning lines are yellow and their suggested solutions are green; redirected output is plain text. Set `NO_COLOR=1` to disable automatic colors. Suspicious arm angles use the same colors and remain Python `UserWarning` instances, so warning filters and capture continue to apply. Applications that configure their own warning formatter or handler control how those warnings are displayed.
 
 To see HTTP request events while developing:
 

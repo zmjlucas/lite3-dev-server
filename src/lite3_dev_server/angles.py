@@ -1,8 +1,42 @@
 """Explicit angular units for arm targets, speeds, and accelerations."""
 from dataclasses import dataclass
 import math
-from typing import List, Sequence, Union
+from typing import List, Optional, Sequence, Type, Union
 import warnings
+
+from ._logging import _color_diagnostic, _diagnostic_color_enabled
+
+
+class _AngleWarningText(str):
+    def _lite3_diagnostic_color(self) -> bool:
+        return _diagnostic_color_enabled()
+
+
+def _install_warning_formatter() -> None:
+    """Color our warnings while leaving warning filters and host hooks intact."""
+    original = warnings.formatwarning
+    if getattr(original, '_lite3_angle_formatter', False):
+        return
+    if original is not getattr(warnings, '_formatwarning_orig', original):
+        return
+
+    def formatwarning(message: Union[Warning, str], category: Type[Warning], filename: str, lineno: int,
+                      line: Optional[str] = None) -> str:
+        rendered = original(message, category, filename, lineno, line)
+        arguments = message.args if isinstance(message, Warning) else ()
+        text = arguments[0] if arguments else None
+        color_enabled = getattr(text, '_lite3_diagnostic_color', None)
+        if (callable(color_enabled) and
+                warnings.showwarning is getattr(warnings, '_showwarning_orig', None) and
+                color_enabled()):
+            return _color_diagnostic(rendered)
+        return rendered
+
+    setattr(formatwarning, '_lite3_angle_formatter', True)
+    warnings.formatwarning = formatwarning
+
+
+_install_warning_formatter()
 
 
 def _check_value(value: float, unit: str) -> None:
@@ -16,7 +50,13 @@ def _check_value(value: float, unit: str) -> None:
         raise ValueError('{} value must be a finite number'.format(unit))
     suspicious = abs(value) < math.pi / 4 if unit == 'Deg' else abs(value) > 4 * math.pi
     if suspicious:
-        warnings.warn('{}({}) has a suspicious magnitude; check the angle unit'.format(unit, value),
+        other_unit = 'Rad' if unit == 'Deg' else 'Deg'
+        other_name = 'radians' if unit == 'Deg' else 'degrees'
+        message = _AngleWarningText(
+            '{}({}) has a suspicious magnitude.\n\n'
+            'Possible Solution: check the angle unit; use {}(...) if the value is in {}.'
+            .format(unit, value, other_unit, other_name))
+        warnings.warn(message,
                       UserWarning, stacklevel=4)
 
 

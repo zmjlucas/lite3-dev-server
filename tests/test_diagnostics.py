@@ -1,0 +1,171 @@
+"""User-visible diagnostic messages and terminal colors."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class DiagnosticOutputTests(unittest.TestCase):
+    def run_script(self, source):
+        result = subprocess.run([sys.executable, '-B', '-c', textwrap.dedent(source)],
+                                cwd=str(ROOT), capture_output=True, text=True, timeout=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_http_connection_diagnosis_uses_requested_text_and_colors(self):
+        output = self.run_script('''
+            import io, json, logging, sys
+            from contextlib import redirect_stderr
+            from unittest.mock import patch
+            sys.path.insert(0, 'src')
+            import lite3_dev_server as sdk
+
+            class Refused:
+                def open(self, *args, **kwargs):
+                    raise ConnectionRefusedError('connection refused')
+
+            outputs = []
+            for color in (False, True):
+                sdk.configure_logging(color=color)
+                stream = io.StringIO()
+                with redirect_stderr(stream), patch('lite3_dev_server.client.build_opener', return_value=Refused()):
+                    try:
+                        sdk.DevClient('http://127.0.0.1:8080').status()
+                    except sdk.DevClientError as error:
+                        assert 'connection refused' in str(error)
+                    else:
+                        raise AssertionError('connection failure did not propagate')
+                    assert sdk.flush_logging(timeout=1)
+                outputs.append(stream.getvalue())
+            structured = io.StringIO()
+            logger = logging.getLogger('lite3_dev_server')
+            logger.handlers = [logging.StreamHandler(structured)]
+            with patch('lite3_dev_server.client.build_opener', return_value=Refused()):
+                try:
+                    sdk.DevClient('http://127.0.0.1:8080').status()
+                except sdk.DevClientError:
+                    pass
+                assert sdk.flush_logging(timeout=1)
+            outputs.append(structured.getvalue())
+            print(json.dumps(outputs))
+        ''')
+        plain, colored, structured = output
+        self.assertRegex(plain, r'^\d\d:\d\d:\d\d WARNING\s+lite3\.diagnostics: HTTP connection to http://127\.0\.0\.1:8080 failed\.')
+        self.assertIn('Possible Solution: check the server address, network route, and server availability.', plain)
+        self.assertIn('If you are using a USB connection for Hotspot Wi-fi, use the following command to open a SSH tunnel:', plain)
+        self.assertIn('  lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 --existing-only --url-only --local-port 18080', plain)
+        self.assertIn('Use http://127.0.0.1:18080 as the client URL while the tunnel is running.', plain)
+        self.assertNotIn('Add --jump', plain)
+        self.assertNotIn('\x1b[', plain)
+        self.assertRegex(colored, r'^\x1b\[33m\d\d:\d\d:\d\d WARNING\s+lite3\.diagnostics: HTTP connection to http://127\.0\.0\.1:8080 failed\.\x1b\[0m')
+        self.assertIn('\x1b[32mPossible Solution:', colored)
+        self.assertTrue(colored.endswith('\x1b[0m\n'), repr(colored))
+        self.assertIn('Possible Solution:', structured)
+        self.assertNotIn('\x1b[', structured)
+
+    def test_angle_warnings_keep_python_filtering_and_use_diagnostic_colors(self):
+        output = self.run_script('''
+            import io, json, sys, warnings
+            from contextlib import redirect_stderr
+            sys.path.insert(0, 'src')
+            import lite3_dev_server as sdk
+
+            sdk.configure_logging(color=True)
+            stream = io.StringIO()
+            with warnings.catch_warnings(), redirect_stderr(stream):
+                warnings.simplefilter('always')
+                sdk.Deg(0.5)
+                sdk.Rad(13)
+            with warnings.catch_warnings(record=True) as captured:
+                warnings.simplefilter('always')
+                sdk.Deg(0.5)
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                sdk.Deg(0.5)
+            with warnings.catch_warnings():
+                warnings.simplefilter('error')
+                try:
+                    sdk.Rad(13)
+                except UserWarning:
+                    promoted = True
+                else:
+                    promoted = False
+            print(json.dumps([stream.getvalue(), str(captured[0].message), promoted]))
+        ''')
+        colored, captured, promoted = output
+        self.assertEqual(colored.count('\x1b[33m'), 2)
+        self.assertEqual(colored.count('\x1b[32mPossible Solution:'), 2)
+        self.assertEqual(colored.count('\x1b[0m'), 4)
+        self.assertIn('Deg(0.5)', colored)
+        self.assertIn('Rad(13)', colored)
+        self.assertIn('Possible Solution:', captured)
+        self.assertNotIn('\x1b[', captured)
+        self.assertTrue(promoted)
+
+    def test_angle_warnings_respect_no_color_and_host_warning_formatting(self):
+        output = self.run_script('''
+            import io, json, os, sys, warnings
+            from contextlib import redirect_stderr
+            sys.path.insert(0, 'src')
+            import lite3_dev_server as sdk
+
+            class Terminal(io.StringIO):
+                def isatty(self): return True
+
+            sdk.configure_logging(color=None)
+            os.environ['NO_COLOR'] = '1'
+            stream = Terminal()
+            with warnings.catch_warnings(), redirect_stderr(stream):
+                warnings.simplefilter('always')
+                sdk.Deg(0.5)
+                warnings.warn('unrelated warning', UserWarning)
+            regular = warnings.formatwarning('another warning', UserWarning, 'example.py', 7)
+            del os.environ['NO_COLOR']
+            os.environ['TERM'] = 'xterm'
+            tty = Terminal()
+            with warnings.catch_warnings(), redirect_stderr(tty):
+                warnings.simplefilter('always')
+                sdk.Deg(0.5)
+            host_messages = []
+            with warnings.catch_warnings():
+                warnings.simplefilter('always')
+                warnings.showwarning = lambda message, *args, **kwargs: host_messages.append(str(message))
+                sdk.Deg(0.5)
+            print(json.dumps([stream.getvalue(), regular, tty.getvalue(), host_messages]))
+        ''')
+        no_color, regular, tty, host_messages = output
+        self.assertNotIn('\x1b[', no_color)
+        self.assertIn('Possible Solution:', no_color)
+        self.assertIn('UserWarning: unrelated warning', no_color)
+        self.assertIn('example.py:7: UserWarning: another warning', regular)
+        self.assertTrue(tty.startswith('\x1b[33m'), repr(tty))
+        self.assertIn('\x1b[32mPossible Solution:', tty)
+        self.assertTrue(tty.endswith('\x1b[0m\n'), repr(tty))
+        self.assertEqual(len(host_messages), 1)
+        self.assertNotIn('\x1b[', host_messages[0])
+
+        custom = self.run_script('''
+            import io, json, sys, warnings
+            from contextlib import redirect_stderr
+            warnings.formatwarning = lambda message, category, filename, lineno, line=None: 'host: {}\\n'.format(message)
+            sys.path.insert(0, 'src')
+            import lite3_dev_server as sdk
+            sdk.configure_logging(color=True)
+            stream = io.StringIO()
+            with warnings.catch_warnings(), redirect_stderr(stream):
+                warnings.simplefilter('always')
+                sdk.Deg(0.5)
+            print(json.dumps(stream.getvalue()))
+        ''')
+        self.assertTrue(custom.startswith('host: Deg(0.5)'), repr(custom))
+        self.assertIn('Possible Solution:', custom)
+        self.assertNotIn('\x1b[', custom)
+
+
+if __name__ == '__main__':
+    unittest.main()

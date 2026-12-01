@@ -42,7 +42,7 @@ lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 --existing-only --u
 
 ## Errors and logging
 
-HTTP connection failures produce a separate diagnosis on stderr, including SSH tunnel guidance for USB hotspot routes. Managed results and exceptions retain their original error reasons. Warnings and errors use colored levels in interactive terminals; redirected output stays plain text. To include HTTP request events, call `lite3_dev_server.configure_logging(level="DEBUG")`. See the [logging guide](docs/user/logging.md) for configuration and troubleshooting.
+HTTP connection failures produce a separate diagnosis on stderr, including SSH tunnel guidance for USB hotspot routes. Managed results and exceptions retain their original error reasons. In interactive terminals, diagnostic warning lines are yellow and suggested solutions are green; redirected output stays plain text. To include HTTP request events, call `lite3_dev_server.configure_logging(level="DEBUG")`. See the [logging guide](docs/user/logging.md) for configuration and troubleshooting.
 
 ## Documentation
 

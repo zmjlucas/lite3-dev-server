@@ -42,11 +42,12 @@ def diagnose_http_error(origin: Optional[str], error: BaseException) -> None:
     target = ' to ' + origin if origin else ''
     safe_log(
         _LOGGER, logging.WARNING,
-        'HTTP connection%s failed.\n'
-        'Possible solution: check the server address, network route, and server availability.\n'
-        'If a USB hotspot affects the route, start an SSH tunnel in another terminal:\n'
-        '  lite3-launcher view USER@ROBOT_IP --existing-only --url-only --local-port 18080\n'
-        'Add --jump USER@GATEWAY_IP if the route requires a jump host. '
+        'HTTP connection%s failed.\n\n'
+        'Possible Solution: check the server address, network route, and server availability.\n\n'
+        'If you are using a USB connection for Hotspot Wi-fi, use the following command '
+        'to open a SSH tunnel:\n\n'
+        '  lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 '
+        '--existing-only --url-only --local-port 18080\n\n'
         'Use http://127.0.0.1:18080 as the client URL while the tunnel is running.',
         target,
     )

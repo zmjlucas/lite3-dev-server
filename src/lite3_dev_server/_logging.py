@@ -24,6 +24,8 @@ _COLORS = {
     logging.ERROR: '\033[31m',
     logging.CRITICAL: '\033[1;31m',
 }
+_RESET = '\033[0m'
+_SOLUTION = '\n\nPossible Solution:'
 
 
 def _supports_color(stream: object) -> bool:
@@ -35,6 +37,18 @@ def _supports_color(stream: object) -> bool:
         return False
 
 
+def _color_diagnostic(text: str) -> str:
+    """Color the warning header and the solution, preserving trailing newlines."""
+    headline, separator, solution = text.partition(_SOLUTION)
+    if not separator:
+        return text
+    ending = '\n' if solution.endswith('\n') else ''
+    if ending:
+        solution = solution[:-1]
+    return ('\033[33m' + headline + _RESET + '\n\n\033[32mPossible Solution:' +
+            solution + _RESET + ending)
+
+
 class _Formatter(logging.Formatter):
     def __init__(self, color: bool) -> None:
         super().__init__('%(asctime)s %(levelname)-8s %(name)s: %(message)s', datefmt='%H:%M:%S')
@@ -43,10 +57,14 @@ class _Formatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         formatted = copy.copy(record)
         formatted.name = formatted.name.replace('lite3_dev_server', 'lite3', 1)
+        if (self._color and record.levelno == logging.WARNING and
+                record.name.endswith('lite3_dev_server.diagnostics') and
+                _SOLUTION in record.getMessage()):
+            return _color_diagnostic(super().format(formatted))
         if self._color:
             color = _COLORS.get(record.levelno, '')
             if color:
-                formatted.levelname = color + record.levelname + '\033[0m'
+                formatted.levelname = color + record.levelname + _RESET
         return super().format(formatted)
 
 
@@ -99,6 +117,13 @@ def _default_handler() -> _DefaultHandler:
 
 
 _HANDLER = _default_handler()
+
+
+def _diagnostic_color_enabled() -> bool:
+    """Use the same color preference for terminal warnings and SDK logs."""
+    return _supports_color(sys.stderr) if _HANDLER.color is None else _HANDLER.color
+
+
 _Event = Tuple[logging.Logger, int, str, Tuple[object, ...], IO[str], Context]
 
 
