@@ -48,14 +48,14 @@ The console labels the environment separately from control mode. It distinguishe
 
 The launcher captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
 
-After installing the Python package, use `lite3-deploy` to fetch upstream `main`, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, Git, `ssh` and `scp`. The perception host needs Python 3 and Bash. The command needs access to the upstream repository and the robot.
+After installing the Python package, use `lite3-deploy` to fetch the upstream branch, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, Git, `ssh` and `scp`. The perception host needs Python 3 and Bash. The command needs access to the upstream repository and the robot.
 
 ```bash
 lite3-deploy --dry-run
 lite3-deploy
 ```
 
-The dry run fetches upstream `main` and prints the deployment and restart commands. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
+The dry run fetches the selected branch and prints the deployment and restart commands. The branch defaults to `main`; use `--branch BRANCH` to select another upstream branch. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
 
 Deploy from the checkout:
 

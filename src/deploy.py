@@ -130,8 +130,8 @@ def deploy(args):
                        LITE3_DEPLOY_CONTROL_PATH=control_path)
 
             source = work / 'source'
-            LOG.info('Cloning %s (branch main)...', repository)
-            subprocess.run([git, 'clone', '--quiet', '--depth', '1', '--branch', 'main',
+            LOG.info('Cloning %s (branch %s)...', repository, args.branch)
+            subprocess.run([git, 'clone', '--quiet', '--depth', '1', '--branch', args.branch,
                             '--', repository, str(source)], env=env, check=True)
             revision = subprocess.check_output([git, '-C', str(source), 'rev-parse', 'HEAD'],
                                                text=True, env=env).strip()
@@ -239,6 +239,7 @@ def main(argv=None):
         'SSH and sudo can ask for passwords.'))
     parser.add_argument('--target', default='ysc@192.168.1.103', help='perception host SSH target')
     parser.add_argument('--jump', default='ysc@192.168.2.1', help='SSH jump host')
+    parser.add_argument('--branch', default='main', help='upstream Git branch to deploy (default: main)')
     parser.add_argument('--direct', dest='jump', action='store_const', const=None,
                         help='connect without a jump host')
     parser.add_argument('--dry-run', action='store_true', help='clone upstream and print planned commands')
