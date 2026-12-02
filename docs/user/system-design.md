@@ -1,25 +1,41 @@
-# 8. System design
+# System design
 
-## 8.1 Component map
+## Component map
 
-Add a diagram of the browser, SDK, HTTP service, robot, arm, and cameras.
+The client computer runs the Python SDK or command-line tools. The robot host runs the HTTP service. The service connects to dog control, the R5 arm, and the cameras.
 
-## 8.2 Request path
+!!! example "Image placeholder"
+    A component diagram with the browser, Python SDK, HTTP service, Lite3 dog, R5 arm, and camera sources. Label the network and device connections.
 
-Show how a request moves from a client through HTTP to the device modules.
+## Request path
 
-## 8.3 Control lifecycle
+The SDK sends an HTTP request to the service. `src/http_server.py` parses the request and sends it to `ControlApplication` in `src/application.py`. The application coordinates the control and device modules. The response gives the status or an error to the client.
 
-Add a diagram of lease acquisition, renewal, expiry, stop, and release.
+See the [HTTP contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#http-contract) for routes and response fields.
 
-## 8.4 Dog control and feedback
+## Control lifecycle
 
-Give the paths for UDP commands, state feedback, and posture transitions.
+The dog and arm share one time-limited control lease. The managed client gets the lease and renews it during an action. It releases the lease during cleanup. Lease expiry starts stop handling. A new lease is necessary for a new action.
 
-## 8.5 Arm control and feedback
+!!! example "Image placeholder"
+    A lifecycle diagram with lease acquisition, renewal, action, release, expiry, and stop handling. Show that a new lease is necessary after expiry.
 
-Show the serial and optional SSH paths for targets and joint feedback.
+A stop result gives the software lifecycle state. The result does not show that the robot stops. A sequence can have completed steps and an uncertain cleanup result.
 
-## 8.6 Camera capture
+## Dog control and feedback
 
-Give the roles of camera sources, capture sessions, frames, and shared viewer selection.
+The control service sends dog commands over UDP. The feedback listener receives state uploads from the configured dog host. Before a posture change or timed action, the service examines the current feedback. It continues to examine feedback during timed actions.
+
+`src/dog_transitions.py` manages posture and mode transitions. `src/dog_state.py` reads and classifies feedback. See the [dog action contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for limits and readiness conditions.
+
+## Arm control and feedback
+
+The arm gateway uses a local serial device or a fixed helper over SSH. The server sends target values and reads controller feedback through that gateway. The SDK exposes five joint names and returns angles in degrees.
+
+The first hardware action must give five absolute targets. The service keeps the last submitted targets for subsequent partial actions and jogs. See [R5 arm control](arm.md).
+
+## Camera capture
+
+The service discovers supported camera sources and maintains capture sessions. Each session holds the latest frame for one source. Use a camera kind or source ID for a direct SDK read.
+
+The shared source selection changes the default stream and snapshot for viewers. A direct frame read does not change that selection. See [Cameras](cameras.md) and the [camera source guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources).
