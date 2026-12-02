@@ -47,7 +47,8 @@ def main():
     run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3_dev_server'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--strict', 'src/testing.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
-         'src/application.py', 'src/control.py', 'src/arm_gateway.py', 'src/arm_actions.py'], cwd=ROOT)
+         'src/application.py', 'src/control.py', 'src/dog_transitions.py',
+         'src/arm_gateway.py', 'src/arm_actions.py'], cwd=ROOT)
 
     with tempfile.TemporaryDirectory(prefix='lite3-sdk-check-') as directory:
         temporary = Path(directory)

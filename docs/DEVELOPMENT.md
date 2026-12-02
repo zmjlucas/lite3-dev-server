@@ -251,6 +251,9 @@ src/application.py  Control and arm observation orchestration
 src/camera.py    Frame lifecycle, capture backends and camera controller
 src/camera_sources.py  Camera discovery and labels
 src/control.py   Control ownership, watchdog and UDP writer
+src/dog_transitions.py  Dog posture, gait and motion transitions
+src/dog_actions.py  Dog action parameters and retained results
+src/dog_state.py  Dog feedback and guarded posture writes
 src/arm_gateway.py  Local/SSH serial transport
 src/arm_motion.py   R5 hardware operations
 src/arm_actions.py  Timed simulated arm targets
@@ -267,7 +270,9 @@ tests/           Unit tests and the optional Chrome test
 
 Reserve `scripts/` for repository maintenance scripts. Runtime helpers belong in `src/remote/`. Offline camera inputs and browser fixtures belong in `tests/fixtures/` and are not deployed.
 
-HTTP requests reach `ControlApplication`, which coordinates `ControlService` and arm gateways. Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `build_info.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. Device modules keep Python 3.6 syntax and avoid runtime imports of the Python 3.8 SDK.
+HTTP requests reach `ControlApplication`, which coordinates `ControlService` and arm gateways. `DogTransitions` owns dog motion state and uses a private control context for shared authorization, scheduling, stop handling and guarded writes. `ControlService` owns the shared dog-and-arm lease, control lock and independently scheduled UDP writer. Guarded sends can re-enter expiry and invalidate a pending generation, so transitions check each packet before writing. Posture and mode writes acquire the control lock before the feedback lock.
+
+Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `build_info.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. Device modules keep Python 3.6 syntax and avoid runtime imports of the Python 3.8 SDK.
 
 Setuptools maps the runtime modules in `src/` to the installed `lite3_dev_server_tools` package. The SDK remains in `lite3_dev_server`. Both packages use the same distribution; runtime files have one source tree for installation and deployment.
 

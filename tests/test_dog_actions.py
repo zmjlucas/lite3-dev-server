@@ -29,7 +29,7 @@ class DogActionTests(unittest.TestCase):
     def start(self, service=None):
         service = service or self.service
         service._tick()
-        if service._drive_stage is not None:
+        if not any(service.status()['dog']['velocity'].values()):
             for _ in range(3):
                 self.clock.advance(.21)
                 if service._dog_state is not None:
