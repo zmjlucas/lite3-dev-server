@@ -16,12 +16,13 @@ from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, T
 from . import _records
 from .angles import Angle, Deg
 from ._wire import (
-    ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
+    ArmHardwareOperation, ArmJoint, ArmOperation,
     ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation, SpeedLevel,
 )
 from ._async_utils import drain
 from ._observations import ManagedObservations
-from ._camera import CameraClient, CameraFrame
+from ._camera import CameraClient
+from ._managed_camera import ManagedCamera
 from ._client import DevClient, DevClientError
 from ._logging import flush_diagnostics
 from ._validation import _validate_parameters, validate_arm_jog, validate_dog_action, validate_speed_level
@@ -432,7 +433,7 @@ class _Step:
         return action is not None and action['id'] == self.action_id and action['phase'] in _TERMINAL
 
 
-class ManagedClient(ManagedObservations):
+class ManagedClient(ManagedCamera, ManagedObservations):
     """Run explicitly requested actions with bounded preparation, renewal and cleanup.
 
     `run_sequence` requires policy='completed_only' and retains one lease.
@@ -516,18 +517,6 @@ class ManagedClient(ManagedObservations):
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
 
-    def get_camera_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
-        """Read a named camera without changing the viewer's selected source."""
-        with self._condition:
-            if self._closed:
-                raise RuntimeError('Managed client is closed')
-            self._camera_active += 1
-        try:
-            return self._camera.get_frame(kind, timeout=timeout)
-        finally:
-            with self._condition:
-                self._camera_active -= 1
-                self._condition.notify_all()
     def set_speed(self, level: SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
         return self.run(SetSpeed(level), timeout=timeout)
 

@@ -36,7 +36,7 @@ def parse_args(argv):
     parser.add_argument("--retry-camera", action="store_true",
                         help="retry failed capture every 5 seconds (used by the boot service)")
     parser.add_argument("--device", help="V4L2 RGB device path (required for --source v4l2)")
-    parser.add_argument("--wide-angle-host", metavar="IPV4", help="enable the motion host's vendor RTSP camera")
+    parser.add_argument("--wide-angle-host", metavar="IPV4", help="motion host's RTSP camera address (default: 192.168.1.120)")
     parser.add_argument("--env", choices=("dev", "dist"), default="dist",
                         help="project environment (default: dist, real hardware)")
     parser.add_argument("--simulate", action="store_true",
@@ -50,6 +50,8 @@ def parse_args(argv):
     parser.add_argument("--arm-device", default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")
     parser.add_argument("--arm-host", help="optional SSH host for the R5 serial gateway")
     options = parser.parse_args(argv)
+    if options.wide_angle_host is None and options.source in ("realsense", "v4l2"):
+        options.wide_angle_host = "192.168.1.120"
     if not 1 <= options.dog_state_port <= 65535:
         parser.error("--dog-state-port must be between 1 and 65535")
     if options.simulate and (options.env != "dev" or options.control_mode != "hardware"):

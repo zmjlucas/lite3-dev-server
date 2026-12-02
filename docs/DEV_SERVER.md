@@ -4,6 +4,8 @@ Dev Server centralizes camera streaming, Lite3 UDP commands and R5 serial feedba
 
 The camera viewer is at `/`; the control console is `/control`. The service runs from `~/lite3-dev-server/` as `lite3-dev-server.service`. ROS mode uses the external camera-only `web_video_server`.
 
+The native server prepares the depth, arm and wide-angle cameras in the background. A direct camera read returns the latest available frame and waits for the first frame when a capture is starting. See [camera reads and source selection](CAMERA_STREAM.md#python-camera-sdk).
+
 ## Default robot connection
 
 | Setting | Default |

@@ -11,7 +11,7 @@ import time
 from types import TracebackType
 from typing import Callable, Dict, Iterator, Literal, Mapping, NoReturn, Optional, Type, TypeVar, Union, cast
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from . import _records
@@ -27,14 +27,6 @@ _HTTPResponse = Union[HTTPResponse, HTTPError]
 _FAILURES = (URLError, OSError, HTTPException, ValueError, RecursionError)
 _MAX_JSON = 65536
 _MAX_HEADERS = 8192
-
-
-class _CameraKindMismatch(Exception):
-    """The current capture belongs to another named camera."""
-
-
-class _CaptureNotActive(Exception):
-    """A source-addressed capture has not started or its identity changed."""
 
 
 def _response_status(response: _HTTPResponse) -> int:
@@ -60,6 +52,13 @@ class CameraFrameUnavailable(CameraClientError):
     def __init__(self, health: CameraHealth) -> None:
         super().__init__(health['error'] or 'Camera frame unavailable: ' + health['status'], 503)
         self.health = health
+
+
+def _camera_timeout(timeout: float) -> float:
+    if (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or
+            not math.isfinite(timeout) or not 0 < timeout <= 60):
+        raise ValueError('Camera timeout must be finite, positive and at most 60 seconds')
+    return float(timeout)
 
 
 @dataclass(frozen=True)
@@ -103,7 +102,7 @@ def _content_type(headers: Message, expected: str) -> None:
         raise ValueError('Expected ' + expected + ' response')
 
 
-def _read_bounded(response: _HTTPResponse, maximum: int) -> bytes:
+def _read_bounded(response: _HTTPResponse, maximum: int, deadline: Optional[float] = None) -> bytes:
     expected = None
     if response.headers.get_all('Content-Length') is not None:
         length = _single_header(response.headers, 'Content-Length')
@@ -112,7 +111,18 @@ def _read_bounded(response: _HTTPResponse, maximum: int) -> bytes:
         expected = int(length)
     data = bytearray()
     while len(data) <= maximum:
-        chunk = response.read(min(65536, maximum + 1 - len(data)))
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('Timed out waiting for the camera frame')
+            underlying = response.fp if isinstance(response, HTTPError) else response
+            stream = getattr(underlying, 'fp', None)
+            sock = getattr(getattr(stream, 'raw', None), '_sock', None)
+            if sock is not None:
+                sock.settimeout(remaining)
+            chunk = getattr(response, 'read1', response.read)(min(65536, maximum + 1 - len(data)))
+        else:
+            chunk = response.read(min(65536, maximum + 1 - len(data)))
         if not chunk:
             if expected is not None and len(data) != expected:
                 raise IncompleteRead(bytes(data), expected - len(data))
@@ -121,9 +131,9 @@ def _read_bounded(response: _HTTPResponse, maximum: int) -> bytes:
     raise ValueError('Camera response exceeds the size limit')
 
 
-def _read_json(response: _HTTPResponse) -> object:
+def _read_json(response: _HTTPResponse, deadline: Optional[float] = None) -> object:
     _content_type(response.headers, 'application/json')
-    raw = _read_bounded(response, _MAX_JSON)
+    raw = _read_bounded(response, _MAX_JSON, deadline)
     return json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_json_object,
                       parse_constant=_parse_json_float, parse_float=_parse_json_float)
 
@@ -253,7 +263,6 @@ class CameraClient:
         self.max_frame_bytes = max_frame_bytes
         self.max_depth_bytes = max_depth_bytes
         self._opener = build_opener(ProxyHandler({}), _NoRedirect())
-        self._source_ids: Dict[CameraKind, str] = {}
 
     def _open(self, path: str, accept: str,
               body: Optional[Mapping[str, object]] = None,
@@ -318,24 +327,18 @@ class CameraClient:
         """
         if not isinstance(source_id, str) or not 1 <= len(source_id) <= 128:
             raise ValueError('Select a camera id from the current source list (1 to 128 characters)')
-        catalog = self._json('/source', _records.camera_sources, {'id': source_id})
-        selected = next((source for source in catalog['sources'] if source['id'] == source_id), None)
-        if selected is not None:
-            kind = selected.get('kind')
-            if kind in ('wide_angle', 'arm', 'depth'):
-                self._source_ids[kind] = source_id
-        return catalog
+        return self._json('/source', _records.camera_sources, {'id': source_id})
 
     def _image_response(self, path: str, content_type: str,
-                        request_timeout: Optional[float] = None) -> _HTTPResponse:
-        response = self._open(path, content_type, request_timeout=request_timeout)
+                        request_timeout: Optional[float] = None, *,
+                        body: Optional[Mapping[str, object]] = None,
+                        deadline: Optional[float] = None) -> _HTTPResponse:
+        response = self._open(path, content_type, body=body, request_timeout=request_timeout)
         try:
-            if path == '/frame' and _response_status(response) == 404:
-                raise CameraClientError('Named camera frames require a server update', 404)
-            if path.startswith('/frames/') and _response_status(response) == 404:
-                raise _CaptureNotActive()
+            if path == '/frame/read' and _response_status(response) == 404:
+                raise CameraClientError('Direct camera frames require a server update', 404)
             if _response_status(response) != 200:
-                _raise_rejection(_read_json(response), _response_status(response), frame=True)
+                _raise_rejection(_read_json(response, deadline), _response_status(response), frame=True)
             _content_type(response.headers, content_type)
             return response
         except BaseException as error:
@@ -360,16 +363,24 @@ class CameraClient:
                 raise CameraClientError('Camera snapshot failed: ' + str(error),
                                         _response_status(response)) from None
 
-    def _frame(self, expected_kind: CameraKind, source_id: Optional[str] = None,
-               request_timeout: Optional[float] = None) -> CameraFrame:
-        path = '/frame' if source_id is None else '/frames/' + quote(source_id, safe='')
-        with self._image_response(path, 'application/x-lite3-camera-frame', request_timeout) as response:
+    def _frame(self, expected_kind: Optional[CameraKind], source_id: Optional[str],
+               timeout: float, deadline: float) -> CameraFrame:
+        body: Dict[str, object] = {'timeout': timeout}
+        if expected_kind is not None:
+            body['kind'] = expected_kind
+        else:
+            body['source_id'] = source_id
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CameraClientError('Timed out waiting for the camera frame')
+        with self._image_response('/frame/read', 'application/x-lite3-camera-frame', remaining,
+                                  body=body, deadline=deadline) as response:
             try:
                 kind_text = _single_header(response.headers, 'X-Camera-Kind')
                 if kind_text not in ('', 'wide_angle', 'arm', 'depth'):
                     raise ValueError('Unknown camera kind')
-                if kind_text != expected_kind:
-                    raise _CameraKindMismatch()
+                if expected_kind is not None and kind_text != expected_kind:
+                    raise ValueError('Camera source returned a different kind')
                 kind = cast(Optional[CameraKind], kind_text or None)
                 response_source_id = _single_header(response.headers, 'X-Camera-Source-Id') or None
                 if source_id is not None and response_source_id != source_id:
@@ -380,7 +391,7 @@ class CameraClient:
                 image_length = int(length)
                 if not 0 < image_length <= self.max_frame_bytes:
                     raise ValueError('Invalid or oversized image')
-                data = _read_bounded(response, self.max_frame_bytes + self.max_depth_bytes)
+                data = _read_bounded(response, self.max_frame_bytes + self.max_depth_bytes, deadline)
                 if len(data) < image_length:
                     raise ValueError('Truncated image')
                 raw_depth = data[image_length:]
@@ -398,111 +409,37 @@ class CameraClient:
                     depth = DepthFrame(raw_depth, width, height, scale)
                 elif raw_depth:
                     raise ValueError('Unexpected bytes after camera image')
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Timed out waiting for the camera frame')
                 return CameraFrame(data[:image_length], kind, response_source_id, depth)
             except _FAILURES as error:
+                if isinstance(error, TimeoutError) or time.monotonic() >= deadline:
+                    raise CameraClientError('Timed out waiting for the camera frame',
+                                            _response_status(response)) from None
                 diagnose_http_error(self.url, error)
                 raise CameraClientError('Invalid camera frame: ' + str(error),
                                         _response_status(response)) from None
 
-    @staticmethod
-    def _require_depth(frame: CameraFrame) -> CameraFrame:
-        if frame.kind == 'depth' and frame.depth is None:
+    def get_frame(self, kind: Optional[CameraKind] = None, *, source_id: Optional[str] = None,
+                  timeout: float = 10.0) -> CameraFrame:
+        """Read the latest frame by kind or source ID without changing the viewer."""
+        if (kind is None) == (source_id is None):
+            raise ValueError('Choose one camera kind or source ID')
+        if kind is not None and kind not in ('wide_angle', 'arm', 'depth'):
+            raise ValueError('Camera kind must be wide_angle, arm, or depth')
+        if source_id is not None and (not isinstance(source_id, str) or not 1 <= len(source_id) <= 128):
+            raise ValueError('Camera source ID must contain 1 to 128 characters')
+        timeout = _camera_timeout(timeout)
+        deadline = time.monotonic() + timeout
+        try:
+            frame = self._frame(kind, source_id, timeout, deadline)
+        except CameraFrameUnavailable as error:
+            if source_id is not None and error.health['source_id'] not in (None, source_id):
+                raise CameraClientError('Camera source identity changed', error.status) from None
+            raise
+        if kind == 'depth' and frame.depth is None:
             raise CameraClientError('Depth data is unavailable; check the RealSense configuration and server logs')
         return frame
-
-    def _activate_source(self, source_id: str) -> None:
-        try:
-            self._json('/capture', _records.camera_sources, {'id': source_id})
-        except CameraClientError as error:
-            if error.status == 404:
-                raise CameraClientError('Concurrent camera frames require a server update', 404) from None
-            raise
-
-    def get_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
-        """Get a named frame, starting and reusing its independent capture.
-
-        timeout bounds the wait for a newly activated camera to start. Socket
-        operations retain this client's own timeout. Viewer selection is unchanged.
-        """
-        if kind not in ('wide_angle', 'arm', 'depth'):
-            raise ValueError('Camera kind must be wide_angle, arm, or depth')
-        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or
-                not math.isfinite(timeout) or not 0 < timeout <= 60):
-            raise ValueError('Camera startup timeout must be finite, positive and at most 60 seconds')
-        source_id = self._source_ids.get(kind)
-        if source_id is not None:
-            try:
-                return self._require_depth(self._frame(kind, source_id))
-            except _CaptureNotActive:
-                self._source_ids.pop(kind, None)
-                source_id = None
-            except _CameraKindMismatch:
-                raise CameraClientError('Camera source returned a different kind') from None
-            except CameraFrameUnavailable as error:
-                if error.health['source_id'] != source_id:
-                    raise CameraClientError('Camera source identity changed') from None
-                if error.health['status'] != 'starting':
-                    try:
-                        self._activate_source(source_id)
-                    except CameraClientError as activation_error:
-                        if activation_error.status != 400:
-                            raise
-                        self._source_ids.pop(kind, None)
-                        source_id = None
-        if source_id is None:
-            try:
-                frame = self._frame(kind)
-            except (CameraFrameUnavailable, _CameraKindMismatch):
-                frame = None
-            if frame is not None:
-                if frame.source_id is not None:
-                    self._source_ids[kind] = frame.source_id
-                return self._require_depth(frame)
-
-            catalog = self.sources()
-            matches = [source for source in catalog['sources'] if source.get('kind') == kind]
-            available = [source for source in matches if source['available']]
-            if len(available) > 1:
-                raise CameraClientError('Multiple {} cameras found; select one explicitly'.format(kind))
-            if not available:
-                reason = next((source['error'] for source in matches if source['error']), None)
-                raise CameraClientError(reason or 'No available {} camera was found'.format(kind))
-            source = available[0]
-            if kind == 'depth' and source['backend'] != 'realsense':
-                raise CameraClientError('Depth data requires the RealSense backend on the server')
-            source_id = source['id']
-            self._activate_source(source_id)
-            self._source_ids[kind] = source_id
-
-        deadline = time.monotonic() + timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind))
-            try:
-                frame = self._frame(kind, source_id, request_timeout=min(self.timeout, remaining))
-            except _CaptureNotActive:
-                # The initially unidentified capture may have resolved to another source.
-                self._activate_source(source_id)
-            except _CameraKindMismatch:
-                raise CameraClientError('Camera source returned a different kind') from None
-            except CameraFrameUnavailable as error:
-                if error.health['source_id'] != source_id:
-                    raise CameraClientError('Camera source identity changed') from None
-                if error.health['status'] != 'starting':
-                    raise
-            except CameraClientError:
-                if time.monotonic() >= deadline:
-                    raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind)) from None
-                raise
-            else:
-                if time.monotonic() >= deadline:
-                    raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind))
-                return self._require_depth(frame)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise CameraClientError('Timed out waiting for the {} camera to start'.format(kind))
-            time.sleep(min(.05, remaining))
 
     def stream(self) -> CameraStream:
         """Open an MJPEG iterator. Use ``with camera.stream() as frames: ...``."""

@@ -1,0 +1,59 @@
+"""The camera read deadline also covers a slow frame transfer."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
+import threading
+import time
+import unittest
+
+from src import lite3_dev_server as sdk
+
+
+class SlowCameraHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers['Content-Length']))
+        self.send_response(200)
+        self.send_header('X-Lite3-Camera-Protocol', '1')
+        self.send_header('Content-Type', 'application/x-lite3-camera-frame')
+        self.send_header('X-Camera-Kind', 'arm')
+        self.send_header('X-Camera-Source-Id', 'arm')
+        self.send_header('X-Camera-Image-Length', '40')
+        self.send_header('Content-Length', '40')
+        self.end_headers()
+        self.server.started.set()
+        try:
+            for _ in range(40):
+                self.wfile.write(b'x')
+                self.wfile.flush()
+                time.sleep(.02)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+class SlowCameraServer(ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+
+
+class CameraDeadlineTests(unittest.TestCase):
+    def test_read_deadline_bounds_a_continuously_slow_frame_transfer(self):
+        http = SlowCameraServer(('127.0.0.1', 0), SlowCameraHandler)
+        http.started = threading.Event()
+        worker = threading.Thread(target=http.serve_forever, kwargs={'poll_interval': .001}, daemon=True)
+        worker.start()
+        try:
+            client = sdk.CameraClient('http://127.0.0.1:{}'.format(http.server_port))
+            before = time.monotonic()
+            with self.assertRaisesRegex(sdk.CameraClientError, '[Tt]imed out'):
+                client.get_frame('arm', timeout=.05)
+            self.assertTrue(http.started.is_set())
+            self.assertLess(time.monotonic() - before, .4)
+        finally:
+            http.shutdown()
+            http.server_close()
+            worker.join(1)
+
+
+if __name__ == '__main__':
+    unittest.main()

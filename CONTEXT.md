@@ -1,8 +1,11 @@
 # Lite3 Development Control
 
-This context covers shared control and observation of the Lite3 dog and R5 arm.
+This context covers shared control and observation of the Lite3 dog and R5 arm, including camera capture.
 
 ## Language
+
+**Capture session**:
+The server's shared capture of one camera source, including its latest frame and lifetime. A session can start before the source identity is known.
 
 **Control lease**:
 Time-limited exclusive ownership of robot control, shared by the dog and R5 arm. Expiry revokes ownership and starts stop handling.

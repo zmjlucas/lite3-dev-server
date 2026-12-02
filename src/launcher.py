@@ -592,7 +592,7 @@ def parser():
             command.add_argument("--depth", action="store_true", help="show a RealSense depth preview with false colors")
             command.add_argument("--serial", help="RealSense serial number")
             command.add_argument("--device", type=video_device, help="confirmed V4L2 RGB device path on the perception host")
-            command.add_argument("--wide-angle-host", metavar="IPV4", help="enable the motion host's vendor RTSP camera")
+            command.add_argument("--wide-angle-host", metavar="IPV4", help="motion host's RTSP camera address (default: 192.168.1.120)")
             command.add_argument("--width", type=bounded_int(1, 4096))
             command.add_argument("--height", type=bounded_int(1, 2160))
             command.add_argument("--fps", type=bounded_int(1, 60))

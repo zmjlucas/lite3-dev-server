@@ -376,8 +376,12 @@ class ManagedClient(_Observations):
         steps = tuple(_wire_action(action) for action in actions)
         return _sequence_result(_call(lambda: self._managed.run_sequence(steps, policy=policy, timeout=timeout)))
 
-    def get_camera_frame(self, kind: api.CameraKind, *, timeout: float = 10.0) -> CameraFrame:
-        return _call(lambda: self._managed.get_camera_frame(kind, timeout=timeout))
+    def get_camera_frame(self, kind: Optional[api.CameraKind] = None, *, source_id: Optional[str] = None,
+                         timeout: float = 10.0) -> CameraFrame:
+        return _call(lambda: self._managed.get_camera_frame(kind, source_id=source_id, timeout=timeout))
+
+    def camera_sources(self) -> api.CameraSourceCatalog:
+        return from_wire(api.CameraSourceCatalog, _call(self._managed.camera_sources))
 
     def set_speed(self, level: api.SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
         return self.run(SetSpeed(level), timeout=timeout)
@@ -428,8 +432,12 @@ class AsyncManagedClient(_Observations):
         steps = tuple(_wire_action(action) for action in actions)
         return _sequence_result(await _await(self._managed.run_sequence(steps, policy=policy, timeout=timeout)))
 
-    async def get_camera_frame(self, kind: api.CameraKind, *, timeout: float = 10.0) -> CameraFrame:
-        return await _await(self._managed.get_camera_frame(kind, timeout=timeout))
+    async def get_camera_frame(self, kind: Optional[api.CameraKind] = None, *, source_id: Optional[str] = None,
+                               timeout: float = 10.0) -> CameraFrame:
+        return await _await(self._managed.get_camera_frame(kind, source_id=source_id, timeout=timeout))
+
+    async def camera_sources(self) -> api.CameraSourceCatalog:
+        return from_wire(api.CameraSourceCatalog, await _await(self._managed.camera_sources()))
 
     async def set_speed(self, level: api.SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
         return await self.run(SetSpeed(level), timeout=timeout)
@@ -517,8 +525,9 @@ class CameraClient:
     def snapshot(self) -> bytes:
         return _call(self._client.snapshot)
 
-    def get_frame(self, kind: api.CameraKind, *, timeout: float = 10.0) -> CameraFrame:
-        return _call(lambda: self._client.get_frame(kind, timeout=timeout))
+    def get_frame(self, kind: Optional[api.CameraKind] = None, *, source_id: Optional[str] = None,
+                  timeout: float = 10.0) -> CameraFrame:
+        return _call(lambda: self._client.get_frame(kind, source_id=source_id, timeout=timeout))
 
     def stream(self) -> CameraStream:
         return _call(self._client.stream)

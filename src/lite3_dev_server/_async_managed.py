@@ -3,6 +3,7 @@ import asyncio
 from contextvars import copy_context
 from functools import partial
 import sys
+import time
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
@@ -10,8 +11,8 @@ from ._managed import (ActionResult, DogPosture, SetSpeed, LeasePolicy, ManagedA
                       SequencePolicy, SequenceResult, _SetAutonomous)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
-from ._wire import CameraKind, SpeedLevel
-from ._camera import CameraFrame
+from ._wire import CameraKind, CameraSourceCatalog, SpeedLevel
+from ._camera import CameraClientError, CameraFrame, _camera_timeout
 
 
 if TYPE_CHECKING:
@@ -94,23 +95,41 @@ class AsyncManagedClient(ManagedObservations):
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
 
-    async def get_camera_frame(self, kind: CameraKind, *, timeout: float = 10.0) -> CameraFrame:
+    async def get_camera_frame(self, kind: Optional[CameraKind] = None, *, source_id: Optional[str] = None,
+                               timeout: float = 10.0) -> CameraFrame:
         """Read a named camera without blocking the event loop."""
         loop = self._event_loop()
         if self._closed:
             raise RuntimeError('Async managed client is closed')
+        timeout = _camera_timeout(timeout)
+        deadline = time.monotonic() + timeout
         context = copy_context()
         pending = loop.run_in_executor(None, context.run,
-                                       partial(self._managed.get_camera_frame, kind, timeout=timeout))
+                                       partial(self._managed.get_camera_frame, kind, source_id=source_id,
+                                               timeout=timeout, _deadline=deadline))
         self._camera_pending.add(pending)
+
+        def completed(worker: 'asyncio.Future[CameraFrame]') -> None:
+            self._camera_pending.discard(worker)
+            if not worker.cancelled():
+                worker.exception()
+
+        pending.add_done_callback(completed)
         try:
             try:
-                return await asyncio.shield(pending)
+                return await asyncio.wait_for(asyncio.shield(pending), max(0.0, deadline - time.monotonic()))
+            except asyncio.TimeoutError:
+                raise CameraClientError('Timed out waiting for the camera frame') from None
             except asyncio.CancelledError:
                 await _drain(pending)
                 raise
         finally:
-            self._camera_pending.discard(pending)
+            if pending.done():
+                self._camera_pending.discard(pending)
+
+    async def camera_sources(self) -> CameraSourceCatalog:
+        """Read the camera source catalog without blocking the event loop."""
+        return await self._observe(self._managed.camera_sources)
 
     async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                            timeout: float = 60.0) -> SequenceResult:

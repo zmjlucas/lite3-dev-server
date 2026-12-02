@@ -246,12 +246,18 @@ def read_depth(camera: CameraClient, robot: ManagedClient) -> Optional[float]:
     assert image
     other: CameraFrame = robot.get_camera_frame('arm')
     assert other.image
+    by_id: CameraFrame = robot.get_camera_frame(source_id='camera-id')
+    catalog: CameraSourceCatalog = robot.camera_sources()
+    assert by_id.image and catalog.sources
     depth: Optional[DepthFrame] = frame.depth
     return None if depth is None else depth.distance_m(0, 0)
 
 
 async def read_async_camera(robot: AsyncManagedClient) -> bytes:
     frame: CameraFrame = await robot.get_camera_frame('wide_angle')
+    other: CameraFrame = await robot.get_camera_frame(source_id='camera-id')
+    catalog: CameraSourceCatalog = await robot.camera_sources()
+    assert other.image and catalog.sources
     return frame.image
 def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLevel) -> SequenceResult:
     validate_speed_level(level)

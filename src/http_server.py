@@ -158,7 +158,10 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             self._stream(frames, frame, sequence, health["generation"])
 
     def _camera_frame(self, frames):
-        health, kind, image, depth = frames.frame_data()
+        self._camera_frame_data(frames.frame_data())
+
+    def _camera_frame_data(self, data):
+        health, kind, image, depth = data
         if image is None:
             self._json(503, health)
             return
@@ -195,7 +198,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             self._control_post()
             return
         path = self.path.partition("?")[0]
-        if path not in ("/source", "/capture"):
+        if path not in ("/source", "/capture", "/frame/read"):
             self._json(404, {"error": "Not found"})
             return
         lengths = self.headers.get_all("Content-Length", [])
@@ -214,20 +217,34 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             if len(body) != size:
                 raise ValueError("Incomplete selection request")
             selection = json.loads(body.decode("utf-8"))
-            if (not isinstance(selection, dict) or set(selection) != {"id"}
-                    or not isinstance(selection["id"], str) or not 1 <= len(selection["id"]) <= 128):
-                raise ValueError("Select a camera id from the current source list")
             controller = getattr(self.server, "controller", None)
             if controller is None:
                 raise RuntimeError("Camera selection is unavailable in this server")
-            catalog = (controller.select(selection["id"]) if path == "/source"
-                       else controller.activate(selection["id"]))
+            if path == "/frame/read":
+                if not isinstance(selection, dict) or set(selection) not in (
+                        {"kind", "timeout"}, {"source_id", "timeout"}):
+                    raise ValueError("Choose one camera kind or source ID and a timeout")
+                result = controller.read_frame(kind=selection.get("kind"), source_id=selection.get("source_id"),
+                                               timeout=selection["timeout"])
+                if selection.get("kind") == "depth" and result[2] is not None and result[3] is None:
+                    raise RuntimeError("Depth data is unavailable; check the RealSense configuration and server logs")
+            else:
+                if (not isinstance(selection, dict) or set(selection) != {"id"}
+                        or not isinstance(selection["id"], str) or not 1 <= len(selection["id"]) <= 128):
+                    raise ValueError("Select a camera id from the current source list")
+                result = (controller.select(selection["id"]) if path == "/source"
+                          else controller.activate(selection["id"]))
         except (ValueError, UnicodeError, RecursionError) as error:
             self._json(400, {"error": str(error)})
+        except TimeoutError as error:
+            self._json(504, {"error": str(error)})
         except (OSError, RuntimeError) as error:
             self._json(409, {"error": str(error)})
         else:
-            self._json(200, catalog)
+            if path == "/frame/read":
+                self._camera_frame_data(result)
+            else:
+                self._json(200, result)
 
     def _control_post(self):
         action = self.path.partition("?")[0][5:]

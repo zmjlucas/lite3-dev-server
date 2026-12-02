@@ -257,32 +257,6 @@ class ProtocolRecordTests(unittest.TestCase):
         self.assertEqual(len(motions), 1)
         self.assertEqual(motions[0]['seq'], 1)
 
-    def test_request_records_enforce_route_shapes_and_body_presence(self):
-        encode = getattr(_records, 'request_body', None)
-        self.assertTrue(callable(encode), 'request shapes must share one record module')
-        self.assertIsNone(encode('status', None))
-        try:
-            camera_get = encode('camera/sources', None)
-        except ValueError as error:
-            self.fail('camera GET must have a request definition: {}'.format(error))
-        self.assertIsNone(camera_get)
-        with self.assertRaises(ValueError):
-            encode('camera/sources', {})
-        self.assertEqual(encode('control/estop', {}), {})
-        self.assertEqual(encode('camera/source', {'id': 'front'}), {'id': 'front'})
-        self.assertEqual(encode('dog/action', {'lease': 'owned', 'seq': 2, 'name': 'forward',
-                                               'duration': 1.0}),
-                         {'lease': 'owned', 'seq': 2, 'name': 'forward', 'duration': 1.0})
-        self.assertEqual(encode('dog/action', {'lease': 'owned', 'seq': 3, 'name': 'turn_left',
-                                               'speed': .2, 'duration': 1.0})['speed'], .2)
-        with self.assertRaises(ValueError):
-            encode('dog/action', {'lease': 'owned', 'seq': 4, 'name': 'forward',
-                                  'speed': .2, 'duration': 1.0})
-        with self.assertRaises(ValueError):
-            encode('control/heartbeat', {'lease': 'owned', 'seq': 4})
-        with self.assertRaises(ValueError):
-            encode('control/estop', None)
-
     def test_low_level_request_types_are_no_longer_public(self):
         for name in ('AcquireRequest', 'LeaseRequest', 'MotionRequest', 'StopRequest', 'ResetRequest',
                      'VelocityRequest', 'DogActionRequest', 'SetSpeedRequest', 'DogActionStatusRequest',

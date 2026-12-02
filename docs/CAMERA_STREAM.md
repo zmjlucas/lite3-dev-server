@@ -173,7 +173,7 @@ Local discovery offers supported D435i RGB and SXW USB Camera capture nodes. Aux
 
 Discovery queries capabilities and reads Linux process descriptors without starting capture or stopping other applications. The server ignores its own descriptors so shared viewers can keep using its capture. An external handle on a camera's video interfaces or USB device is conservatively treated as in use. If capability probing fails, sysfs must identify the RGB capture interface; unidentified nodes stay excluded. Process inspection depends on Linux permissions, and another application can acquire a camera after a refresh, so capture may still report a later error.
 
-Each requested camera has its own capture task and latest frame. Selecting another source changes the default stream and snapshot for viewers; existing viewer streams reconnect to the new selection. Previously started cameras keep capturing and can be reused by named SDK calls. Each capture runs until the server stops or the source is restarted after an error. A blocked driver prevents that source from reopening while other sources continue operating.
+The server starts the configured camera and prepares the arm and wide-angle cameras in the background. Each camera has its own capture task and latest frame. HTTP requests remain available while cameras start. A blocked driver affects its own capture; the other cameras can continue operating. Selecting another source changes the default stream and snapshot for viewers. Existing viewer streams reconnect to the new selection. Captures remain available for direct SDK reads until the server stops or the source is restarted after an error.
 
 The SXW arm camera uses V4L2 with MJPG input. A V4L2 session uses YUYV for D435i RGB. A session launched with `--backend realsense` uses the RealSense SDK for D435i and restores its original `--depth` setting when switching back to D435i. The dropdown applies to this server's RealSense/V4L2 viewer. ROS mode uses the external topic viewer.
 
@@ -181,7 +181,7 @@ If a selection fails, read the source error and check the connection, permission
 
 ### Python camera SDK
 
-Install the SDK from this checkout with `python -m pip install .` (Python 3.8+). `CameraClient` uses the existing camera HTTP endpoints and standard-library networking. It connects directly to the configured HTTP(S) origin, with redirects and environment proxies disabled. You can use the LAN address below or an existing tunnel at `http://127.0.0.1:18080`.
+Install the SDK from this checkout with `python -m pip install .` (Python 3.8+). `CameraClient` uses standard-library networking and connects directly to the configured HTTP(S) origin. Redirects and environment proxies are disabled.
 
 The managed clients provide the same named frame call for each camera:
 
@@ -192,7 +192,7 @@ from PIL import Image  # Optional: pip install Pillow
 from lite3_dev_server import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
         wide, arm, front = await asyncio.gather(
             robot.get_camera_frame("wide_angle"),
             robot.get_camera_frame("arm"),
@@ -221,9 +221,27 @@ valid = raw != 0
 meters = raw.astype(np.float32) * depth.scale
 ```
 
-`ManagedClient.get_camera_frame(...)` and `CameraClient.get_frame(...)` offer the same frame contract for synchronous code. The SDK itself needs neither Pillow nor NumPy. `timeout` on these calls bounds the wait for a camera to start (default 10 seconds); the camera client's socket timeout also applies. The asynchronous client runs camera requests in workers and waits for each worker when a request is cancelled or the client closes.
+`ManagedClient.get_camera_frame(...)` and `CameraClient.get_frame(...)` provide the same frame contract for synchronous code. Pass a camera kind or a source ID. The `timeout` argument bounds the complete read and defaults to 10 seconds. A read waits for the first frame when its capture is starting. The asynchronous client waits for its worker when a request is cancelled or the client closes; cancellation leaves the shared capture running.
 
-Named calls start a source when necessary, wait for its first frame, and report unavailable or ambiguous cameras through `CameraClientError`. Active captures and resolved source IDs are reused for subsequent reads. Named calls leave the viewer selection unchanged. Frames from different cameras are independently captured, so a group of results is not time-synchronized. Running multiple captures increases CPU, memory, USB and network usage; supported combinations and frame rates depend on the hardware. A depth request requires the RealSense backend; V4L2 supplies RGB only. Wide-angle capture requires the server's `--wide-angle-host` option. Update both the server and SDK for concurrent named reads. On RealSense, depth capture is enabled even without `--depth`; that option controls the browser's false-color preview.
+Direct reads reuse active captures and leave the viewer selection unchanged. A warm read uses one HTTP request. Its latency depends on the camera, frame size and network. The latest frame can be returned by successive calls. Frames from different cameras are captured independently and are not time-synchronized. Running multiple captures increases CPU, memory, USB and network usage; supported combinations and frame rates depend on the hardware. A depth-kind read requires the RealSense backend. V4L2 supplies RGB only. On RealSense, depth capture is enabled without `--depth`; that option controls the browser's false-color preview. Update the server and SDK together for direct reads.
+
+Use the catalog to select a particular source:
+
+```python
+import asyncio
+from lite3_dev_server import AsyncManagedClient
+
+async def read_source(source_id):
+    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+        catalog = await robot.camera_sources()
+        for source in catalog.sources:
+            print(source.id, source.kind, source.available, source.error)
+        return await robot.get_camera_frame(source_id=source_id)
+
+# Pass a source ID from the catalog to asyncio.run(read_source(source_id)).
+```
+
+Choose the source ID from the catalog for your application. Source IDs can change when the device path changes. A kind read uses a configured source when one exists. When several sources of that kind are present, select one by ID. Unavailable sources are included in this ambiguity check.
 
 ```python
 from pathlib import Path
@@ -279,9 +297,9 @@ def select_camera(source_id: str) -> None:
 
 **Calling `select_source()` changes the default camera for every viewer connected to that service.** Capture starts asynchronously; inspect health or handle `CameraFrameUnavailable` while the selected camera starts. Catalog availability is a point-in-time observation, and the server checks it again when selecting. Reading sources, health, snapshots or streams never selects a source or acquires a robot-control lease.
 
-### Enable the Lite3 wide-angle camera
+### Lite3 wide-angle camera
 
-Add the motion host's IPv4 address with `--wide-angle-host` to make its vendor camera stream selectable in a RealSense or V4L2 session. The decoder runs on the Linux perception host and needs OpenCV with the FFmpeg backend and RTSP capture timeout support. Keep the vendor publisher running on the motion host. The perception host reads its TCP RTSP stream on port 8554 at `/test`.
+The server prepares the wide-angle camera at `192.168.1.120` by default. Use `--wide-angle-host` to select another motion host. The decoder runs on the Linux perception host and needs OpenCV with the FFmpeg backend and RTSP capture timeout support. Keep the vendor publisher running on the motion host. The perception host reads its TCP RTSP stream on port 8554 at `/test`.
 
 ```bash
 python3 src/launcher.py deploy ysc@192.168.1.103 --backend realsense --wide-angle-host 192.168.1.120
@@ -290,7 +308,7 @@ python3 src/launcher.py view ysc@192.168.1.103 --backend realsense --wide-angle-
 
 The server starts with the configured local camera. Select **Lite3 wide-angle camera** from **Source**. The preview uses the vendor stream's resolution and frame rate and the server's JPEG quality. If the motion host or stream is unavailable, the source stays visible with a reason. Use **Refresh** after the publisher recovers. If decoding fails after selection, use **Retry camera** or switch to another source.
 
-The option is off by default and is independent of `--dog-host`. A new detached session started by `view` uses the supplied option. An existing session uses its current configuration. For the boot service, the option saved by `deploy` takes effect at the next boot or explicit service restart.
+The wide-angle host is independent of `--dog-host`. A new detached session started by `view` uses the supplied option. An existing session uses its current configuration. For the boot service, the option saved by `deploy` takes effect at the next boot or explicit service restart.
 
 ## Shared server lifecycle
 
