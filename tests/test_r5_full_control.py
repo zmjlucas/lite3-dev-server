@@ -78,7 +78,7 @@ class R5HardwareTests(unittest.TestCase):
         self.assertEqual(self.transport.targets[0][1:], (55, 23))
         self.transport.position.update(b=165, s=-96, e=124, w=-118)
         self.assertEqual(self.gateway.read_state()['position_deg']['h'], -30)
-        operation = self.gateway.jog('s', 25, 500, time.monotonic() + 2, acceleration=10000)
+        operation = self.gateway.jog('s', 25, 5000, time.monotonic() + 2, acceleration=100000)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
         self.assertEqual(self.transport.targets[-1][0]['s'], -75)
         self.assertEqual(self.transport.targets[-1][0]['h'], -30)

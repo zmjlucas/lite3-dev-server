@@ -42,7 +42,7 @@ class ControlEndpoint:
 
 class ContinuousManagedTests(unittest.TestCase):
     def setUp(self):
-        clock = lambda: time.monotonic() * 3
+        clock = lambda: time.monotonic() * 12
         self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1', clock=clock)
         self.control._simulated_posture = 'standing'
         self.control._simulated_sample_at = clock()
@@ -67,8 +67,8 @@ class ContinuousManagedTests(unittest.TestCase):
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
 
     def test_sync_sequence_uses_one_lease_and_one_preparation(self):
-        with ManagedClient('http://127.0.0.1:8080', poll_interval=.01,
-                           heartbeat_interval=.1) as client:
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
             result = client.run_sequence([DogAction('forward', duration=.05),
                                           DogAction('backward', duration=.05)],
                                          policy='completed_only', timeout=5)

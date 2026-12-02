@@ -92,11 +92,12 @@ class ActionResult:
 
 @dataclass(frozen=True)
 class SequenceResult:
-    """Managed outcomes in execution order, with the sequence phase and reason."""
+    """Sequence outcome and cleanup error, with attempted step evidence in order."""
 
     phase: ManagedPhase
     results: Tuple[ActionResult, ...] = ()
     reason: Optional[str] = None
+    cleanup_error: Optional[str] = None
 
 
 def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
@@ -140,7 +141,8 @@ def _action_result(value: _managed.ActionResult) -> ActionResult:
 
 
 def _sequence_result(value: _managed.SequenceResult) -> SequenceResult:
-    return SequenceResult(value.phase, tuple(_action_result(item) for item in value.results), value.reason)
+    return SequenceResult(value.phase, tuple(_action_result(item) for item in value.results),
+                          value.reason, value.cleanup_error)
 
 
 def _convert_error(error: Exception) -> Exception:

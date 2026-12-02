@@ -186,6 +186,7 @@ def main():
                 policy='completed_only', timeout=10,
             )
             assert result.phase == 'completed', result
+            assert result.cleanup_error is None, result
             assert isinstance(result.results, tuple)
             assert len(result.results) == 2
             for step in result.results:

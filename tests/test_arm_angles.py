@@ -23,6 +23,9 @@ class ArmAngleTests(unittest.TestCase):
         interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
+        period = patch('src.control.PERIOD', .01)
+        period.start()
+        self.addCleanup(period.stop)
         self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1')
         self.control.start()
         self.addCleanup(self.control.close)
@@ -87,7 +90,7 @@ class ArmAngleTests(unittest.TestCase):
             self.assertAlmostEqual(body['targets']['s'], -45)
             self.assertAlmostEqual(body['speed'], 180)
             self.assertAlmostEqual(body['acceleration'], 90)
-            client.wait_arm_operation(client.status().arm.operation.operation_id, timeout=2)
+            client.wait_arm_operation(client.status().arm.operation.operation_id, timeout=2, poll_interval=.005)
             state = client.arm_jog('elbow', sdk.Rad(math.pi / 2), speed=sdk.Rad(math.pi),
                                    acceleration=sdk.Rad(math.pi / 2))
             self.assertAlmostEqual(state.arm.position_deg.elbow, 90)
@@ -171,9 +174,10 @@ class ArmAngleTests(unittest.TestCase):
                 self.assertAlmostEqual(transport.targets[0][1], 180)
                 result = client.run(sdk.ArmJog('shoulder', sdk.Rad(math.pi / 180),
                                                speed=sdk.Rad(math.pi / 2),
-                                               acceleration=sdk.Rad(math.pi)), timeout=3)
+                                               acceleration=self.angle(sdk.Rad, 1000 * math.pi)), timeout=3)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertAlmostEqual(endpoint.bodies('arm/jog')[0]['delta'], 1)
+                self.assertAlmostEqual(endpoint.bodies('arm/jog')[0]['acceleration'], 180000)
                 self.assertAlmostEqual(transport.targets[-1][0]['s'], 1)
 
     def test_hardware_sequence_advances_after_feedback_completion(self):
@@ -206,6 +210,25 @@ class ArmAngleTests(unittest.TestCase):
         self.assertEqual(async_result.phase, 'completed', async_result)
         self.assertEqual(async_result.operation.observed_position_deg.hand, 4.)
         self.assertEqual(endpoint.bodies('arm/jog')[-1]['tolerance'], 1.)
+
+        class UnverifiedEndpoint(ControlEndpoint):
+            def open(self, request, timeout):
+                response = super().open(request, timeout)
+                if request.full_url.endswith('/api/arm/action'):
+                    data = json.loads(response.read())
+                    data['arm']['hardware_operation']['phase'] = 'commanded_unverified'
+                    return HttpResponse(data)
+                return response
+
+        unverified = UnverifiedEndpoint(control)
+        with patch('lite3_dev_server._client.build_opener', return_value=unverified):
+            with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                outcome = client.run_sequence([
+                    sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5)), .02),
+                    sdk.ArmJog('hand', sdk.Deg(1)),
+                ], policy='completed_only', timeout=2)
+        self.assertEqual(outcome.phase, 'commanded_unverified')
+        self.assertEqual(unverified.bodies('arm/jog'), [])
 
     def test_managed_run_rejects_mismatched_tolerance_or_completion_evidence(self):
         for mismatch in ('tolerance', 'feedback'):

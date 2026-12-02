@@ -171,7 +171,7 @@ class DogActionCapability:
     axis: Literal['vx', 'yaw']
     sign: Literal[-1, 1]
     max_speed: float
-    speed_unit: Literal['m/s', 'Rad/s']
+    speed_unit: Literal['m/s', 'rad/s']
 
 
 @dataclass(frozen=True)

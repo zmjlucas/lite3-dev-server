@@ -46,7 +46,7 @@ async def main():
             policy='completed_only',
         )
         if result.phase != 'completed':
-            raise RuntimeError((result.phase, result.reason))
+            raise RuntimeError((result.phase, result.reason, result.cleanup_error))
 
 asyncio.run(main())
 ```

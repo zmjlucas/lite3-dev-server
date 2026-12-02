@@ -176,6 +176,7 @@ class ControlTests(unittest.TestCase):
         def observe(code, amount):
             if code == 0x21010D05:
                 self.clock.advance(.051)
+                service._wake.set()
                 stopped.set()
         sink.after_send = observe
         with patch.object(control.socket, 'socket', return_value=sink):

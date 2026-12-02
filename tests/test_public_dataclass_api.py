@@ -3,12 +3,14 @@ import asyncio
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 import sys
+from typing import get_args, get_type_hints
 import unittest
 from unittest.mock import patch
 import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
+from lite3_dev_server import _wire
 from src.control import ControlService
 from src.application import ControlApplication
 from tests.test_continuous_managed import ControlEndpoint
@@ -35,7 +37,7 @@ class PublicDataclassTests(unittest.TestCase):
             self.assertTrue(is_dataclass(acquired.status.arm.position_deg))
             status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)), .02)
             self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
-            client.wait_arm_operation(status.arm.operation.operation_id, timeout=2)
+            client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
             status = client.arm_jog('elbow', sdk.Deg(2))
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
             self.assertEqual(status.arm.position_deg.elbow, 2)
@@ -70,6 +72,12 @@ class PublicDataclassTests(unittest.TestCase):
     def test_preflight_uses_dataclass_status_and_result(self):
         with sdk.DevClient('http://127.0.0.1:8080', target='simulation') as client:
             status = client.status()
+            for name, expected_unit in (('forward', 'm/s'), ('turn_left', 'rad/s')):
+                capability = getattr(status.dog.capabilities.actions, name)
+                self.assertEqual(capability.speed_unit, expected_unit)
+                for contract in (sdk.DogActionCapability, _wire.DogActionCapability):
+                    declared_units = get_args(get_type_hints(contract)['speed_unit'])
+                    self.assertIn(capability.speed_unit, declared_units)
             result = client.preflight('acquire', status=status)
             self.assertTrue(is_dataclass(result))
             self.assertTrue(result.ok)

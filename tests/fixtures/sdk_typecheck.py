@@ -134,6 +134,10 @@ def managed_evidence(result: ActionResult) -> Tuple[
     return result.phase, result.action_id, result.status, result.operation
 
 
+def sequence_cleanup_error(result: SequenceResult) -> Optional[str]:
+    return result.cleanup_error
+
+
 def guarded_action(url: str, target: TargetTransport) -> PreflightResult:
     with DevClient(url, target=target) as robot:
         decision = robot.preflight('acquire')

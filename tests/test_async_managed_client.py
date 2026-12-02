@@ -1,9 +1,12 @@
 """Async lifecycle at the real SDK's HTTP boundary; no robot I/O."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
+import time
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
 
 from tests.test_managed_client import ManagedEndpoint
 from tests.test_continuous_managed import ControlEndpoint
@@ -13,6 +16,17 @@ from tests.test_dog_state import state_packet
 from src.control import ControlService
 from src.dog_state import DogStateReceiver
 import lite3_dev_server as sdk
+
+
+class OffsetClock:
+    def __init__(self):
+        self.offset = 0.0
+
+    def monotonic(self):
+        return time.monotonic() + self.offset
+
+    def advance(self, seconds):
+        self.offset += seconds
 
 
 class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
@@ -62,6 +76,345 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(not worker.is_alive() for worker in workers))
         self.endpoint.complete = True
         self.assertEqual((await self.client.run(sdk.DogAction('forward'))).phase, 'completed')
+
+        await self._check_inflight_heartbeats()
+        await self._check_inflight_submissions()
+        await self._check_lost_interrupt_release()
+        await self._check_stale_submissions()
+        await self._check_release_coordination()
+        await self._check_preflight_cancellation()
+        await self._check_acquisition_cancellation()
+        await self._check_queued_cancellation()
+
+    async def _check_inflight_heartbeats(self):
+        for sequence in (False, True):
+            for interruption in ('task', 'cancel', 'timeout'):
+                with self.subTest(sequence=sequence, interruption=interruption):
+                    endpoint = ManagedEndpoint()
+                    endpoint.complete = False
+                    original = endpoint.open
+                    heartbeat_started = threading.Event()
+                    allow_heartbeat = threading.Event()
+                    release_started = threading.Event()
+                    clock = OffsetClock()
+
+                    def gated(request, timeout):
+                        if request.full_url.endswith('/api/control/heartbeat'):
+                            heartbeat_started.set()
+                            if not allow_heartbeat.wait(2):
+                                raise AssertionError('heartbeat was not released')
+                        elif request.full_url.endswith('/api/control/release'):
+                            release_started.set()
+                        return original(request, timeout)
+
+                    endpoint.open = gated
+                    with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+                            patch('lite3_dev_server._managed.time', clock):
+                        async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                                                          poll_interval=.002, heartbeat_interval=.005) as robot:
+                            deadline = 1
+                            operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
+                                                            policy='completed_only', timeout=deadline)
+                                         if sequence else robot.run(sdk.DogAction('forward'), timeout=deadline))
+                            pending = asyncio.create_task(operation)
+                            try:
+                                await self.wait_event(endpoint.submitted)
+                                await self.wait_event(heartbeat_started)
+                                if interruption == 'task':
+                                    pending.cancel()
+                                elif interruption == 'cancel':
+                                    robot.cancel()
+                                else:
+                                    clock.advance(2)
+                                await self.wait_event(release_started)
+                                self.assertFalse(pending.done())
+                            finally:
+                                allow_heartbeat.set()
+                            if interruption == 'task':
+                                with self.assertRaises(asyncio.CancelledError):
+                                    await pending
+                            else:
+                                outcome = await pending
+                                self.assertEqual(outcome.phase, 'timed_out' if interruption == 'timeout' else 'cancelled')
+                            self.assertIsNone(endpoint.lease)
+                            self.assertTrue(all(body == {'lease': 'lease-1'}
+                                                for body in endpoint.bodies('control/release')))
+
+    async def _check_inflight_submissions(self):
+        for sequence in (False, True):
+            with self.subTest(sequence=sequence, blocked_submission=True):
+                endpoint = ManagedEndpoint()
+                endpoint.complete = False
+                original = endpoint.open
+                submission_started = threading.Event()
+                allow_submission = threading.Event()
+                release_started = threading.Event()
+                path = '/api/dog/action/sequence' if sequence else '/api/dog/action'
+
+                def gated_submission(request, timeout):
+                    if request.full_url.endswith(path):
+                        reply = original(request, timeout)
+                        submission_started.set()
+                        if not allow_submission.wait(2):
+                            raise AssertionError('submission was not released')
+                        return reply
+                    if request.full_url.endswith('/api/control/release'):
+                        release_started.set()
+                    return original(request, timeout)
+
+                endpoint.open = gated_submission
+                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                    async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                                                      poll_interval=.002, heartbeat_interval=.005) as robot:
+                        operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
+                                                        policy='completed_only', timeout=1)
+                                     if sequence else robot.run(sdk.DogAction('forward'), timeout=1))
+                        pending = asyncio.create_task(operation)
+                        try:
+                            await self.wait_event(submission_started)
+                            pending.cancel()
+                            await self.wait_event(release_started)
+                            self.assertFalse(pending.done())
+                        finally:
+                            allow_submission.set()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await pending
+                        self.assertIsNone(endpoint.lease)
+
+    async def _check_lost_interrupt_release(self):
+        for sequence in (False, True):
+            with self.subTest(sequence=sequence, lost_interrupt_release_reply=True):
+                endpoint = ManagedEndpoint()
+                endpoint.complete = False
+                original = endpoint.open
+                submission_started = threading.Event()
+                allow_submission = threading.Event()
+                release_attempted = threading.Event()
+                path = '/api/dog/action/sequence' if sequence else '/api/dog/action'
+
+                def lose_release_reply(request, timeout):
+                    if request.full_url.endswith(path):
+                        reply = original(request, timeout)
+                        submission_started.set()
+                        if not allow_submission.wait(2):
+                            raise AssertionError('submission was not released')
+                        return reply
+                    if request.full_url.endswith('/api/control/release') and not release_attempted.is_set():
+                        original(request, timeout)
+                        release_attempted.set()
+                        raise URLError('interrupt release reply was lost')
+                    return original(request, timeout)
+
+                endpoint.open = lose_release_reply
+                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                    async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                                                      poll_interval=.002, heartbeat_interval=.005) as robot:
+                        operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
+                                                        policy='completed_only', timeout=1)
+                                     if sequence else robot.run(sdk.DogAction('forward'), timeout=1))
+                        pending = asyncio.create_task(operation)
+                        try:
+                            await self.wait_event(submission_started)
+                            robot.cancel()
+                            await self.wait_event(release_attempted)
+                        finally:
+                            allow_submission.set()
+                        outcome = await pending
+                        self.assertEqual(outcome.phase, 'cancelled')
+                        self.assertIsNotNone(outcome.cleanup_error)
+                        self.assertIn('interrupt release reply was lost', outcome.cleanup_error)
+
+    async def _check_stale_submissions(self):
+        for sequence in (False, True):
+            for interruption in ('cancel', 'timeout'):
+                with self.subTest(sequence=sequence, interruption=interruption, stale_submission=True):
+                    endpoint = ManagedEndpoint()
+                    original = endpoint.open
+                    submission_started = threading.Event()
+                    allow_submission = threading.Event()
+                    released = threading.Event()
+                    clock = OffsetClock()
+                    path = '/api/dog/action/sequence' if sequence else '/api/dog/action'
+
+                    def reject_stale(request, timeout):
+                        if request.full_url.endswith(path):
+                            submission_started.set()
+                            if not allow_submission.wait(2):
+                                raise AssertionError('submission was not released')
+                            if endpoint.lease is None:
+                                raise endpoint.error('dog/action', 409, 'A current control lease is required')
+                        reply = original(request, timeout)
+                        if request.full_url.endswith('/api/control/release'):
+                            released.set()
+                        return reply
+
+                    endpoint.open = reject_stale
+                    with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+                            patch('lite3_dev_server._managed.time', clock):
+                        async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                                                          poll_interval=.002, heartbeat_interval=.005) as robot:
+                            timeout = 1
+                            operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
+                                                            policy='completed_only', timeout=timeout)
+                                         if sequence else robot.run(sdk.DogAction('forward'), timeout=timeout))
+                            pending = asyncio.create_task(operation)
+                            try:
+                                await self.wait_event(submission_started)
+                                if interruption == 'cancel':
+                                    robot.cancel()
+                                else:
+                                    clock.advance(2)
+                                await self.wait_event(released)
+                            finally:
+                                allow_submission.set()
+                            outcome = await pending
+                            self.assertEqual(outcome.phase, 'timed_out' if interruption == 'timeout' else 'cancelled')
+                            self.assertEqual(endpoint.count('dog/action'), 0)
+                            self.assertEqual(endpoint.count('dog/action/sequence'), 0)
+
+    async def _check_release_coordination(self):
+        from lite3_dev_server._managed import _Execution
+        endpoint = ManagedEndpoint()
+        endpoint.complete = False
+        original = endpoint.open
+        submission_started = threading.Event()
+        allow_submission = threading.Event()
+        interrupt_started = threading.Event()
+        allow_interrupt = threading.Event()
+        cleanup_started = threading.Event()
+        duplicate_release = threading.Event()
+
+        def gated_interrupt(request, timeout):
+            if request.full_url.endswith('/api/dog/action/sequence'):
+                reply = original(request, timeout)
+                submission_started.set()
+                if not allow_submission.wait(2):
+                    raise AssertionError('submission was not released')
+                return reply
+            if request.full_url.endswith('/api/control/release'):
+                if threading.current_thread().name == 'lite3-managed-interrupt':
+                    interrupt_started.set()
+                    if not allow_interrupt.wait(2):
+                        raise AssertionError('interrupt release was not released')
+                    return original(request, timeout)
+                duplicate_release.set()
+                raise URLError('redundant release failed')
+            return original(request, timeout)
+
+        endpoint.open = gated_interrupt
+        original_release = _Execution.release
+
+        def observe_release(execution, **kwargs):
+            cleanup_started.set()
+            return original_release(execution, **kwargs)
+
+        with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+                patch.object(_Execution, 'release', observe_release):
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                                              poll_interval=.002, heartbeat_interval=.005) as robot:
+                pending = asyncio.create_task(robot.run_sequence(
+                    [sdk.DogAction('forward'), sdk.DogAction('backward')], policy='completed_only', timeout=1))
+                try:
+                    await self.wait_event(submission_started)
+                    robot.cancel()
+                    await self.wait_event(interrupt_started)
+                    allow_submission.set()
+                    await self.wait_event(cleanup_started)
+                finally:
+                    allow_submission.set()
+                    allow_interrupt.set()
+                outcome = await pending
+                self.assertEqual(outcome.phase, 'cancelled')
+                self.assertIsNone(outcome.cleanup_error)
+                self.assertFalse(duplicate_release.is_set())
+                self.assertEqual(endpoint.count('control/release'), 1)
+
+    async def _check_preflight_cancellation(self):
+        endpoint = ManagedEndpoint()
+        status_started = threading.Event()
+        allow_status = threading.Event()
+
+        def fail_initial_status(request, timeout):
+            status_started.set()
+            if not allow_status.wait(2):
+                raise AssertionError('initial status was not released')
+            raise URLError('initial status reply was lost')
+
+        endpoint.open = fail_initial_status
+        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2) as robot:
+                pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
+                try:
+                    await self.wait_event(status_started)
+                    robot.cancel()
+                finally:
+                    allow_status.set()
+                outcome = await pending
+                self.assertEqual(outcome.phase, 'cancelled')
+                self.assertEqual(endpoint.acquisitions, 0)
+
+    async def _check_acquisition_cancellation(self):
+        endpoint = ManagedEndpoint()
+        acquired = threading.Event()
+        allow_acquire_reply = threading.Event()
+        original = endpoint.open
+
+        def gated_acquire(request, timeout):
+            reply = original(request, timeout)
+            if request.full_url.endswith('/api/control/acquire'):
+                acquired.set()
+                if not allow_acquire_reply.wait(2):
+                    raise AssertionError('acquisition reply was not released')
+            return reply
+
+        endpoint.open = gated_acquire
+        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as robot:
+                pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
+                try:
+                    await self.wait_event(acquired)
+                    robot.cancel()
+                finally:
+                    allow_acquire_reply.set()
+                outcome = await pending
+                self.assertEqual(outcome.phase, 'cancelled')
+                self.assertEqual(endpoint.bodies('control/release'), [{'lease': 'lease-1'}])
+                self.assertEqual(endpoint.count('dog/action'), 0)
+
+    async def _check_queued_cancellation(self):
+        endpoint = ManagedEndpoint()
+        loop = asyncio.get_running_loop()
+        occupied = threading.Event()
+        allow_executor = threading.Event()
+        executor = ThreadPoolExecutor(max_workers=1)
+
+        def occupy_executor():
+            occupied.set()
+            if not allow_executor.wait(2):
+                raise AssertionError('executor was not released')
+
+        loop.set_default_executor(executor)
+        occupied_future = loop.run_in_executor(None, occupy_executor)
+        try:
+            await self.wait_event(occupied)
+            with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as robot:
+                    pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
+                    await asyncio.sleep(0)
+                    pending.cancel()
+                    allow_executor.set()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await pending
+                    self.assertEqual(endpoint.calls, [])
+                    with patch.object(loop, 'run_in_executor', side_effect=RuntimeError('executor rejected work')):
+                        with self.assertRaisesRegex(RuntimeError, 'executor rejected work'):
+                            await robot.run(sdk.DogAction('forward'))
+                    self.assertEqual(endpoint.calls, [])
+                    self.assertEqual((await robot.run(sdk.DogAction('forward'))).phase, 'completed')
+        finally:
+            allow_executor.set()
+            await occupied_future
+            executor.shutdown(wait=True)
 
     async def test_observations_are_awaitable_and_preserve_feedback_and_lookup_errors(self):
         self.endpoint.state['dog']['speed_level'] = 'medium'

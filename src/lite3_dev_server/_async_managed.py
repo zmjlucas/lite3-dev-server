@@ -88,6 +88,8 @@ class AsyncManagedClient(ManagedObservations):
     async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Await one action and its cleanup; timeout includes queueing and preparation."""
         result = await self.run_sequence((action,), policy='completed_only', timeout=timeout)
+        if result._single_result is not None:
+            return result._single_result
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
@@ -116,27 +118,27 @@ class AsyncManagedClient(ManagedObservations):
         loop = self._event_loop()
         if self._closed or self._pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
-        steps, execution = self._managed._begin(actions, policy, timeout)
+        execution = self._managed._reserve(actions, policy, timeout)
         try:
             context = copy_context()
-            pending = loop.run_in_executor(None, context.run, self._managed._execute, steps, execution)
+            pending = loop.run_in_executor(None, context.run, execution.run)
         except BaseException:
-            self._managed._end(execution)
+            execution.abandon()
             raise
         self._pending = pending
-        waiter = _RunWaiter(execution.cancelled.set)
+        waiter = _RunWaiter(execution.cancel)
         pending.add_done_callback(waiter.completed)
         try:
             try:
                 await waiter
                 return pending.result()
             except asyncio.CancelledError:
-                execution.cancelled.set()
+                execution.cancel()
                 await _drain(pending)
                 raise
         finally:
             pending.remove_done_callback(waiter.completed)
-            self._managed._end(execution)
+            execution.abandon()
             self._pending = None
 
     def cancel(self) -> None:

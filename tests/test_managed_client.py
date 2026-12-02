@@ -234,7 +234,13 @@ class ManagedClientTests(unittest.TestCase):
 
     def test_set_speed_sequence_uses_confirmed_level_without_standing_for_setter(self):
         self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
-        result = self.client().run_sequence(
+        client = self.client()
+        with self.assertRaises(TypeError):
+            client.run_sequence([DogAction('forward')])
+        with self.assertRaises(ValueError):
+            client.run_sequence([DogAction('forward')], policy='continue')
+        self.assertEqual(self.endpoint.calls, [])
+        result = client.run_sequence(
             [sdk.SetSpeed('medium'), DogAction('forward'), sdk.SetSpeed(), DogAction('backward')],
             policy='completed_only', timeout=1)
         self.assertEqual(result.phase, 'completed', result)
@@ -247,9 +253,26 @@ class ManagedClientTests(unittest.TestCase):
         self.assertEqual(self.endpoint.acquisitions, 1)
         self.assertTrue(all('speed' not in action for body in self.endpoint.bodies('dog/action/sequence')
                             for action in body['actions']))
+        self._check_noncompleted_sequence_stops()
+
+    def _check_noncompleted_sequence_stops(self):
+        for phase in ('fault', 'cancelled', 'unknown', 'timed_out'):
+            with self.subTest(phase=phase):
+                endpoint = ManagedEndpoint()
+                endpoint.terminal_phase = phase
+                endpoint.lose_reply = phase == 'unknown'
+                endpoint.complete = phase != 'timed_out'
+                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                    with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
+                                       poll_interval=.002, heartbeat_interval=.005) as client:
+                        outcome = client.run_sequence([DogAction('forward'), sdk.SetSpeed('high')],
+                                                      policy='completed_only',
+                                                      timeout=.03 if phase == 'timed_out' else 1)
+                self.assertEqual(outcome.phase, phase)
+                self.assertEqual(endpoint.bodies('dog/set-speed'), [])
 
 
-    def test_lost_command_reply_never_replays_and_releases_saved_token(self):
+    def test_sequence_preserves_evidence_for_lost_reply_and_cleanup_failures(self):
         self.endpoint.lose_reply = True
         result = self.client().run_sequence([DogAction('forward'), DogAction('backward')],
                                             policy='completed_only', timeout=.3)
@@ -258,6 +281,248 @@ class ManagedClientTests(unittest.TestCase):
         self.assertEqual(self.endpoint.count('dog/action/sequence'), 1)
         self.assertEqual(self.endpoint.bodies('control/release'), [{'lease': 'lease-1'}])
         self.assert_scoped_cleanup()
+
+        self._check_sequence_cleanup_failures()
+        self._check_single_cleanup_evidence()
+        self._check_cancelled_stop_status()
+        self._check_cancelled_release_failure()
+        self._check_finalization_evidence()
+        self._check_worker_start_failure()
+
+    def _check_sequence_cleanup_failures(self):
+        for lose_reply in (False, True):
+            with self.subTest(lose_reply=lose_reply):
+                endpoint = ManagedEndpoint()
+                endpoint.lose_reply = lose_reply
+                original = endpoint.open
+
+                def fail_release(request, timeout):
+                    if request.full_url.endswith('/api/control/release'):
+                        raise URLError('cleanup reply was lost')
+                    return original(request, timeout)
+
+                endpoint.open = fail_release
+                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                    with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
+                                       poll_interval=.002, heartbeat_interval=.01) as client:
+                        outcome = client.run_sequence([DogAction('forward'), DogAction('backward')],
+                                                      policy='completed_only', timeout=1)
+                self.assertEqual(outcome.phase, 'unknown')
+                self.assertIsNotNone(getattr(outcome, 'cleanup_error', None))
+                self.assertIn('cleanup reply was lost', outcome.cleanup_error)
+                self.assertIsNone(outcome.results[-1].cleanup_error)
+                if lose_reply:
+                    self.assertIn('command reply was lost', outcome.reason)
+                    self.assertEqual(endpoint.count('dog/action/sequence'), 1)
+                else:
+                    self.assertEqual([step.phase for step in outcome.results], ['completed', 'completed'])
+
+    def _check_single_cleanup_evidence(self):
+        for sequence in (False, True):
+            with self.subTest(singleton_sequence=sequence):
+                endpoint = ManagedEndpoint()
+                original = endpoint.open
+
+                def fail_release(request, timeout):
+                    if request.full_url.endswith('/api/control/release'):
+                        raise URLError('cleanup reply was lost')
+                    return original(request, timeout)
+
+                endpoint.open = fail_release
+                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                    with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
+                                       poll_interval=.002, heartbeat_interval=.01) as client:
+                        outcome = (client.run_sequence([sdk.SetSpeed('low')], policy='completed_only')
+                                   if sequence else client.run(sdk.SetSpeed('low')))
+                self.assertEqual(outcome.phase, 'unknown')
+                self.assertIsNotNone(outcome.cleanup_error)
+                self.assertIn('cleanup reply was lost', outcome.cleanup_error)
+                if sequence:
+                    self.assertEqual(outcome.results[-1].phase, 'completed')
+
+    def _check_cancelled_stop_status(self):
+        for sequence in (False, True):
+            with self.subTest(singleton_sequence=sequence, cancel_during_stop_status=True):
+                self.endpoint.__dict__.pop('open', None)
+                self.endpoint.__init__()
+                stopping, _ = self.stop_endpoint()
+                original = self.endpoint.open
+                status_started = threading.Event()
+                allow_status = threading.Event()
+
+                def gated_stop_status(request, timeout):
+                    if request.full_url.endswith('/api/status') and stopping.is_set():
+                        status_started.set()
+                        if not allow_status.wait(2):
+                            raise AssertionError('stop status was not released')
+                        raise URLError('stop status reply was lost')
+                    return original(request, timeout)
+
+                self.endpoint.open = gated_stop_status
+                client = self.client()
+                outcomes = []
+                def run_during_stop():
+                    outcomes.append(client.run_sequence([DogAction('forward')], policy='completed_only', timeout=1)
+                                    if sequence else client.run(DogAction('forward'), timeout=1))
+                worker = threading.Thread(target=run_during_stop)
+                worker.start()
+                try:
+                    self.assertTrue(status_started.wait(1))
+                    client.cancel()
+                finally:
+                    allow_status.set()
+                    worker.join(2)
+                self.assertFalse(worker.is_alive())
+                outcome = outcomes[0]
+                self.assertEqual(outcome.phase, 'cancelled')
+                self.assertIn('stop status reply was lost', outcome.cleanup_error)
+                if sequence:
+                    self.assertEqual(outcome.results[-1].phase, 'completed')
+                    self.assertIsNone(outcome.results[-1].cleanup_error)
+
+    def _check_cancelled_release_failure(self):
+        for mode in ('run', 'singleton', 'sequence'):
+            with self.subTest(mode=mode, cancel_during_failed_release=True):
+                endpoint = ManagedEndpoint()
+                original = endpoint.open
+                release_started = threading.Event()
+                allow_release = threading.Event()
+
+                def gated_release(request, timeout):
+                    if request.full_url.endswith('/api/control/release'):
+                        release_started.set()
+                        if not allow_release.wait(2):
+                            raise AssertionError('release was not unblocked')
+                        raise URLError('release reply was lost')
+                    return original(request, timeout)
+
+                endpoint.open = gated_release
+                outcomes = []
+                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                    with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                                       poll_interval=.002, heartbeat_interval=.005) as client:
+                        def run_with_release_failure():
+                            if mode == 'run':
+                                outcomes.append(client.run(sdk.SetSpeed('low')))
+                            else:
+                                actions = [sdk.SetSpeed('low')] * (1 if mode == 'singleton' else 2)
+                                outcomes.append(client.run_sequence(actions, policy='completed_only'))
+
+                        worker = threading.Thread(target=run_with_release_failure)
+                        worker.start()
+                        try:
+                            self.assertTrue(release_started.wait(1))
+                            client.cancel()
+                        finally:
+                            allow_release.set()
+                            worker.join(2)
+                        self.assertFalse(worker.is_alive())
+                outcome = outcomes[0]
+                self.assertEqual(outcome.phase, 'cancelled')
+                self.assertIn('cancel', outcome.reason.lower())
+                self.assertIn('release reply was lost', outcome.cleanup_error)
+                if mode != 'run':
+                    self.assertTrue(all(step.phase == 'completed' for step in outcome.results))
+
+    def _check_finalization_evidence(self):
+        from lite3_dev_server._managed import _Execution
+        for length, finalization in ((1, 'cancel'), (2, 'cancel'), (1, 'renewal'), (2, 'renewal')):
+            with self.subTest(length=length, finalization=finalization):
+                endpoint = ManagedEndpoint()
+                original = endpoint.open
+                heartbeat_started = threading.Event()
+                allow_heartbeat = threading.Event()
+                joining = threading.Event()
+
+                def gated(request, timeout):
+                    if request.full_url.endswith('/api/control/heartbeat'):
+                        heartbeat_started.set()
+                        if not allow_heartbeat.wait(2):
+                            raise AssertionError('heartbeat was not released')
+                        if finalization == 'renewal' and length == 2:
+                            raise endpoint.error('control/heartbeat', 409, 'renewal failed')
+                    elif request.full_url.endswith(('/api/dog/action', '/api/dog/action/sequence')):
+                        reply = original(request, timeout)
+                        if not heartbeat_started.wait(2):
+                            raise AssertionError('heartbeat did not start')
+                        return reply
+                    return original(request, timeout)
+
+                endpoint.open = gated
+                original_wait = _Execution.wait_for_renewal
+
+                def observe_join(execution):
+                    joining.set()
+                    return original_wait(execution)
+
+                outcomes = []
+                with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+                        patch.object(_Execution, 'wait_for_renewal', observe_join):
+                    with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                                       poll_interval=.002, heartbeat_interval=.005) as client:
+                        actions = [DogAction('forward')] * length
+                        worker = threading.Thread(target=lambda: outcomes.append(
+                            client.run_sequence(actions, policy='completed_only', timeout=2)))
+                        worker.start()
+                        try:
+                            self.assertTrue(joining.wait(1))
+                            if finalization == 'cancel':
+                                client.cancel()
+                        finally:
+                            allow_heartbeat.set()
+                            worker.join(2)
+                        self.assertFalse(worker.is_alive())
+                expected = 'cancelled' if finalization == 'cancel' else 'completed' if length == 1 else 'unknown'
+                self.assertEqual(outcomes[0].phase, expected)
+                self.assertEqual([step.phase for step in outcomes[0].results], ['completed'] * length)
+
+    def _check_worker_start_failure(self):
+        endpoint = ManagedEndpoint()
+        original = endpoint.open
+        original_start = threading.Thread.start
+        heartbeat_started = threading.Event()
+        allow_heartbeat = threading.Event()
+        released = threading.Event()
+
+        def gated_heartbeat(request, timeout):
+            if request.full_url.endswith('/api/control/heartbeat'):
+                heartbeat_started.set()
+                if not allow_heartbeat.wait(2):
+                    raise AssertionError('heartbeat was not released')
+            reply = original(request, timeout)
+            if request.full_url.endswith('/api/control/release'):
+                released.set()
+            return reply
+
+        def fail_interrupt_start(thread):
+            if thread.name == 'lite3-managed-interrupt':
+                if not heartbeat_started.wait(1):
+                    raise AssertionError('heartbeat did not start')
+                raise RuntimeError('interrupt worker could not start')
+            return original_start(thread)
+
+        endpoint.open = gated_heartbeat
+        errors = []
+        with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+                patch.object(threading.Thread, 'start', fail_interrupt_start):
+            with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
+                               poll_interval=.002, heartbeat_interval=.005) as client:
+                def run_with_failed_worker():
+                    try:
+                        client.run(sdk.SetSpeed('low'))
+                    except BaseException as error:
+                        errors.append(error)
+
+                worker = threading.Thread(target=run_with_failed_worker, name='test-managed-runner')
+                worker.start()
+                try:
+                    self.assertTrue(released.wait(1))
+                    self.assertTrue(worker.is_alive())
+                finally:
+                    allow_heartbeat.set()
+                    worker.join(2)
+                self.assertFalse(worker.is_alive())
+        self.assertEqual(str(errors[0]), 'interrupt worker could not start')
 
 
     def stop_endpoint(self, error=None):
@@ -290,6 +555,55 @@ class ManagedClientTests(unittest.TestCase):
         result = self.client().run(DogAction('forward'), timeout=.2)
         self.assertEqual(result.phase, 'fault')
         self.assertIn('Dog UDP send failed', result.reason)
+
+        self.endpoint.__dict__.pop('open', None)
+        self.endpoint.__init__()
+        stopping, stopped = self.stop_endpoint(error='Dog UDP send failed')
+        original = self.endpoint.open
+
+        def fail_after_stopping(request, timeout):
+            reply = original(request, timeout)
+            if stopping.is_set():
+                stopped.set()
+            return reply
+
+        self.endpoint.open = fail_after_stopping
+        result = self.client().run(DogAction('forward'), timeout=.2)
+        self.assertEqual(result.phase, 'fault')
+        self.assertEqual(result.status.dog.phase, 'error')
+        self.assertEqual(result.status.dog.error, 'Dog UDP send failed')
+
+        self.endpoint.__dict__.pop('open', None)
+        self.endpoint.__init__()
+        _, stopped = self.stop_endpoint(error='Dog UDP send failed')
+        stopped.set()
+        sequence = self.client().run_sequence([DogAction('forward')], policy='completed_only', timeout=.2)
+        self.assertEqual(sequence.phase, 'fault')
+        self.assertIsNotNone(sequence.cleanup_error)
+        self.assertIn('Dog UDP send failed', sequence.cleanup_error)
+        self.assertEqual(sequence.results[-1].phase, 'completed')
+
+        for sequence in (False, True):
+            with self.subTest(singleton_sequence=sequence, lost_stop_status=True):
+                self.endpoint.__dict__.pop('open', None)
+                self.endpoint.__init__()
+                stopping, _ = self.stop_endpoint()
+                original = self.endpoint.open
+
+                def lose_stop_status(request, timeout):
+                    if request.full_url.endswith('/api/status') and stopping.is_set():
+                        raise URLError('stop status reply was lost')
+                    return original(request, timeout)
+
+                self.endpoint.open = lose_stop_status
+                client = self.client()
+                outcome = (client.run_sequence([DogAction('forward')], policy='completed_only', timeout=.2)
+                           if sequence else client.run(DogAction('forward'), timeout=.2))
+                self.assertEqual(outcome.phase, 'unknown')
+                self.assertIsNotNone(outcome.cleanup_error)
+                self.assertIn('stop status reply was lost', outcome.cleanup_error)
+                if sequence:
+                    self.assertEqual(outcome.results[-1].phase, 'completed')
 
 
 if __name__ == '__main__':

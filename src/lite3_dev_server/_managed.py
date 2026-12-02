@@ -6,7 +6,7 @@ Software completion retains evidence about unverified physical stopping.
 """
 import asyncio
 from contextvars import copy_context
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import math
 import threading
 import time
@@ -109,11 +109,13 @@ class ActionResult:
 
 @dataclass(frozen=True)
 class SequenceResult:
-    """Attempted steps in order; capability preflight failures have no steps."""
+    """Sequence outcome, attempted step evidence, and scoped cleanup errors."""
 
     phase: ManagedPhase
     results: Tuple[ActionResult, ...] = ()
     reason: Optional[str] = None
+    cleanup_error: Optional[str] = None
+    _single_result: Optional[ActionResult] = field(default=None, repr=False, compare=False)
 
 
 class _Abort(Exception):
@@ -259,9 +261,60 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
 
 
 class _Execution:
-    def __init__(self, timeout: float) -> None:
+    """Own one reserved execution and the lease and workers created for it."""
+
+    def __init__(self, owner: 'ManagedClient', actions: Tuple[ManagedAction, ...], timeout: float) -> None:
+        self._owner = owner
+        self.actions = actions
         self.deadline = time.monotonic() + timeout
         self.cancelled = threading.Event()
+        self.token: Optional[str] = None
+        self.lease: Optional['_Lease'] = None
+
+    def run(self) -> SequenceResult:
+        try:
+            return self._owner._execute(self.actions, self)
+        finally:
+            self.abandon()
+
+    def cancel(self) -> None:
+        self.cancelled.set()
+
+    def abandon(self) -> None:
+        self._owner._end(self)
+
+    def stop_renewal(self) -> None:
+        if self.lease is not None:
+            self.lease.request_stop()
+
+    def wait_for_renewal(self) -> Optional[DevClientError]:
+        if self.lease is None:
+            return None
+        while self.lease.is_alive():
+            self.check()
+            self.lease.join(.01)
+        return self.lease.error
+
+    def release(self, *, reuse_interrupt: bool = False) -> ControlStatus:
+        assert self.token is not None
+        interrupt_error: Optional[DevClientError] = None
+        if reuse_interrupt and self.lease is not None:
+            self.lease.join_interrupt()
+            if self.lease.interrupt_status is not None:
+                return self.lease.interrupt_status
+            interrupt_error = self.lease.interrupt_error
+        try:
+            return self._owner._client._request('control/release', _responses.control_status,
+                                               {'lease': self.token}, timeout=self._owner._request_timeout)
+        except DevClientError as error:
+            if (error.status == 409 and interrupt_error is not None
+                    and interrupt_error.status != 409):
+                raise interrupt_error from error
+            raise
+
+    def join_workers(self) -> None:
+        if self.lease is not None:
+            self.lease.join()
 
     def check(self) -> None:
         if self.cancelled.is_set():
@@ -279,24 +332,30 @@ class _Lease:
     """One immutable capability; worker lifetime ends before cleanup or reacquisition."""
 
     def __init__(self, client: DevClient, token: str, execution: _Execution,
-                 interval: float, request_timeout: float, interrupt_release: bool = False) -> None:
+                 interval: float, request_timeout: float, interrupt_release: bool = False,
+                 release_on_failure: bool = True) -> None:
         self.token = token
         self.sequence = 0
         self._client = client
         self._execution = execution
         self._interval = interval
         self._request_timeout = request_timeout
+        self._release_on_failure = release_on_failure
         self._stop = threading.Event()
         self._error_lock = threading.Lock()
         self._error: Optional[DevClientError] = None
         self._interrupt_lock = threading.Lock()
         self._interrupt_status: Optional[ControlStatus] = None
+        self._interrupt_error: Optional[DevClientError] = None
         self._thread = threading.Thread(target=self._renew, name='lite3-managed-renewal', daemon=True)
-        self._thread.start()
         self._interrupt_thread: Optional[threading.Thread] = None
         if interrupt_release:
             self._interrupt_thread = threading.Thread(target=self._release_on_interrupt,
                                                       name='lite3-managed-interrupt', daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+        if self._interrupt_thread is not None:
             self._interrupt_thread.start()
 
     @property
@@ -308,6 +367,11 @@ class _Lease:
     def interrupt_status(self) -> Optional[ControlStatus]:
         with self._interrupt_lock:
             return self._interrupt_status
+
+    @property
+    def interrupt_error(self) -> Optional[DevClientError]:
+        with self._interrupt_lock:
+            return self._interrupt_error
 
     def _renew(self) -> None:
         while not self._stop.wait(self._interval):
@@ -325,35 +389,35 @@ class _Lease:
     def _release_on_interrupt(self) -> None:
         while not self._stop.is_set():
             remaining = self._execution.deadline - time.monotonic()
-            if remaining <= 0 or self._execution.cancelled.is_set() or self.error is not None:
+            if (remaining <= 0 or self._execution.cancelled.is_set()
+                    or (self._release_on_failure and self.error is not None)):
                 if not self._stop.is_set():
                     try:
                         status = self._client._request('control/release', _responses.control_status,
                                                        {'lease': self.token}, timeout=self._request_timeout)
                         with self._interrupt_lock:
                             self._interrupt_status = status
-                    except DevClientError:
-                        pass
+                    except DevClientError as error:
+                        with self._interrupt_lock:
+                            self._interrupt_error = error
                 return
             self._execution.cancelled.wait(min(.01, remaining))
-
-    def stop(self) -> None:
-        self.request_stop()
-        self.join()
 
     def request_stop(self) -> None:
         self._stop.set()
 
     def join(self, timeout: Optional[float] = None) -> None:
-        self._thread.join(timeout)
-        if self._interrupt_thread is not None and (timeout is None or not self._thread.is_alive()):
+        if self._thread.ident is not None:
+            self._thread.join(timeout)
+        if (self._interrupt_thread is not None and self._interrupt_thread.ident is not None
+                and (timeout is None or not self._thread.is_alive())):
             self._interrupt_thread.join(timeout)
 
     def is_alive(self) -> bool:
         return self._thread.is_alive() or (self._interrupt_thread is not None and self._interrupt_thread.is_alive())
 
     def join_interrupt(self) -> None:
-        if self._interrupt_thread is not None:
+        if self._interrupt_thread is not None and self._interrupt_thread.ident is not None:
             self._interrupt_thread.join()
 
 
@@ -363,8 +427,6 @@ class _Step:
         self.expected_speed = expected_speed
         self.batch_level: Optional[SpeedLevel] = None
         self.batch_nominal = 0.0
-        self.token: Optional[str] = None
-        self.lease: Optional[_Lease] = None
         self.action_id: Optional[str] = None
         self.status: Optional[ControlStatus] = None
         self.operation: Optional[ArmOperation] = None
@@ -375,7 +437,7 @@ class _Step:
 
     def check(self, execution: _Execution) -> None:
         execution.check()
-        error = self.lease.error if self.lease else None
+        error = execution.lease.error if execution.lease else None
         if error is not None:
             raise _HeartbeatFailure(error)
 
@@ -467,6 +529,8 @@ class ManagedClient(ManagedObservations):
     def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Prepare, submit once and await one action; timeout includes preparation."""
         result = self.run_sequence((action,), policy='completed_only', timeout=timeout)
+        if result._single_result is not None:
+            return result._single_result
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
@@ -501,11 +565,10 @@ class ManagedClient(ManagedObservations):
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                      timeout: float = 60.0) -> SequenceResult:
         """Validate every step first; advance only after confirmed completed results."""
-        steps, execution = self._begin(actions, policy, timeout)
-        return self._execute(steps, execution)
+        return self._reserve(actions, policy, timeout).run()
 
-    def _begin(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
-               timeout: float) -> Tuple[Tuple[ManagedAction, ...], _Execution]:
+    def _reserve(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
+                 timeout: float) -> _Execution:
         """Reserve before scheduling, so cancellation also covers a queued worker."""
         if policy != 'completed_only':
             raise ValueError('policy must be completed_only')
@@ -522,9 +585,9 @@ class ManagedClient(ManagedObservations):
         with self._condition:
             if self._closed or self._active is not None:
                 raise RuntimeError('Managed client is closed or already executing')
-            execution = _Execution(timeout)
+            execution = _Execution(self, steps, timeout)
             self._active = execution
-        return steps, execution
+        return execution
 
     def _end(self, execution: _Execution) -> None:
         with self._condition:
@@ -543,19 +606,23 @@ class ManagedClient(ManagedObservations):
                 return self._execute_shared(steps, execution, state)
             for action in steps:
                 execution.check()
-                result = self._run_step(action, execution, expected_speed)
-                results.append(result)
+                result, observed = self._run_step(action, execution, expected_speed)
+                results.append(observed)
                 if result.phase != 'completed':
-                    return SequenceResult(result.phase, tuple(results), result.reason)
+                    return SequenceResult(result.phase, tuple(results), result.reason, result.cleanup_error,
+                                          _single_result=result)
                 if isinstance(action, SetSpeed):
                     expected_speed = action.level
             return SequenceResult('completed', tuple(results))
         except _Abort as error:
             return SequenceResult(error.phase, tuple(results), error.reason)
         except DevClientError as error:
+            try:
+                execution.check()
+            except _Abort as interrupted:
+                return SequenceResult(interrupted.phase, tuple(results), interrupted.reason)
             return SequenceResult('unknown', tuple(results), str(error))
         finally:
-            self._end(execution)
             # The lease cleanup is complete. Let a ready diagnostic reach the
             # terminal before the caller handles the returned result.
             flush_diagnostics(0.05)
@@ -733,12 +800,11 @@ class ManagedClient(ManagedObservations):
         last_sequence_ids: Optional[Tuple[str, ...]] = None
         try:
             self._acquire(step, execution, interrupt_release=True)
-            lease, token = step.lease, step.token
             index = 0
             while index < len(actions):
                 action = actions[index]
                 step = _Step(action, expected_speed)
-                step.lease, step.token, step.status = lease, token, state
+                step.status = state
                 step.check(execution)
                 # A prior step can change posture, capability or stop state.
                 step.status = self._request(execution, 'status', _responses.control_status)
@@ -808,32 +874,22 @@ class ManagedClient(ManagedObservations):
                 error_phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
                 outcome = self._shared_failure(step, active_batch, results, error_phase, str(error))
         finally:
-            if step.lease is not None:
-                step.lease.request_stop()
+            execution.stop_renewal()
             try:
-                if step.lease is not None:
-                    while outcome is not None and outcome.phase == 'completed' and step.lease.is_alive():
-                        try:
-                            execution.check()
-                        except _Abort as error:
-                            if results:
-                                results[-1] = replace(results[-1], phase=error.phase, reason=error.reason)
-                            outcome = SequenceResult(error.phase, tuple(results), error.reason)
-                            break
-                        step.lease.join(.01)
-                    if outcome is not None and outcome.phase == 'completed':
-                        renewal_error = step.lease.error
+                if outcome is not None and outcome.phase == 'completed':
+                    try:
+                        renewal_error = execution.wait_for_renewal()
+                    except _Abort as error:
+                        outcome = SequenceResult(error.phase, tuple(results), error.reason)
+                    else:
                         if renewal_error is not None:
                             reason = 'Lease renewal failed: {}'.format(renewal_error)
-                            if results:
-                                results[-1] = replace(results[-1], phase='unknown', reason=reason)
                             outcome = SequenceResult('unknown', tuple(results), reason)
             finally:
                 try:
-                    if step.token is not None:
+                    if execution.token is not None:
                         try:
-                            released = self._client._request('control/release', _responses.control_status,
-                                                             {'lease': step.token}, timeout=self._request_timeout)
+                            released = execution.release(reuse_interrupt=True)
                             if outcome is not None and outcome.phase != 'completed' and active_batch is not None:
                                 self._reconcile_shared_batch(step, active_batch, released, results, batch_offset, outcome)
                                 outcome = SequenceResult(outcome.phase, tuple(results), outcome.reason)
@@ -847,12 +903,16 @@ class ManagedClient(ManagedObservations):
                             if outcome is not None and outcome.phase == 'completed':
                                 outcome = self._shared_cleanup_failure(results, error.phase, error.reason)
                         except DevClientError as error:
-                            if (error.status == 409 and outcome is not None and outcome.phase != 'completed'
+                            interrupt_error = None
+                            conflict = (error.status == 409 or
+                                        (isinstance(error.__cause__, DevClientError) and error.__cause__.status == 409))
+                            if conflict and execution.lease is not None:
+                                execution.lease.join_interrupt()
+                                interrupt_error = execution.lease.interrupt_error
+                            if (conflict and outcome is not None and outcome.phase != 'completed'
                                     and active_batch is not None and step.batch_id is not None):
                                 try:
-                                    if step.lease is not None:
-                                        step.lease.join_interrupt()
-                                    observed = step.lease.interrupt_status if step.lease is not None else None
+                                    observed = execution.lease.interrupt_status if execution.lease is not None else None
                                     if observed is None:
                                         observed = self._client._request('status', _responses.control_status,
                                                                          timeout=self._request_timeout)
@@ -862,14 +922,19 @@ class ManagedClient(ManagedObservations):
                                 except DevClientError:
                                     pass
                             if outcome is not None and outcome.phase == 'completed':
-                                outcome = self._shared_cleanup_failure(results, 'unknown', str(error))
-                            elif outcome is not None and error.status != 409:
-                                if results:
-                                    results[-1] = replace(results[-1], cleanup_error=str(error))
-                                outcome = SequenceResult(outcome.phase, tuple(results), outcome.reason)
+                                try:
+                                    execution.check()
+                                except _Abort as interrupted:
+                                    cleanup_error = None if conflict and interrupt_error is None else str(interrupt_error or error)
+                                    outcome = SequenceResult(interrupted.phase, tuple(results), interrupted.reason,
+                                                             cleanup_error=cleanup_error)
+                                else:
+                                    outcome = self._shared_cleanup_failure(results, 'unknown', str(interrupt_error or error))
+                            elif outcome is not None and (not conflict or
+                                                          (interrupt_error is not None and interrupt_error.status != 409)):
+                                outcome = replace(outcome, cleanup_error=str(interrupt_error or error))
                 finally:
-                    if step.lease is not None:
-                        step.lease.join()
+                    execution.join_workers()
         assert outcome is not None
         return outcome
 
@@ -903,11 +968,10 @@ class ManagedClient(ManagedObservations):
 
     @staticmethod
     def _shared_cleanup_failure(results: List[ActionResult], phase: ManagedPhase, reason: str) -> SequenceResult:
-        if results:
-            results[-1] = replace(results[-1], phase=phase, reason=reason, cleanup_error=reason)
-        return SequenceResult(phase, tuple(results), reason)
+        return SequenceResult(phase, tuple(results), reason, cleanup_error=reason)
 
-    def _acquire(self, step: _Step, execution: _Execution, interrupt_release: bool = False) -> None:
+    def _acquire(self, step: _Step, execution: _Execution, interrupt_release: bool = False,
+                 release_on_failure: bool = True) -> None:
         while True:
             step.status = self._request(execution, 'status', _responses.control_status)
             execution.check()
@@ -927,23 +991,25 @@ class ManagedClient(ManagedObservations):
                     # A rejected acquisition created no capability. Re-read occupancy
                     # to distinguish a competing owner from stop recovery.
                 else:
-                    step.token = reply['lease']
+                    execution.token = reply['lease']
                     step.status = reply['status']
                     execution.check()
                     _capabilities((step.action,), step.status)
                     self._check_speed(step)
-                    step.lease = _Lease(self._client, step.token, execution,
-                                        self._heartbeat_interval, self._request_timeout, interrupt_release)
+                    execution.lease = _Lease(self._client, execution.token, execution,
+                                        self._heartbeat_interval, self._request_timeout,
+                                        interrupt_release, release_on_failure)
+                    execution.lease.start()
                     return
             execution.pause(self._poll_interval)
 
     def _motion(self, step: _Step, execution: _Execution, path: str,
                 values: Optional[Mapping[str, object]] = None) -> ControlStatus:
         step.check(execution)
-        assert step.lease is not None
-        step.lease.sequence += 1
+        assert execution.lease is not None
+        execution.lease.sequence += 1
         body = dict(values or {})
-        body.update(lease=step.lease.token, seq=step.lease.sequence)
+        body.update(lease=execution.lease.token, seq=execution.lease.sequence)
         return self._request(execution, path, _responses.control_status, body)
 
     def _prepare_dog(self, step: _Step, execution: _Execution) -> None:
@@ -1149,7 +1215,7 @@ class ManagedClient(ManagedObservations):
         raise _Abort('unknown', 'Lease renewal failed: {}'.format(error))
 
     def _perform(self, step: _Step, execution: _Execution) -> ActionResult:
-        self._acquire(step, execution)
+        self._acquire(step, execution, interrupt_release=True, release_on_failure=False)
         result = self._submit(step, execution)
         while result is None:
             execution.pause(self._poll_interval)
@@ -1186,68 +1252,97 @@ class ManagedClient(ManagedObservations):
         return result
 
     def _run_step(self, action: ManagedAction, execution: _Execution,
-                  expected_speed: Optional[SpeedLevel] = None) -> ActionResult:
+                  expected_speed: Optional[SpeedLevel] = None) -> Tuple[ActionResult, ActionResult]:
         step = _Step(action, expected_speed)
         result: Optional[ActionResult] = None
+        observed: Optional[ActionResult] = None
         try:
             try:
                 result = self._perform(step, execution)
             except _HeartbeatFailure as failure:
                 result = self._reconcile(step, execution, failure.error)
+            observed = result
             # Join before accepting completion, so a late renewal failure cannot
             # leak into another step or silently permit continuation.
-            if step.lease is not None:
-                step.lease.stop()
-                error = step.lease.error
-                if error is not None and result.phase == 'completed':
-                    result = self._reconcile(step, execution, error)
+            execution.stop_renewal()
+            error = execution.wait_for_renewal()
+            if error is not None and result.phase == 'completed':
+                result = self._reconcile(step, execution, error)
             if isinstance(action, DogAction) and result.phase == 'completed':
-                result = self._wait_dog_stop(step, execution, result)
-            execution.check()
+                try:
+                    result = self._wait_dog_stop(step, execution, result)
+                except _Abort as error:
+                    result = replace(step.result(error.phase, error.reason), cleanup_error=error.reason)
+                except DevClientError as error:
+                    try:
+                        execution.check()
+                    except _Abort as interrupted:
+                        result = replace(step.result(interrupted.phase, interrupted.reason), cleanup_error=str(error))
+                    else:
+                        result = replace(step.result('unknown', str(error)), cleanup_error=str(error))
+            if result.cleanup_error is None:
+                execution.check()
         except _Abort as error:
             result = step.result(error.phase, error.reason)
         except DevClientError as error:
-            phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
-            result = step.result(phase, str(error))
+            try:
+                execution.check()
+            except _Abort as interrupted:
+                result = step.result(interrupted.phase, interrupted.reason)
+            else:
+                phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
+                result = step.result(phase, str(error))
         finally:
-            if step.lease is not None:
-                step.lease.stop()
-            if step.token is not None and not step.dog_terminal():
-                try:
-                    released = self._client._request('control/release', _responses.control_status,
-                                                     {'lease': step.token}, timeout=self._request_timeout)
-                    if isinstance(action, (DogPosture, _SetAutonomous)):
-                        step.status = released
-                    if (result is not None and result.phase == 'completed'
-                            and isinstance(action, (DogPosture, _SetAutonomous))):
-                        step.status = released
-                        result = replace(result, status=released)
-                        try:
-                            result = self._wait_dog_stop(step, execution, result)
-                        except _Abort as error:
-                            result = step.result(error.phase, error.reason)
-                    if result is not None and result.phase in ('cancelled', 'timed_out', 'fault', 'unknown'):
-                        operation = released['arm'].get('operation')
-                        if operation is None or operation['operation_id'] != step.action_id:
-                            operation = result.operation
-                        evidence = step.status if isinstance(action, (DogPosture, _SetAutonomous)) else released
-                        result = replace(result, status=evidence, operation=operation)
-                except DevClientError as error:
-                    if (result is not None and result.phase == 'completed' and
-                            isinstance(action, (DogPosture, _SetAutonomous)) and error.status == 409):
-                        # The lease may have expired or been superseded during cleanup.
-                        # Observe the acknowledged operation and stop state before success.
-                        try:
-                            step.status = self._request(execution, 'status', _responses.control_status)
-                            result = self._wait_dog_stop(step, execution, result)
-                        except _Abort as aborted:
-                            result = replace(step.result(aborted.phase, aborted.reason), cleanup_error=str(error))
-                        except DevClientError as observation_error:
-                            result = replace(result, phase='unknown', reason=str(observation_error),
-                                             cleanup_error=str(error))
-                    elif result is not None and error.status != 409:
-                        result = replace(result, cleanup_error=str(error),
-                                         phase='unknown' if result.phase == 'completed' else result.phase)
+            if observed is None:
+                observed = result
+            execution.stop_renewal()
+            try:
+                if execution.token is not None and not step.dog_terminal():
+                    try:
+                        released = execution.release(reuse_interrupt=True)
+                        if isinstance(action, (DogPosture, _SetAutonomous)):
+                            step.status = released
+                        if (result is not None and result.phase == 'completed'
+                                and isinstance(action, (DogPosture, _SetAutonomous))):
+                            step.status = released
+                            result = replace(result, status=released)
+                            try:
+                                result = self._wait_dog_stop(step, execution, result)
+                            except _Abort as error:
+                                result = replace(step.result(error.phase, error.reason), cleanup_error=error.reason)
+                        if result is not None and result.phase in ('cancelled', 'timed_out', 'fault', 'unknown'):
+                            operation = released['arm'].get('operation')
+                            if operation is None or operation['operation_id'] != step.action_id:
+                                operation = result.operation
+                            evidence = step.status if isinstance(action, (DogPosture, _SetAutonomous)) else released
+                            result = replace(result, status=evidence, operation=operation)
+                    except DevClientError as error:
+                        cleanup_interruption: Optional[_Abort] = None
+                        if result is not None and result.phase == 'completed':
+                            try:
+                                execution.check()
+                            except _Abort as failure:
+                                cleanup_interruption = failure
+                        if cleanup_interruption is not None and result is not None:
+                            result = replace(result, phase=cleanup_interruption.phase, reason=cleanup_interruption.reason,
+                                             cleanup_error=None if error.status == 409 else str(error))
+                        elif (result is not None and result.phase == 'completed' and
+                                isinstance(action, (DogPosture, _SetAutonomous)) and error.status == 409):
+                            # The lease may have expired or been superseded during cleanup.
+                            # Observe the acknowledged operation and stop state before success.
+                            try:
+                                step.status = self._request(execution, 'status', _responses.control_status)
+                                result = self._wait_dog_stop(step, execution, result)
+                            except _Abort as aborted:
+                                result = replace(step.result(aborted.phase, aborted.reason), cleanup_error=str(error))
+                            except DevClientError as observation_error:
+                                result = replace(result, phase='unknown', reason=str(observation_error),
+                                                 cleanup_error=str(error))
+                        elif result is not None and error.status != 409:
+                            result = replace(result, cleanup_error=str(error),
+                                             phase='unknown' if result.phase == 'completed' else result.phase)
+            finally:
+                execution.join_workers()
         assert result is not None
         if result.phase == 'completed':
             try:
@@ -1258,20 +1353,27 @@ class ManagedClient(ManagedObservations):
                 and result.status is not None and not result.status['dog']['simulated']):
             result = replace(result, phase='commanded_unverified',
                              reason='Mode command sent; physical mode is not observable')
-        return result
+        if (observed is None or result.phase == 'completed'
+                or (result.cleanup_error is None and result.phase == observed.phase)):
+            return result, result
+        if (observed.phase == 'completed' and isinstance(action, _SetAutonomous)
+                and observed.status is not None and not observed.status['dog']['simulated']):
+            observed = replace(observed, phase='commanded_unverified',
+                               reason='Mode command sent; physical mode is not observable')
+        return result, observed
 
     def cancel(self) -> None:
         """Request cancellation of the current call; cleanup uses only its lease."""
         with self._condition:
             if self._active is not None:
-                self._active.cancelled.set()
+                self._active.cancel()
 
     def close(self) -> None:
         """Cancel active motion and wait for cleanup, camera and observation requests."""
         with self._condition:
             self._closed = True
             if self._active is not None:
-                self._active.cancelled.set()
+                self._active.cancel()
             while self._active is not None or self._camera_active or self._observations_active:
                 self._condition.wait()
 
