@@ -1,13 +1,17 @@
-# Lite3 Dev Server
+# 1. Start here
 
-Lite3 Dev Server connects your programs to a Lite3 robot, its cameras, and an R5 arm. Use the guides here to get started and work through common tasks.
+## 1.1 About
 
-## Start here
+Show how a computer connects to the robot, arm, and cameras.
 
-- [Quick start](quick-start.md).
-- [Try the local simulator](getting-started.md) to open the control console without connecting a robot.
-- [Get to know the arm](arm.md) and try a joint movement in simulation.
-- [Read errors and configure logging](logging.md) for HTTP diagnostics and terminal output.
-- [View and select cameras](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md) using the camera guide.
+## 1.2 How to install
 
-The simulator runs locally without a camera, serial device, or SSH connection. For hardware use, keep the robot on a trusted network: the service accepts requests without authentication.
+Give installation steps for macOS, Linux, and Windows, including deployment to the robot.
+
+## 1.3 Set up an SSH tunnel
+
+Give the purpose and setup of an SSH tunnel for a USB hotspot, with a diagram of direct and jump-host routes.
+
+## 1.4 First example
+
+Show how to move one arm joint and read the result.

@@ -8,11 +8,20 @@ docs_dir = "docs/user"
 site_dir = "site"
 extra_css = ["assets/stylesheets/branding.css"]
 nav = [
-  { "Home" = "index.md" },
-  { "Getting started" = "getting-started.md" },
-  { "Robot arm" = "arm.md" },
-  { "Logging and diagnostics" = "logging.md" },
-  { "DEVELOPMENT" = "development.md" },
+  { "User documentation" = [
+    { "1. Start here" = "index.md" },
+    { "2. Lite3 dog control" = "dog.md" },
+    { "3. R5 arm control" = "arm.md" },
+    { "4. Cameras" = "cameras.md" },
+    { "5. Browser console" = "browser-console.md" },
+    { "6. Python SDK and command-line reference" = "sdk-cli.md" },
+    { "7. Encountering problems" = "troubleshooting.md" },
+  ] },
+  { "Developer documentation" = [
+    { "8. System design" = "system-design.md" },
+    { "9. Develop and test" = "development.md" },
+    { "10. Maintain the project and wiki" = "maintenance.md" },
+  ] },
 ]
 
 [project.theme]

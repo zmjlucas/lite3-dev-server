@@ -26,7 +26,7 @@ zensical build --clean --strict
 
 The output is written to `site/`. Navigation and the GitHub Pages URL are configured in `zensical.toml`. Add a page to `docs/user/` and update the navigation when appropriate. Link to files outside that directory with their GitHub URLs so links work on the published site.
 
-The DEVELOPMENT page includes `docs/DEVELOPMENT.md` directly. Edit that file to update its content in both the repository and the published site.
+The development pages in `docs/user/` contain the published wiki outline. The separate `docs/DEVELOPMENT.md` file remains a reference for project development.
 
 Store images alongside the user documentation, for example in `docs/user/assets/`, and refer to them with relative Markdown links. Provide descriptive alternative text and retain editable sources and image provenance. Verify physical joint positions and directions against the actual hardware or authoritative material before illustrating them.
 
