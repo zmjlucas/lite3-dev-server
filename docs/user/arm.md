@@ -47,7 +47,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
 Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and acceleration in one action must use the same unit. Tolerance can use either unit and defaults to one degree. Feedback fields that end in `_deg` use degrees.
 
 !!! note "Angle warnings"
-    Values such as `Deg(0)` can cause a `UserWarning`. Make sure the unit is correct. The warning does not reject the action.
+    `Deg(0)` and `Deg(0.0)` do not trigger a warning. A nonzero degree value with magnitude below $\frac{\pi}{4}$, such as `Deg(0.5)`, or a radian value with magnitude above $4\pi$ triggers a `UserWarning`. Check that the unit is correct. The warning does not reject the action.
 
 After the first complete target, omitted joints keep their last submitted target. The requested duration is a minimum; speed and acceleration can make the planned duration longer.
 

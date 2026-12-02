@@ -40,7 +40,9 @@ class ArmAngleTests(unittest.TestCase):
             return factory(value)
 
     def test_warning_thresholds_and_invalid_values(self):
-        cases = [('Deg', 0, True), ('Deg', -0.5, True), ('Deg', math.pi / 4, False),
+        cases = [('Deg', 0, False), ('Deg', 0.0, False), ('Deg', -0.0, False),
+                 ('Deg', 1e-12, True), ('Deg', -1e-12, True), ('Deg', 0.5, True),
+                 ('Deg', -0.5, True), ('Deg', math.pi / 4, False),
                  ('Deg', -math.pi / 4, False), ('Rad', 4 * math.pi, False),
                  ('Rad', -4 * math.pi, False), ('Rad', 4 * math.pi + .01, True),
                  ('Rad', -4 * math.pi - .01, True)]

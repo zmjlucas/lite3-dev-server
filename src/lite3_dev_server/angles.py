@@ -48,7 +48,7 @@ def _check_value(value: float, unit: str) -> None:
         finite = False
     if not finite:
         raise ValueError('{} value must be a finite number'.format(unit))
-    suspicious = abs(value) < math.pi / 4 if unit == 'Deg' else abs(value) > 4 * math.pi
+    suspicious = 0 < abs(value) < math.pi / 4 if unit == 'Deg' else abs(value) > 4 * math.pi
     if suspicious:
         other_unit = 'Rad' if unit == 'Deg' else 'Deg'
         other_name = 'radians' if unit == 'Deg' else 'degrees'
