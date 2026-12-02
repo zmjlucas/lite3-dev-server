@@ -63,6 +63,9 @@ jobs:
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: site
+      # The artifact listing can lag the upload in the same job.
+      - name: Wait for Pages artifact metadata
+        run: sleep 5
       - name: Deploy documentation
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
