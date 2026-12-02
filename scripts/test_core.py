@@ -11,8 +11,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 TEST_COUNT = 166
 TIME_LIMIT = 5.0
-FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_continuous_managed',
-                          'test_arm_feedback_completion', 'test_diagnostics'))
+FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles'))
+SECOND_WORKER = frozenset(('test_managed_client', 'test_camera_frames', 'test_camera_sessions',
+                           'test_diagnostics'))
 
 
 def partition(suite, worker):
@@ -20,12 +21,15 @@ def partition(suite, worker):
     for item in suite:
         if isinstance(item, unittest.TestSuite):
             yield from partition(item, worker)
-        elif (item.__class__.__module__.rsplit('.', 1)[-1] in FIRST_WORKER) == (worker == 0):
-            yield item
+        else:
+            module = item.__class__.__module__.rsplit('.', 1)[-1]
+            owner = 0 if module in FIRST_WORKER else 1 if module in SECOND_WORKER else 2
+            if owner == worker:
+                yield item
 
 
 def main():
-    if sys.argv[1:] in (['--worker'], ['--worker', '0'], ['--worker', '1']):
+    if sys.argv[1:] in (['--worker'], ['--worker', '0'], ['--worker', '1'], ['--worker', '2']):
         sys.path.insert(0, str(ROOT))
         suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'))
         count = suite.countTestCases()
@@ -41,7 +45,7 @@ def main():
 
     started = time.monotonic()
     with ExitStack() as stack:
-        outputs = [stack.enter_context(tempfile.TemporaryFile(mode='w+t', encoding='utf-8')) for _ in range(2)]
+        outputs = [stack.enter_context(tempfile.TemporaryFile(mode='w+t', encoding='utf-8')) for _ in range(3)]
         workers = [subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(index)],
                                     cwd=str(ROOT), stdout=output, stderr=subprocess.STDOUT)
                    for index, output in enumerate(outputs)]
