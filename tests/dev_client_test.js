@@ -80,14 +80,13 @@ async function check_console_response_shapes() {
 
 async function check_camera_catalog_shape() {
   const {context} = browser_page('camera');
-  const source = {id: 'front', label: 'Front camera', device: '/dev/video4',
-    backend: 'v4l2', available: true, error: null};
-  const catalog = {sources: [source], selected: 'front'};
+  const catalog = require('./fixtures/protocol_contract.json').camera_catalog;
+  const source = catalog.sources[0];
   assert.equal(await context.read_catalog(reply(catalog)), catalog);
   for (const field of ['available', 'error']) {
     const incomplete = {...source};
     delete incomplete[field];
-    await assert.rejects(context.read_catalog(reply({sources: [incomplete], selected: 'front'})), /catalog/i);
+    await assert.rejects(context.read_catalog(reply({sources: [incomplete], selected: null})), /catalog/i);
   }
 }
 
@@ -181,6 +180,11 @@ async function main() {
   assert.equal(calls[0].body, undefined);
   await client.acquire('browser-console');
   assert.deepEqual(calls.at(-1).body, {owner: 'browser-console'});
+  const protocol_contract = require('./fixtures/protocol_contract.json');
+  for (const action of protocol_contract.dog_actions) {
+    await client.dog_action('owned', 10, action.wire);
+    assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 10, ...action.wire});
+  }
   await client.stand('owned', 5);
   assert.equal(calls.at(-1).url, '/api/dog/stand-up', 'legacy alias must fail closed on old voice-based servers');
   for (const [method, route] of [['stand_up', 'stand-up'], ['stand_up_if_not', 'stand-up-if-not'],

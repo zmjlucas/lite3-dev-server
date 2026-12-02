@@ -1,7 +1,7 @@
 """Read-only action decisions from a validated snapshot and explicit intent."""
 from typing import List, Mapping, Optional, get_args
 
-from . import _responses
+from . import _records
 from ._wire import (
     ControlStatus, DogActionName, MotionOperation, PreflightReason,
     PreflightResult, TargetTransport,
@@ -28,7 +28,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
         raise ValueError('Unsupported preflight operation')
     if not isinstance(owns_lease, bool):
         raise ValueError('owns_lease must be boolean')
-    status = _responses.control_status(status)
+    status = _records.control_status(status)
     reasons: List[PreflightReason] = []
 
     def block(code: str, message: str) -> None:

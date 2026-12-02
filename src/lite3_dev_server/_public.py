@@ -5,7 +5,7 @@ from typing import Any, Awaitable, Callable, Optional, Sequence, Tuple, Type, Ty
 
 from . import api, _camera, _client, _managed, _async_managed as _async
 from . import _preflight, _validation
-from ._records import from_wire, joint_to_wire, targets_to_wire, to_wire
+from ._records import DEFAULT_JOG_SPEED, dog_action_parameters, from_wire, joint_to_wire, targets_to_wire, to_wire
 from .angles import Angle, Deg
 
 DogAction = _managed.DogAction
@@ -115,7 +115,9 @@ def _parameters(value: Optional[MotionParameters]) -> Optional[Any]:
         return None
     if isinstance(value, (ArmAction, ArmJog)):
         return _managed._arm_parameters(cast(Any, _wire_action(value)))
-    if isinstance(value, (DogAction, SetSpeed, api.VelocityParameters)):
+    if isinstance(value, DogAction):
+        return dog_action_parameters(value.name, value.speed, value.duration)
+    if isinstance(value, (SetSpeed, api.VelocityParameters)):
         return to_wire(value)
     raise TypeError('parameters must be a motion parameter dataclass')
 
@@ -552,7 +554,7 @@ def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: floa
     _validation.validate_velocity(vx, vy, yaw, ttl, limits=to_wire(limits))
 
 
-def validate_arm_jog(joint: api.ArmJoint, delta: float, speed: float = 2., *,
+def validate_arm_jog(joint: api.ArmJoint, delta: float, speed: float = DEFAULT_JOG_SPEED, *,
                      capabilities: Optional[api.ArmCapabilities] = None,
                      position_deg: Optional[api.ArmPosition] = None) -> None:
     """Validate a fully named joint and numeric degree-based jog limits."""

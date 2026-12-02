@@ -1,0 +1,21 @@
+{
+  "dog_actions": [
+    {
+      "name": "forward",
+      "duration": 0.25,
+      "wire": {"name": "forward", "duration": 0.25}
+    },
+    {
+      "name": "turn_left",
+      "duration": 0.25,
+      "wire": {"name": "turn_left", "speed": 0.2, "duration": 0.25}
+    }
+  ],
+  "camera_catalog": {
+    "sources": [
+      {"id": "camera-one", "label": "Camera one", "device": "/dev/video4",
+       "backend": "v4l2", "available": true, "error": null, "kind": "arm"}
+    ],
+    "selected": null
+  }
+}

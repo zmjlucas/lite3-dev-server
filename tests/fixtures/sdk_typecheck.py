@@ -2,13 +2,13 @@
 from typing import Optional, Tuple
 from lite3_dev_server import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
-    DogActionName, DogActionRequest, DogActionStatus, DogActionStatusRequest, DogFeedback, DogPhase,
+    DogActionName, DogActionStatus, DogFeedback, DogPhase,
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
-    ArmActionRequest, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
+    DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
-    SetSpeed, SetSpeedRequest, SpeedLevel, validate_speed_level, ArmState, ArmStatus, DogStatus,
+    SetSpeed, SpeedLevel, validate_speed_level, ArmState, ArmStatus, DogStatus,
 )
 from lite3_dev_server_tools.testing import simulated_server
 
@@ -80,14 +80,8 @@ def start_dog_action(robot: DevClient, name: DogActionName) -> Optional[DogActio
     return robot.dog_action(name, duration=1.0).dog.action
 
 
-def dog_action_request(lease: str, seq: int, name: DogActionName) -> DogActionRequest:
-    speed = .2 if name in ('turn_left', 'turn_right') else None
-    return DogActionRequest(lease=lease, seq=seq, name=name, duration=1.0, speed=speed)
-
-
 def lookup_dog_action(robot: DevClient, action_id: str) -> DogActionStatus:
-    request = DogActionStatusRequest(id=action_id)
-    return robot.dog_action_status(request.id)
+    return robot.dog_action_status(action_id)
 
 
 def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
@@ -211,10 +205,6 @@ def wait_simulated_targets(robot: DevClient) -> Optional[ArmOperation]:
         return error.operation
 
 
-def arm_action_request(lease: str, seq: int) -> ArmActionRequest:
-    return ArmActionRequest(lease=lease, seq=seq, targets=ArmJointValues(base=5., hand=-3.), duration=2.)
-
-
 def camera_health(camera: CameraClient) -> CameraHealthStatus:
     health: CameraHealth = camera.health()
     return health.status
@@ -265,9 +255,7 @@ async def read_async_camera(robot: AsyncManagedClient) -> bytes:
     return frame.image
 def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLevel) -> SequenceResult:
     validate_speed_level(level)
-    request = SetSpeedRequest(lease='lease', seq=1, level=level)
-    assert request.level is not None
-    robot.set_speed(request.level)
+    robot.set_speed(level)
     managed.set_speed()
     return managed.run_sequence([SetSpeed(level), DogAction('forward', duration=.5)],
                                 policy='completed_only')

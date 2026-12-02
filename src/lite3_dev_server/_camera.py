@@ -14,7 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-from . import _responses
+from . import _records
 from ._diagnostics import diagnose_http_error
 from ._logging import safe_log
 from ._wire import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, CameraHealth, CameraKind, CameraSourceCatalog
@@ -130,11 +130,11 @@ def _read_json(response: _HTTPResponse) -> object:
 
 def _raise_rejection(value: object, status: int, frame: bool = False) -> NoReturn:
     if frame and status == 503 and isinstance(value, dict) and 'status' in value:
-        health = _responses.camera_health(value)
+        health = _records.camera_health(value)
         if health['status'] == 'live':
             raise ValueError('Unavailable camera response claims a live frame')
         raise CameraFrameUnavailable(health)
-    raise CameraClientError(_responses.error_response(value)['error'], status)
+    raise CameraClientError(_records.error_response(value)['error'], status)
 
 
 class CameraStream(Iterator[bytes]):
@@ -260,6 +260,7 @@ class CameraClient:
               request_timeout: Optional[float] = None) -> _HTTPResponse:
         response: Optional[_HTTPResponse] = None
         try:
+            body = _records.camera_request_body(path, body)
             safe_log(_LOGGER, logging.DEBUG, 'Camera request %s %s', 'POST' if body is not None else 'GET', path)
             headers = {'Accept': accept}
             data = None
@@ -290,7 +291,7 @@ class CameraClient:
             try:
                 value = _read_json(response)
                 if path == '/healthz' and status == 503:
-                    health = _responses.camera_health(value)
+                    health = _records.camera_health(value)
                     if health['status'] == 'live':
                         raise ValueError('Unavailable camera response claims a live frame')
                 elif status != 200:
@@ -303,11 +304,11 @@ class CameraClient:
 
     def sources(self) -> CameraSourceCatalog:
         """Read the catalog, including unavailable devices and their reasons."""
-        return self._json('/sources', _responses.camera_sources)
+        return self._json('/sources', _records.camera_sources)
 
     def health(self) -> CameraHealth:
         """Return live, starting, stale or error health, including HTTP 503 health."""
-        return self._json('/healthz', _responses.camera_health)
+        return self._json('/healthz', _records.camera_health)
 
     def select_source(self, source_id: str) -> CameraSourceCatalog:
         """Select the default camera for ALL viewers using an ID from sources().
@@ -317,7 +318,7 @@ class CameraClient:
         """
         if not isinstance(source_id, str) or not 1 <= len(source_id) <= 128:
             raise ValueError('Select a camera id from the current source list (1 to 128 characters)')
-        catalog = self._json('/source', _responses.camera_sources, {'id': source_id})
+        catalog = self._json('/source', _records.camera_sources, {'id': source_id})
         selected = next((source for source in catalog['sources'] if source['id'] == source_id), None)
         if selected is not None:
             kind = selected.get('kind')
@@ -411,7 +412,7 @@ class CameraClient:
 
     def _activate_source(self, source_id: str) -> None:
         try:
-            self._json('/capture', _responses.camera_sources, {'id': source_id})
+            self._json('/capture', _records.camera_sources, {'id': source_id})
         except CameraClientError as error:
             if error.status == 404:
                 raise CameraClientError('Concurrent camera frames require a server update', 404) from None

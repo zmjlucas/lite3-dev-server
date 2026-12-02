@@ -15,11 +15,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from . import _responses
+from . import _records
 from ._diagnostics import diagnose_http_error
 from ._logging import safe_log
 from ._transport import DeadlineHttpHandler, DeadlineHttpsHandler
-from .angles import Angle, Deg, _degrees
+from .angles import Angle, Deg
 from ._wire import (
     AcquireRequest, AcquireResponse, ArmJoint, ArmReconnectResponse, ArmState,
     ArmOperation, ArmOperationRequest,
@@ -194,6 +194,7 @@ class DevClient:
         # Never hold the ownership mutex during network I/O: even an arm read
         # within its timeout can outlast the server's control lease.
         try:
+            body = _records.request_body(action, body)
             safe_log(_LOGGER, logging.DEBUG, 'Control request %s /api/%s', 'POST' if body is not None else 'GET', action)
             headers = {'Accept': 'application/json'}
             data = None
@@ -221,7 +222,7 @@ class DevClient:
             try:
                 _check_protocol(error.headers.get_all(PROTOCOL_HEADER) if error.headers is not None else None)
                 raw = error.read(self.MAX_RESPONSE + 1)
-                envelope = _responses.error_response(self._decode_response(raw))
+                envelope = _records.error_response(self._decode_response(raw))
                 message = envelope['error']
                 code = envelope.get('code') or None
             except DevClientError as protocol_error:
@@ -273,7 +274,7 @@ class DevClient:
             lease = self._lease
         gear_operation = action in ('dog/set-speed', 'dog/action')
         if motion and (self._target is not None or gear_operation):
-            status = self._request('status', _responses.control_status, epoch=epoch)
+            status = self._request('status', _records.control_status, epoch=epoch)
             if self._target is None:
                 try:
                     _validate_parameters(cast(MotionOperation, action), values or {}, status)
@@ -292,12 +293,14 @@ class DevClient:
         with self._lock:
             if epoch != self._epoch or self._lease != lease:
                 raise DevClientError('Control operation was superseded by a session change')
-            body = dict(values or {})
-            body['lease'] = lease
-            if motion:
-                self._sequence += 1
-                body['seq'] = self._sequence
-        result = self._request(action, _responses.control_status, body, epoch)
+            sequence = self._sequence + 1 if motion else None
+            try:
+                body = _records.owned_request_body(action, values or {}, lease, sequence)
+            except (TypeError, ValueError) as error:
+                raise DevClientError(str(error)) from None
+            if sequence is not None:
+                self._sequence = sequence
+        result = self._request(action, _records.control_status, body, epoch)
         if action == 'dog/set-speed' and result['dog']['speed_level'] != body.get('level', 'low'):
             raise DevClientError('set_speed submission did not acknowledge the requested speed level')
         with self._lock:
@@ -318,7 +321,7 @@ class DevClient:
         with self._lock:
             epoch = self._epoch
             lease = self._lease
-        result = self._request('status', _responses.control_status, epoch=epoch)
+        result = self._request('status', _records.control_status, epoch=epoch)
         self._observe_status(result, epoch, lease)
         return result
 
@@ -334,7 +337,7 @@ class DevClient:
         with self._lock:
             epoch, lease = self._epoch, self._lease
         if status is None:
-            status = self._request('status', _responses.control_status, epoch=epoch)
+            status = self._request('status', _records.control_status, epoch=epoch)
             self._observe_status(status, epoch, lease)
         with self._lock:
             owns_lease = lease is not None and self._lease == lease and self._epoch == epoch
@@ -358,7 +361,7 @@ class DevClient:
             self._acquiring = True
         body: AcquireRequest = {'owner': owner}
         try:
-            status = self._request('status', _responses.control_status, epoch=epoch)
+            status = self._request('status', _records.control_status, epoch=epoch)
             if self._target is not None:
                 decision = check_preflight(status, 'acquire', self._target)
                 if not decision['ok']:
@@ -366,7 +369,7 @@ class DevClient:
             with self._lock:
                 if epoch != self._epoch:
                     raise DevClientError('Control acquisition was superseded by a session change')
-            result = self._request('control/acquire', _responses.acquire, body, epoch)
+            result = self._request('control/acquire', _records.acquire, body, epoch)
             response_decision = None
             if self._target is not None:
                 response_decision = check_preflight(result['status'], 'acquire', self._target, owns_lease=True)
@@ -387,7 +390,7 @@ class DevClient:
                 # Release only the returned capability, outside the ownership
                 # mutex, also when close/stop superseded this acquisition.
                 try:
-                    self._request('control/release', _responses.control_status,
+                    self._request('control/release', _records.control_status,
                                   {'lease': result['lease']}, epoch)
                 except DevClientError as cleanup_error:
                     raise rejection from cleanup_error
@@ -435,9 +438,7 @@ class DevClient:
             validate_dog_action(name, speed, duration)
         except ValueError as error:
             raise DevClientError(str(error)) from None
-        values: Dict[str, object] = {'name': name, 'duration': duration}
-        if name in ('turn_left', 'turn_right'):
-            values['speed'] = .2 if speed is None else speed
+        values = _records.dog_action_parameters(name, speed, duration)
         return self._owned('dog/action', values, motion=True)
 
     def dog_action_status(self, action_id: str) -> DogActionStatus:
@@ -447,7 +448,7 @@ class DevClient:
         Unknown or evicted IDs raise DevClientError with status 404.
         """
         def validate(value: object) -> DogActionStatus:
-            result = _responses.dog_action_status(value)
+            result = _records.dog_action_status(value)
             if result['id'] != action_id:
                 raise ValueError('Response dog action ID does not match the requested ID')
             return result
@@ -476,7 +477,7 @@ class DevClient:
         with self._lock:
             body: StopRequest = {'lease': self._lease} if self._lease else {}
             epoch = self._forget_locked()
-        return self._request('dog/stop', _responses.control_status, body, epoch)
+        return self._request('dog/stop', _records.control_status, body, epoch)
 
     def release(self) -> Optional[ControlStatus]:
         return self._release()
@@ -490,13 +491,13 @@ class DevClient:
                 return None
         body: LeaseRequest = {'lease': lease}
         try:
-            return self._request('control/release', _responses.control_status, body, epoch)
+            return self._request('control/release', _records.control_status, body, epoch)
         except DevClientError as error:
             if not allow_completed_action or error.status != 409 or action_id is None:
                 raise
             # Completion revokes this lease. A newer controller may already own
             # the service; only read back our acknowledged action to confirm it.
-            result = self._request('status', _responses.control_status, epoch=epoch)
+            result = self._request('status', _records.control_status, epoch=epoch)
             action = result['dog']['action']
             if action is not None and action['id'] == action_id and action['phase'] == 'completed':
                 return result
@@ -505,32 +506,31 @@ class DevClient:
     def estop(self) -> ControlStatus:
         with self._lock:
             epoch = self._forget_locked()
-        return self._request('control/estop', _responses.control_status, {}, epoch)
+        return self._request('control/estop', _records.control_status, {}, epoch)
 
     def reset(self, revision: str) -> ControlStatus:
         """Clear only the explicitly observed status['safety_revision'] latch."""
         with self._lock:
             epoch = self._forget_locked()
         body: ResetRequest = {'revision': revision}
-        return self._request('control/reset', _responses.control_status, body, epoch)
+        return self._request('control/reset', _records.control_status, body, epoch)
 
     def arm_jog(self, joint: ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
                 acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> ControlStatus:
         """Move a joint with explicit, consistent angular units."""
-        angles = [delta] + ([speed] if speed is not None else []) + (
-            [acceleration] if acceleration is not None else [])
-        converted = iter(_degrees(angles))
-        values: Dict[str, object] = {'joint': joint, 'delta': next(converted),
-                                     'speed': next(converted) if speed is not None else 2.0}
-        if acceleration is not None:
-            values['acceleration'] = next(converted)
-        values['tolerance'] = _degrees([tolerance])[0]
+        values = _records.arm_jog_parameters(joint, delta, speed, acceleration, tolerance)
         return self._owned('arm/jog', values, motion=True)
 
     def arm_operation(self, operation_id: str) -> ArmOperation:
         """Read an active/last operation; this never resubmits its target."""
+        def validate(value: object) -> ArmOperation:
+            operation = _records.arm_operation(value)
+            if operation['operation_id'] != operation_id:
+                raise ValueError('Arm operation response identified a different operation')
+            return operation
+
         body: ArmOperationRequest = {'id': operation_id}
-        return self._request('arm/operation', _responses.arm_operation, body)
+        return self._request('arm/operation', validate, body)
 
     def arm_action(self, targets: Mapping[ArmJoint, Angle], duration: float, *,
                    speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
@@ -543,16 +543,7 @@ class DevClient:
         """
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
-        targets = dict(targets)
-        angles = list(targets.values()) + ([speed] if speed is not None else []) + (
-            [acceleration] if acceleration is not None else [])
-        converted = iter(_degrees(angles))
-        values: Dict[str, object] = {'targets': {joint: next(converted) for joint in targets}, 'duration': duration}
-        if speed is not None:
-            values['speed'] = next(converted)
-        if acceleration is not None:
-            values['acceleration'] = next(converted)
-        values['tolerance'] = _degrees([tolerance])[0]
+        values = _records.arm_action_parameters(targets, duration, speed, acceleration, tolerance)
         return self._owned('arm/action', values, motion=True)
 
     def wait_arm_operation(self, operation_id: str, timeout: float = 30.0,
@@ -595,7 +586,7 @@ class DevClient:
                 remaining()
                 if time.monotonic() >= next_poll:
                     body: ArmOperationRequest = {'id': operation_id}
-                    candidate = self._request('arm/operation', _responses.arm_operation, body,
+                    candidate = self._request('arm/operation', _records.arm_operation, body,
                                               epoch, timeout=remaining(), deadline=deadline)
                     if candidate['operation_id'] != operation_id:
                         self._forget(epoch)
@@ -615,7 +606,7 @@ class DevClient:
                 if lease is not None and time.monotonic() >= next_heartbeat:
                     heartbeat: LeaseRequest = {'lease': lease}
                     try:
-                        result = self._request('control/heartbeat', _responses.control_status,
+                        result = self._request('control/heartbeat', _records.control_status,
                                                heartbeat, epoch, timeout=remaining(), deadline=deadline)
                     except DevClientError as error:
                         if error.status != 409:
@@ -638,15 +629,15 @@ class DevClient:
         with self._lock:
             body: StopRequest = {'lease': self._lease} if self._lease else {}
             epoch = self._forget_locked()
-        return self._request('arm/stop', _responses.control_status, body, epoch)
+        return self._request('arm/stop', _records.control_status, body, epoch)
 
     def arm_state(self) -> ArmState:
         """Sample hardware explicitly; status contains the last cached feedback."""
-        return self._request('arm/state', _responses.arm_state, {})
+        return self._request('arm/state', _records.arm_state, {})
 
     def arm_reconnect(self) -> ArmReconnectResponse:
         """Clear a transport failure; the next hardware action must specify all five targets."""
-        return self._request('arm/reconnect', _responses.arm_reconnect, {})
+        return self._request('arm/reconnect', _records.arm_reconnect, {})
 
     def close(self) -> None:
         """Release ownership, accepting confirmed completion of this session's action."""

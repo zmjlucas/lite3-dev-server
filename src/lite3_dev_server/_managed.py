@@ -13,8 +13,8 @@ import time
 from types import TracebackType
 from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Type, TypeVar, Union, cast
 
-from . import _responses
-from .angles import Angle, Deg, _degrees
+from . import _records
+from .angles import Angle, Deg
 from ._wire import (
     ArmHardwareOperation, ArmJoint, ArmOperation, CameraKind,
     ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation, SpeedLevel,
@@ -162,29 +162,10 @@ def _validate(action: ManagedAction) -> None:
 
 def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
     if isinstance(action, ArmAction):
-        targets = dict(action.targets)
-        angles = list(targets.values())
-    else:
-        targets = {}
-        angles = [action.delta]
-    if action.speed is not None:
-        angles.append(action.speed)
-    if action.acceleration is not None:
-        angles.append(action.acceleration)
-    converted = iter(_degrees(angles))
-    if isinstance(action, ArmAction):
-        values: Dict[str, object] = {'targets': {joint: next(converted) for joint in targets},
-                                     'duration': action.duration}
-    else:
-        values = {'joint': action.joint, 'delta': next(converted)}
-    if action.speed is not None:
-        values['speed'] = next(converted)
-    elif isinstance(action, ArmJog):
-        values['speed'] = 1.0
-    if action.acceleration is not None:
-        values['acceleration'] = next(converted)
-    values['tolerance'] = _degrees([action.tolerance])[0]
-    return values
+        return _records.arm_action_parameters(action.targets, action.duration, action.speed,
+                                              action.acceleration, action.tolerance)
+    return _records.arm_jog_parameters(action.joint, action.delta, action.speed,
+                                       action.acceleration, action.tolerance)
 
 
 def _available(state: ControlStatus) -> None:
@@ -304,7 +285,7 @@ class _Execution:
                 return self.lease.interrupt_status
             interrupt_error = self.lease.interrupt_error
         try:
-            return self._owner._client._request('control/release', _responses.control_status,
+            return self._owner._client._request('control/release', _records.control_status,
                                                {'lease': self.token}, timeout=self._owner._request_timeout)
         except DevClientError as error:
             if (error.status == 409 and interrupt_error is not None
@@ -379,7 +360,7 @@ class _Lease:
             if remaining <= 0 or self._execution.cancelled.is_set():
                 return
             try:
-                self._client._request('control/heartbeat', _responses.control_status,
+                self._client._request('control/heartbeat', _records.control_status,
                                       {'lease': self.token}, timeout=min(self._request_timeout, remaining))
             except DevClientError as error:
                 with self._error_lock:
@@ -393,7 +374,7 @@ class _Lease:
                     or (self._release_on_failure and self.error is not None)):
                 if not self._stop.is_set():
                     try:
-                        status = self._client._request('control/release', _responses.control_status,
+                        status = self._client._request('control/release', _records.control_status,
                                                        {'lease': self.token}, timeout=self._request_timeout)
                         with self._interrupt_lock:
                             self._interrupt_status = status
@@ -599,7 +580,7 @@ class ManagedClient(ManagedObservations):
         results: List[ActionResult] = []
         expected_speed: Optional[SpeedLevel] = None
         try:
-            state = self._request(execution, 'status', _responses.control_status)
+            state = self._request(execution, 'status', _records.control_status)
             execution.check()
             _capabilities(steps, state)
             if len(steps) > 1:
@@ -652,7 +633,7 @@ class ManagedClient(ManagedObservations):
             if feedback['standing'] and (after is None or (sample_at is not None and sample_at > after)):
                 return
             execution.pause(self._poll_interval)
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
 
     def _ready_for_batch(self, step: _Step, execution: _Execution, continuing: bool) -> None:
         assert step.status is not None
@@ -721,19 +702,15 @@ class ManagedClient(ManagedObservations):
 
     def _run_batch(self, step: _Step, execution: _Execution, actions: Sequence[DogAction],
                    continue_from: Optional[str] = None) -> List[ActionResult]:
-        step.status = self._request(execution, 'status', _responses.control_status)
+        step.status = self._request(execution, 'status', _records.control_status)
         assert step.status is not None
         _capabilities(actions, step.status)
         self._check_speed(step)
         step.batch_level = step.status['dog']['speed_level']
         step.batch_nominal = step.status['dog']['capabilities']['speed_levels'][step.batch_level]
         previous = step.status['dog'].get('sequence')
-        payload: List[Dict[str, object]] = []
-        for action in actions:
-            item: Dict[str, object] = {'name': action.name, 'duration': action.duration}
-            if action.name in ('turn_left', 'turn_right'):
-                item['speed'] = .2 if action.speed is None else action.speed
-            payload.append(item)
+        payload = [_records.dog_action_parameters(action.name, action.speed, action.duration)
+                   for action in actions]
         server_time = step.status.get('server_monotonic')
         if server_time is None:
             raise _Abort('fault', 'Target does not expose its monotonic clock')
@@ -754,7 +731,7 @@ class ManagedClient(ManagedObservations):
         while sequence['phase'] == 'running':
             execution.pause(self._poll_interval)
             step.check(execution)
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
             sequence = self._batch_evidence(step, actions, batch_id, ids)
             step.batch_status = step.status
             step.check(execution)
@@ -782,7 +759,7 @@ class ManagedClient(ManagedObservations):
             if dog['phase'] != 'stopping':
                 raise _Abort('unknown', 'Dog stop recovery was superseded by another controller')
             execution.pause(self._poll_interval)
-            status = self._request(execution, 'status', _responses.control_status)
+            status = self._request(execution, 'status', _records.control_status)
 
     def _execute_shared(self, actions: Sequence[ManagedAction], execution: _Execution,
                         state: ControlStatus) -> SequenceResult:
@@ -807,7 +784,7 @@ class ManagedClient(ManagedObservations):
                 step.status = state
                 step.check(execution)
                 # A prior step can change posture, capability or stop state.
-                step.status = self._request(execution, 'status', _responses.control_status)
+                step.status = self._request(execution, 'status', _records.control_status)
                 _capabilities((action,), step.status)
                 if isinstance(action, DogAction):
                     self._check_speed(step)
@@ -914,7 +891,7 @@ class ManagedClient(ManagedObservations):
                                 try:
                                     observed = execution.lease.interrupt_status if execution.lease is not None else None
                                     if observed is None:
-                                        observed = self._client._request('status', _responses.control_status,
+                                        observed = self._client._request('status', _records.control_status,
                                                                          timeout=self._request_timeout)
                                     self._reconcile_shared_batch(step, active_batch, observed, results,
                                                                  batch_offset, outcome)
@@ -973,7 +950,7 @@ class ManagedClient(ManagedObservations):
     def _acquire(self, step: _Step, execution: _Execution, interrupt_release: bool = False,
                  release_on_failure: bool = True) -> None:
         while True:
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
             execution.check()
             _capabilities((step.action,), step.status)
             operation = step.status['arm'].get('operation')
@@ -984,7 +961,7 @@ class ManagedClient(ManagedObservations):
                     raise _Abort('fault', 'Another controller holds the lease')
             elif not stopping:
                 try:
-                    reply = self._request(execution, 'control/acquire', _responses.acquire, {'owner': self._owner})
+                    reply = self._request(execution, 'control/acquire', _records.acquire, {'owner': self._owner})
                 except DevClientError as error:
                     if error.status != 409:
                         raise
@@ -1007,10 +984,13 @@ class ManagedClient(ManagedObservations):
                 values: Optional[Mapping[str, object]] = None) -> ControlStatus:
         step.check(execution)
         assert execution.lease is not None
-        execution.lease.sequence += 1
-        body = dict(values or {})
-        body.update(lease=execution.lease.token, seq=execution.lease.sequence)
-        return self._request(execution, path, _responses.control_status, body)
+        sequence = execution.lease.sequence + 1
+        try:
+            body = _records.owned_request_body(path, values or {}, execution.lease.token, sequence)
+        except (TypeError, ValueError) as error:
+            raise _Abort('fault', str(error)) from None
+        execution.lease.sequence = sequence
+        return self._request(execution, path, _records.control_status, body)
 
     def _prepare_dog(self, step: _Step, execution: _Execution) -> None:
         step.status = self._motion(step, execution, 'dog/stand-up-if-not')
@@ -1026,7 +1006,7 @@ class ManagedClient(ManagedObservations):
                 raise _Abort('fault', 'Dog preparation lost readiness or ownership')
             execution.pause(self._poll_interval)
             step.check(execution)
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
 
     @staticmethod
     def _check_speed(step: _Step) -> None:
@@ -1065,7 +1045,7 @@ class ManagedClient(ManagedObservations):
             step.action_id = accepted_posture['id']
         elif isinstance(action, DogAction):
             self._prepare_dog(step, execution)
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
             _capabilities((action,), step.status)
             self._check_speed(step)
             previous = step.status['dog']['action']
@@ -1074,9 +1054,7 @@ class ManagedClient(ManagedObservations):
             caps = step.status['dog']['capabilities']
             speed = caps['speed_levels'][selected] if selected is not None else (
                 .2 if action.speed is None else action.speed)
-            values: Mapping[str, object] = {'name': action.name, 'duration': action.duration}
-            if not translation:
-                values = dict(values, speed=speed)
+            values = _records.dog_action_parameters(action.name, action.speed, action.duration)
             step.status = self._motion(step, execution, 'dog/action', values)
             accepted = step.status['dog']['action']
             if (accepted is None or not accepted['id'] or
@@ -1087,7 +1065,7 @@ class ManagedClient(ManagedObservations):
             step.action_id = accepted['id']
         elif isinstance(action, ArmAction):
             step.check(execution)
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
             _capabilities((action,), step.status)
             previous_arm = step.status['arm'].get('operation')
             simulated = step.status['arm']['simulated']
@@ -1114,7 +1092,7 @@ class ManagedClient(ManagedObservations):
             step.action_id = operation['operation_id']
         else:
             step.check(execution)
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
             _capabilities((action,), step.status)
             previous_arm = step.status['arm'].get('operation')
             simulated = step.status['arm']['simulated']
@@ -1200,9 +1178,9 @@ class ManagedClient(ManagedObservations):
 
     def _read(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         if isinstance(step.action, (DogAction, DogPosture, _SetAutonomous)):
-            step.status = self._request(execution, 'status', _responses.control_status)
+            step.status = self._request(execution, 'status', _records.control_status)
         else:
-            step.operation = self._request(execution, 'arm/operation', _responses.arm_operation,
+            step.operation = self._request(execution, 'arm/operation', _records.arm_operation,
                                            {'id': step.action_id})
         execution.check()
         return self._terminal(step)
@@ -1331,7 +1309,7 @@ class ManagedClient(ManagedObservations):
                             # The lease may have expired or been superseded during cleanup.
                             # Observe the acknowledged operation and stop state before success.
                             try:
-                                step.status = self._request(execution, 'status', _responses.control_status)
+                                step.status = self._request(execution, 'status', _records.control_status)
                                 result = self._wait_dog_stop(step, execution, result)
                             except _Abort as aborted:
                                 result = replace(step.result(aborted.phase, aborted.reason), cleanup_error=str(error))

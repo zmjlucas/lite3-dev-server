@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .angles import Deg, Rad, _degrees
 
+from . import _records
 from ._wire import ArmJoint, ControlStatus, DogActionName
 from ._client import DevClient, DevClientError
 from ._preflight import check_preflight
@@ -202,7 +203,8 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
     requests: List[Dict[str, object]] = [{'method': 'GET', 'path': '/api/status'}]
 
     def post(path: str, body: Dict[str, object], **metadata: object) -> None:
-        requests.append(dict(method='POST', path='/api/' + path, body=body, **metadata))
+        requests.append(dict(method='POST', path='/api/' + path,
+                             body=_records.request_body(path, body), **metadata))
 
     if _requires_lease(args):
         post('control/acquire', {'owner': 'lite3-control'})

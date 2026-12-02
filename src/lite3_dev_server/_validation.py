@@ -2,7 +2,7 @@
 import math
 from typing import Dict, Literal, Mapping, Optional, Tuple, cast, get_args
 
-from . import _responses
+from . import _records
 from ._records import _JOINT_FROM_WIRE
 from ._wire import (
     ArmCapabilities, ArmJoint, ControlStatus, DogActionName, DogCapabilities,
@@ -80,7 +80,7 @@ def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
     levels: Dict[SpeedLevel, float] = {'low': .5, 'medium': 1.3, 'high': 2.5}
     max_speed = levels[speed_level] if translation else _limits(limits)['yaw']
     if capabilities is not None:
-        caps = _responses.dog_capabilities(capabilities)
+        caps = _records.dog_capabilities(capabilities)
         if name not in caps['actions']:
             raise ValueError('Dog action is unavailable: ' + name)
         max_speed = (caps['speed_levels'][speed_level] if translation else
@@ -104,7 +104,7 @@ def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: floa
     _range(ttl, 'ttl', 0., maxima['ttl'], positive=True)
 
 
-def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = 2., *,
+def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = _records.DEFAULT_JOG_SPEED, *,
                      capabilities: Optional[ArmCapabilities] = None,
                      position_deg: Optional[Mapping[ArmJoint, float]] = None) -> None:
     """Validate finite jog values and any limits advertised by an older server."""
@@ -113,7 +113,7 @@ def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = 2., *,
     delta = _finite(delta, 'delta')
     speed = _maximum(speed, 'speed')
     if capabilities is not None:
-        _responses._ARM_CAPABILITIES(capabilities, 'capabilities')
+        _records._ARM_CAPABILITIES(capabilities, 'capabilities')
         if joint not in capabilities['joints']:
             raise ValueError('Arm joint is unavailable: ' + _JOINT_FROM_WIRE[joint])
         limits = capabilities.get('max_delta_deg')
