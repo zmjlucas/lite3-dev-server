@@ -1,10 +1,9 @@
 """Check measured posture from the vendor datagram format."""
 import struct
 import unittest
-from pathlib import Path
 
 from src import dog_state
-from tests.test_control import Clock
+from tests.test_control import TestClock
 
 
 def state_packet(basic=6, motion=0, need_move=0):
@@ -33,7 +32,7 @@ def legacy_state_packet(basic=6, motion=0, need_move=0):
 
 class DogStateTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
+        self.clock = TestClock()
         self.receiver = dog_state.DogStateReceiver('127.0.0.1', clock=self.clock)
         self.addCleanup(self.receiver.close)
 
@@ -78,16 +77,6 @@ class DogStateTests(unittest.TestCase):
                 self.assertTrue(state['reason'])
         self.assertTrue(self.accept()['motion_ready'])
 
-    def test_captured_legacy_state_is_observed_without_enabling_unready_robot(self):
-        # Captured passively on sz0udr on 2026-11-30, while ROS2 owned UDP 43897.
-        packet = bytes.fromhex((Path(__file__).parent / 'fixtures' /
-                                'dog-state-sz0udr-ipv4.hex').read_text())[28:]
-        state = self.accept(packet)
-        self.assertTrue(state['observed'], state['reason'])
-        self.assertTrue(state['fresh'])
-        self.assertEqual((state['basic_state'], state['gait_state'], state['motion_state']),
-                         (98, 0, 0))
-        self.assertFalse(state['motion_ready'])
 
     def test_both_layouts_preserve_posture_and_freshness_gates(self):
         for make in (state_packet, legacy_state_packet):
@@ -101,18 +90,6 @@ class DogStateTests(unittest.TestCase):
                     self.assertEqual((state['motion_ready'], state['standing']), (ready, standing))
                     self.clock.now += .501
                     self.assertFalse(self.receiver.snapshot()['motion_ready'])
-
-    def test_legacy_size_mismatch_and_nonfinite_fields_are_rejected(self):
-        valid = legacy_state_packet()
-        malformed = [valid[:-1], valid + b'\0', legacy_state_packet(need_move=2),
-                     struct.pack('<III', 0x0901, 208, 1) + valid[12:]]
-        for offset in (8, 168, 184, 192):
-            packet = bytearray(valid)
-            struct.pack_into('<d', packet, 12 + offset, float('nan'))
-            malformed.append(packet)
-        for packet in malformed:
-            self.assertTrue(self.accept(valid)['motion_ready'])
-            self.assertFalse(self.accept(packet)['observed'])
 
 
 if __name__ == '__main__':

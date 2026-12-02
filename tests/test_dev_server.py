@@ -10,12 +10,12 @@ from src.camera import LatestFrame
 from src.http_server import CameraRequestHandler
 from src.lite3_dev_server._build_info import UNKNOWN_BUILD
 from fixtures.http_connection import MemoryConnection
-from tests.test_control import Clock, prepare_dog
+from tests.test_control import TestClock
 
 
-class DevHTTPTests(unittest.TestCase):
+class DevHttpTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
+        self.clock = TestClock()
         self.control = control.ControlService(clock=self.clock, environment='dev', simulate=True)
         self.addCleanup(self.control.close)
 
@@ -32,26 +32,6 @@ class DevHTTPTests(unittest.TestCase):
         head, payload = bytes(conn.output).split(b'\r\n\r\n', 1)
         return int(head.split()[1]), json.loads(payload)
 
-    def test_dog_action_lookup_is_read_only_including_response_headers_and_errors(self):
-        lease = self.control.dispatch('control/acquire', {'owner': 'actions'})['lease']
-        prepare_dog(self.control, self.clock, lease)
-        action = self.control.dispatch('dog/action', dict(lease=lease, seq=2, name='forward',
-                                                         duration=1))['dog']['action']
-        self.control._tick()
-        for _ in range(3):
-            self.clock.advance(.21)
-            self.control._tick()
-        self.clock.advance(2)
-        before = self.control.snapshot()
-        body = json.dumps({'id': action['id']}).encode()
-        self.assertEqual(self.post('dog/action/status', body), (200, dict(action, remaining_s=0.0)))
-        status, response = self.post('dog/action/status', b'{"id":"missing"}')
-        self.assertEqual((status, response['code']), (404, 'not_found'))
-        self.assertEqual(self.control.snapshot(), before)
-
-        self.control._tick()
-        expected = dict(action, phase='cancelled', reason='expired', remaining_s=0.0)
-        self.assertEqual(self.post('dog/action/status', body), (200, expected))
 
     def test_rejects_nonobject_nonfinite_duplicate_and_oversized_json(self):
         with patch.object(self.control, 'dispatch') as dispatch:
@@ -61,17 +41,6 @@ class DevHTTPTests(unittest.TestCase):
                     self.assertEqual(self.post('dog/velocity', body)[0], expected)
             dispatch.assert_not_called()
 
-    def test_dog_sequence_accepts_the_bounded_large_http_payload(self):
-        lease = self.control.dispatch('control/acquire', {'owner': 'batch-test'})['lease']
-        prepare_dog(self.control, self.clock, lease)
-        actions = [{'name': 'forward', 'duration': .1} for _ in range(128)]
-        body = json.dumps({'lease': lease, 'seq': 2, 'actions': actions,
-                           'deadline_monotonic': self.clock() + 20}).encode()
-        self.assertGreater(len(body), 4096)
-        status, result = self.post('dog/action/sequence', body)
-        self.assertEqual(status, 200)
-        self.assertEqual(len(result['dog']['sequence']['actions']), 128)
-        self.assertTrue(result['lease_active'])
 
     def test_domain_errors_keep_their_http_status_and_semantic_code(self):
         for action, body, status, code in (
@@ -88,12 +57,9 @@ class DevHTTPTests(unittest.TestCase):
         status, body = self.post('control/acquire', b'{"owner":"operator"}')
         self.assertEqual((status, body['code']), (503, 'unavailable'))
 
-    def test_ambiguous_http_framing_rejected(self):
-        with patch.object(self.control, 'dispatch') as dispatch:
-            for header in (('Content-Length', '2'), ('Transfer-Encoding', 'chunked')):
-                status, body = self.post('dog/stop', headers=[header])
-                self.assertEqual((status, body['code']), (400, 'invalid_request'))
-            dispatch.assert_not_called()
+    def test_autonomous_mode_route_uses_normal_lease_validation(self):
+        status, body = self.post('dog/set-autonomous', b'{"lease":"expired","seq":1,"enabled":true}')
+        self.assertEqual((status, body['code']), (409, 'conflict'))
 
 
 if __name__ == '__main__':

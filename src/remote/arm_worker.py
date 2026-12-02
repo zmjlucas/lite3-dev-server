@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from typing import Dict
-    from lite3_dev_server.api import ArmFeedbackJoint, ObservedArmState
+    from lite3_dev_server._wire import ArmFeedbackJoint, ObservedArmState
 
 MOTION_BLOCK_REASON = "Hardware arm motion is disabled."
-LIMITS_DEG: 'Dict[ArmFeedbackJoint, float]' = {"b": 180.0, "s": 90.0, "e": 90.0, "w": 90.0}
+LIMITS_DEG: 'Dict[ArmFeedbackJoint, float]' = {"b": 180.0, "s": 90.0, "e": 90.0, "w": 90.0, "h": 45.0}
 MAX_LINE = 4096
 MAX_QUERY_BYTES = 16384
 MAX_REQUEST = 512
@@ -55,7 +55,6 @@ def motion_targets(targets, speed, acceleration=10.0):
 def observed_state(position: 'Dict[ArmFeedbackJoint, float]') -> 'ObservedArmState':
     return {
         "position_deg": position,
-        "gripper_position_deg": None,
         "observed": True,
         "motion_enabled": False,
         "reason": MOTION_BLOCK_REASON,
@@ -149,8 +148,8 @@ class SerialSession:
             if self.strict_feedback and self._port.in_waiting:
                 raise ValueError("Ambiguous additional arm feedback.")
             position: 'Dict[ArmFeedbackJoint, float]' = {}
-            for axis, limit in LIMITS_DEG.items():
-                radians = finite_number(value.get(axis))
+            for axis in LIMITS_DEG:
+                radians = finite_number(value.get("t" if axis == "h" else axis))
                 position[axis] = math.degrees(radians)
                 if not math.isfinite(position[axis]):
                     raise ValueError("Invalid arm feedback.")

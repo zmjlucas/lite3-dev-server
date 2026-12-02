@@ -52,14 +52,14 @@ class _DeadlineReader(io.RawIOBase):
             super().close()
 
 
-class _DeadlineHTTPConnection(HTTPConnection):
+class _DeadlineHttpConnection(HTTPConnection):
     def __init__(self, host: str, port: Optional[int] = None, timeout: Optional[float] = None,
                  source_address: Optional[Tuple[str, int]] = None, blocksize: int = 8192) -> None:
         budget = self._budget = _Budget(timeout)
         super().__init__(host, port, timeout, source_address, blocksize)
         self._create_connection = self._connect
 
-        class Response(HTTPResponse):
+        class HttpResponse(HTTPResponse):
             def __init__(self, sock: socket.socket, debuglevel: int = 0,
                          method: Optional[str] = None, url: Optional[str] = None) -> None:
                 super().__init__(sock, debuglevel, method, url)
@@ -67,7 +67,7 @@ class _DeadlineHTTPConnection(HTTPConnection):
                 # ownership so urllib closing its connection preserves this fp.
                 self.fp = io.BufferedReader(_DeadlineReader(sock, self.fp.detach(), budget))
 
-        self.response_class = Response
+        self.response_class = HttpResponse
 
     def _connect(self, address: Tuple[str, int], timeout: Optional[float],
                  source_address: Optional[Tuple[str, int]]) -> socket.socket:
@@ -119,27 +119,27 @@ class _DeadlineHTTPConnection(HTTPConnection):
         super().send(data)
 
 
-class _DeadlineHTTPSConnection(HTTPSConnection, _DeadlineHTTPConnection):
+class _DeadlineHttpsConnection(HTTPSConnection, _DeadlineHttpConnection):
     """HTTPS delegates TCP setup through the deadline connection before TLS."""
 
 
-def _open_connection(connection_type: Callable[..., _DeadlineHTTPConnection], deadline: Optional[float],
-                     host: str, **kwargs: Any) -> _DeadlineHTTPConnection:
+def _open_connection(connection_type: Callable[..., _DeadlineHttpConnection], deadline: Optional[float],
+                     host: str, **kwargs: Any) -> _DeadlineHttpConnection:
     connection = connection_type(host, **kwargs)
     if deadline is not None:
         connection._budget.deadline = min(connection._budget.deadline, deadline)
     return connection
 
 
-class DeadlineHTTPHandler(HTTPHandler):
+class DeadlineHttpHandler(HTTPHandler):
     def http_open(self, req: Request) -> HTTPResponse:
-        connection = partial(_open_connection, _DeadlineHTTPConnection, getattr(req, '_lite3_deadline', None))
+        connection = partial(_open_connection, _DeadlineHttpConnection, getattr(req, '_lite3_deadline', None))
         return self.do_open(connection, req)
 
 
-class DeadlineHTTPSHandler(HTTPSHandler):
+class DeadlineHttpsHandler(HTTPSHandler):
     _context: Optional[ssl.SSLContext]
 
     def https_open(self, req: Request) -> HTTPResponse:
-        connection = partial(_open_connection, _DeadlineHTTPSConnection, getattr(req, '_lite3_deadline', None))
+        connection = partial(_open_connection, _DeadlineHttpsConnection, getattr(req, '_lite3_deadline', None))
         return self.do_open(connection, req, context=self._context)

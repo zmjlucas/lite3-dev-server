@@ -2,7 +2,7 @@
 
 The default `dist` server in `hardware` mode exposes R5 control alongside the dog. The R5 connects by USB serial to the server host, or through the optional `--arm-host` SSH worker. Both devices share the control lease, heartbeat, stop and emergency-stop lifecycle. A dog action ending, a velocity TTL expiring, a stop, a release or a lease expiry revokes that lease and cancels further arm target submissions.
 
-R5 uses full five-joint `T=122` target messages. The controller's `T=1051` feedback provides `b`, `s`, `e` and `w`; it does not provide the gripper angle `h`. Feedback angles can also differ from command coordinates. The first hardware `arm/action` must therefore specify all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Motion does not require a feedback query; hardware feedback remains a separate observation. Restarting, reconnecting, or a transport error clears the remembered targets, requiring another complete action.
+R5 uses full five-joint `T=122` target messages. A `T=105` query returns joint feedback in radians; the serial worker converts the controller's `t` field to the SDK gripper field `hand` and returns all five angles in degrees. Feedback angles can differ from command coordinates. The first hardware `arm/action` requires all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Restarting, reconnecting, or a transport error clears the remembered targets, requiring another complete action.
 
 Absolute targets, relative jogs, requested speed, acceleration and duration accept finite values without the former commissioning envelope or software joint limits. The initial command uses controller speed 10°/s and acceleration 10°/s² by default. Pass `speed` and `acceleration` to choose other positive values. The initial action's duration is a local waiting interval; the controller receives the full initial target once.
 
@@ -13,34 +13,36 @@ The former `--arm-motion-profile` option has been removed. When updating an exis
 ## Python SDK
 
 ```python
-from lite3_dev_server import DevClient
+from lite3_dev_server import ArmTargets, Deg, DevClient
 
 with DevClient('http://127.0.0.1:8080', target='hardware') as robot:
-    print(robot.status()['arm'])
+    print(robot.status().arm)
     robot.acquire('r5-operator')
     # Supply the intended absolute values for all five joints.
-    accepted = robot.arm_action({'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': 45},
-                                duration=1, speed=10, acceleration=10)
-    operation = accepted['arm']['operation']
-    result = robot.wait_arm_operation(operation['operation_id'], timeout=10)
-    print(result['phase'], result['commanded_position_deg'])
-    accepted = robot.arm_jog('s', delta=5, speed=2, acceleration=10)
-    print(robot.wait_arm_operation(accepted['arm']['operation']['operation_id'], timeout=10))
+    accepted = robot.arm_action(ArmTargets(base=Deg(0), shoulder=Deg(0), elbow=Deg(0), wrist=Deg(0), hand=Deg(45)),
+                                duration=1, speed=Deg(10), acceleration=Deg(10))
+    operation = accepted.arm.operation
+    result = robot.wait_arm_operation(operation.operation_id, timeout=10)
+    print(result.phase, result.commanded_position_deg)
+    accepted = robot.arm_jog('shoulder', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
+    print(robot.wait_arm_operation(accepted.arm.operation.operation_id, timeout=10))
 ```
 
-The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration for long actions. In the browser, acquire control, enter all five absolute targets and send the action. The command-line interface provides the same operations:
+The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a degree value has absolute magnitude below `pi/4` or a radian value exceeds `4*pi`; `Deg(0)` also warns. See [arm units](user/arm.md#choose-an-angle-unit). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
 
 ```bash
-lite3-control --transport real arm action --b 0 --s 0 --e 0 --w 0 --h 45 \
+lite3-control --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
   --duration 1 --speed 10 --acceleration 10 --dry-run
-lite3-control --transport real arm jog s --delta 5 --speed 2 --acceleration 10 --dry-run
+lite3-control --transport real arm jog shoulder --unit deg --delta 5 --speed 2 --acceleration 10 --dry-run
 ```
 
 Replace `--dry-run` with `--execute` only when intending to send hardware motion. Operation polling renews the lease while the CLI waits. Increase `--wait-timeout` for a longer planned duration; its default is 15 seconds. `arm/reconnect` clears the transport latch and remembered targets.
 
 ## Operation lifecycle
 
-Hardware operations return an ID immediately and then pass through `preflight` and `moving`. `planned_duration` is `null` during preflight and is measured in seconds when available. A successful submission ends in `commanded_unverified`, with `commanded_position_deg`, `writes`, `gripper_position_deg: null` and `stop_verified: false`. This result does not establish that the arm reached the target. The firmware may still pursue its last command after the local operation has ended.
+Hardware operations return an ID immediately and then pass through `preflight` and `moving`. `planned_duration` is `null` during preflight and is measured in seconds when available. After the last target write, the server queries feedback until two consecutive fresh samples, at least 0.1 seconds apart, place each requested joint within `tolerance_deg` of its target. It then reports `completed`. A query taking more than 0.25 seconds is stale and resets the consecutive-sample check. An `ArmAction` checks its explicitly supplied joints; an `ArmJog` checks its selected joint. The operation includes `observed_position_deg`, `commanded_position_deg`, `tolerance_deg`, and `writes`.
+
+The verification window lasts up to 30 seconds after the final target write, subject to the client's earlier deadline and the control lease. If feedback remains stale or outside tolerance, the result is `commanded_unverified`; malformed feedback or a transport failure produces `fault`. Feedback reflects the controller's reported position. Its source and physical stopping still require independent verification, and `stop_verified` remains `false`.
 
 The server stops admitting additional target writes after cancellation, lease expiry or shutdown. A target already admitted to the local or SSH transport can still arrive after the stop request. The service does not have a verified physical stop or hold command for this controller and reports `hold_status: unavailable` once a target has been sent. Use an independent physical stop procedure. A partial write, timeout or failed worker leaves command history uncertain, faults the operation and requires explicit reconnect and fresh five-joint targets. There is no automatic motion retry.
 

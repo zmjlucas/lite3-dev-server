@@ -1,7 +1,5 @@
 """Independent camera captures and shared latest frames."""
-import argparse
 import contextlib
-import hashlib
 import math
 import os
 from pathlib import Path
@@ -11,10 +9,10 @@ import time
 
 if __package__:
     from . import wide_angle
-    from .camera_sources import discover_sources
+    from .camera_sources import SOURCE_KINDS, discover_sources
 else:
     import wide_angle
-    from camera_sources import discover_sources
+    from camera_sources import SOURCE_KINDS, discover_sources
 
 
 class LatestFrame:
@@ -83,6 +81,7 @@ class LatestFrame:
                 self.source_id = source_id
                 if kind is not None:
                     self.kind = kind
+                self._changed.notify_all()
 
     def snapshot(self):
         with self._changed:
@@ -114,6 +113,25 @@ class LatestFrame:
             if preview is None:
                 return health, None, None, None
             return health, self.kind, self._image, self._depth
+
+    def wait_for_data(self, deadline, source_id=None):
+        """Wait for a live frame and, when requested, its source identity."""
+        with self._changed:
+            while True:
+                data = self.frame_data()
+                health, _, image, _ = data
+                identified = health["source_id"]
+                if (health["status"] in ("error", "stale") or
+                        (source_id is not None and identified is not None and identified != source_id) or
+                        (image is not None and (source_id is None or identified == source_id))):
+                    return data
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if source_id is not None and identified is None and image is not None:
+                        return (dict(health, status="starting", error="Timed out waiting for camera identity"),
+                                data[1], None, None)
+                    return data
+                self._changed.wait(remaining)
 
     def wait_for_frame(self, sequence, generation):
         with self._changed:
@@ -332,7 +350,7 @@ def capture(options, frames, stop):
                     raise RuntimeError("The selected camera is unavailable. Refresh the source list.")
                 if len(matching) == 1:
                     options.pixel_format = matching[0]["pixel_format"]
-                    frames.identify(matching[0]["id"], CaptureController._kind(matching[0]))
+                    frames.identify(matching[0]["id"], SOURCE_KINDS[matching[0]["kind"]])
                     options.camera_source_id = matching[0]["id"]
             if options.source == "rtsp":
                 source = wide_angle.capture_frames(options.wide_angle_host, options.quality, stop,
@@ -355,227 +373,8 @@ def capture(options, frames, stop):
             return
 
 
-class _CaptureSession:
-    def __init__(self, options, frames, stop, producer):
-        self.options = options
-        self.frames = frames
-        self.stop = stop
-        self.producer = producer
 
-
-class CaptureController:
-    """Own one reusable capture per source and a default viewer selection."""
-
-    def __init__(self, options, discover=None, capture_fn=None, stop_timeout=3.0):
-        self.options = options
-        self.discover = discover or discover_sources
-        self.capture_fn = capture_fn or capture
-        self.stop_timeout = stop_timeout
-        self.frames = LatestFrame(options.source)
-        self._sessions = []
-        self._initial = None
-        self._pending = {}
-        self._source_locks = {}
-        self._lock = threading.Lock()
-        self._closed = False
-
-    def _find_session(self, source_id):
-        return next((session for session in self._sessions
-                     if session.frames.snapshot()[0]["source_id"] == source_id), None)
-
-    @staticmethod
-    def _usable(session):
-        return (session.producer.is_alive() and not session.stop.is_set()
-                and session.frames.snapshot()[0]["status"] in ("live", "starting"))
-
-    def _catalog(self, detected):
-        public = []
-        for entry in detected:
-            session = self._find_session(entry["id"])
-            live = session is not None and session.frames.snapshot()[0]["status"] == "live"
-            public.append({"id": entry["id"], "label": entry["label"], "device": entry["device"],
-                           "backend": self._backend(entry), "available": live or entry["available"],
-                           "error": None if live else entry["error"], "kind": self._kind(entry)})
-        source_id = self.frames.snapshot()[0]["source_id"]
-        selected = source_id if any(entry["id"] == source_id for entry in detected) else None
-        return {"sources": public, "selected": selected}
-
-    @staticmethod
-    def _kind(entry):
-        return {"d435i": "depth", "sxw": "arm", "rtsp": "wide_angle"}[entry["kind"]]
-
-    def _backend(self, entry):
-        if entry["kind"] == "rtsp":
-            return "rtsp"
-        return "realsense" if entry["kind"] == "d435i" and self.options.source == "realsense" else "v4l2"
-
-    def _source_options(self, entry):
-        options = argparse.Namespace(**vars(self.options))
-        options.source = self._backend(entry)
-        if options.source == "realsense":
-            options.device = None
-            options.usb_path = entry["usb_path"]
-        else:
-            options.depth = False
-            options.serial = None
-            if options.source == "v4l2":
-                options.device = entry["device"]
-                options.usb_path = entry.get("usb_path")
-                options.pixel_format = entry["pixel_format"]
-            else:
-                options.device = None
-        return options
-
-    def _switchable_sources(self):
-        detected = self.discover()
-        host = self.options.wide_angle_host
-        if not host:
-            return detected
-        identity = hashlib.sha256(wide_angle.endpoint(host).encode("ascii")).hexdigest()[:24]
-        error = None
-        try:
-            wide_angle.probe(host)
-        except RuntimeError as failure:
-            error = str(failure)
-        return [*detected, {"id": "camera-" + identity, "kind": "rtsp", "label": wide_angle.LABEL,
-                           "device": host, "available": error is None, "error": error}]
-
-    def _launch(self, options, selected, detected):
-        options = argparse.Namespace(**vars(options))
-        options.camera_sources = detected
-        options.camera_source_id = selected
-        entry = next((item for item in detected if item["id"] == selected), None)
-        kind = self._kind(entry) if entry else ("depth" if options.source == "realsense" else None)
-        frames = LatestFrame(options.source, source_id=selected, kind=kind)
-        stop = threading.Event()
-        # The RTSP owner must finish reaping its child even if shutdown times out.
-        producer = threading.Thread(target=self.capture_fn, args=(options, frames, stop),
-                                    daemon=options.source != "rtsp")
-        session = _CaptureSession(options, frames, stop, producer)
-        self._sessions.append(session)
-        producer.start()
-        return session
-
-    def start(self):
-        with self._lock:
-            if self._initial is not None or self._closed:
-                return
-            try:
-                detected = self.discover()
-            except (OSError, RuntimeError):
-                detected = []  # Explicit CLI capture remains available if discovery fails.
-            if self.options.source == "v4l2":
-                matching = [entry for entry in detected
-                            if os.path.realpath(entry["device"]) == os.path.realpath(self.options.device)]
-            else:
-                matching = [entry for entry in detected if entry["kind"] == "d435i"
-                            and not self.options.serial]
-            if len(matching) == 1:
-                initial = self._source_options(matching[0])
-                if self.options.source == "v4l2":
-                    initial.device = self.options.device
-                self._initial = self._launch(initial, matching[0]["id"], detected)
-            else:
-                self._initial = self._launch(self.options, None, detected)
-            self.frames = self._initial.frames
-
-    def catalog(self):
-        detected = self._switchable_sources()
-        with self._lock:
-            return self._catalog(detected)
-
-    def _unidentified_initial(self, entry):
-        session = self._initial
-        if session is None or session not in self._sessions or session.frames.snapshot()[0]["source_id"] is not None:
-            return None
-        if session.options.source == "realsense" and entry["kind"] == "d435i":
-            return session
-        if session.options.source == "v4l2" and self._backend(entry) == "v4l2":
-            if os.path.realpath(session.options.device) == os.path.realpath(entry["device"]):
-                return session
-        return None
-
-    def _activate(self, source_id, select):
-        detected = self._switchable_sources()
-        entry = next((item for item in detected if item["id"] == source_id), None)
-        if entry is None:
-            raise ValueError("That camera is unavailable. Refresh the source list.")
-        with self._lock:
-            if self._closed:
-                raise RuntimeError("The camera server is stopping")
-            lock_key = ("usb", entry["usb_path"]) if entry.get("usb_path") else ("id", source_id)
-            source_lock = self._source_locks.setdefault(lock_key, threading.Lock())
-        with source_lock:
-            with self._lock:
-                if self._closed:
-                    raise RuntimeError("The camera server is stopping")
-                session = self._find_session(source_id)
-                if session is not None and self._usable(session):
-                    if select:
-                        self.frames = session.frames
-                    return self._catalog(detected)
-                if not entry["available"]:
-                    raise RuntimeError(entry["error"] or "That camera is unavailable. Refresh the source list.")
-                initial = self._unidentified_initial(entry) if session is None else None
-                if initial is not None and self._usable(initial):
-                    if select:
-                        raise RuntimeError("The initial camera is still being identified. Try again shortly.")
-                    self._pending[source_id] = initial
-                    return self._catalog(detected)
-                if session is None:
-                    session = initial
-                if session is None and entry.get("usb_path"):
-                    session = next((active for active in self._sessions
-                                    if getattr(active.options, "usb_path", None) == entry["usb_path"]), None)
-                if session is not None:
-                    session.frames.retire("Camera capture is restarting")
-                    session.stop.set()
-            if session is not None:
-                session.producer.join(self.stop_timeout)
-                if session.producer.is_alive():
-                    raise RuntimeError("The camera did not stop. Restart the server after resolving the device problem.")
-            with self._lock:
-                if self._closed:
-                    raise RuntimeError("The camera server is stopping")
-                if session is not None and session in self._sessions:
-                    self._sessions.remove(session)
-                was_default = session is not None and self.frames is session.frames
-                session = self._launch(self._source_options(entry), source_id, detected)
-                self._pending.pop(source_id, None)
-                if select or was_default:
-                    self.frames = session.frames
-                return self._catalog(detected)
-
-    def select(self, source_id):
-        """Select a source for legacy viewer routes, starting it if needed."""
-        return self._activate(source_id, True)
-
-    def activate(self, source_id):
-        """Start a source for named reads without changing the viewer selection."""
-        return self._activate(source_id, False)
-
-    def frames_for(self, source_id):
-        with self._lock:
-            session = self._find_session(source_id)
-            if session is not None:
-                return session.frames
-            pending = self._pending.get(source_id)
-            if pending is None or pending.frames.snapshot()[0]["source_id"] is not None:
-                return None
-            health = pending.frames.snapshot()[0]
-            frames = LatestFrame(pending.frames.source, source_id=source_id, kind=pending.frames.kind)
-            if health["status"] in ("error", "stale"):
-                frames.fail(health["error"] or "The initial camera could not be identified.")
-            return frames
-
-    def shutdown(self):
-        with self._lock:
-            self._closed = True
-            sessions = list(self._sessions)
-            for session in sessions:
-                session.stop.set()
-                session.frames.retire("The server stopped")
-        deadline = time.monotonic() + self.stop_timeout
-        for session in sessions:
-            session.producer.join(max(0, deadline - time.monotonic()))
-        return all(not session.producer.is_alive() for session in sessions)
+if __package__:
+    from .camera_sessions import CaptureController
+else:
+    from camera_sessions import CaptureController

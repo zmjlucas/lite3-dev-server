@@ -1,11 +1,11 @@
 <script>
 // Observe response identity without changing requests, response bodies or decoding.
-let testStreamAttempt = 0;
+let test_stream_attempt = 0;
 let navigating = false;
-const originalFetch = window.fetch.bind(window);
+const original_fetch = window.fetch.bind(window);
 window.fetch = async (...args) => {
-  const response = await originalFetch(...args);
-  if (args[0] === '/stream.mjpg') testStreamAttempt = Number(response.headers.get('X-Test-Stream'));
+  const response = await original_fetch(...args);
+  if (args[0] === '/stream.mjpg') test_stream_attempt = Number(response.headers.get('X-Test-Stream'));
   return response;
 };
 setInterval(async () => {
@@ -14,7 +14,7 @@ setInterval(async () => {
     time: performance.now(), hidden: document.getElementById('stream').hidden,
     width: document.getElementById('stream').naturalWidth,
     reloaded: sessionStorage.getItem('test-reloaded') === 'yes',
-    attempt: testStreamAttempt,
+    attempt: test_stream_attempt,
     snapshot: document.getElementById('snapshot').href.startsWith('blob:'),
     source: document.querySelector('.source').textContent,
     alt: document.getElementById('stream').alt,

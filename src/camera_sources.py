@@ -13,6 +13,7 @@ else:
 
 SOURCE_LABELS = {"realsense": "RealSense", "v4l2": "V4L2 RGB", "none": "No camera",
                  "rtsp": wide_angle.LABEL}
+SOURCE_KINDS = {"d435i": "depth", "sxw": "arm", "rtsp": "wide_angle"}
 
 
 def v4l2_formats(device):

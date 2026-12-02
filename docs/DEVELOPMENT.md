@@ -2,9 +2,11 @@
 
 Share cameras and bounded robot communications through one development service. The browser console and Python SDK offer Lite3 UDP control, simulation and R5 serial feedback. RealSense/V4L2 camera streaming and existing SSH workflows remain supported; ROS mode remains camera-only.
 
-Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. `--env dev --simulate` enables offline development. R5 feedback omits the gripper angle, and hardware motion and stopping remain unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
+Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. `--env dev --simulate` enables offline development. R5 feedback includes five joint angles; physical stopping remains unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
 
 Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later and uses the standard library at runtime. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
+
+Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
 Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. For example, start a temporary local simulation and run an action:
 
@@ -15,7 +17,7 @@ from lite3_dev_server_tools.testing import simulated_server
 
 async def main(url):
     async with AsyncManagedClient(url) as robot:
-        result = await robot.run(DogAction('forward', speed=0.1, duration=1.0))
+        result = await robot.run(DogAction('forward', duration=1.0))
         if result.phase != 'completed':
             raise RuntimeError((result.phase, result.reason))
 
@@ -33,11 +35,13 @@ Installation provides `lite3-control` (or `python -m lite3_dev_server`). Run `li
 
 The SDK and control console provide timed `forward`, `backward`, `turn_left` and `turn_right` actions with speed and duration. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. Simulation marks its feedback as simulated. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
-Use `standUp()` and `lieDown()` for strict posture changes, or explicitly call `standUpIfNot()` and `lieDownIfNot()` to accept an already correct posture. These methods are available on direct, managed and async managed clients. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. The legacy `stand()` method is a strict alias. Managed timed actions prepare through `standUpIfNot()` when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
+Use `stand_up()` and `lie_down()` for strict posture changes, or explicitly call `stand_up_if_not()` and `lie_down_if_not()` to accept an already correct posture. These methods are available on direct, managed and async managed clients. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. The legacy `stand()` method is a strict alias. Managed timed actions prepare through `stand_up_if_not()` when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
+
+Use `await robot.set_autonomous(True)` or `await robot.set_autonomous(False)` to send an explicit mode switch while the dog is idle. Hardware returns `commanded_unverified` because its physical mode is not observable from the available feedback. Later actions can select the mode they need. [Mode switching](DEV_SERVER.md#managed-actions-and-sequences)
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-`arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `commanded_unverified` after submitting the targets. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
+`arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 
@@ -217,7 +221,7 @@ py -3 -B scripts/check.py
 py -3 -B tests/camera_browser_smoke.py
 py -3 -B tests/camera_sources_browser_smoke.py
 # Optional explicit browser path:
-py -3 -B tests/camera_browser_smoke.py --browser 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+py -3 -B tests/camera_browser_smoke.py --browser 'C:\BpfProgram Files\Google\Chrome\Application\chrome.exe'
 ```
 
 CI is configured to run offline tests on Linux, macOS, and Windows, with browser playback checks on all three. Native Windows tests include deployment file handles and junction refusal. Remote Bash and POSIX signal integration tests run on Linux/macOS and are skipped on Windows; the Windows suite still exercises launcher commands, anonymous HTTP access, interrupt cleanup, and HTTP streaming.
@@ -247,6 +251,9 @@ src/application.py  Control and arm observation orchestration
 src/camera.py    Frame lifecycle, capture backends and camera controller
 src/camera_sources.py  Camera discovery and labels
 src/control.py   Control ownership, watchdog and UDP writer
+src/dog_transitions.py  Dog posture, gait and motion transitions
+src/dog_actions.py  Dog action parameters and retained results
+src/dog_state.py  Dog feedback and guarded posture writes
 src/arm_gateway.py  Local/SSH serial transport
 src/arm_motion.py   R5 hardware operations
 src/arm_actions.py  Timed simulated arm targets
@@ -263,7 +270,9 @@ tests/           Unit tests and the optional Chrome test
 
 Reserve `scripts/` for repository maintenance scripts. Runtime helpers belong in `src/remote/`. Offline camera inputs and browser fixtures belong in `tests/fixtures/` and are not deployed.
 
-HTTP requests reach `ControlApplication`, which coordinates `ControlService` and arm gateways. Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `build_info.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. Device modules keep Python 3.6 syntax and avoid runtime imports of the Python 3.8 SDK.
+HTTP requests reach `ControlApplication`, which coordinates `ControlService` and arm gateways. `DogTransitions` owns dog motion state and uses a private control context for shared authorization, scheduling, stop handling and guarded writes. `ControlService` owns the shared dog-and-arm lease, control lock and independently scheduled UDP writer. Guarded sends can re-enter expiry and invalidate a pending generation, so transitions check each packet before writing. Posture and mode writes acquire the control lock before the feedback lock.
+
+Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `build_info.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. Device modules keep Python 3.6 syntax and avoid runtime imports of the Python 3.8 SDK.
 
 Setuptools maps the runtime modules in `src/` to the installed `lite3_dev_server_tools` package. The SDK remains in `lite3_dev_server`. Both packages use the same distribution; runtime files have one source tree for installation and deployment.
 

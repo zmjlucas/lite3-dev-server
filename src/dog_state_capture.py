@@ -68,12 +68,12 @@ def _filter(candidate, host, port):
     See https://docs.kernel.org/networking/filter.html for sock_fprog ABI.
     Jump offsets below target the final reject instruction (index 12).
     """
-    class Instruction(ctypes.Structure):
+    class BpfInstruction(ctypes.Structure):
         _fields_ = [('code', ctypes.c_ushort), ('jt', ctypes.c_ubyte),
                     ('jf', ctypes.c_ubyte), ('k', ctypes.c_uint32)]
 
-    class Program(ctypes.Structure):
-        _fields_ = [('length', ctypes.c_ushort), ('instructions', ctypes.POINTER(Instruction))]
+    class BpfProgram(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_ushort), ('instructions', ctypes.POINTER(BpfInstruction))]
 
     source = struct.unpack('!I', socket.inet_aton(host))[0]
     instructions = (
@@ -91,8 +91,8 @@ def _filter(candidate, host, port):
         (0x06, 0, 0, 0xffff),      # accept
         (0x06, 0, 0, 0),           # reject
     )
-    array = (Instruction * len(instructions))(*(Instruction(*item) for item in instructions))
-    program = Program(len(instructions), array)
+    array = (BpfInstruction * len(instructions))(*(BpfInstruction(*item) for item in instructions))
+    program = BpfProgram(len(instructions), array)
     candidate.setsockopt(socket.SOL_SOCKET, SO_ATTACH_FILTER, bytes(program))
     candidate.setsockopt(socket.SOL_SOCKET, SO_LOCK_FILTER, 1)
 
@@ -103,24 +103,24 @@ def _interface_addresses(interface):
     Linux getifaddrs supplies every address, unlike SIOCGIFADDR's primary-only
     result. Refresh on each socket open so reconnects follow address changes.
     """
-    class Address(ctypes.Structure):
+    class SocketAddress(ctypes.Structure):
         _fields_ = [('family', ctypes.c_ushort), ('data', ctypes.c_ubyte * 14)]
 
-    class Interface(ctypes.Structure):
+    class NetworkInterface(ctypes.Structure):
         pass
 
-    Interface._fields_ = [
-        ('next', ctypes.POINTER(Interface)), ('name', ctypes.c_char_p),
-        ('flags', ctypes.c_uint), ('address', ctypes.POINTER(Address)),
-        ('netmask', ctypes.POINTER(Address)), ('broadcast', ctypes.POINTER(Address)),
+    NetworkInterface._fields_ = [
+        ('next', ctypes.POINTER(NetworkInterface)), ('name', ctypes.c_char_p),
+        ('flags', ctypes.c_uint), ('address', ctypes.POINTER(SocketAddress)),
+        ('netmask', ctypes.POINTER(SocketAddress)), ('broadcast', ctypes.POINTER(SocketAddress)),
         ('data', ctypes.c_void_p),
     ]
     libc = ctypes.CDLL(None, use_errno=True)
-    libc.getifaddrs.argtypes = [ctypes.POINTER(ctypes.POINTER(Interface))]
+    libc.getifaddrs.argtypes = [ctypes.POINTER(ctypes.POINTER(NetworkInterface))]
     libc.getifaddrs.restype = ctypes.c_int
-    libc.freeifaddrs.argtypes = [ctypes.POINTER(Interface)]
+    libc.freeifaddrs.argtypes = [ctypes.POINTER(NetworkInterface)]
     libc.freeifaddrs.restype = None
-    head = ctypes.POINTER(Interface)()
+    head = ctypes.POINTER(NetworkInterface)()
     if libc.getifaddrs(ctypes.byref(head)) != 0:
         raise OSError(ctypes.get_errno(), 'Could not inspect capture interface addresses')
     addresses = set()

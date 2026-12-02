@@ -7,15 +7,17 @@ import threading
 import time
 
 try:
-    from .arm_gateway import ArmGateway, ArmGatewayError
+    from .arm_gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S
     from .remote.arm_worker import finite_number, validate_device
 except ImportError:  # Direct src/server.py deployment.
-    from arm_gateway import ArmGateway, ArmGatewayError
+    from arm_gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S
     from remote.arm_worker import finite_number, validate_device
 
 
 JOINTS = frozenset('bsewh')
 UPDATE_INTERVAL = 0.05
+VERIFY_INTERVAL = 0.1
+VERIFY_TIMEOUT = 30.0
 INITIAL_CONTROLLER_SPEED = 10.0
 PEAK_PROFILE_SPEED = 1.875
 PEAK_PROFILE_ACCELERATION = 10.0 / math.sqrt(3.0)
@@ -85,12 +87,13 @@ class _Cancelled(Exception):
 
 class _Operation:
     def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
-                 acceleration=10.0):
+                 acceleration=10.0, tolerance=1.0):
         self.requested = requested
         self.joint = joint
         self.delta = delta
         self.speed = speed
         self.acceleration = acceleration
+        self.tolerance = tolerance
         self.lease_deadline = lease_deadline
         self.cancel = threading.Event()
         self.writing = False
@@ -99,8 +102,8 @@ class _Operation:
                       'duration': duration, 'planned_duration': None, 'requested_targets': dict(requested),
                       'acceleration_deg_s2': acceleration, 'target_position_deg': None,
                       'commanded_position_deg': None, 'writes': 0,
-                      'hold_status': 'not_needed', 'stop_verified': False,
-                      'gripper_position_deg': None}
+                      'tolerance_deg': tolerance, 'observed_position_deg': None,
+                      'hold_status': 'not_needed', 'stop_verified': False}
         if joint is not None:
             self.state.update(joint=joint, delta_deg=delta, speed_deg_s=speed)
 
@@ -109,14 +112,13 @@ class ArmMotionGateway:
     """One motion owner; cancellation prevents starting additional target writes.
 
     A serial or SSH write already submitted when cancellation arrives can still
-    take effect. T105 feedback omits the gripper and need not equal T122 target
-    coordinates, so no inferred hold or verified physical stop is reported.
+    take effect. Controller position feedback does not verify physical stopping.
     """
 
     def __init__(self, device, host=None, clock=time.monotonic, transport=None):
         self.device = validate_device(device)
         self._clock = clock
-        self._transport = transport if transport is not None else ArmGateway(device=device, host=host)
+        self._transport = transport if transport is not None else ArmGateway(device=device, host=host, clock=clock)
         self._gate = threading.Condition()
         self._active = None
         self._last = None
@@ -215,7 +217,7 @@ class ArmMotionGateway:
                 raise
             return copy.deepcopy(operation.state)
 
-    def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0):
+    def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0, tolerance=1.0):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
         values = {axis: _number(value, axis) for axis, value in targets.items()}
@@ -229,10 +231,13 @@ class ArmMotionGateway:
         acceleration = _number(acceleration, 'acceleration')
         if acceleration <= 0:
             raise ValueError('acceleration must be greater than zero')
+        tolerance = _number(tolerance, 'tolerance')
+        if tolerance < 0:
+            raise ValueError('tolerance must be nonnegative')
         return self._start(_Operation(values, duration, lease_deadline, speed=speed,
-                                      acceleration=acceleration))
+                                      acceleration=acceleration, tolerance=tolerance))
 
-    def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0):
+    def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=1.0):
         if not isinstance(joint, str) or joint not in JOINTS:
             raise ValueError('Unsupported arm joint')
         delta, speed = _number(delta, 'delta'), _number(speed, 'speed')
@@ -241,10 +246,13 @@ class ArmMotionGateway:
         acceleration = _number(acceleration, 'acceleration')
         if acceleration <= 0:
             raise ValueError('acceleration must be greater than zero')
+        tolerance = _number(tolerance, 'tolerance')
+        if tolerance < 0:
+            raise ValueError('tolerance must be nonnegative')
         duration = abs(delta) / speed
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
-        return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration))
+        return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance))
 
     def _cancel(self, operation, reason):
         if not operation.cancel.is_set():
@@ -297,6 +305,37 @@ class ArmMotionGateway:
             operation.state['hold_status'] = 'unavailable'
             self._check(operation)
 
+    def _verify_target(self, operation, goal):
+        deadline = self._clock() + VERIFY_TIMEOUT
+        joints = {operation.joint} if operation.joint is not None else set(operation.requested)
+        previous_in_range = False
+        while True:
+            with self._gate:
+                self._check(operation)
+                if self._clock() >= deadline:
+                    return False
+            started = self._clock()
+            feedback = self._transport.read_state()
+            positions = feedback.get('position_deg') if isinstance(feedback, dict) else None
+            if (not isinstance(feedback, dict) or feedback.get('observed') is not True or
+                    not isinstance(positions, dict) or set(positions) != JOINTS):
+                raise ValueError('Arm feedback does not contain five observed joint positions')
+            positions = {joint: _number(positions[joint], joint) for joint in JOINTS}
+            with self._gate:
+                self._check(operation)
+                now = self._clock()
+                if now >= deadline:
+                    return False
+                if now - started <= FEEDBACK_FRESH_S:
+                    operation.state['observed_position_deg'] = dict(positions)
+                    in_range = all(abs(positions[joint] - goal[joint]) <= operation.tolerance for joint in joints)
+                    if in_range and previous_in_range:
+                        return True
+                    previous_in_range = in_range
+                else:
+                    previous_in_range = False
+            operation.cancel.wait(VERIFY_INTERVAL)
+
     def _run(self, operation):
         phase, reason = 'commanded_unverified', None
         try:
@@ -345,6 +384,10 @@ class ArmMotionGateway:
                 if fraction >= 1.0:
                     break
                 operation.cancel.wait(min(UPDATE_INTERVAL, max(0.0, duration - elapsed)))
+            if self._verify_target(operation, goal):
+                phase = 'completed'
+            else:
+                reason = 'Arm feedback did not reach the target within tolerance before verification timed out.'
         except _Cancelled:
             phase = 'cancelled'
         except Exception as error:
@@ -358,6 +401,12 @@ class ArmMotionGateway:
                     operation.state['hold_status'] = 'unavailable'
         finally:
             with self._gate:
+                if phase in ('completed', 'commanded_unverified'):
+                    try:
+                        self._check(operation)
+                    except _Cancelled:
+                        phase = 'cancelled'
+                        reason = None
                 operation.state.update(phase=phase, reason=reason or operation.state['reason'])
                 self._last, self._active = operation, None
                 closed = self._closed

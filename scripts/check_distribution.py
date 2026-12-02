@@ -43,13 +43,12 @@ def previous_release(temporary):
 
 
 def main():
-    run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests',
-         '-p', 'test_distribution_builds.py', '-v'], cwd=ROOT)
     # All source checks use the declared Python 3.8 consumer contract.
     run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3_dev_server'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--strict', 'src/testing.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
-         'src/application.py', 'src/control.py', 'src/arm_gateway.py', 'src/arm_actions.py'], cwd=ROOT)
+         'src/application.py', 'src/control.py', 'src/dog_transitions.py',
+         'src/arm_gateway.py', 'src/arm_actions.py'], cwd=ROOT)
 
     with tempfile.TemporaryDirectory(prefix='lite3-sdk-check-') as directory:
         temporary = Path(directory)

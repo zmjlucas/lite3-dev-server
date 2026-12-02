@@ -51,7 +51,7 @@ class BuildPy(build_py):
         write_tools_manifest(tools_output, tools_info)
 
 
-class Sdist(sdist):
+class SdistCommand(sdist):
     def make_release_tree(self, base_dir, files):
         info = builds.sdk_build_info(PACKAGE)
         tools_info = bundle.server_build_info(PACKAGE.parent)
@@ -61,4 +61,4 @@ class Sdist(sdist):
         write_tools_manifest(directory, tools_info)
 
 
-setup(cmdclass={'build_py': BuildPy, 'sdist': Sdist})
+setup(cmdclass={'build_py': BuildPy, 'sdist': SdistCommand})

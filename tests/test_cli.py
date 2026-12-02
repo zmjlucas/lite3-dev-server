@@ -2,13 +2,15 @@
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import math
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from src.lite3_dev_server import cli
 
 
-class CLIOfflineTests(unittest.TestCase):
+class CliOfflineTests(unittest.TestCase):
     def invoke(self, arguments):
         output, diagnostic = io.StringIO(), io.StringIO()
         with redirect_stdout(output), redirect_stderr(diagnostic):
@@ -20,54 +22,54 @@ class CLIOfflineTests(unittest.TestCase):
         command = ['dog', 'forward', '--duration', '1', '--transport', 'simulated']
         cases = [command, ['--exec'] + command, ['dog', '--exec'] + command[1:],
                  command + ['--exec'], command + ['--execut'],
-                 ['arm', 'jog', 'e', '--delta', '1', '--speed', '1', '--transport', 'simulated'],
+                 ['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1', '--transport', 'simulated'],
                  ['reset', '--revision', 'observed', '--transport', 'simulated'],
                  ['dog', 'set-speed', '--transport', 'simulated']]
         for arguments in cases:
             with self.subTest(arguments=arguments):
                 self.assert_argument_error(arguments)
 
-    def test_set_speed_previews_enum_with_lease_and_no_stand(self):
-        for level, option in [('low', []), ('medium', ['--level', 'medium']), ('high', ['--level', 'high'])]:
-            with self.subTest(level=level):
-                code, output, diagnostic = self.invoke(
-                    ['dog', 'set-speed', '--transport', 'simulated', '--dry-run'] + option)
-                self.assertEqual(code, 0, diagnostic)
-                requests = json.loads(output)['result']['requests']
-                self.assertEqual([request['path'] for request in requests], [
-                    '/api/status', '/api/control/acquire', '/api/status', '/api/dog/set-speed', '/api/control/release'])
-                self.assertEqual(requests[3]['body'], {
-                    'lease': '<SDK lease>', 'seq': '<SDK sequence>', 'level': level})
+    def test_arm_motion_requires_unit_and_previews_converted_degrees(self):
+        base = ['arm', 'action', '--base', str(math.pi / 2), '--speed', str(math.pi),
+                '--acceleration', str(math.pi / 2), '--duration', '1', '--transport', 'simulated', '--dry-run']
+        self.assert_argument_error(base)
+        code, output, _ = self.invoke(base + ['--unit', 'rad'])
+        self.assertEqual(code, 0, output)
+        requests = json.loads(output)['result']['requests']
+        body = next(item['body'] for item in requests if item['path'] == '/api/arm/action')
+        self.assertAlmostEqual(body['targets']['base'], 90)
+        self.assertNotIn('b', body['targets'])
+        self.assertAlmostEqual(body['speed'], 180)
+        self.assertAlmostEqual(body['acceleration'], 90)
+        self.assertEqual(body['tolerance'], 1.)
+        code, output, _ = self.invoke(base + ['--unit', 'rad', '--tolerance', str(math.pi / 90)])
+        self.assertEqual(code, 0, output)
+        requests = json.loads(output)['result']['requests']
+        body = next(item['body'] for item in requests if item['path'] == '/api/arm/action')
+        self.assertAlmostEqual(body['tolerance'], 2.)
+        self.assert_argument_error(base + ['--unit', 'rad', '--tolerance', '-1'])
+        code, output, diagnostic = self.invoke(['arm', 'jog', 'elbow', '--delta', '0.5', '--speed', '2',
+                                                '--unit', 'deg', '--transport', 'simulated', '--dry-run'])
+        self.assertEqual(code, 0, output)
+        self.assertIn('unit', diagnostic.lower())
+        self.assert_argument_error(['arm', 'jog', 'e', '--delta', '1', '--speed', '1', '--unit', 'deg',
+                                    '--transport', 'simulated', '--dry-run'])
 
-    def test_translation_preview_omits_speed_and_turn_retains_it(self):
-        for name in ['forward', 'backward', 'turn_left', 'turn_right']:
-            with self.subTest(name=name):
-                arguments = ['dog', name, '--duration', '1', '--transport', 'simulated', '--dry-run']
-                if name.startswith('turn_'):
-                    arguments += ['--speed', '.2']
-                code, output, diagnostic = self.invoke(arguments)
-                self.assertEqual(code, 0, diagnostic)
-                requests = json.loads(output)['result']['requests']
-                action_index = next(index for index, request in enumerate(requests)
-                                    if request['path'] == '/api/dog/action')
-                self.assertEqual(requests[action_index - 1], {'method': 'GET', 'path': '/api/status'})
-                body = requests[action_index]['body']
-                self.assertEqual(body['name'], name)
-                self.assertEqual(body['duration'], 1)
-                if name.startswith('turn_'):
-                    self.assertEqual(body['speed'], .2)
-                else:
-                    self.assertNotIn('speed', body)
+        operation = {'operation_id': 'arm-1', 'phase': 'commanded_unverified',
+                     'reason': 'target outside tolerance'}
+        client = SimpleNamespace(arm_action=lambda *args, **kwargs: {
+            'arm': {'simulated': False, 'operation': operation}})
+        args = SimpleNamespace(command='arm.action', angle_targets={}, duration=1,
+                               angle_speed=None, angle_acceleration=None,
+                               angle_tolerance=cli.Deg(1), wait_timeout=1)
+        with self.assertRaises(cli._ExecutionError) as error:
+            cli._arm_jog(args, client, cli._Cancellation())
+        self.assertIs(error.exception.result, operation)
+        code, output, diagnostic = self.invoke(['arm', 'action', '--base', '13', '--unit', 'rad',
+                                                '--duration', '1', '--transport', 'simulated', '--dry-run'])
+        self.assertEqual(code, 0, output)
+        self.assertIn('unit', diagnostic.lower())
 
-    def test_invalid_gear_numeric_translation_and_missing_transport_are_offline_errors(self):
-        cases = [['dog', 'set-speed', '--level', level, '--transport', 'simulated', '--dry-run']
-                 for level in ['0.5', 'LOW', 'fast']]
-        cases += [['dog', name, '--speed', '.1', '--duration', '1', '--transport', 'simulated', '--dry-run']
-                  for name in ['forward', 'backward']]
-        cases.append(['dog', 'set-speed', '--execute'])
-        for arguments in cases:
-            with self.subTest(arguments=arguments):
-                self.assert_argument_error(arguments)
 
     def assert_argument_error(self, arguments):
         code, output, diagnostic = self.invoke(arguments)

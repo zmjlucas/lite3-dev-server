@@ -20,7 +20,7 @@ def camera_available(port, starting=False, environment="dist", simulate=False,
         response = connection.getresponse()
         if (response.status in (200, 503)
                 and response.getheader("X-Lite3-Camera-Protocol") == "1"
-                and response.getheader("X-Lite3-Dev-Protocol") == "2"):
+                and response.getheader("X-Lite3-Dev-Protocol") == "3"):
             actual_environment = response.getheader("X-Lite3-Environment")
             actual_simulated = response.getheader("X-Lite3-Simulated")
             actual_mode = response.getheader("X-Lite3-Control-Mode")

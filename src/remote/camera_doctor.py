@@ -49,7 +49,7 @@ def fetch_diagnostics(port):
     try:
         connection.request('OPTIONS', '/api/diagnostics')
         response = connection.getresponse()
-        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') != '2':
+        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') != '3':
             raise ValueError('HTTP {}: compatible passive diagnostics unavailable'.format(response.status))
         body = response.read(1024 * 1024 + 1)
         if len(body) > 1024 * 1024:

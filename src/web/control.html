@@ -138,27 +138,29 @@
       <p id="arm-operation" class="mono muted" data-arm-diagnostics hidden>当前无动作。</p>
       <p id="arm-caption" class="muted">读取会建立串口 / SSH 会话；失败后须手动重连。</p>
       <table aria-label="机械臂关节状态"><thead><tr><th>关节</th><th>角度 °</th><th id="arm-jog-mode" data-arm-diagnostics hidden>点动</th></tr></thead><tbody>
-        <tr><td>基座 b</td><td id="joint-b" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="b" data-delta="-1" disabled aria-label="基座减一度">−</button><button data-joint="b" data-delta="1" disabled aria-label="基座加一度">+</button></td></tr>
-        <tr><td>肩 s</td><td id="joint-s" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="s" data-delta="-1" disabled aria-label="肩减一度">−</button><button data-joint="s" data-delta="1" disabled aria-label="肩加一度">+</button></td></tr>
-        <tr><td>肘 e</td><td id="joint-e" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="e" data-delta="-1" disabled aria-label="肘减一度">−</button><button data-joint="e" data-delta="1" disabled aria-label="肘加一度">+</button></td></tr>
-        <tr><td>腕 w</td><td id="joint-w" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="w" data-delta="-1" disabled aria-label="腕减一度">−</button><button data-joint="w" data-delta="1" disabled aria-label="腕加一度">+</button></td></tr>
-        <tr><td>夹爪 h</td><td id="joint-h" class="mono">未知</td><td data-arm-diagnostics hidden><button data-joint="h" data-delta="-1" disabled aria-label="夹爪减一度">−</button><button data-joint="h" data-delta="1" disabled aria-label="夹爪加一度">+</button></td></tr>
+        <tr><td>基座 base</td><td id="joint-b" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="b" data-delta="-1" disabled aria-label="基座减一度">−</button><button data-joint="b" data-delta="1" disabled aria-label="基座加一度">+</button></td></tr>
+        <tr><td>肩 shoulder</td><td id="joint-s" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="s" data-delta="-1" disabled aria-label="肩减一度">−</button><button data-joint="s" data-delta="1" disabled aria-label="肩加一度">+</button></td></tr>
+        <tr><td>肘 elbow</td><td id="joint-e" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="e" data-delta="-1" disabled aria-label="肘减一度">−</button><button data-joint="e" data-delta="1" disabled aria-label="肘加一度">+</button></td></tr>
+        <tr><td>腕 wrist</td><td id="joint-w" class="mono">—</td><td data-arm-diagnostics hidden><button data-joint="w" data-delta="-1" disabled aria-label="腕减一度">−</button><button data-joint="w" data-delta="1" disabled aria-label="腕加一度">+</button></td></tr>
+        <tr><td>夹爪 hand</td><td id="joint-h" class="mono">未知</td><td data-arm-diagnostics hidden><button data-joint="h" data-delta="-1" disabled aria-label="夹爪减一度">−</button><button data-joint="h" data-delta="1" disabled aria-label="夹爪加一度">+</button></td></tr>
       </tbody></table>
       <div data-arm-diagnostics hidden>
-        <h3>绝对目标 (°)</h3>
+        <h3>机械臂动作</h3>
         <div class="row action-controls">
-          <label>b<input id="arm-target-b" type="number" step="any" placeholder="保持"></label>
-          <label>s<input id="arm-target-s" type="number" step="any" placeholder="保持"></label>
-          <label>e<input id="arm-target-e" type="number" step="any" placeholder="保持"></label>
-          <label>w<input id="arm-target-w" type="number" step="any" placeholder="保持"></label>
-          <label>h<input id="arm-target-h" type="number" step="any" placeholder="夹爪"></label>
+          <label>角度单位<select id="arm-unit" required><option value="">请选择单位</option><option value="deg">角度 (°)</option><option value="rad">弧度 (rad)</option></select></label>
+          <label>base<input id="arm-target-b" type="number" step="any" placeholder="保持"></label>
+          <label>shoulder<input id="arm-target-s" type="number" step="any" placeholder="保持"></label>
+          <label>elbow<input id="arm-target-e" type="number" step="any" placeholder="保持"></label>
+          <label>wrist<input id="arm-target-w" type="number" step="any" placeholder="保持"></label>
+          <label>hand<input id="arm-target-h" type="number" step="any" placeholder="夹爪"></label>
           <label>最短时长 (秒)<input id="arm-duration" type="number" min="0" step="any" value="1" required></label>
-          <label>目标速度 (°/s)<input id="arm-action-speed" type="number" min="0" step="any" placeholder="默认"></label>
-          <label>加速度 (°/s²)<input id="arm-acceleration" type="number" min="0" step="any" value="10" required></label>
-          <label>点动速度 (°/s)<input id="arm-jog-speed" type="number" min="0" step="any" value="2" required></label>
+          <label>目标速度 (所选单位/秒)<input id="arm-action-speed" type="number" min="0" step="any" placeholder="默认"></label>
+          <label>加速度 (所选单位/秒²)<input id="arm-acceleration" type="number" min="0" step="any" required></label>
+          <label>点动速度 (所选单位/秒)<input id="arm-jog-speed" type="number" min="0" step="any" required></label>
           <button id="arm-action-start" class="primary" disabled>发送目标</button>
         </div>
-        <p class="warning">硬件首次动作请填写五个关节目标。后续留空的关节沿用上次发送的目标；计划时长会根据速度和加速度调整。夹爪实测位置和实体停止状态未知。</p>
+        <p id="arm-unit-warning" class="warning" aria-live="polite"></p>
+        <p class="warning">目标和速度使用所选单位；点动按钮每次移动 1°（约 0.01745 rad）。切换单位会清空角度输入。硬件首次动作请填写五个关节目标。后续留空的关节沿用上次发送的目标；计划时长会根据速度和加速度调整。夹爪角度使用控制器反馈；实体停止状态仍需确认。</p>
       </div>
     </section>
   </div>
@@ -167,26 +169,26 @@
 <script src="/static/dev_client.js"></script>
 <script>
 'use strict';
-const apiClient = new Lite3DevClient();
+const api_client = new Lite3DevClient();
 const $ = id => document.getElementById(id);
-const driveButtons = [...document.querySelectorAll('[data-axis]')];
-const jointButtons = [...document.querySelectorAll('[data-joint]')];
-const armDiagnosticsElements = document.querySelectorAll('[data-arm-diagnostics]');
+const drive_buttons = [...document.querySelectorAll('[data-axis]')];
+const joint_buttons = [...document.querySelectorAll('[data-joint]')];
+const arm_diagnostics_elements = document.querySelectorAll('[data-arm-diagnostics]');
 let lease = null, sequence = 0, epoch = 0;
-let state = null, connected = false, acquiring = false, motionBusy = false, armBusy = false;
-let armRevision = 0;
-let heartbeatTimer, velocityTimer, hold = null;
-let dogActionId = null, pendingDogAction = null;
-let cameraTimer, cameraController, cameraURL = null, cameraEpoch = 0;
-const phaseLabels = {disarmed: '未准备', preparing: '准备中', ready: '已准备', moving: '正在发送运动指令', stopping: '停止中', error: '故障锁定'};
-const actionNames = {forward: '前进', backward: '后退', turn_left: '左转', turn_right: '右转'};
-const actionPhases = {running: '执行中', completed: '已完成', cancelled: '已取消', fault: '故障停止'};
-const unknownEnvironment = '服务端环境未知。请更新并重启服务后再获取控制权。';
+let state = null, connected = false, acquiring = false, motion_busy = false, arm_busy = false;
+let arm_revision = 0;
+let heartbeat_timer, velocity_timer, hold = null;
+let dog_action_id = null, pending_dog_action = null;
+let camera_timer, camera_controller, camera_url = null, camera_epoch = 0;
+const phase_labels = {disarmed: '未准备', preparing: '准备中', ready: '已准备', moving: '正在发送运动指令', stopping: '停止中', error: '故障锁定'};
+const action_names = {forward: '前进', backward: '后退', turn_left: '左转', turn_right: '右转'};
+const action_phases = {running: '执行中', completed: '已完成', cancelled: '已取消', fault: '故障停止'};
+const unknown_environment = '服务端环境未知。请更新并重启服务后再获取控制权。';
 
 function notice(message) { $('notice').textContent = message; }
-function hasEnvironment() { return state?.environment === 'dev' || state?.environment === 'dist'; }
-function canControl() { return connected && hasEnvironment() && state.mode === 'hardware' && !state.estop; }
-function hasSpeedLevels() {
+function has_environment() { return state?.environment === 'dev' || state?.environment === 'dist'; }
+function can_control() { return connected && has_environment() && state.mode === 'hardware' && !state.estop; }
+function has_speed_levels() {
   const dog = state?.dog, levels = dog?.capabilities?.speed_levels;
   return ['low', 'medium', 'high'].includes(dog?.speed_level) &&
     ['low', 'medium', 'high'].every(level => Number.isFinite(levels?.[level]) && levels[level] > 0);
@@ -194,11 +196,11 @@ function hasSpeedLevels() {
 function render() {
   const dog = state?.dog || {}, arm = state?.arm || {};
   const capabilities = arm.hardware_capabilities || arm.capabilities;
-  const armDiagnostics = Boolean(arm.simulated || capabilities);
-  const operation = armDiagnostics ? (arm.hardware_operation || arm.operation) : null;
-  const armActive = Boolean(operation && ['preflight', 'moving', 'stopping'].includes(operation.phase));
-  const dogActionActive = dog.action?.phase === 'running';
-  const usable = canControl();
+  const arm_diagnostics = Boolean(arm.simulated || capabilities);
+  const operation = arm_diagnostics ? (arm.hardware_operation || arm.operation) : null;
+  const arm_active = Boolean(operation && ['preflight', 'moving', 'stopping'].includes(operation.phase));
+  const dog_action_active = dog.action?.phase === 'running';
+  const usable = can_control();
   $('connection').textContent = connected ? '● 服务在线' : '○ 服务离线';
   $('environment').textContent = ({dev: '开发环境 · dev', dist: '发行环境 · dist'})[state?.environment] || (state ? '环境未知' : '等待环境');
   $('mode').textContent = ({hardware: '硬件控制', readonly: '硬件只读', disabled: '控制已禁用'})[state?.mode] || '等待状态';
@@ -209,81 +211,82 @@ function render() {
   $('estop').disabled = state?.mode === 'readonly';
   $('reset').disabled = !(state?.estop || dog.error);
   $('dog-stop').disabled = state?.mode === 'readonly';
-  const postureBlocked = !usable || !lease || motionBusy || dogActionActive || dog.motion_enabled === false || Boolean(hold) || !['disarmed', 'ready'].includes(dog.phase);
-  for (const id of ['stand', 'stand-if-not', 'lie-down', 'lie-down-if-not']) $(id).disabled = postureBlocked;
-  const postureAction = dog.posture_action;
-  const postureName = ({lying: '趴下', standing: '站立', unknown: '未知 / 转换中'})[dog.feedback?.posture] || '未知';
-  $('posture-status').textContent = `当前姿态：${postureName}${postureAction ? ' · ' + (actionPhases[postureAction.phase] || postureAction.phase) + (postureAction.reason ? ' · ' + postureAction.reason : '') : ''}`;
-  const dogPhase = state?.estop ? '软件急停已锁定' : phaseLabels[dog.phase] || '等待状态';
-  $('dog-phase').textContent = dog.simulated ? '模拟 · ' + dogPhase : dogPhase;
-  for (const button of driveButtons) button.disabled = !usable || !lease || motionBusy || dogActionActive || dog.motion_enabled === false || !['ready', 'moving'].includes(dog.phase) || Boolean(hold && hold.button !== button);
+  const posture_blocked = !usable || !lease || motion_busy || dog_action_active || dog.motion_enabled === false || Boolean(hold) || !['disarmed', 'ready'].includes(dog.phase);
+  for (const id of ['stand', 'stand-if-not', 'lie-down', 'lie-down-if-not']) $(id).disabled = posture_blocked;
+  const posture_action = dog.posture_action;
+  const posture_name = ({lying: '趴下', standing: '站立', unknown: '未知 / 转换中'})[dog.feedback?.posture] || '未知';
+  $('posture-status').textContent = `当前姿态：${posture_name}${posture_action ? ' · ' + (action_phases[posture_action.phase] || posture_action.phase) + (posture_action.reason ? ' · ' + posture_action.reason : '') : ''}`;
+  const dog_phase = state?.estop ? '软件急停已锁定' : phase_labels[dog.phase] || '等待状态';
+  $('dog-phase').textContent = dog.simulated ? '模拟 · ' + dog_phase : dog_phase;
+  for (const button of drive_buttons) button.disabled = !usable || !lease || motion_busy || dog_action_active || dog.motion_enabled === false || !['ready', 'moving'].includes(dog.phase) || Boolean(hold && hold.button !== button);
   const turning = $('dog-action-name').value.startsWith('turn_');
-  const gearAvailable = hasSpeedLevels();
+  const gear_available = has_speed_levels();
   $('dog-action-speed-field').hidden = !turning;
-  $('dog-set-speed').disabled = postureBlocked || armActive || !gearAvailable;
+  $('dog-set-speed').disabled = posture_blocked || arm_active || !gear_available;
   $('dog-speed-level').disabled = $('dog-set-speed').disabled;
-  $('dog-speed-status').textContent = gearAvailable ? `当前档位：${dog.speed_level} · 标称最大 ${dog.capabilities.speed_levels[dog.speed_level]} m/s` : '档位能力不可用，请配套更新服务与控制台。';
-  $('dog-action-start').disabled = !usable || !lease || motionBusy || Boolean(hold) || dogActionActive || !dog.actions_enabled || (!turning && !gearAvailable);
-  for (const id of ['dog-action-name', 'dog-action-speed', 'dog-action-duration']) $(id).disabled = motionBusy || dogActionActive;
+  $('dog-speed-status').textContent = gear_available ? `当前档位：${dog.speed_level} · 标称最大 ${dog.capabilities.speed_levels[dog.speed_level]} m/s` : '档位能力不可用，请配套更新服务与控制台。';
+  $('dog-action-start').disabled = !usable || !lease || motion_busy || Boolean(hold) || dog_action_active || !dog.actions_enabled || (!turning && !gear_available);
+  for (const id of ['dog-action-name', 'dog-action-speed', 'dog-action-duration']) $(id).disabled = motion_busy || dog_action_active;
   const action = dog.action;
-  $('dog-action-status').textContent = action ? `${actionNames[action.name] || action.name} · ${actionPhases[action.phase] || action.phase} · ${action.speed_level ? action.speed_level + ' · 标称最大 ' : ''}${action.speed} ${action.name?.startsWith('turn_') ? 'rad/s' : 'm/s'} · ${action.duration} 秒${action.phase === 'running' && Number.isFinite(action.remaining_s) ? ' · 剩余 ' + action.remaining_s.toFixed(1) + ' 秒' : ''}${action.reason ? ' · ' + action.reason : ''}` : '当前无定时动作。';
+  $('dog-action-status').textContent = action ? `${action_names[action.name] || action.name} · ${action_phases[action.phase] || action.phase} · ${action.speed_level ? action.speed_level + ' · 标称最大 ' : ''}${action.speed} ${action.name?.startsWith('turn_') ? 'rad/s' : 'm/s'} · ${action.duration} 秒${action.phase === 'running' && Number.isFinite(action.remaining_s) ? ' · 剩余 ' + action.remaining_s.toFixed(1) + ' 秒' : ''}${action.reason ? ' · ' + action.reason : ''}` : '当前无定时动作。';
   const feedback = dog.feedback;
-  const feedbackSource = feedback?.simulated ? '模拟反馈' : feedback?.observed ? '实测反馈' : '尚无实测反馈';
-  const feedbackState = !feedback?.fresh ? '等待新鲜反馈' : feedback.standing ? '稳定站立' : feedback.motion_ready ? '运动状态有效' : '姿态未就绪';
-  $('dog-feedback').textContent = feedback ? `${feedbackSource} · ${feedback.fresh ? '新鲜' : feedback.observed ? '已过期' : '等待上报'}${Number.isFinite(feedback.age_s) ? ' · ' + feedback.age_s.toFixed(2) + ' 秒前' : ''} · 基本 / 步态 / 运动：${feedback.basic_state ?? '—'} / ${feedback.gait_state ?? '—'} / ${feedback.motion_state ?? '—'} · ${feedbackState}${feedback.fresh && feedback.standing && dog.actions_enabled ? ' · 可开始动作' : ''}${feedback.reason ? ' · ' + feedback.reason : ''}` : '机器狗反馈：等待状态';
-  for (const element of armDiagnosticsElements) element.hidden = !armDiagnostics;
-  for (const button of jointButtons) {
+  const feedback_source = feedback?.simulated ? '模拟反馈' : feedback?.observed ? '实测反馈' : '尚无实测反馈';
+  const feedback_state = !feedback?.fresh ? '等待新鲜反馈' : feedback.standing ? '稳定站立' : feedback.motion_ready ? '运动状态有效' : '姿态未就绪';
+  $('dog-feedback').textContent = feedback ? `${feedback_source} · ${feedback.fresh ? '新鲜' : feedback.observed ? '已过期' : '等待上报'}${Number.isFinite(feedback.age_s) ? ' · ' + feedback.age_s.toFixed(2) + ' 秒前' : ''} · 基本 / 步态 / 运动：${feedback.basic_state ?? '—'} / ${feedback.gait_state ?? '—'} / ${feedback.motion_state ?? '—'} · ${feedback_state}${feedback.fresh && feedback.standing && dog.actions_enabled ? ' · 可开始动作' : ''}${feedback.reason ? ' · ' + feedback.reason : ''}` : '机器狗反馈：等待状态';
+  for (const element of arm_diagnostics_elements) element.hidden = !arm_diagnostics;
+  for (const button of joint_buttons) {
     const supported = arm.simulated || capabilities?.joints?.includes(button.dataset.joint);
-    button.disabled = !armDiagnostics || !usable || !lease || motionBusy || armBusy || armActive || Boolean(hold) || !arm.motion_enabled || !supported || (!arm.simulated && arm.targets_initialized === false);
-    const increment = 1;
-    button.setAttribute('aria-label', `${button.dataset.joint} ${Number(button.dataset.delta) > 0 ? '+' : '−'}${increment}°`);
+    button.disabled = !arm_diagnostics || !usable || !lease || motion_busy || arm_busy || arm_active || Boolean(hold) || !arm.motion_enabled || !supported || !$('arm-unit').value || (!arm.simulated && arm.targets_initialized === false);
+    const increment = $('arm-unit').value === 'rad' ? '0.01745 rad' : '1°';
+    button.setAttribute('aria-label', `${({b: 'base', s: 'shoulder', e: 'elbow', w: 'wrist', h: 'hand'})[button.dataset.joint]} ${Number(button.dataset.delta) > 0 ? '+' : '−'}${increment}`);
   }
-  $('arm-state').disabled = !hasEnvironment() || state.mode === 'disabled' || armBusy || armActive;
+  $('arm-state').disabled = !has_environment() || state.mode === 'disabled' || arm_busy || arm_active;
   $('arm-reconnect').disabled = $('arm-state').disabled;
-  $('arm-stop').disabled = !armDiagnostics || !connected || state?.mode !== 'hardware';
-  $('arm-action-start').disabled = !armDiagnostics || !usable || !lease || motionBusy || armBusy || armActive || Boolean(hold) || !arm.motion_enabled;
+  $('arm-stop').disabled = !arm_diagnostics || !connected || state?.mode !== 'hardware';
+  $('arm-action-start').disabled = !arm_diagnostics || !usable || !lease || motion_busy || arm_busy || arm_active || Boolean(hold) || !arm.motion_enabled || !$('arm-unit').value;
+  $('arm-unit').disabled = motion_busy || arm_busy || arm_active;
   const limits = dog.limits || {};
   if (state) $('dog-limits').textContent = `原始速度上限：|vx| ≤ ${limits.vx ?? '—'} m/s · |vy| ≤ ${limits.vy ?? '—'} m/s · |yaw| ≤ ${limits.yaw ?? '—'} rad/s`;
   const velocity = dog.velocity || {};
   $('dog-velocity').textContent = `最后接受的速度指令：vx ${velocity.vx ?? '—'} · vy ${velocity.vy ?? '—'} · yaw ${velocity.yaw ?? '—'}`;
-  if (armDiagnostics) {
+  if (arm_diagnostics) {
     $('arm-mode').textContent = arm.simulated ? '模拟目标角度' : '硬件控制';
-    $('arm-reason').textContent = arm.simulated ? '点动更新模拟目标。' : !arm.motion_enabled ? '硬件动作不可用 · ' + (arm.reason || '检查连接状态。') : arm.targets_initialized === false ? '首次发送目标时请填写全部五个关节；重连后需要重新填写。' : '五个关节均可操作；夹爪实际位置未知。';
-    $('arm-jog-mode').textContent = '点动 1°';
+    $('arm-reason').textContent = arm.simulated ? '点动更新模拟目标。' : !arm.motion_enabled ? '硬件动作不可用 · ' + (arm.reason || '检查连接状态。') : arm.targets_initialized === false ? '首次发送目标时请填写全部五个关节；重连后需要重新填写。' : '五个关节均可操作；可读取控制器反馈。';
+    $('arm-jog-mode').textContent = $('arm-unit').value === 'rad' ? '点动 0.01745 rad' : '点动 1°';
   } else if (state?.mode === 'disabled') {
     $('arm-mode').textContent = '控制已禁用';
     $('arm-reason').textContent = '当前服务未启用机械臂反馈。';
-  } else if (hasEnvironment() && state.arm) {
+  } else if (has_environment() && state.arm) {
     $('arm-mode').textContent = '硬件反馈';
-    $('arm-reason').textContent = '读取时显示四个关节的实测角度。夹爪位置未知。';
+    $('arm-reason').textContent = '读取时显示五个关节的控制器反馈角度。';
   } else {
     $('arm-mode').textContent = '等待状态';
     $('arm-reason').textContent = '确认服务端环境后可读取机械臂状态。';
   }
   $('arm-operation').textContent = operation ? `动作 ${operation.phase}${operation.simulated ? ' · 模拟目标' : ' · 已发送 ' + (operation.writes ?? 0) + ' 次' + (Number.isFinite(operation.planned_duration) ? ' · 计划发送 ' + operation.planned_duration.toFixed(2) + ' 秒' : '') + ' · 实体停止未验证'}${operation.reason ? ' · ' + operation.reason : ''}` : '当前无动作。';
-  if (armDiagnostics && arm.simulated) renderArm(arm);
+  if (arm_diagnostics && arm.simulated) render_arm(arm);
 }
-function updateState(value) {
+function update_state(value) {
   if (!value?.mode) return;
-  const sourceChanged = value.environment !== state?.environment || value.mode !== state?.mode ||
+  const source_changed = value.environment !== state?.environment || value.mode !== state?.mode ||
     value.arm?.simulated !== state?.arm?.simulated;
   if (value.dog?.speed_level !== state?.dog?.speed_level) $('dog-speed-level').value = value.dog?.speed_level || 'low';
   state = value;
   connected = true;
-  if (sourceChanged) {
-    armRevision++;
-    renderArm({});
-    if (!hasEnvironment() && value.mode !== 'disabled') notice(unknownEnvironment);
+  if (source_changed) {
+    arm_revision++;
+    render_arm({});
+    if (!has_environment() && value.mode !== 'disabled') notice(unknown_environment);
   }
   const action = value.dog?.action;
-  if (lease && dogActionId && action?.id === dogActionId &&
+  if (lease && dog_action_id && action?.id === dog_action_id &&
       ['completed', 'cancelled', 'fault'].includes(action.phase)) {
-    clearLocalControl();
-    notice(`定时动作${actionPhases[action.phase]}，控制权已释放。${action.reason ? action.reason + '。' : ''}再次操作请手动获取控制权。`);
+    clear_local_control();
+    notice(`定时动作${action_phases[action.phase]}，控制权已释放。${action.reason ? action.reason + '。' : ''}再次操作请手动获取控制权。`);
   }
   render();
 }
-function renderArm(arm) {
+function render_arm(arm) {
   const positions = arm.position_deg || {};
   for (const joint of ['b', 's', 'e', 'w', 'h']) {
     const value = positions[joint];
@@ -291,80 +294,80 @@ function renderArm(arm) {
   }
   $('arm-caption').textContent = arm.simulated ? '模拟关节目标' : arm.observed ? '刚读取的硬件反馈 · ' + new Date().toLocaleTimeString() : '等待显式读取硬件反馈';
 }
-function clearLocalControl() {
+function clear_local_control() {
   epoch++;
-  lease = null; acquiring = false; motionBusy = false;
-  dogActionId = null; pendingDogAction = null;
-  clearTimeout(heartbeatTimer); clearTimeout(velocityTimer);
+  lease = null; acquiring = false; motion_busy = false;
+  dog_action_id = null; pending_dog_action = null;
+  clearTimeout(heartbeat_timer); clearTimeout(velocity_timer);
   if (hold) hold.button.classList.remove('held');
   hold = null;
   render();
 }
 function fail(error) {
   const previous = lease;
-  clearLocalControl();
+  clear_local_control();
   notice('请求失败，已停止本页控制：' + (error.message || String(error)) + '。检查连接后手动获取控制权。');
   // One best-effort stop only. Failed requests never restart motion or heartbeats.
-  if (previous) apiClient.stop(previous, {keepalive: true}).catch(() => {});
+  if (previous) api_client.stop(previous, {keepalive: true}).catch(() => {});
 }
 async function stop(action = 'stop', message = '已请求停止并释放控制权；再次移动需要获取控制权并站立准备。') {
   const previous = lease;
-  clearLocalControl();
+  clear_local_control();
   const stamp = epoch;
   notice(message);
   if (action === 'release' && !previous) return;
   try {
     const options = {keepalive: true};
-    const data = await (action === 'reset' ? apiClient.reset(state?.safety_revision, options) :
-      action === 'estop' ? apiClient.estop(options) : apiClient[action](previous, options));
-    if (epoch === stamp) updateState(data);
+    const data = await (action === 'reset' ? api_client.reset(state?.safety_revision, options) :
+      action === 'estop' ? api_client.estop(options) : api_client[action](previous, options));
+    if (epoch === stamp) update_state(data);
   }
   catch (error) { if (epoch === stamp) notice('停止请求失败：' + error.message + '。本页已停止续发；请使用物理停止手段。'); }
 }
-async function refreshDogAction(stamp) {
-  if (!dogActionId && !pendingDogAction) return;
+async function refresh_dog_action(stamp) {
+  if (!dog_action_id && !pending_dog_action) return;
   // The accepted start reply supplies the action ID, even if completion came first.
-  if (pendingDogAction) { try { await pendingDogAction; } catch (_) {} }
-  if (stamp !== epoch || !lease || !dogActionId) return;
+  if (pending_dog_action) { try { await pending_dog_action; } catch (_) {} }
+  if (stamp !== epoch || !lease || !dog_action_id) return;
   try {
-    const data = await apiClient.status();
-    if (stamp === epoch && lease) updateState(data);
+    const data = await api_client.status();
+    if (stamp === epoch && lease) update_state(data);
   } catch (_) {}
 }
-function startHeartbeat(stamp) {
-  heartbeatTimer = setTimeout(async () => {
+function start_heartbeat(stamp) {
+  heartbeat_timer = setTimeout(async () => {
     if (stamp !== epoch || !lease) return;
     try {
-      const data = await apiClient.heartbeat(lease);
+      const data = await api_client.heartbeat(lease);
       if (stamp !== epoch || !lease) return;
-      updateState(data);
-      if (stamp === epoch && lease) startHeartbeat(stamp);
+      update_state(data);
+      if (stamp === epoch && lease) start_heartbeat(stamp);
     } catch (error) {
       // Completion revokes the lease before the next heartbeat can be accepted.
-      if (stamp === epoch) await refreshDogAction(stamp);
+      if (stamp === epoch) await refresh_dog_action(stamp);
       if (stamp === epoch) fail(error);
     }
   }, 450);
 }
 async function acquire() {
-  if (!canControl() || lease || acquiring) return;
+  if (!can_control() || lease || acquiring) return;
   acquiring = true; render();
   const stamp = epoch;
   try {
-    const data = await apiClient.acquire('browser-console');
+    const data = await api_client.acquire('browser-console');
     if (typeof data.lease !== 'string' || !data.lease) throw new Error('未收到有效控制权');
     if (stamp !== epoch || document.hidden) {
       // A response that arrives after blur/release must not resurrect ownership.
-      apiClient.release(data.lease, {keepalive: true}).catch(() => {});
+      api_client.release(data.lease, {keepalive: true}).catch(() => {});
       return;
     }
     lease = data.lease; sequence = 0; acquiring = false;
-    updateState(data.status);
-    if (!canControl()) {
-      stop('release', hasEnvironment() ? '服务端控制状态已变更，正在释放控制权。' : unknownEnvironment);
+    update_state(data.status);
+    if (!can_control()) {
+      stop('release', has_environment() ? '服务端控制状态已变更，正在释放控制权。' : unknown_environment);
       return;
     }
-    startHeartbeat(stamp);
+    start_heartbeat(stamp);
     const instructions = ['已获取控制权。'];
     if (state.dog?.motion_enabled) instructions.push('移动前请点击「按需起立 / 准备」。');
     if (state.arm?.simulated) instructions.push('模拟机械臂可直接点动。');
@@ -374,88 +377,88 @@ async function acquire() {
   finally { if (stamp === epoch) { acquiring = false; render(); } }
 }
 async function owned(action, values = {}) {
-  if (!canControl() || !lease || motionBusy || hold ||
-      (state?.dog?.action?.phase === 'running' && !['armJog', 'armAction'].includes(action))) return;
-  if ((action === 'setSpeed' || (action === 'dogAction' && ['forward', 'backward'].includes(values.name))) && !hasSpeedLevels()) {
+  if (!can_control() || !lease || motion_busy || hold ||
+      (state?.dog?.action?.phase === 'running' && !['arm_jog', 'arm_action'].includes(action))) return;
+  if ((action === 'set_speed' || (action === 'dog_action' && ['forward', 'backward'].includes(values.name))) && !has_speed_levels()) {
     notice('档位能力不可用，请配套更新服务与控制台。');
     return;
   }
   const stamp = epoch;
   let request;
-  motionBusy = true; render();
+  motion_busy = true; render();
   try {
-    request = apiClient[action](lease, ++sequence, action === 'setSpeed' ? values.level : values);
-    if (action === 'dogAction') pendingDogAction = request;
+    request = api_client[action](lease, ++sequence, action === 'set_speed' ? values.level : values);
+    if (action === 'dog_action') pending_dog_action = request;
     const data = await request;
     if (stamp === epoch) {
-      if (action === 'setSpeed' && data.dog?.speed_level !== values.level) throw new Error('服务端返回的档位与设置请求不一致');
-      if (action === 'dogAction') dogActionId = data.dog?.action?.id || null;
-      updateState(data);
-      if (['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'].includes(action) && hasEnvironment()) notice(state.dog?.posture_action?.phase === 'completed' ? '已确认目标姿态。' : '姿态请求已接受，请等待动作完成并查看机器狗反馈。');
-      if (action === 'dogAction' && lease) notice('定时动作已开始，页面持续发送心跳；切换窗口会请求停止。');
-      if (action === 'setSpeed') notice(`已选择 ${data.dog.speed_level} 档，后续定时前进 / 后退使用该档位。`);
+      if (action === 'set_speed' && data.dog?.speed_level !== values.level) throw new Error('服务端返回的档位与设置请求不一致');
+      if (action === 'dog_action') dog_action_id = data.dog?.action?.id || null;
+      update_state(data);
+      if (['stand_up', 'stand_up_if_not', 'lie_down', 'lie_down_if_not'].includes(action) && has_environment()) notice(state.dog?.posture_action?.phase === 'completed' ? '已确认目标姿态。' : '姿态请求已接受，请等待动作完成并查看机器狗反馈。');
+      if (action === 'dog_action' && lease) notice('定时动作已开始，页面持续发送心跳；切换窗口会请求停止。');
+      if (action === 'set_speed') notice(`已选择 ${data.dog.speed_level} 档，后续定时前进 / 后退使用该档位。`);
     }
   } catch (error) { if (stamp === epoch) fail(error); }
   finally {
-    if (pendingDogAction === request) pendingDogAction = null;
-    if (stamp === epoch) { motionBusy = false; render(); }
+    if (pending_dog_action === request) pending_dog_action = null;
+    if (stamp === epoch) { motion_busy = false; render(); }
   }
 }
-async function renewVelocity(active) {
+async function renew_velocity(active) {
   if (hold !== active || epoch !== active.epoch || !lease) return;
-  if (!canControl()) {
-    stop('stop', hasEnvironment() ? '服务端控制状态已变更，已停止续发并请求停止。' : unknownEnvironment);
+  if (!can_control()) {
+    stop('stop', has_environment() ? '服务端控制状态已变更，已停止续发并请求停止。' : unknown_environment);
     return;
   }
   try {
-    const data = await apiClient.velocity(lease, ++sequence, {
+    const data = await api_client.velocity(lease, ++sequence, {
       [active.button.dataset.axis]: Number(active.button.dataset.value), ttl: 0.4});
     if (hold !== active || epoch !== active.epoch || !lease) return;
-    updateState(data);
-    velocityTimer = setTimeout(() => renewVelocity(active), 100);
+    update_state(data);
+    velocity_timer = setTimeout(() => renew_velocity(active), 100);
   } catch (error) { if (hold === active && epoch === active.epoch) fail(error); }
 }
-function beginHold(button, pointerId, key) {
+function begin_hold(button, pointer_id, key) {
   if (button.disabled || hold || !lease || document.hidden) return;
-  hold = {button, pointerId, key, epoch};
+  hold = {button, pointer_id, key, epoch};
   button.classList.add('held'); render();
   notice('按住期间续发速度指令；松开立即请求停止并释放控制权。');
-  renewVelocity(hold);
+  renew_velocity(hold);
 }
-for (const button of driveButtons) {
+for (const button of drive_buttons) {
   button.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
     event.preventDefault();
-    beginHold(button, event.pointerId);
+    begin_hold(button, event.pointerId);
     if (hold?.button === button) { try { button.setPointerCapture(event.pointerId); } catch (_) {} }
   });
   button.addEventListener('keydown', event => {
     if (![' ', 'Enter'].includes(event.key)) return;
     event.preventDefault();
-    if (!event.repeat) beginHold(button, undefined, event.key);
+    if (!event.repeat) begin_hold(button, undefined, event.key);
   });
   button.addEventListener('lostpointercapture', () => { if (hold?.button === button) stop(); });
   button.addEventListener('blur', () => { if (hold?.button === button) stop(); });
   button.addEventListener('contextmenu', event => event.preventDefault());
 }
-window.addEventListener('pointerup', event => { if (hold && hold.pointerId === event.pointerId) stop(); });
+window.addEventListener('pointerup', event => { if (hold && hold.pointer_id === event.pointerId) stop(); });
 window.addEventListener('pointercancel', () => { if (hold) stop(); });
 window.addEventListener('keyup', event => { if (hold?.key === event.key) { event.preventDefault(); stop(); } });
 function suspend() { if (lease || acquiring || hold) stop('stop', '页面失焦或离开，已停止续发并请求停止。再次操作请手动获取控制权。'); }
 window.addEventListener('blur', suspend);
-window.addEventListener('pagehide', () => { suspend(); clearCamera('页面已离开'); });
+window.addEventListener('pagehide', () => { suspend(); clear_camera('页面已离开'); });
 $('acquire').addEventListener('click', acquire);
 $('release').addEventListener('click', () => stop('release', '已请求释放控制权，所有续发已停止。'));
 $('dog-stop').addEventListener('click', () => stop());
-$('arm-stop').addEventListener('click', () => stop('armStop', '已请求取消机械臂动作并释放控制权；保持结果请查看动作状态。'));
+$('arm-stop').addEventListener('click', () => stop('arm_stop', '已请求取消机械臂动作并释放控制权；保持结果请查看动作状态。'));
 $('estop').addEventListener('click', () => stop('estop', '已请求锁定软件急停；实体停止状态仍需现场确认。'));
 $('reset').addEventListener('click', () => stop('reset', '已请求复位软件急停。请手动获取控制权；复位不会启动运动。'));
-$('stand').addEventListener('click', () => owned('standUp'));
-$('stand-if-not').addEventListener('click', () => owned('standUpIfNot'));
-$('lie-down').addEventListener('click', () => owned('lieDown'));
-$('lie-down-if-not').addEventListener('click', () => owned('lieDownIfNot'));
+$('stand').addEventListener('click', () => owned('stand_up'));
+$('stand-if-not').addEventListener('click', () => owned('stand_up_if_not'));
+$('lie-down').addEventListener('click', () => owned('lie_down'));
+$('lie-down-if-not').addEventListener('click', () => owned('lie_down_if_not'));
 $('dog-set-speed').addEventListener('click', () => {
-  if (!$('dog-set-speed').disabled) return owned('setSpeed', {level: $('dog-speed-level').value});
+  if (!$('dog-set-speed').disabled) return owned('set_speed', {level: $('dog-speed-level').value});
 });
 $('dog-action-name').addEventListener('change', () => {
   $('dog-action-speed').value = '0.2';
@@ -467,13 +470,39 @@ $('dog-action-start').addEventListener('click', () => {
   if (!$('dog-action-duration').reportValidity() || (turning && !$('dog-action-speed').reportValidity())) return;
   const values = {name, duration: Number($('dog-action-duration').value)};
   if (turning) values.speed = Number($('dog-action-speed').value);
-  owned('dogAction', values);
+  owned('dog_action', values);
 });
-for (const button of jointButtons) button.addEventListener('click', () => {
+const arm_angular_inputs = ['b', 's', 'e', 'w', 'h'].map(joint => 'arm-target-' + joint)
+  .concat(['arm-action-speed', 'arm-acceleration', 'arm-jog-speed']);
+function check_arm_unit_warnings() {
+  const unit = $('arm-unit').value;
+  const suspicious = arm_angular_inputs.some(id => {
+    const value = $(id).value;
+    if (!value || !Number.isFinite(Number(value))) return false;
+    return unit === 'deg' ? Math.abs(Number(value)) < Math.PI / 4 :
+      unit === 'rad' && Math.abs(Number(value)) > 4 * Math.PI;
+  });
+  $('arm-unit-warning').textContent = suspicious ? '角度数值可能使用了错误的单位，请检查所选单位。' : '';
+}
+function arm_degrees(value) {
+  const number = Number(value), result = $('arm-unit').value === 'rad' ? number * (180 / Math.PI) : number;
+  if (!Number.isFinite(result)) throw new Error('角度数值超出范围，请检查单位。');
+  return result;
+}
+$('arm-unit').addEventListener('change', () => {
+  for (const id of arm_angular_inputs) $(id).value = '';
+  check_arm_unit_warnings(); render();
+});
+for (const id of arm_angular_inputs) $(id).addEventListener('input', check_arm_unit_warnings);
+for (const button of joint_buttons) button.addEventListener('click', () => {
+  if (button.disabled || !$('arm-unit').value) return;
   const speed = $('arm-jog-speed'), acceleration = $('arm-acceleration');
   if (!speed.reportValidity() || !acceleration.reportValidity() || Number(speed.value) <= 0 || Number(acceleration.value) <= 0) return;
-  owned('armJog', {joint: button.dataset.joint, delta: Number(button.dataset.delta),
-    speed: Number(speed.value), acceleration: Number(acceleration.value)});
+  try {
+    const delta = Number(button.dataset.delta) * ($('arm-unit').value === 'rad' ? Math.PI / 180 : 1);
+    owned('arm_jog', {joint: button.dataset.joint, delta: arm_degrees(delta),
+      speed: arm_degrees(speed.value), acceleration: arm_degrees(acceleration.value)});
+  } catch (error) { notice(error.message); }
 });
 $('arm-action-start').addEventListener('click', () => {
   if ($('arm-action-start').disabled) return;
@@ -482,7 +511,8 @@ $('arm-action-start').addEventListener('click', () => {
     const input = $('arm-target-' + joint);
     if (input.value !== '') {
       if (!input.reportValidity() || !Number.isFinite(Number(input.value))) return;
-      targets[joint] = Number(input.value);
+      try { targets[joint] = arm_degrees(input.value); }
+      catch (error) { notice(error.message); return; }
     }
   }
   const duration = $('arm-duration');
@@ -495,89 +525,91 @@ $('arm-action-start').addEventListener('click', () => {
   const speed = $('arm-action-speed'), acceleration = $('arm-acceleration');
   if (!speed.reportValidity() || !acceleration.reportValidity() || Number(acceleration.value) <= 0 ||
       (speed.value !== '' && Number(speed.value) <= 0)) return;
-  owned('armAction', {targets, duration: Number(duration.value),
-    speed: speed.value === '' ? undefined : Number(speed.value), acceleration: Number(acceleration.value)});
-});
-async function readArm(action) {
-  if (armBusy) return;
-  if (action === 'armReconnect') armRevision++;
-  const stamp = epoch, requestedLease = lease, revision = armRevision;
-  armBusy = true; render();
   try {
-    const data = await apiClient[action]();
-    if (stamp !== epoch || requestedLease !== lease || revision !== armRevision) return;
-    if (action === 'armReconnect' && state?.arm && !state.arm.simulated) {
-      armRevision++;
+    owned('arm_action', {targets, duration: Number(duration.value),
+      speed: speed.value === '' ? undefined : arm_degrees(speed.value), acceleration: arm_degrees(acceleration.value)});
+  } catch (error) { notice(error.message); }
+});
+async function read_arm(action) {
+  if (arm_busy) return;
+  if (action === 'arm_reconnect') arm_revision++;
+  const stamp = epoch, requested_lease = lease, revision = arm_revision;
+  arm_busy = true; render();
+  try {
+    const data = await api_client[action]();
+    if (stamp !== epoch || requested_lease !== lease || revision !== arm_revision) return;
+    if (action === 'arm_reconnect' && state?.arm && !state.arm.simulated) {
+      arm_revision++;
       state.arm.targets_initialized = false;
       state.arm.gripper_initialized = false;
     }
-    renderArm(data);
-    notice(action === 'armState' ? '机械臂状态已读取。' : '机械臂已显式重连；请手动读取反馈。');
+    render_arm(data);
+    notice(action === 'arm_state' ? '机械臂状态已读取。' : '机械臂已显式重连；请手动读取反馈。');
   } catch (error) {
-    if (stamp !== epoch || requestedLease !== lease || revision !== armRevision) return;
+    if (stamp !== epoch || requested_lease !== lease || revision !== arm_revision) return;
     for (const joint of ['b', 's', 'e', 'w', 'h']) $('joint-' + joint).textContent = '未知';
     fail(error);
   }
-  finally { armBusy = false; render(); }
+  finally { arm_busy = false; render(); }
 }
-$('arm-state').addEventListener('click', () => readArm('armState'));
-$('arm-reconnect').addEventListener('click', () => readArm('armReconnect'));
-async function pollStatus() {
-  const stamp = epoch, requestedLease = lease, revision = armRevision;
+$('arm-state').addEventListener('click', () => read_arm('arm_state'));
+$('arm-reconnect').addEventListener('click', () => read_arm('arm_reconnect'));
+async function poll_status() {
+  const stamp = epoch, requested_lease = lease, revision = arm_revision;
   try {
-    const data = await apiClient.status();
+    const data = await api_client.status();
     // A snapshot begun before acquire/release describes the previous session.
-    if (stamp !== epoch || requestedLease !== lease || revision !== armRevision) return;
-    updateState(data);
+    if (stamp !== epoch || requested_lease !== lease || revision !== arm_revision) return;
+    update_state(data);
     if (lease && (!data.lease_active || data.estop)) {
-      await refreshDogAction(stamp);
+      await refresh_dog_action(stamp);
       if (stamp === epoch && lease && (!state.lease_active || state.estop)) fail(new Error('服务端控制权已失效'));
     }
   } catch (error) {
-    if (stamp !== epoch || requestedLease !== lease || revision !== armRevision) return;
+    if (stamp !== epoch || requested_lease !== lease || revision !== arm_revision) return;
     connected = false;
     if (lease || acquiring) fail(error);
     render();
-  } finally { setTimeout(pollStatus, 800); }
+  } finally { setTimeout(poll_status, 800); }
 }
-function clearCamera(message) {
-  cameraEpoch++; clearTimeout(cameraTimer);
-  if (cameraController) cameraController.abort();
+function clear_camera(message) {
+  camera_epoch++; clearTimeout(camera_timer);
+  if (camera_controller) camera_controller.abort();
   $('camera-frame').hidden = true; $('camera-frame').removeAttribute('src');
-  if (cameraURL) URL.revokeObjectURL(cameraURL);
-  cameraURL = null; $('camera-message').hidden = false;
+  if (camera_url) URL.revokeObjectURL(camera_url);
+  camera_url = null; $('camera-message').hidden = false;
   $('camera-message').textContent = message; $('camera-time').textContent = '—';
 }
-async function pollCamera() {
+async function poll_camera() {
   if (document.hidden) return;
-  const stamp = cameraEpoch;
-  const controller = cameraController = new AbortController();
+  const stamp = camera_epoch;
+  const controller = camera_controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2000);
   try {
     const response = await fetch('/snapshot.jpg', {cache: 'no-store', signal: controller.signal});
     if (!response.ok) throw new Error('相机暂不可用');
     const blob = await response.blob();
-    if (stamp !== cameraEpoch || document.hidden) return;
-    const previous = cameraURL;
-    cameraURL = URL.createObjectURL(blob);
-    $('camera-frame').src = cameraURL;
+    if (stamp !== camera_epoch || document.hidden) return;
+    const previous = camera_url;
+    camera_url = URL.createObjectURL(blob);
+    $('camera-frame').src = camera_url;
     await $('camera-frame').decode();
     if (previous) URL.revokeObjectURL(previous);
-    if (stamp !== cameraEpoch || document.hidden) return;
+    if (stamp !== camera_epoch || document.hidden) return;
     $('camera-frame').hidden = false; $('camera-message').hidden = true;
     $('camera-time').textContent = new Date().toLocaleTimeString();
   } catch (_) {
-    if (stamp === cameraEpoch) clearCamera('相机暂不可用 · 已清除过期画面');
+    if (stamp === camera_epoch) clear_camera('相机暂不可用 · 已清除过期画面');
   } finally {
     clearTimeout(timer);
-    if (!document.hidden) cameraTimer = setTimeout(pollCamera, 500);
+    if (!document.hidden) camera_timer = setTimeout(poll_camera, 500);
   }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { suspend(); clearCamera('页面已隐藏，预览已暂停'); }
-  else pollCamera();
+  if (document.hidden) { suspend(); clear_camera('页面已隐藏，预览已暂停'); }
+  else poll_camera();
 });
-render(); pollStatus(); pollCamera();
+render(); poll_status(); poll_camera();
 </script>
 </body>
 </html>

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from src import control
 
 
-class Clock:
+class TestClock:
     def __init__(self):
         self.now = 100.0
 
@@ -62,7 +62,7 @@ def prepare_dog(service, clock, lease):
 
 class ControlTests(unittest.TestCase):
     def setUp(self):
-        self.clock = Clock()
+        self.clock = TestClock()
         self.service = control.ControlService(clock=self.clock, environment='dev', simulate=True)
         self.addCleanup(self.service.close)
 
@@ -175,14 +175,17 @@ class ControlTests(unittest.TestCase):
         stopped = threading.Event()
         def observe(code, amount):
             if code == 0x21010D05:
+                self.clock.advance(.051)
+                service._wake.set()
                 stopped.set()
         sink.after_send = observe
         with patch.object(control.socket, 'socket', return_value=sink):
-            service = control.ControlService(mode='hardware', dog_host='127.0.0.1')
+            service = control.ControlService(mode='hardware', dog_host='127.0.0.1', clock=self.clock)
             self.addCleanup(service.close)
             service.start()
-            lease = self.acquire(service)
-            self.assertTrue(stopped.wait(3.0), 'Watchdog did not send stationary after lease expiry')
+            self.acquire(service)
+            self.clock.advance(2.01)
+            self.assertTrue(stopped.wait(1.0), 'Watchdog did not send stationary after lease expiry')
             self.assertIn((0x21010C0A, 0, 0, ('127.0.0.1', 43893)), sink.packets)
             self.assertFalse(service.status()['lease_active'])
             service.close()

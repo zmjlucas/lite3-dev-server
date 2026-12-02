@@ -40,7 +40,7 @@ def main():
                 subprocess.run([bash, "-n", str(path)], check=True)
         print("PASS: remote Bash syntax", flush=True)
     if not args.device_syntax and not args.syntax_only:
-        return subprocess.call([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-v"], cwd=str(ROOT))
+        return subprocess.call([sys.executable, "-B", str(ROOT / "scripts/test_core.py")], cwd=str(ROOT))
     return 0
 
 

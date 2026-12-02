@@ -435,7 +435,7 @@ def wait_for_existing_server(process, url, timeout):
                     break
                 if (response.status not in (200, 503)
                         or response.getheader("X-Lite3-Camera-Protocol") != "1"
-                        or response.getheader("X-Lite3-Dev-Protocol") != "2"):
+                        or response.getheader("X-Lite3-Dev-Protocol") != "3"):
                     raise RuntimeError("The forwarded listener does not advertise compatible camera and development "
                                        "protocols at /healthz (HTTP {}). Check the target and --remote-port.".format(response.status))
                 if process.poll() is None:
@@ -502,7 +502,7 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
                         if native:
                             ready = (ready and response.geturl() == url and
                                      response.headers.get("X-Lite3-Camera-Protocol") == "1" and
-                                     response.headers.get("X-Lite3-Dev-Protocol") == "2")
+                                     response.headers.get("X-Lite3-Dev-Protocol") == "3")
                             if expected_identity is not None:
                                 ready = ready and all(response.headers.get(name) == value
                                                       for name, value in expected_identity.items())
@@ -592,7 +592,7 @@ def parser():
             command.add_argument("--depth", action="store_true", help="show a RealSense depth preview with false colors")
             command.add_argument("--serial", help="RealSense serial number")
             command.add_argument("--device", type=video_device, help="confirmed V4L2 RGB device path on the perception host")
-            command.add_argument("--wide-angle-host", metavar="IPV4", help="enable the motion host's vendor RTSP camera")
+            command.add_argument("--wide-angle-host", metavar="IPV4", help="motion host's RTSP camera address (default: 192.168.1.120)")
             command.add_argument("--width", type=bounded_int(1, 4096))
             command.add_argument("--height", type=bounded_int(1, 2160))
             command.add_argument("--fps", type=bounded_int(1, 60))

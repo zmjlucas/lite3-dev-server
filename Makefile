@@ -20,7 +20,7 @@ syntax-device:
 	$(PYTHON) -B scripts/check.py --device-syntax
 
 test:
-	$(PYTHON) -B -m unittest discover -s tests -v
+	$(PYTHON) -B scripts/test_core.py
 
 sdk-check:
 	$(PYTHON) -B scripts/check_distribution.py

@@ -1,7 +1,7 @@
 """Read-only counterpart of the standalone server's posture admission check."""
 from typing import Optional
 
-from .api import DogFeedback
+from ._wire import DogFeedback
 
 
 def posture_source(feedback: DogFeedback, destination: Optional[str] = None) -> Optional[str]:

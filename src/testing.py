@@ -58,7 +58,7 @@ def simulated_server(*, startup_timeout: float = 10.0,
                         try:
                             with opener.open(endpoint, timeout=min(0.2, remaining)) as response:
                                 identified = (response.status == 200 and response.geturl() == endpoint and
-                                              response.headers.get('X-Lite3-Dev-Protocol') == '2' and
+                                              response.headers.get('X-Lite3-Dev-Protocol') == '3' and
                                               response.headers.get('X-Lite3-Environment') == 'dev' and
                                               response.headers.get('X-Lite3-Simulated') == 'true')
                                 response.read()

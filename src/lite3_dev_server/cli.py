@@ -10,11 +10,14 @@ from types import FrameType
 from typing import Callable, Dict, Iterator, List, Literal, NoReturn, Optional, Sequence, TypeVar, cast
 from urllib.parse import urlsplit
 
-from .api import ArmJoint, ControlStatus, DogActionName
-from .client import DevClient, DevClientError
-from .preflight import check_preflight
+from .angles import Deg, Rad, _degrees
+
+from . import _records
+from ._wire import ArmJoint, ControlStatus, DogActionName
+from ._client import DevClient, DevClientError
+from ._preflight import check_preflight
 from ._logging import cli_stderr, safe_log
-from .validation import validate_arm_jog, validate_dog_action
+from ._validation import validate_arm_jog, validate_dog_action
 
 
 _DOG_ACTIONS = ('forward', 'backward', 'turn_left', 'turn_right')
@@ -22,7 +25,7 @@ _Result = TypeVar('_Result')
 _LOGGER = logging.getLogger('lite3_dev_server.cli')
 
 
-class _Parser(argparse.ArgumentParser):
+class _ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         raise ValueError(message)
 
@@ -43,9 +46,30 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
                         help='validate and print requests offline')
 
 
+_JOINTS = {'base': 'b', 'shoulder': 's', 'elbow': 'e', 'wrist': 'w', 'hand': 'h'}
+_JOINT_NAMES = {short: name for name, short in _JOINTS.items()}
+
+
+def _display(value: object) -> object:
+    """Render protocol joint identifiers with their complete public names."""
+    if isinstance(value, list):
+        return [_display(item) for item in value]
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            if key == 'joint' and isinstance(item, str) and item in _JOINT_NAMES:
+                item = _JOINT_NAMES[item]
+            elif key == 'joints' and isinstance(item, list):
+                item = [_JOINT_NAMES.get(joint, joint) if isinstance(joint, str) else joint for joint in item]
+            else:
+                item = _display(item)
+            result[_JOINT_NAMES.get(key, key)] = item
+        return result
+    return value
+
 def _parser() -> argparse.ArgumentParser:
     # Disable abbreviation on every level: --exec must never authorize motion.
-    parser = _Parser(prog='lite3-control', allow_abbrev=False, description=(
+    parser = _ArgumentParser(prog='lite3-control', allow_abbrev=False, description=(
         'Query service status by default. Execute one bounded dog action or R5 operation. '
         'Results are JSON; control changes require --execute and --transport.'))
     _common(parser, root=True)
@@ -71,18 +95,22 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--level', choices=('low', 'medium', 'high'), default='low',
                                    help='forward/backward gear (default: low)')
             if group == 'arm' and name == 'jog':
-                child.add_argument('joint', choices=('b', 's', 'e', 'w', 'h'))
-                child.add_argument('--delta', type=float, required=True, help='relative degrees')
-                child.add_argument('--speed', type=float, required=True, help='degrees per second')
-                child.add_argument('--acceleration', type=float, help='degrees per second squared')
+                child.add_argument('joint', choices=tuple(_JOINTS))
+                child.add_argument('--delta', type=float, required=True, help='relative angle in --unit')
+                child.add_argument('--speed', type=float, required=True, help='--unit per second')
+                child.add_argument('--acceleration', type=float, help='--unit per second squared')
             if group == 'arm' and name == 'operation':
                 child.add_argument('operation_id')
             if group == 'arm' and name == 'action':
-                for joint in ('b', 's', 'e', 'w', 'h'):
-                    child.add_argument('--' + joint, type=float, help='absolute {} target in degrees'.format(joint))
+                for full_name, joint in _JOINTS.items():
+                    child.add_argument('--' + full_name, dest=joint, type=float,
+                                       help='absolute {} target in --unit'.format(full_name))
                 child.add_argument('--duration', type=float, required=True, help='requested duration in seconds')
-                child.add_argument('--speed', type=float, help='controller speed in degrees per second')
-                child.add_argument('--acceleration', type=float, help='degrees per second squared')
+                child.add_argument('--speed', type=float, help='controller speed in --unit per second')
+                child.add_argument('--acceleration', type=float, help='--unit per second squared')
+            if group == 'arm' and name in ('jog', 'action'):
+                child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
+                child.add_argument('--tolerance', type=float, help='allowed target error in --unit (default: 1 degree)')
     for name in ('estop', 'reset'):
         child = commands.add_parser(name, allow_abbrev=False)
         _common(child)
@@ -121,6 +149,35 @@ def _validate(args: argparse.Namespace) -> DevClient:
             raise ValueError('Control changes require the full --execute flag (or use --dry-run)')
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
+    if args.command in ('arm.jog', 'arm.action'):
+        if args.unit is None:
+            raise ValueError('Arm motion requires --unit deg or rad')
+        factory = Deg if args.unit == 'deg' else Rad
+        args.angle_speed = factory(args.speed) if args.speed is not None else None
+        args.angle_acceleration = factory(args.acceleration) if args.acceleration is not None else None
+        args.angle_tolerance = factory(args.tolerance) if args.tolerance is not None else Deg(1)
+        args.tolerance_deg = _degrees([args.angle_tolerance])[0]
+        if args.tolerance_deg < 0:
+            raise ValueError('--tolerance must be nonnegative')
+        if args.command == 'arm.jog':
+            args.joint = _JOINTS[args.joint]
+            args.angle_delta = factory(args.delta)
+            if args.angle_speed is None:
+                raise ValueError('Arm jog requires --speed')
+            converted = iter(_degrees([args.angle_delta, args.angle_speed] + (
+                [args.angle_acceleration] if args.angle_acceleration is not None else [])))
+            args.delta, args.speed = next(converted), next(converted)
+        else:
+            args.angle_targets = {joint: factory(getattr(args, joint)) for joint in ('b', 's', 'e', 'w', 'h')
+                                  if getattr(args, joint) is not None}
+            converted = iter(_degrees(list(args.angle_targets.values()) + (
+                [args.angle_speed] if args.angle_speed is not None else []) + (
+                [args.angle_acceleration] if args.angle_acceleration is not None else [])))
+            args.targets = {joint: next(converted) for joint in args.angle_targets}
+            if args.angle_speed is not None:
+                args.speed = next(converted)
+        if args.angle_acceleration is not None:
+            args.acceleration = next(converted)
     if args.command == 'arm.jog':
         validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed)
         if args.delta == 0:
@@ -128,8 +185,6 @@ def _validate(args: argparse.Namespace) -> DevClient:
         if args.acceleration is not None:
             _positive(args.acceleration, float('inf'), '--acceleration')
     if args.command == 'arm.action':
-        args.targets = {joint: getattr(args, joint) for joint in ('b', 's', 'e', 'w', 'h')
-                        if getattr(args, joint) is not None}
         if not args.targets or not all(math.isfinite(value) for value in args.targets.values()):
             raise ValueError('Provide at least one finite arm target')
         _positive(args.duration, float('inf'), '--duration')
@@ -148,7 +203,8 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
     requests: List[Dict[str, object]] = [{'method': 'GET', 'path': '/api/status'}]
 
     def post(path: str, body: Dict[str, object], **metadata: object) -> None:
-        requests.append(dict(method='POST', path='/api/' + path, body=body, **metadata))
+        requests.append(dict(method='POST', path='/api/' + path,
+                             body=_records.request_body(path, body), **metadata))
 
     if _requires_lease(args):
         post('control/acquire', {'owner': 'lite3-control'})
@@ -168,7 +224,7 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
         else:
             if args.command == 'arm.action':
                 body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                        'targets': args.targets, 'duration': args.duration}
+                        'targets': args.targets, 'duration': args.duration, 'tolerance': args.tolerance_deg}
                 if args.speed is not None:
                     body['speed'] = args.speed
                 if args.acceleration is not None:
@@ -176,7 +232,8 @@ def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
                 post('arm/action', body)
             else:
                 body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                        'joint': args.joint, 'delta': args.delta, 'speed': args.speed}
+                        'joint': args.joint, 'delta': args.delta, 'speed': args.speed,
+                        'tolerance': args.tolerance_deg}
                 if args.acceleration is not None:
                     body['acceleration'] = args.acceleration
                 post('arm/jog', body)
@@ -301,7 +358,7 @@ def _pause(cancellation: _Cancellation, deadline: float, stage: str) -> None:
 
 
 def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> ControlStatus:
-    state = cancellation.call(client.standUpIfNot)
+    state = cancellation.call(client.stand_up_if_not)
     deadline = time.monotonic() + args.wait_timeout
     while not state['dog']['actions_enabled']:
         if state['dog']['phase'] == 'error' or not state['lease_active'] or state['estop']:
@@ -343,11 +400,13 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
 
 def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
     if args.command == 'arm.action':
-        state = cancellation.call(lambda: client.arm_action(args.targets, args.duration,
-                                                           speed=args.speed, acceleration=args.acceleration))
+        state = cancellation.call(lambda: client.arm_action(args.angle_targets, args.duration,
+                                                           speed=args.angle_speed, acceleration=args.angle_acceleration,
+                                                           tolerance=args.angle_tolerance))
     else:
-        state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.delta,
-                                                        args.speed, acceleration=args.acceleration))
+        state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.angle_delta,
+                                                        args.angle_speed, acceleration=args.angle_acceleration,
+                                                        tolerance=args.angle_tolerance))
     if state['arm']['simulated'] and args.command == 'arm.jog':
         return state
     operation = state['arm'].get('operation')
@@ -385,7 +444,7 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
     except DevClientError as error:
         # Preserve the last acknowledged operation and its ID for later inspection.
         raise _ExecutionError(str(error), operation, error.status) from None
-    if operation['phase'] not in ('completed', 'commanded_unverified'):
+    if operation['phase'] != 'completed':
         raise _ExecutionError('Arm operation {}: {}'.format(operation['phase'], operation['reason']), operation)
     return operation
 
@@ -412,7 +471,7 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                                         owns_lease=True, parameters={'level': args.level})
             if not preflight['ok']:
                 raise DevClientError('; '.join(reason['message'] for reason in preflight['reasons']))
-            selected = cancellation.call(client.setSpeed, args.level)
+            selected = cancellation.call(client.set_speed, args.level)
             if selected['dog']['speed_level'] != args.level:
                 raise _ExecutionError('Service acknowledged a different speed level', selected)
             return selected
@@ -447,7 +506,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(_error(args.command if args else None, str(error), 'argument_error')))
         return 2
     if args.dry_run:
-        print(json.dumps(dict(ok=True, command=args.command, result=_preview(args, client)), allow_nan=False))
+        print(json.dumps(_display(dict(ok=True, command=args.command, result=_preview(args, client))), allow_nan=False))
         return 0
     output: Dict[str, object] = {}
     code = 0
@@ -481,5 +540,5 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
                 interrupted['cleanup_error'] = output['cleanup_error']
             output = interrupted
             code = 128 + cancellation.number
-    print(json.dumps(output, allow_nan=False))
+    print(json.dumps(_display(output), allow_nan=False))
     return code

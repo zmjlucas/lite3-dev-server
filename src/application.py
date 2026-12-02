@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from arm_gateway import ArmGateway
     from arm_motion import ArmMotionGateway
     from control import ControlService
-    from lite3_dev_server.api import (
+    from lite3_dev_server._wire import (
         AcquireResponse, ArmGatewayReconnect, ArmOperation, ArmReconnectResponse, ArmState,
         ControlStatus, DogActionStatus, ObservedArmState, UnobservedArmState,
     )
