@@ -11,7 +11,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 TEST_COUNT = 166
 TIME_LIMIT = 5.0
-FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_continuous_managed'))
+FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_continuous_managed',
+                          'test_arm_feedback_completion', 'test_diagnostics'))
 
 
 def partition(suite, worker):
