@@ -106,7 +106,7 @@ class ArmAngleTests(unittest.TestCase):
             body = self.endpoint.bodies('arm/action')[-1]
             self.assertIn('tolerance', body)
             self.assertEqual(body['tolerance'], 1.)
-            result = client.run(sdk.ArmJog('hand', sdk.Rad(.2), tolerance=sdk.Deg(2)), timeout=2)
+            result = client.run(sdk.ArmJog('hand', sdk.Rad(-.2), tolerance=sdk.Deg(2)), timeout=2)
             self.assertEqual(result.phase, 'completed', result)
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['tolerance'], 2.)
         with sdk.DevClient('http://127.0.0.1:8080') as client:
@@ -143,15 +143,15 @@ class ArmAngleTests(unittest.TestCase):
             self.assertEqual(self.endpoint.calls, [])
             steps = [sdk.ArmAction(sdk.ArmTargets(base=sdk.Rad(math.pi / 2)), .02, speed=sdk.Rad(math.pi)),
                      sdk.ArmJog('elbow', sdk.Deg(5), speed=sdk.Deg(30)),
-                     sdk.ArmJog('elbow', sdk.Rad(math.pi / 2), speed=sdk.Rad(math.pi))]
+                     sdk.ArmJog('elbow', sdk.Rad(math.pi / 6), speed=sdk.Rad(math.pi))]
             result = client.run_sequence(steps, policy='completed_only', timeout=3)
             self.assertEqual(result.phase, 'completed', result)
-            self.assertAlmostEqual(result.results[-1].status.arm.position_deg.elbow, 95)
+            self.assertAlmostEqual(result.results[-1].status.arm.position_deg.elbow, 35)
         async def run_async():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
-                result = await client.run(sdk.ArmJog('elbow', sdk.Rad(math.pi / 2)), timeout=3)
+                result = await client.run(sdk.ArmJog('elbow', sdk.Rad(math.pi / 4)), timeout=3)
                 self.assertEqual(result.phase, 'completed', result)
-                self.assertAlmostEqual(result.status.arm.position_deg.elbow, 185)
+                self.assertAlmostEqual(result.status.arm.position_deg.elbow, 80)
         asyncio.run(run_async())
         self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['speed'], 1.0)
 
@@ -195,12 +195,12 @@ class ArmAngleTests(unittest.TestCase):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = client.run_sequence([
                     sdk.ArmAction(targets, .02),
-                    sdk.ArmJog('hand', sdk.Deg(-5), speed=sdk.Deg(1000), acceleration=sdk.Deg(100000),
+                    sdk.ArmJog('hand', sdk.Deg(-5), speed=sdk.Deg(360), acceleration=sdk.Deg(100000),
                                tolerance=sdk.Deg(2)),
                 ], policy='completed_only', timeout=4)
             async def run_async():
                 async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
-                    return await client.run(sdk.ArmJog('hand', sdk.Deg(-1), speed=sdk.Deg(1000),
+                    return await client.run(sdk.ArmJog('hand', sdk.Deg(-1), speed=sdk.Deg(360),
                                                        acceleration=sdk.Deg(100000)), timeout=3)
             async_result = asyncio.run(run_async())
         self.assertEqual(result.phase, 'completed', result)

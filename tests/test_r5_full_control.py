@@ -65,7 +65,7 @@ class R5HardwareTests(unittest.TestCase):
             self.gateway.jog('s', 25, 25, time.monotonic() + 2)
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.action({'h': -30}, .05, time.monotonic() + 2)
-        operation = self.gateway.action({'b': 170, 's': -100, 'e': 120, 'w': -120, 'h': -30},
+        operation = self.gateway.action({'b': 170, 's': -80, 'e': 80, 'w': -80, 'h': -30},
                                         .05, time.monotonic() + 2, speed=55, acceleration=23)
         final = finish(self.gateway, operation)
         self.assertEqual(final['phase'], 'completed')
@@ -73,16 +73,16 @@ class R5HardwareTests(unittest.TestCase):
         self.gateway.stop()
         self.assertEqual(self.gateway.operation(final['operation_id'])['hold_status'], 'unavailable')
         self.assertEqual(self.transport.targets[-1][0],
-                         {'b': 170, 's': -100, 'e': 120, 'w': -120, 'h': -30})
+                         {'b': 170, 's': -80, 'e': 80, 'w': -80, 'h': -30})
         self.assertEqual(len(self.transport.targets), 1)
         self.assertEqual(self.transport.targets[0][1:], (55, 23))
         self.transport.position.update(b=165, s=-96, e=124, w=-118)
         self.assertEqual(self.gateway.read_state()['position_deg']['h'], -30)
-        operation = self.gateway.jog('s', 25, 5000, time.monotonic() + 2, acceleration=100000)
+        operation = self.gateway.jog('s', 25, 360, time.monotonic() + 2, acceleration=100000)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
-        self.assertEqual(self.transport.targets[-1][0]['s'], -75)
+        self.assertEqual(self.transport.targets[-1][0]['s'], -55)
         self.assertEqual(self.transport.targets[-1][0]['h'], -30)
-        self.assertEqual(self.transport.targets[-1][0]['e'], 120)
+        self.assertEqual(self.transport.targets[-1][0]['e'], 80)
         self.assertEqual(self.transport.targets[-1][0]['b'], 170)
 
 

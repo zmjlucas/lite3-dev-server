@@ -4,6 +4,7 @@ Install development tools first: python -m pip install '.[dev]'.
 """
 import os
 import json
+from importlib import metadata
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,6 +27,21 @@ def wheel_provenance(path, package='lite3_dev_server'):
         return json.loads(wheel.read(package + '/_build.json'))
 
 
+def stage_annotation_backport(directory):
+    """Make the installed Python 3.8 backport available to the offline upgrade."""
+    if sys.version_info >= (3, 9):
+        return
+    distribution = metadata.distribution('typing-extensions')
+    files = distribution.files or ()
+    info = next(path.parent for path in files
+                if path.name == 'WHEEL' and path.parent.name.startswith('typing_extensions-'))
+    wheel_name = info.name[:-len('.dist-info')] + '-py3-none-any.whl'
+    selected = [path for path in files if str(path) == 'typing_extensions.py' or info in path.parents]
+    with zipfile.ZipFile(str(directory / wheel_name), 'w', zipfile.ZIP_DEFLATED) as wheel:
+        for path in selected:
+            wheel.write(str(distribution.locate_file(path)), str(path))
+
+
 def previous_release(temporary):
     """A 0.1.0 distribution fixture exercises pip's installed-version comparison."""
     source = temporary / 'previous'
@@ -46,6 +62,7 @@ def main():
     # All source checks use the declared Python 3.8 consumer contract.
     run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3_dev_server'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--strict', 'src/testing.py'], cwd=ROOT)
+    run([sys.executable, 'scripts/check_arm_range_types.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
          'src/application.py', 'src/control.py', 'src/dog_transitions.py',
          'src/arm_gateway.py', 'src/arm_actions.py'], cwd=ROOT)
@@ -79,9 +96,13 @@ def main():
         run([python, '-I', '-m', 'pip', 'install', '--no-index', previous_release(temporary)], cwd=temporary)
         run([python, '-I', '-c', 'from importlib.metadata import version; '
              'assert version("lite3-dev-server") == "0.1.0"'], cwd=temporary)
-        # Exercise the upgrade by name and require the standard-library tools to install offline.
+        # The Python 3.8 annotation backport is already installed with the dev tools.
+        stage_annotation_backport(rebuilt)
+        # Exercise the upgrade by name with the package index disabled.
         run([python, '-I', '-m', 'pip', 'install', '--upgrade', '--no-index',
              '--find-links', rebuilt, 'lite3-dev-server[tools]'], cwd=temporary)
+        run([python, '-I', '-c', 'from importlib.metadata import version; '
+             'assert version("lite3-dev-server") == {!r}'.format(provenance['version'])], cwd=temporary)
 
         consumer = temporary / 'consumer'
         consumer.mkdir()
@@ -95,6 +116,8 @@ def main():
         config.write_text('[mypy]\npython_version = 3.8\nstrict = True\n', encoding='utf-8')
         run([sys.executable, '-m', 'mypy', '--config-file', config,
              '--python-executable', python, 'sdk_typecheck.py'],
+            cwd=consumer, env=environment_variables)
+        run([sys.executable, ROOT / 'scripts' / 'check_arm_range_types.py', '--installed-python', python],
             cwd=consumer, env=environment_variables)
 
         expected = consumer / 'expected-build.json'

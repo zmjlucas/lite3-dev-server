@@ -52,6 +52,13 @@ class CliOfflineTests(unittest.TestCase):
                                                 '--unit', 'deg', '--transport', 'simulated', '--dry-run'])
         self.assertEqual(code, 0, output)
         self.assertIn('unit', diagnostic.lower())
+        self.assert_argument_error(['arm', 'action', '--base', '181', '--unit', 'deg', '--duration', '1',
+                                    '--transport', 'simulated', '--dry-run'])
+        self.assert_argument_error(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '361', '--unit', 'deg',
+                                    '--transport', 'simulated', '--dry-run'])
+        code, output, _ = self.invoke(['arm', 'action', '--base', '1', '--speed', '0', '--unit', 'deg',
+                                       '--duration', '1', '--transport', 'simulated', '--dry-run'])
+        self.assertEqual(code, 0, output)
         self.assert_argument_error(['arm', 'jog', 'e', '--delta', '1', '--speed', '1', '--unit', 'deg',
                                     '--transport', 'simulated', '--dry-run'])
 
@@ -65,7 +72,7 @@ class CliOfflineTests(unittest.TestCase):
         with self.assertRaises(cli._ExecutionError) as error:
             cli._arm_jog(args, client, cli._Cancellation())
         self.assertIs(error.exception.result, operation)
-        code, output, diagnostic = self.invoke(['arm', 'action', '--base', '13', '--unit', 'rad',
+        code, output, diagnostic = self.invoke(['arm', 'action', '--base', '1', '--acceleration', '13', '--unit', 'rad',
                                                 '--duration', '1', '--transport', 'simulated', '--dry-run'])
         self.assertEqual(code, 0, output)
         self.assertIn('unit', diagnostic.lower())

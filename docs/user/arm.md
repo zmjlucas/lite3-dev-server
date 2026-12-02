@@ -16,11 +16,37 @@ The SDK uses five names: `base`, `shoulder`, `elbow`, `wrist`, and `hand`. The `
 Clear the arm's work area and make sure cables can move freely. Use a physical stop procedure that works without the service.
 
 !!! warning "Arm motion"
-    The service has no physical stop or hold command known to stop or hold this arm. The service cannot show that the arm stops or holds its position. The service does not enforce software joint limits. Use target values that are safe for your arm.
+    The service has no physical stop or hold command known to stop or hold this arm. The service cannot show that the arm stops or holds its position. Check that target values are safe for your arm and its surroundings.
 
 The first arm action after service start must give absolute targets for all five joints. A restart, reconnect, or transport error clears these saved targets. Supply all five again before a jog or partial target action.
 
 Controller feedback angles can be different from command coordinates. Find safe command values for your arm before use. A target sent to the controller can reach it after a stop command. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for the current limits and test status.
+
+## Joint and speed limits
+
+The SDK, service, and serial worker enforce these inclusive command limits from the 机械臂技术开发文档2025. The table uses degrees; the SDK converts `Rad(...)` inputs before checking them.
+
+| Command | Allowed range |
+| --- | --- |
+| `base` target | −180° to 180° |
+| `shoulder`, `elbow`, `wrist` targets | −90° to 90° |
+| `hand` target | −45° to 45° |
+| Speed | 0°/s to 360°/s |
+
+An invalid target or speed rejects the whole request. A jog is checked against its resulting target, using the last target the service submitted. Reported feedback remains available even when it lies outside the command ranges.
+
+The vendor range includes speed zero. The service forwards an explicitly requested zero to the controller. Its physical effect has yet to be verified, so use a separate physical stop procedure. When planning a later motion at zero speed, the service uses 360°/s as the reference trajectory ceiling.
+
+### Static checking
+
+`ArmTargets` fields and arm speed parameters carry `typing.Annotated` range metadata. The SDK also includes an optional mypy plugin that checks literal `Deg(...)` and `Rad(...)` values and simple literal arithmetic. Install mypy and add this to your project's `mypy.ini`:
+
+```ini
+[mypy]
+plugins = lite3_dev_server.mypy_plugin
+```
+
+Run mypy on your code after installing the SDK. Computed values are checked at runtime when an action is constructed or submitted. Without the plugin, ordinary type checkers check the underlying `Deg`/`Rad` type and leave the range metadata to other tools. Python 3.8 installations use `typing_extensions` for these annotations.
 
 ## Set absolute targets
 

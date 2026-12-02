@@ -14,11 +14,13 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
     from arm_actions import SimulatedArmActions
+    from remote.arm_worker import LIMITS_DEG as JOINT_LIMITS, MAX_SPEED_DEG_S
     from dog_transitions import (
         DogTransitions, DOG_REQUESTS, HEARTBEAT, VOICE, STATIONARY, MANUAL_PERIOD, _command,
     )
 else:
     from .arm_actions import SimulatedArmActions
+    from .remote.arm_worker import LIMITS_DEG as JOINT_LIMITS, MAX_SPEED_DEG_S
     from .dog_transitions import (
         DogTransitions, DOG_REQUESTS, HEARTBEAT, VOICE, STATIONARY, MANUAL_PERIOD, _command,
     )
@@ -32,7 +34,6 @@ if TYPE_CHECKING:
 
     ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
 
-JOINT_LIMITS: 'Dict[ArmJoint, float]' = {'b': 180.0, 's': 90.0, 'e': 90.0, 'w': 90.0, 'h': 45.0}
 ARM_BLOCK_REASON = 'Arm motion is unavailable.'
 PERIOD = 0.05
 LEASE_SECONDS = 2.0
@@ -423,16 +424,16 @@ class ControlService:
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_LIMITS):
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
-                checked = dict((joint, self._number(targets, joint, -float('inf'), float('inf')))
+                checked = dict((joint, self._number(targets, joint, -JOINT_LIMITS[joint], JOINT_LIMITS[joint]))
                                for joint in targets)
                 duration = self._number(body, 'duration', 0.0, float('inf'))
                 if duration <= 0:
                     raise ControlError('invalid_request', 'duration must be greater than zero')
-                speed = self._number(body, 'speed', 0.0, float('inf')) if 'speed' in body else None
+                speed = self._number(body, 'speed', 0.0, MAX_SPEED_DEG_S) if 'speed' in body else None
                 acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
                 tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
-                if (speed is not None and speed <= 0) or acceleration <= 0:
-                    raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
+                if acceleration <= 0:
+                    raise ControlError('invalid_request', 'acceleration must be greater than zero')
                 if self._arm_actions.running:
                     raise ControlError('conflict', 'Stop the current arm action before submitting another')
                 if self._arm_gateway is not None:
@@ -461,11 +462,11 @@ class ControlService:
                     raise ControlError('invalid_request', 'Unsupported arm joint')
                 joint = cast('ArmJoint', name)
                 delta = self._number(body, 'delta', -float('inf'), float('inf'))
-                speed = self._number(body, 'speed', 0.0, float('inf'))
+                speed = self._number(body, 'speed', 0.0, MAX_SPEED_DEG_S)
                 acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
                 tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
-                if speed <= 0 or acceleration <= 0:
-                    raise ControlError('invalid_request', 'speed and acceleration must be greater than zero')
+                if acceleration <= 0:
+                    raise ControlError('invalid_request', 'acceleration must be greater than zero')
                 if self._arm_gateway is not None:
                     try:
                         self._arm_gateway.jog(joint, delta, speed, self._lease_deadline,
@@ -478,8 +479,7 @@ class ControlService:
                     self._dog.invalidate_continuation()
                     return self._status_locked()
                 target = self._positions[joint] + delta
-                if not math.isfinite(target):
-                    raise ControlError('invalid_request', 'Simulated joint target must be finite')
+                self._number({'target': target}, 'target', -JOINT_LIMITS[joint], JOINT_LIMITS[joint])
                 self._sequence = sequence
                 self._dog.invalidate_continuation()
                 self._positions[joint] = target

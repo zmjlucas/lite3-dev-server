@@ -497,7 +497,7 @@ for (const id of arm_angular_inputs) $(id).addEventListener('input', check_arm_u
 for (const button of joint_buttons) button.addEventListener('click', () => {
   if (button.disabled || !$('arm-unit').value) return;
   const speed = $('arm-jog-speed'), acceleration = $('arm-acceleration');
-  if (!speed.reportValidity() || !acceleration.reportValidity() || Number(speed.value) <= 0 || Number(acceleration.value) <= 0) return;
+  if (!speed.reportValidity() || !acceleration.reportValidity() || Number(acceleration.value) <= 0) return;
   try {
     const delta = Number(button.dataset.delta) * ($('arm-unit').value === 'rad' ? Math.PI / 180 : 1);
     owned('arm_jog', {joint: button.dataset.joint, delta: arm_degrees(delta),
@@ -523,8 +523,7 @@ $('arm-action-start').addEventListener('click', () => {
     notice('首次硬件动作请填写全部五个关节目标。'); return;
   }
   const speed = $('arm-action-speed'), acceleration = $('arm-acceleration');
-  if (!speed.reportValidity() || !acceleration.reportValidity() || Number(acceleration.value) <= 0 ||
-      (speed.value !== '' && Number(speed.value) <= 0)) return;
+  if (!speed.reportValidity() || !acceleration.reportValidity() || Number(acceleration.value) <= 0) return;
   try {
     owned('arm_action', {targets, duration: Number(duration.value),
       speed: speed.value === '' ? undefined : arm_degrees(speed.value), acceleration: arm_degrees(acceleration.value)});

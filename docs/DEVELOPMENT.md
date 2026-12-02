@@ -4,7 +4,7 @@ Share cameras and bounded robot communications through one development service. 
 
 Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. `--env dev --simulate` enables offline development. R5 feedback includes five joint angles; physical stopping remains unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
 
-Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later and uses the standard library at runtime. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
+Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later. Python 3.8 also installs `typing_extensions` for range annotations. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
 
 Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
@@ -234,7 +234,7 @@ python -B scripts/check_distribution.py
 node tests/dev_client_test.js  # Node 22+ for browser client contract checks
 ```
 
-The distribution check runs SDK and simulation-context typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, both console commands, launcher previews, browser assets, the simulation context and HTTP control against the packaged deployment bundle. CI runs these checks on Linux, macOS and Windows. SDK and tools installations use only the standard library at runtime; hardware extras are opt-in.
+The distribution check runs SDK and simulation-context typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, both console commands, launcher previews, browser assets, the simulation context and HTTP control against the packaged deployment bundle. CI runs these checks on Linux, macOS and Windows. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
 
 ## Camera limitations
 

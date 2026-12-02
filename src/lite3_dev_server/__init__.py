@@ -4,6 +4,7 @@ from pathlib import Path as _Path
 from ._build_info import BuildInfo, sdk_build_info as _sdk_build_info
 from ._logging import configure_logging, flush_logging
 from .angles import Angle, Deg, Rad
+from .limits import ArmSpeed, BaseAngle, HandAngle, JointAngle, ValueRange
 from .api import (
     AcquireResponse, ArmCachedFeedback, ArmCapabilities, ArmJointValues, ArmPosition, ArmTargets,
     ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
@@ -31,6 +32,7 @@ __version__ = BUILD_INFO.version
 
 __all__ = [
     'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad',
+    'ArmSpeed', 'BaseAngle', 'HandAngle', 'JointAngle', 'ValueRange',
     'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmCachedFeedback',
     'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmFeedbackJoint',
     'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJoint', 'ArmObservationStatus',

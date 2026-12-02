@@ -41,7 +41,11 @@ class SimulatedArmActions:
         progress = elapsed / op['duration']
         for joint, target in op['target_position_deg'].items():
             start = op['start_position_deg'][joint]
-            positions[joint] = target if progress == 1.0 else (1.0 - progress) * start + progress * target
+            if start == target or progress == 1.0:
+                positions[joint] = target
+            else:
+                value = (1.0 - progress) * start + progress * target
+                positions[joint] = min(max(start, target), max(min(start, target), value))
         op.update({'position_deg': dict(positions), 'elapsed_s': elapsed, 'progress': progress})
         if progress == 1.0:
             op.update({'phase': 'completed', 'reason': 'duration_elapsed'})
