@@ -13,14 +13,12 @@ Start with `AsyncManagedClient` for Python actions. It handles control ownership
 
 ## Connect a Python client
 
-Replace the URL with your service address. A tunnel opened with the default local port uses `http://127.0.0.1:18080`.
-
 ```python
 import asyncio
 from lite3_dev_server import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
         status = await robot.get_status()
         print("Environment:", status.environment)
         print("Control mode:", status.mode)
@@ -54,7 +52,7 @@ import asyncio
 from lite3_dev_server import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
         dog, arm = await asyncio.gather(robot.get_dog_status(), robot.get_arm_state())
         print("Dog feedback:", dog.feedback)
         print("Arm observed:", arm.observed)
@@ -70,19 +68,19 @@ The arm transport can make a read wait behind an arm operation. `get_arm_state()
 Read status without taking control:
 
 ```bash
-lite3-control --url http://127.0.0.1:18080 status
+lite3-control --url http://192.168.1.103:8080 status
 ```
 
 Validate a forward command without connecting to the service:
 
 ```bash
-lite3-control --url http://127.0.0.1:18080 --transport real dog forward --duration 1 --dry-run
+lite3-control --url http://192.168.1.103:8080 --transport real dog forward --duration 1 --dry-run
 ```
 
 When the robot and work area are ready, use the full `--execute` flag to send the command:
 
 ```bash
-lite3-control --url http://127.0.0.1:18080 --transport real dog forward --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real dog forward --duration 1 --execute
 ```
 
 !!! warning "Motion command"

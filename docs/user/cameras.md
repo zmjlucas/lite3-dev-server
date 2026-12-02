@@ -7,24 +7,20 @@ The SDK can read the arm, wide-angle, and depth camera sources. A camera must be
 This example reads one frame from the arm camera and saves the JPEG image. It does not change the shared camera selection.
 
 ```python
-import asyncio
 from pathlib import Path
 from lite3_dev_server import AsyncManagedClient, CameraClientError, CameraFrameUnavailable
 
-async def main():
-    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
-        try:
-            frame = await robot.get_camera_frame("arm")
-        except CameraFrameUnavailable as error:
-            print("Camera:", error.health.status, error.health.error)
-            return
-        except CameraClientError as error:
-            print("Camera error:", error)
-            return
-        Path("arm.jpg").write_bytes(frame.image)
-        print("Saved arm.jpg from", frame.source_id)
-
-asyncio.run(main())
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    try:
+        frame = await robot.get_camera_frame("arm")
+    except CameraFrameUnavailable as error:
+        print("Camera:", error.health.status, error.health.error)
+        return
+    except CameraClientError as error:
+        print("Camera error:", error)
+        return
+    Path("arm.jpg").write_bytes(frame.image)
+    print("Saved arm.jpg from", frame.source_id)
 ```
 
 Use `"wide_angle"` for the wide-angle camera or `"depth"` for the depth camera. The depth source uses the RealSense backend. A depth frame can also contain `frame.depth`, with distance samples and a scale in meters per sample unit. A zero sample has no distance measurement.
@@ -41,7 +37,7 @@ Read the camera health when a frame is unavailable:
 ```python
 from lite3_dev_server import CameraClient
 
-camera = CameraClient("http://127.0.0.1:18080")
+camera = CameraClient("http://192.168.1.103:8080")
 health = camera.health()
 print(health.status, health.frame_age_s, health.error)
 ```

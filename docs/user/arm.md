@@ -9,6 +9,8 @@ The SDK uses five names: `base`, `shoulder`, `elbow`, `wrist`, and `hand`. The `
 !!! example "Image placeholder"
     An image of the R5 arm with the five joint names. Before you add the image, make sure the labels agree with the hardware or the manufacturer's material.
 
+*Rendered using publically available model file*[^/docs/arm/#model].
+
 ## Before hardware motion
 
 Clear the arm's work area and make sure cables can move freely. Use a physical stop procedure that works without the service.
@@ -22,23 +24,24 @@ Controller feedback angles can be different from command coordinates. Find safe 
 
 ## Set absolute targets
 
-Use `ArmTargets` and `ArmAction` to send absolute targets. Enter five safe values before you run this example. The first action can move the arm.
+Use `ArmTargets` along with `ArmAction` to send absolute targets.
 
 ```python
-import asyncio
 from lite3_dev_server import ArmAction, ArmTargets, AsyncManagedClient, Deg
 
-angles = {"base": None, "shoulder": None, "elbow": None, "wrist": None, "hand": None}
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(ArmAction(
+        ArmTargets(
+            base = Deg(0.0),
+            shoulder = Deg(0.0),
+            elbow = Deg(0.0),
+            wrist = Deg(0.0),
+            hand = Deg(0.0)
+        ),
+        duration=2.0
+    ))
 
-async def main():
-    if any(value is None for value in angles.values()):
-        raise SystemExit("Enter five safe target angles in degrees.")
-    targets = ArmTargets(**{name: Deg(value) for name, value in angles.items()})
-    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
-        result = await robot.run(ArmAction(targets, duration=2))
-        print(result.phase, result.reason, result.cleanup_error)
-
-asyncio.run(main())
+    print(result.phase, result.reason, result.cleanup_error)
 ```
 
 Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and acceleration in one action must use the same unit. Tolerance can use either unit and defaults to one degree. Feedback fields that end in `_deg` use degrees.
@@ -53,16 +56,16 @@ After the first complete target, omitted joints keep their last submitted target
 A jog changes one joint relative to its last submitted target. Complete the five-joint action in [Set absolute targets](#set-absolute-targets) first. Make sure the direction and movement are safe for your arm.
 
 ```python
-import asyncio
 from lite3_dev_server import ArmJog, AsyncManagedClient, Deg
 
-async def main():
-    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
-        action = ArmJog("elbow", delta=Deg(1), speed=Deg(1))
-        result = await robot.run(action)
-        print(result.phase, result.reason, result.cleanup_error)
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(ArmJog(
+        "elbow",
+        delta=Deg(1),
+        speed=Deg(1)
+    ))
 
-asyncio.run(main())
+    print(result.phase, result.reason, result.cleanup_error)
 ```
 
 The example sends a one-degree target change at a speed of one degree per second. The saved target can be different from the arm's current physical position.
@@ -70,17 +73,13 @@ The example sends a one-degree target change at a speed of one degree per second
 ## Read arm feedback
 
 ```python
-import asyncio
 from lite3_dev_server import AsyncManagedClient
 
-async def main():
-    async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
-        state = await robot.get_arm_state()
-        print("Observed:", state.observed)
-        if state.observed:
-            print("Joint angles in degrees:", state.position_deg)
-
-asyncio.run(main())
+async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
+    state = await robot.get_arm_state()
+    print("Observed:", state.observed)
+    if state.observed:
+        print("Joint angles in degrees:", state.position_deg)
 ```
 
 When `observed` is true, `position_deg` contains the controller-reported angles. Read [Before hardware motion](#before-hardware-motion) before you use these values to plan a command.
@@ -96,3 +95,5 @@ When `observed` is true, `position_deg` contains the controller-reported angles.
 
 !!! caution "After an uncertain result"
     Examine the arm and the result before you send a new command. A completed result does not show that the arm stops.
+
+[^/docs/arm/#model]: Rendered using publically available model file, with secondary drawings.

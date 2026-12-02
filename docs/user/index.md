@@ -82,7 +82,6 @@ Save this as `first_arm_move.py`:
 import asyncio
 from lite3_dev_server import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg
 
-URL = "http://127.0.0.1:18080"
 angles = {"base": None, "shoulder": None, "elbow": None, "wrist": None, "hand": None}
 elbow_delta = None  # Enter a safe change in degrees.
 
@@ -90,7 +89,7 @@ async def main():
     if any(value is None for value in angles.values()) or elbow_delta is None:
         raise SystemExit("Enter five safe target angles and an elbow change.")
     targets = ArmTargets(**{name: Deg(value) for name, value in angles.items()})
-    async with AsyncManagedClient(URL) as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
         result = await robot.run(ArmAction(targets, duration=2))
         if result.phase != "completed":
             raise RuntimeError((result.phase, result.reason, result.cleanup_error))
