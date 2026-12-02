@@ -158,18 +158,18 @@ OBSERVER = r"""
     for (const [joint_name, value] of Object.entries({b: 10, s: 20, e: 30, w: 40, h: 30})) {
       $('arm-target-' + joint_name).value = String(value);
     }
-    $('arm-action-speed').value = '12';
+    $('arm-action-speed').value = '0';
     $('arm-acceleration').value = '8';
-    $('arm-jog-speed').value = '2';
+    $('arm-jog-speed').value = '0';
     $('arm-action-start').click();
     await until(async () => await count('arm/action') === 1 && !joint('s').disabled, 'initial gripper target');
     const initial_target = (await calls()).find(row => row.action === 'arm/action').body;
-    assert(initial_target.targets.h === 30 && initial_target.targets.s === 20 && initial_target.speed === 12 && initial_target.acceleration === 8,
+    assert(initial_target.targets.h === 30 && initial_target.targets.s === 20 && initial_target.speed === 0 && initial_target.acceleration === 8,
       'initial action carries all targets, speed and acceleration');
     joint('s').click();
     await until(async () => await count('arm/jog') === 1, 'hardware shoulder jog');
     const hardware_jog = (await calls()).find(row => row.action === 'arm/jog').body;
-    assert(hardware_jog.joint === 's' && hardware_jog.delta === 1 && hardware_jog.speed === 2 && hardware_jog.acceleration === 8,
+    assert(hardware_jog.joint === 's' && hardware_jog.delta === 1 && hardware_jog.speed === 0 && hardware_jog.acceleration === 8,
       'hardware shoulder jog');
     $('release').click();
     await until(() => !$('acquire').disabled, 'released before simulation');

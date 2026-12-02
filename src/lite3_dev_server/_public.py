@@ -7,6 +7,7 @@ from . import api, _camera, _client, _managed, _async_managed as _async
 from . import _preflight, _validation
 from ._records import DEFAULT_JOG_SPEED, dog_action_parameters, from_wire, joint_to_wire, targets_to_wire, to_wire
 from .angles import Angle, Deg
+from .limits import ArmSpeed, ArmSpeedDegrees
 
 DogAction = _managed.DogAction
 DogPosture = _managed.DogPosture
@@ -52,7 +53,7 @@ class ArmJog:
 
     joint: api.ArmJoint
     delta: Angle
-    speed: Optional[Angle] = None
+    speed: Optional[ArmSpeed] = None
     acceleration: Optional[Angle] = None
     tolerance: Angle = Deg(1)
 
@@ -66,7 +67,7 @@ class ArmAction:
 
     targets: api.ArmTargets
     duration: float
-    speed: Optional[Angle] = None
+    speed: Optional[ArmSpeed] = None
     acceleration: Optional[Angle] = None
     tolerance: Angle = Deg(1)
 
@@ -283,14 +284,14 @@ class DevClient:
     def reset(self, revision: str) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(lambda: self._client.reset(revision)))
 
-    def arm_jog(self, joint: api.ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
+    def arm_jog(self, joint: api.ArmJoint, delta: Angle, speed: Optional[ArmSpeed] = None, *,
                 acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
         """Submit a relative joint motion with explicit angular units."""
         wire_joint = joint_to_wire(joint)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
             wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance)))
 
-    def arm_action(self, targets: api.ArmTargets, duration: float, *, speed: Optional[Angle] = None,
+    def arm_action(self, targets: api.ArmTargets, duration: float, *, speed: Optional[ArmSpeed] = None,
                    acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
         """Submit absolute targets. The first hardware action requires all five joints.
 
@@ -563,7 +564,7 @@ def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: floa
     _validation.validate_velocity(vx, vy, yaw, ttl, limits=to_wire(limits))
 
 
-def validate_arm_jog(joint: api.ArmJoint, delta: float, speed: float = DEFAULT_JOG_SPEED, *,
+def validate_arm_jog(joint: api.ArmJoint, delta: float, speed: ArmSpeedDegrees = DEFAULT_JOG_SPEED, *,
                      capabilities: Optional[api.ArmCapabilities] = None,
                      position_deg: Optional[api.ArmPosition] = None) -> None:
     """Validate a fully named joint and numeric degree-based jog limits."""

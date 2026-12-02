@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 MOTION_BLOCK_REASON = "Hardware arm motion is disabled."
 LIMITS_DEG: 'Dict[ArmFeedbackJoint, float]' = {"b": 180.0, "s": 90.0, "e": 90.0, "w": 90.0, "h": 45.0}
+MAX_SPEED_DEG_S = 360.0
 MAX_LINE = 4096
 MAX_QUERY_BYTES = 16384
 MAX_REQUEST = 512
@@ -41,14 +42,28 @@ def finite_number(value):
     return float(value)
 
 
+def command_target(axis, value):
+    value = finite_number(value)
+    if axis not in LIMITS_DEG or abs(value) > LIMITS_DEG[axis]:
+        raise ValueError("Arm {} target is outside the permitted range.".format(axis))
+    return value
+
+
+def command_speed(value):
+    value = finite_number(value)
+    if not 0 <= value <= MAX_SPEED_DEG_S:
+        raise ValueError("Arm speed must be between 0 and 360 degrees per second.")
+    return value
+
+
 def motion_targets(targets, speed, acceleration=10.0):
     if not isinstance(targets, dict) or set(targets) != set("bsewh"):
         raise ValueError("A complete five-joint target is required.")
-    result = {axis: finite_number(value) for axis, value in targets.items()}
-    speed = finite_number(speed)
+    result = {axis: command_target(axis, value) for axis, value in targets.items()}
+    speed = command_speed(speed)
     acceleration = finite_number(acceleration)
-    if speed <= 0 or acceleration <= 0:
-        raise ValueError("Arm speed and acceleration must be positive.")
+    if acceleration <= 0:
+        raise ValueError("Arm acceleration must be positive.")
     return result, speed, acceleration
 
 

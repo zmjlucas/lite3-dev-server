@@ -264,7 +264,7 @@ The passive arm fields remain optional in protocol 3. The SDK validates them whe
 
 ## Control CLI
 
-Installing the SDK with `python -m pip install .` provides `lite3-control`. You can also run `python -m lite3_dev_server`. Both use Python 3.8+ and the standard library. `src/launcher.py` continues to provide deployment and SSH tunnels.
+Installing the SDK with `python -m pip install .` provides `lite3-control`. You can also run `python -m lite3_dev_server`. Both use Python 3.8+; Python 3.8 additionally installs `typing_extensions` for range annotations. `src/launcher.py` continues to provide deployment and SSH tunnels.
 
 ```bash
 lite3-control --help
@@ -365,7 +365,7 @@ To prepare a release, update `VERSION` to a value greater than the previous rele
 
 ## Python scripts
 
-Install the SDK from the repository root on your development machine. It needs Python 3.8 or later and has no runtime dependencies beyond the standard library.
+Install the SDK from the repository root on your development machine. It needs Python 3.8 or later. Python 3.8 additionally uses `typing_extensions` for range annotations.
 
 ```bash
 python -m pip install --upgrade .
@@ -583,7 +583,7 @@ Hardware `arm_jog()` returns `ControlStatus` with `arm.operation`. Poll its `ope
 
 ### Simulated arm actions and waiting
 
-With `--env dev --simulate`, one `arm_action(targets, duration)` call submits absolute joint targets. Wrap all targets and optional angular speed and acceleration in `Deg(...)` or all in `Rad(...)`; different units in the same action raise `ValueError`, and unwrapped angular values raise `TypeError`. The SDK emits a `UserWarning` for $0 < |x| < \frac{\pi}{4}$ in `Deg(x)` or $|x| > 4\pi$ in `Rad(x)`. `Deg(0)` does not warn. These warnings do not prevent use. The SDK converts radians to degrees for the HTTP protocol. Omitted speed and acceleration retain their existing degree-based defaults. CLI arm motion requires `--unit deg` or `--unit rad`; the browser requires a unit selection and clears angular inputs when it changes. `ArmTargets` must specify at least one of `base`, `shoulder`, `elbow`, `wrist`, or `hand`. The server validates every target and duration before accepting the group. Values must be finite and duration must be positive. Invalid members reject the whole action without changing targets or consuming its sequence.
+With `--env dev --simulate`, one `arm_action(targets, duration)` call submits absolute joint targets. Wrap all targets and optional angular speed and acceleration in `Deg(...)` or all in `Rad(...)`; different units in the same action raise `ValueError`, and unwrapped angular values raise `TypeError`. The SDK emits a `UserWarning` for $0 < |x| < \frac{\pi}{4}$ in `Deg(x)` or $|x| > 4\pi$ in `Rad(x)`. `Deg(0)` does not warn. These warnings do not prevent use. The SDK converts radians to degrees for the HTTP protocol. Omitted speed and acceleration retain their existing degree-based defaults. CLI arm motion requires `--unit deg` or `--unit rad`; the browser requires a unit selection and clears angular inputs when it changes. `ArmTargets` must specify at least one of `base`, `shoulder`, `elbow`, `wrist`, or `hand`. The server validates every target and duration before accepting the group. Base targets are limited to −180° through 180°, shoulder/elbow/wrist to −90° through 90°, and hand to −45° through 45°. Speed is limited to 0 through 360°/s inclusive. Values must be finite and duration must be positive. Invalid members reject the whole action without changing targets or consuming its sequence. The [arm guide](user/arm.md#joint-and-speed-limits) describes jog checks and the optional mypy plugin.
 
 The watchdog linearly advances all supplied targets from their starting values at its 50 ms cadence; omitted axes retain their targets. The accepted response includes `arm.operation.operation_id`. Its `SimulatedArmOperation` reports `kind="simulated_targets"`, `simulated=true`, phase, reason, duration, `elapsed_s`, fractional `progress`, and full `start_position_deg`, `target_position_deg` and `position_deg` records. These values describe simulated targets. `stop_verified` remains false. `ArmOperation` also includes hardware operation snapshots.
 

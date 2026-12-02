@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import List, Literal, Optional, Union
 
 from .angles import Angle
+from .limits import BaseAngle, HandAngle, JointAngle
 from ._wire import (
     CAMERA_PROTOCOL_HEADER as CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION as CAMERA_PROTOCOL_VERSION,
@@ -35,11 +36,11 @@ ArmFeedbackJoint = ArmJoint
 @dataclass(frozen=True)
 class ArmTargets:
     """Absolute angular targets; omit a joint to preserve its previous target."""
-    base: Optional[Angle] = None
-    shoulder: Optional[Angle] = None
-    elbow: Optional[Angle] = None
-    wrist: Optional[Angle] = None
-    hand: Optional[Angle] = None
+    base: Optional[BaseAngle] = None
+    shoulder: Optional[JointAngle] = None
+    elbow: Optional[JointAngle] = None
+    wrist: Optional[JointAngle] = None
+    hand: Optional[HandAngle] = None
 
 
 @dataclass(frozen=True)

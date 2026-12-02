@@ -8,10 +8,10 @@ import time
 
 try:
     from .arm_gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S
-    from .remote.arm_worker import finite_number, validate_device
+    from .remote.arm_worker import MAX_SPEED_DEG_S, command_speed, command_target, finite_number, validate_device
 except ImportError:  # Direct src/server.py deployment.
     from arm_gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S
-    from remote.arm_worker import finite_number, validate_device
+    from remote.arm_worker import MAX_SPEED_DEG_S, command_speed, command_target, finite_number, validate_device
 
 
 JOINTS = frozenset('bsewh')
@@ -63,12 +63,13 @@ def _motion_profile(start, goal, duration, speed, acceleration):
         (math.log(PEAK_PROFILE_ACCELERATION) + distance_log - math.log(acceleration)) / 2.0,
         'planned duration')
     duration = max(duration, acceleration_duration)
-    if speed is not None:
-        speed_duration = _finite_exp(
-            math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(speed), 'planned duration')
-        duration = max(duration, speed_duration)
-    else:
-        speed = _finite_exp(math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(duration), 'speed')
+    planning_speed = speed if speed is not None and speed > 0 else MAX_SPEED_DEG_S
+    speed_duration = _finite_exp(
+        math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(planning_speed), 'planned duration')
+    duration = max(duration, speed_duration)
+    if speed is None:
+        speed = min(MAX_SPEED_DEG_S, _finite_exp(
+            math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(duration), 'speed'))
         if speed == 0:
             speed = 1.0
     return duration, speed
@@ -79,6 +80,13 @@ def _smooth_fraction(fraction):
     if fraction > 0.5:
         return 1.0 - _smooth_fraction(1.0 - fraction)
     return fraction ** 3 * (10.0 + fraction * (-15.0 + 6.0 * fraction))
+
+
+def _interpolate(start, goal, fraction):
+    if start == goal:
+        return start
+    value = _number((1.0 - fraction) * start + fraction * goal, 'target')
+    return min(max(start, goal), max(min(start, goal), value))
 
 
 class _Cancelled(Exception):
@@ -208,6 +216,8 @@ class ArmMotionGateway:
                 raise ArmGatewayError('Arm lease expired.')
             if self._targets is None and (operation.joint is not None or set(operation.requested) != JOINTS):
                 raise ArmGatewayError('Set all five joint targets using arm/action first.')
+            if operation.joint is not None:
+                command_target(operation.joint, self._targets[operation.joint] + operation.delta)
             self._active = operation
             worker = threading.Thread(target=self._run, args=(operation,), name='r5-motion', daemon=True)
             try:
@@ -220,14 +230,12 @@ class ArmMotionGateway:
     def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0, tolerance=1.0):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
-        values = {axis: _number(value, axis) for axis, value in targets.items()}
+        values = {axis: command_target(axis, value) for axis, value in targets.items()}
         duration = _number(duration, 'duration')
         if duration <= 0:
             raise ValueError('duration must be greater than zero')
         if speed is not None:
-            speed = _number(speed, 'speed')
-            if speed <= 0:
-                raise ValueError('speed must be greater than zero')
+            speed = command_speed(speed)
         acceleration = _number(acceleration, 'acceleration')
         if acceleration <= 0:
             raise ValueError('acceleration must be greater than zero')
@@ -240,16 +248,14 @@ class ArmMotionGateway:
     def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=1.0):
         if not isinstance(joint, str) or joint not in JOINTS:
             raise ValueError('Unsupported arm joint')
-        delta, speed = _number(delta, 'delta'), _number(speed, 'speed')
-        if speed <= 0:
-            raise ValueError('speed must be greater than zero')
+        delta, speed = _number(delta, 'delta'), command_speed(speed)
         acceleration = _number(acceleration, 'acceleration')
         if acceleration <= 0:
             raise ValueError('acceleration must be greater than zero')
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
-        duration = abs(delta) / speed
+        duration = abs(delta) / (speed if speed > 0 else MAX_SPEED_DEG_S)
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
         return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance))
@@ -361,8 +367,6 @@ class ArmMotionGateway:
                                                       operation.acceleration)
                 if not math.isfinite(speed):
                     raise ValueError('Arm speed must be finite')
-                if speed <= 0:
-                    speed = 1.0
                 operation.state.update(phase='moving', target_position_deg=dict(goal), controller_speed=speed,
                                        planned_duration=duration)
             started = self._clock()
@@ -375,8 +379,7 @@ class ArmMotionGateway:
                     fraction = 1.0 if duration <= 0 else min(1.0, elapsed / duration)
                     if not initial:
                         fraction = _smooth_fraction(fraction)
-                        targets = {j: _number((1.0 - fraction) * start[j] + fraction * goal[j], 'target')
-                                   for j in JOINTS}
+                        targets = {j: _interpolate(start[j], goal[j], fraction) for j in JOINTS}
                         if fraction >= 1.0:
                             targets = dict(goal)
                 if not initial:

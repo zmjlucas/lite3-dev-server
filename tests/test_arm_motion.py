@@ -160,7 +160,7 @@ class WorkerProtocolTests(unittest.TestCase):
                     session._query()
 
     def test_worker_accepts_only_complete_validated_target_commands(self):
-        targets = dict(b=10, s=20, e=30, w=40, h=50)
+        targets = dict(b=10, s=20, e=30, w=40, h=40)
         requests = [
             {'id': 1, 'action': 'write_targets', 'targets': targets, 'speed': 25, 'acceleration': 12},
             {'id': 2, 'action': 'write_targets', 'targets': {'b': 1}, 'speed': 25, 'acceleration': 12},

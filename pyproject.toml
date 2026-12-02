@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "Typed Lite3 SDK, local simulation and robot deployment tools"
 readme = "README.md"
 requires-python = ">=3.8"
+dependencies = ["typing-extensions>=4.1; python_version < '3.9'"]
 
 [project.optional-dependencies]
 tools = []

@@ -4,6 +4,7 @@ from typing import Dict, Literal, Mapping, Optional, Tuple, cast, get_args
 
 from . import _records
 from ._records import _JOINT_FROM_WIRE
+from .limits import JOINT_RANGES, SPEED_RANGE, check_range
 from ._wire import (
     ArmCapabilities, ArmJoint, ControlStatus, DogActionName, DogCapabilities,
     MotionOperation, SpeedLevel, VelocityAxis, VelocityLimit,
@@ -15,9 +16,6 @@ _ACTION_AXES: Dict[DogActionName, Tuple[VelocityAxis, int]] = {
     'forward': ('vx', 1), 'backward': ('vx', -1),
     'turn_left': ('yaw', -1), 'turn_right': ('yaw', 1),
 }
-_JOINT_LIMITS: Dict[ArmJoint, float] = {'b': 180., 's': 90., 'e': 90., 'w': 90., 'h': 45.}
-
-
 def _finite(value: object, field: str) -> float:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         try:
@@ -107,11 +105,12 @@ def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: floa
 def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = _records.DEFAULT_JOG_SPEED, *,
                      capabilities: Optional[ArmCapabilities] = None,
                      position_deg: Optional[Mapping[ArmJoint, float]] = None) -> None:
-    """Validate finite jog values and any limits advertised by an older server."""
-    if not isinstance(joint, str) or joint not in _JOINT_LIMITS:
+    """Validate jog speed and, when provided, its resulting target position."""
+    if not isinstance(joint, str) or joint not in JOINT_RANGES:
         raise ValueError('Unsupported arm joint')
     delta = _finite(delta, 'delta')
-    speed = _maximum(speed, 'speed')
+    speed = _finite(speed, 'speed')
+    check_range(speed, SPEED_RANGE, 'speed')
     if capabilities is not None:
         _records._ARM_CAPABILITIES(capabilities, 'capabilities')
         if joint not in capabilities['joints']:
@@ -128,7 +127,8 @@ def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = _records.DEFA
         if joint not in position_deg:
             raise ValueError('Missing current joint position')
         target = _finite(position_deg[joint], 'joint position') + delta
-        _finite(target, 'joint target')
+        target = _finite(target, 'joint target')
+        check_range(target, JOINT_RANGES[joint], _JOINT_FROM_WIRE[joint] + ' target')
 
 
 def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, object],
@@ -149,7 +149,10 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         raise ValueError('Unexpected or missing motion parameters')
     for field in optional - {'level', 'tolerance'}:
         if field in parameters:
-            _maximum(parameters[field], field)
+            if field == 'speed' and operation == 'arm/action':
+                check_range(_finite(parameters[field], field), SPEED_RANGE, field)
+            else:
+                _maximum(parameters[field], field)
     if 'tolerance' in parameters:
         _range(parameters['tolerance'], 'tolerance', 0., float('inf'))
     if operation == 'dog/set-speed':
@@ -175,8 +178,8 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
                          position_deg=status['arm']['position_deg'] if status else None)
     elif operation == 'arm/action':
         targets = parameters['targets']
-        if not isinstance(targets, dict) or not targets or set(targets) - set(_JOINT_LIMITS):
+        if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_RANGES):
             raise ValueError('targets must contain supported arm joints')
         _maximum(parameters['duration'], 'duration')
         for joint, value in cast(Dict[ArmJoint, object], targets).items():
-            _finite(value, joint)
+            check_range(_finite(value, joint), JOINT_RANGES[joint], _JOINT_FROM_WIRE[joint] + ' target')

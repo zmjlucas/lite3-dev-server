@@ -17,7 +17,7 @@ from ._wire import ArmJoint, ControlStatus, DogActionName
 from ._client import DevClient, DevClientError
 from ._preflight import check_preflight
 from ._logging import cli_stderr, safe_log
-from ._validation import validate_arm_jog, validate_dog_action
+from ._validation import _validate_parameters, validate_arm_jog, validate_dog_action
 
 
 _DOG_ACTIONS = ('forward', 'backward', 'turn_left', 'turn_right')
@@ -188,10 +188,12 @@ def _validate(args: argparse.Namespace) -> DevClient:
         if not args.targets or not all(math.isfinite(value) for value in args.targets.values()):
             raise ValueError('Provide at least one finite arm target')
         _positive(args.duration, float('inf'), '--duration')
-        if args.speed is not None:
-            _positive(args.speed, float('inf'), '--speed')
         if args.acceleration is not None:
             _positive(args.acceleration, float('inf'), '--acceleration')
+        parameters: Dict[str, object] = {'targets': args.targets, 'duration': args.duration}
+        if args.speed is not None:
+            parameters['speed'] = args.speed
+        _validate_parameters('arm/action', parameters)
     if args.command == 'arm.operation' and not 1 <= len(args.operation_id) <= 128:
         raise ValueError('operation ID must contain 1 to 128 characters')
     if args.command == 'reset' and (not 1 <= len(args.revision) <= 128 or not args.revision.isascii()):

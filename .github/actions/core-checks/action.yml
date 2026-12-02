@@ -34,6 +34,7 @@ runs:
       run: |
         python -m mypy --strict src/lite3_dev_server src/testing.py
         python -m mypy --follow-imports=silent src/application.py src/control.py src/arm_gateway.py src/arm_actions.py
+        python scripts/check_arm_range_types.py
     - name: Check browser client contracts
       shell: bash
       run: node tests/dev_client_test.js
