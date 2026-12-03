@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
-from lite3_dev_server import api, _records, _wire
+from lite3_dev_server import api, _records
+from lite3.protocol import wire as _wire
 from tests.test_dev_client import Endpoint, HttpResponse, arm_operation, control_status
 from tests.test_control import TestClock, DatagramSink, hardware_service, prepare_dog
 from src.control import ControlService

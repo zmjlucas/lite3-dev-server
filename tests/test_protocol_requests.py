@@ -4,13 +4,12 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from lite3_dev_server import _records
+from lite3.protocol.requests import request_body
 
 
 class ProtocolRequestTests(unittest.TestCase):
     def test_request_records_enforce_route_shapes_and_body_presence(self):
-        encode = getattr(_records, 'request_body', None)
-        self.assertTrue(callable(encode), 'request shapes must share one record module')
+        encode = request_body
         self.assertIsNone(encode('status', None))
         try:
             camera_get = encode('camera/sources', None)
@@ -20,6 +19,7 @@ class ProtocolRequestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             encode('camera/sources', {})
         self.assertEqual(encode('control/estop', {}), {})
+        self.assertEqual(encode('arm/observe', {}), {})
         self.assertEqual(encode('camera/source', {'id': 'front'}), {'id': 'front'})
         self.assertEqual(encode('camera/frame/read', {'kind': 'arm', 'timeout': 1}),
                          {'kind': 'arm', 'timeout': 1})
