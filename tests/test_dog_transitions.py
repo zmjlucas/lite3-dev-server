@@ -128,6 +128,31 @@ class DogTransitionSafetyTests(unittest.TestCase):
         self.assertEqual(status['dog']['sequence']['phase'], 'fault')
         self.assertIsNone(status['dog']['sequence']['zeroed_at'])
 
+    def test_sequence_deadline_during_final_zero_writes_prevents_completion(self):
+        self.ready()
+        self.service.dispatch('dog/action/sequence', {
+            'lease': self.lease, 'seq': 2, 'deadline_monotonic': self.clock() + .3,
+            'actions': [{'name': 'turn_left', 'speed': .2, 'duration': .2}],
+        })
+        self.service._tick()
+        self.clock.advance(.21)
+        self.observe(motion=1)
+        self.sink.packets.clear()
+
+        def expire_on_first_zero(code, amount):
+            if code == 0x21010130 and amount == 0:
+                self.clock.advance(.1)
+
+        self.sink.after_send = expire_on_first_zero
+        self.service._tick()
+        self.sink.after_send = None
+        status = self.service.status()
+        self.assertFalse(status['lease_active'])
+        self.assertEqual(status['dog']['sequence']['phase'], 'fault')
+        self.assertEqual(status['dog']['action']['reason'], 'sequence_deadline_elapsed')
+        self.assertIsNone(status['dog']['sequence']['zeroed_at'])
+        self.assertFalse(any(code == 0x21010131 for code, _, _, _ in self.sink.packets))
+
     def test_stop_during_one_output_prevents_later_nonzero_outputs(self):
         self.ready()
         self.service.dispatch('dog/velocity', {'lease': self.lease, 'seq': 2,

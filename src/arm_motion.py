@@ -243,15 +243,17 @@ class ArmMotionGateway:
                 raise
             return copy.deepcopy(operation.state)
 
-    def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0, tolerance=1.0):
+    def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0, tolerance=1.0,
+               *, speed_is_explicit=False):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
-        values = {axis: command_target(axis, value) for axis, value in targets.items()}
+        values = {axis: command_target(axis, _number(value, axis)) for axis, value in targets.items()}
         duration = _number(duration, 'duration')
         if duration <= 0:
             raise ValueError('duration must be greater than zero')
-        if speed is not None:
-            speed = command_speed(speed)
+        # A supplied request speed must be numeric; direct callers can use None for automatic planning.
+        if speed is not None or speed_is_explicit:
+            speed = command_speed(_number(speed, 'speed'))
         acceleration = _number(acceleration, 'acceleration')
         if acceleration <= 0:
             raise ValueError('acceleration must be greater than zero')
@@ -264,7 +266,7 @@ class ArmMotionGateway:
     def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=1.0):
         if not isinstance(joint, str) or joint not in JOINTS:
             raise ValueError('Unsupported arm joint')
-        delta, speed = _number(delta, 'delta'), command_speed(speed)
+        delta, speed = _number(delta, 'delta'), command_speed(_number(speed, 'speed'))
         acceleration = _number(acceleration, 'acceleration')
         if acceleration <= 0:
             raise ValueError('acceleration must be greater than zero')

@@ -16,6 +16,7 @@ MAX_DURATION = 10.0
 MAX_SEQUENCE_ACTIONS = 128
 MAX_TERMINAL_ACTIONS = 128
 TERMINAL_RETENTION_SECONDS = 300.0
+CONTINUATION_WINDOW = 2.0
 
 
 def action_capabilities(limits, level='low'):
@@ -57,6 +58,9 @@ class DogActions:
         self.deadline = None
         self._sequence = None
         self._sequence_index = -1
+        self._sequence_owner = None
+        self.sequence_deadline = None
+        self.sequence_finishing = False
 
     @property
     def running(self):
@@ -66,11 +70,14 @@ class DogActions:
         self.prune()
         self._sequence = None
         self._sequence_index = -1
+        self._sequence_owner = None
+        self.sequence_deadline = None
+        self.sequence_finishing = False
         self.deadline = None
         self._current = dict(id=secrets.token_urlsafe(12), name=name, speed=float(speed), speed_level=speed_level,
                              duration=float(duration), phase='running', reason=None)
 
-    def start_sequence(self, actions):
+    def start_sequence(self, actions, owner, deadline):
         self.prune()
         records = [dict(id=secrets.token_urlsafe(12), name=action['name'],
                         speed=float(action['speed']), duration=float(action['duration']),
@@ -78,6 +85,9 @@ class DogActions:
                         phase='queued', reason=None) for action in actions]
         self._sequence = dict(id=secrets.token_urlsafe(12), phase='running', actions=records, zeroed_at=None)
         self._sequence_index = 0
+        self._sequence_owner = owner
+        self.sequence_deadline = deadline
+        self.sequence_finishing = False
         self._current = records[0]
         self._current['phase'] = 'running'
         self.deadline = None
@@ -86,28 +96,40 @@ class DogActions:
     def sequence_running(self):
         return self._sequence is not None and self._sequence['phase'] == 'running'
 
-    @property
-    def sequence_has_next(self):
-        return self.sequence_running and self._sequence_index + 1 < len(self._sequence['actions'])
+    def invalidate_continuation(self):
+        self._sequence_owner = None
 
-    def mark_sequence_zeroed(self, timestamp):
-        if self._sequence is None or self._sequence['phase'] != 'completed':
-            raise RuntimeError('Dog action sequence has not completed')
-        self._sequence['zeroed_at'] = timestamp
+    def can_continue(self, sequence_id, owner, now):
+        previous = self._sequence
+        return bool(sequence_id is not None and self._sequence_owner == owner
+                    and previous is not None and previous['id'] == sequence_id
+                    and previous['phase'] == 'completed' and previous['zeroed_at'] is not None
+                    and 0 <= now - previous['zeroed_at'] <= CONTINUATION_WINDOW)
 
     def advance_sequence(self):
-        """Complete the active segment and activate its successor, if present."""
+        """Advance a segment or wait for the final zero writes."""
         if not self.sequence_running or not self.running:
             raise RuntimeError('No running dog action sequence')
+        if self._sequence_index + 1 == len(self._sequence['actions']):
+            self.sequence_finishing = True
+            return None
         self.finish('completed', 'duration_elapsed')
         self._sequence_index += 1
-        if self._sequence_index == len(self._sequence['actions']):
-            self._sequence['phase'] = 'completed'
-            return None
         self._current = self._sequence['actions'][self._sequence_index]
         self._current['phase'] = 'running'
         self.deadline = None
         return self._current
+
+    def complete_sequence_zeroed(self):
+        """Record completion after every final zero packet was written."""
+        if not self.sequence_running or not self.running or not self.sequence_finishing:
+            raise RuntimeError('Dog action sequence is not awaiting zero writes')
+        self.finish('completed', 'duration_elapsed')
+        self._sequence_index += 1
+        self._sequence['phase'] = 'completed'
+        self._sequence['zeroed_at'] = self._clock()
+        self.sequence_finishing = False
+        self.sequence_deadline = None
 
     def mark_started(self):
         if self.running and self.deadline is None:
@@ -121,6 +143,12 @@ class DogActions:
             if self.sequence_running and phase != 'completed':
                 self._sequence['phase'] = phase
         self.prune()
+
+    def stop(self, phase, reason):
+        self.finish(phase, reason)
+        self.invalidate_continuation()
+        self.sequence_deadline = None
+        self.sequence_finishing = False
 
     def sequence_status(self):
         if self._sequence is None:

@@ -5,13 +5,13 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
     from dog_actions import (
-        DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS,
+        CONTINUATION_WINDOW, DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS,
         action_capabilities, action_velocity, feedback_status,
     )
     from dog_state import posture_source
 else:
     from .dog_actions import (
-        DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS,
+        CONTINUATION_WINDOW, DogActions, MAX_SEQUENCE_ACTIONS, SPEED_GAITS, SPEED_LEVELS,
         action_capabilities, action_velocity, feedback_status,
     )
     from .dog_state import posture_source
@@ -44,7 +44,6 @@ MANUAL_PERIOD = 0.04
 DRIVE_PREPARE_TIMEOUT = 3.0
 AXES: 'Tuple[Tuple[VelocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
 LIMITS: 'Dict[VelocityLimit, float]' = {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
-CONTINUATION_WINDOW = 2.0
 
 
 def _command(code, value=0):
@@ -66,9 +65,6 @@ class DogTransitions:
         self._context = context
         self._clock = clock
         self._actions = DogActions(clock)
-        self._dog_sequence_owner = None
-        self._dog_sequence_deadline = None
-        self._dog_sequence_finishing = False
         self._phase: 'DogPhase' = 'disarmed'
         self._velocity: 'Dict[VelocityAxis, float]' = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
@@ -107,7 +103,7 @@ class DogTransitions:
         return self._posture_deadline is not None and now < self._posture_deadline
 
     def deadlines(self):
-        return self._actions.deadline, self._dog_sequence_deadline
+        return self._actions.deadline, self._actions.sequence_deadline
 
     def lookup(self, action_id):
         return self._actions.lookup(action_id)
@@ -116,17 +112,14 @@ class DogTransitions:
         self._actions.prune()
 
     def invalidate_continuation(self):
-        self._dog_sequence_owner = None
+        self._actions.invalidate_continuation()
 
     def stop(self, reason, action_phase):
-        self._actions.finish(action_phase, reason)
+        self._actions.stop(action_phase, reason)
         if self._posture_running():
             self._posture_action.update(phase=action_phase, reason=reason)
         if self._autonomous_running():
             self._autonomous_action.update(phase=action_phase, reason=reason)
-        self._dog_sequence_owner = None
-        self._dog_sequence_deadline = None
-        self._dog_sequence_finishing = False
         self._velocity = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
         self._drive_level = None
@@ -201,7 +194,7 @@ class DogTransitions:
         if self._phase not in ('disarmed', 'ready') or self._context.stop_remaining or self._actions.running:
             raise self._context.error_type('conflict', 'Stop current motion before changing posture')
         self._context.accept(sequence, invalidate=True)
-        self._dog_sequence_owner = None
+        self._actions.invalidate_continuation()
         self._posture_action = dict(id=secrets.token_urlsafe(12), name=posture_name, phase='running', reason=None)
         self._posture_target = destination
         self._posture_source = posture
@@ -231,7 +224,7 @@ class DogTransitions:
             raise self._context.error_type('conflict', 'SetSpeed requires idle control')
         self._context.accept(sequence)
         self._speed_level = cast('SpeedLevel', level)
-        self._dog_sequence_owner = None
+        self._actions.invalidate_continuation()
 
     def _request_mode(self, body):
         self._context.fields(body, ('lease', 'seq', 'enabled'), ('lease', 'seq', 'enabled'))
@@ -243,7 +236,7 @@ class DogTransitions:
             raise self._context.error_type('conflict', 'Autonomous mode requires idle control')
         source = self._checked_posture(self._feedback_locked())
         self._context.accept(sequence, invalidate=True)
-        self._dog_sequence_owner = None
+        self._actions.invalidate_continuation()
         self._autonomous_action = dict(id=secrets.token_urlsafe(12), enabled=body['enabled'],
                                        phase='running', reason=None)
         self._autonomous_source = source
@@ -266,7 +259,6 @@ class DogTransitions:
         if not feedback['standing']:
             raise self._context.error_type('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
         self._context.accept(sequence, invalidate=True)
-        self._dog_sequence_owner = None
         self._velocity_deadline = None
         self._actions.start(body['name'], SPEED_LEVELS[self._speed_level] if translation else body['speed'],
                             body['duration'], self._speed_level if translation else None)
@@ -305,24 +297,17 @@ class DogTransitions:
         if self._phase != 'ready' or self._actions.running:
             raise self._context.error_type('conflict', 'Prepare the dog and wait for idle readiness before an action')
         feedback = self._feedback_locked()
-        previous = self._actions.sequence_status()
         previous_id = body.get('continue_from')
         if previous_id is not None and (not isinstance(previous_id, str) or not previous_id):
             raise self._context.error_type('invalid_request', 'continue_from must identify the previous sequence')
-        continuing = bool(previous_id is not None and self._dog_sequence_owner == self._context.lease
-                          and previous is not None and previous['id'] == previous_id
-                          and previous['phase'] == 'completed' and previous['zeroed_at'] is not None
-                          and 0 <= now - previous['zeroed_at'] <= CONTINUATION_WINDOW)
+        continuing = self._actions.can_continue(previous_id, self._context.lease, now)
         if previous_id is not None and not continuing:
             raise self._context.error_type('conflict', 'Dog sequence continuation expired or was superseded')
         if not feedback['standing'] and not (continuing and feedback['motion_ready']):
             raise self._context.error_type('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
         self._context.accept(sequence, invalidate=True)
-        self._dog_sequence_owner = self._context.lease
-        self._dog_sequence_deadline = deadline
-        self._dog_sequence_finishing = False
         self._velocity_deadline = None
-        self._actions.start_sequence(normalized)
+        self._actions.start_sequence(normalized, self._context.lease, deadline)
         self._activate_drive(velocities[0], normalized[0]['speed_level'])
         self._phase = 'moving'
         self._context.schedule(self._clock())
@@ -344,7 +329,7 @@ class DogTransitions:
         if self._actions.running:
             raise self._context.error_type('conflict', 'Stop the current dog action before sending velocity')
         self._context.accept(sequence, invalidate=True)
-        self._dog_sequence_owner = None
+        self._actions.invalidate_continuation()
         self._velocity = values
         self._velocity_deadline = self._clock() + ttl
         self._phase = 'moving'
@@ -352,8 +337,8 @@ class DogTransitions:
     def expire(self, now):
         if self._velocity_deadline is not None and now >= self._velocity_deadline:
             self._context.stop('expired')
-        elif (self._actions.sequence_running and self._dog_sequence_deadline is not None
-              and now >= self._dog_sequence_deadline):
+        elif (self._actions.sequence_running and self._actions.sequence_deadline is not None
+              and now >= self._actions.sequence_deadline):
             self._context.stop('sequence_deadline_elapsed', 'fault')
         elif self._actions.running:
             feedback = self._feedback_locked()
@@ -366,17 +351,16 @@ class DogTransitions:
                 self._context.stop('Dog gait changed during the action', 'fault')
             elif self._actions.deadline is not None and now >= self._actions.deadline:
                 if self._actions.sequence_running:
-                    if self._dog_sequence_finishing:
+                    if self._actions.sequence_finishing:
                         return
-                    if self._actions.sequence_has_next:
-                        next_action = self._actions.advance_sequence()
+                    next_action = self._actions.advance_sequence()
+                    if next_action is not None:
                         level = next_action['speed_level']
                         values = action_velocity(next_action['name'], None if level else next_action['speed'],
                                                  next_action['duration'], LIMITS, level or 'low')
                         self._activate_drive(values, level)
                     else:
                         self._velocity = dict((name, 0.0) for name, _ in AXES)
-                        self._dog_sequence_finishing = True
                     self._context.bump_generation()
                     self._context.schedule(now)
                     self._context.wake()
@@ -549,7 +533,7 @@ class DogTransitions:
             if not self._drive_tick(generation):
                 return
             values = dict(self._velocity)
-            finishing = self._dog_sequence_finishing
+            finishing = self._actions.sequence_finishing
         # Clear unused axes before starting the next axis. Batch completion also
         # requires zero writes on both command families.
         packets = ([(packet, False) for packet in self.zero_packets()] if finishing else [
@@ -564,13 +548,10 @@ class DogTransitions:
                     if generation == self._context.generation:
                         self._actions.mark_started()
         with self._context.lock:
-            if generation == self._context.generation and self._dog_sequence_finishing:
+            if generation == self._context.generation and self._actions.sequence_finishing:
                 self._context.expire()
-                if generation == self._context.generation and self._dog_sequence_finishing:
-                    self._actions.advance_sequence()
-                    self._actions.mark_sequence_zeroed(self._clock())
-                    self._dog_sequence_finishing = False
-                    self._dog_sequence_deadline = None
+                if generation == self._context.generation and self._actions.sequence_finishing:
+                    self._actions.complete_sequence_zeroed()
                     self._phase = 'ready'
 
 

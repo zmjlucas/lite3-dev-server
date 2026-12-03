@@ -10,15 +10,13 @@ import secrets
 import socket
 import threading
 import time
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING or not __package__:
-    from remote.arm_worker import LIMITS_DEG as JOINT_LIMITS, MAX_SPEED_DEG_S
     from dog_transitions import (
         DogTransitions, DOG_REQUESTS, HEARTBEAT, VOICE, STATIONARY, MANUAL_PERIOD, _command,
     )
 else:
-    from .remote.arm_worker import LIMITS_DEG as JOINT_LIMITS, MAX_SPEED_DEG_S
     from .dog_transitions import (
         DogTransitions, DOG_REQUESTS, HEARTBEAT, VOICE, STATIONARY, MANUAL_PERIOD, _command,
     )
@@ -26,7 +24,7 @@ else:
 if TYPE_CHECKING:
     from typing import Any, Literal, Optional, Union
     from lite3_dev_server._wire import (
-        AcquireResponse, ArmJoint, ControlMode, ControlStatus, Environment as EnvironmentType,
+        AcquireResponse, ControlMode, ControlStatus, Environment as EnvironmentType,
         ArmOperation, DogActionStatus,
     )
 
@@ -408,21 +406,12 @@ class ControlService:
                              ('lease', 'seq', 'targets', 'duration'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
-                if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_LIMITS):
+                if not isinstance(targets, dict) or not targets:
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
-                checked = dict((joint, self._number(targets, joint, -JOINT_LIMITS[joint], JOINT_LIMITS[joint]))
-                               for joint in targets)
-                duration = self._number(body, 'duration', 0.0, float('inf'))
-                if duration <= 0:
-                    raise ControlError('invalid_request', 'duration must be greater than zero')
-                speed = self._number(body, 'speed', 0.0, MAX_SPEED_DEG_S) if 'speed' in body else None
-                acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
-                tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
-                if acceleration <= 0:
-                    raise ControlError('invalid_request', 'acceleration must be greater than zero')
+                options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance') if key in body}
                 try:
-                    self._arm_gateway.action(checked, duration, self._lease_deadline,
-                                             speed=speed, acceleration=acceleration, tolerance=tolerance)
+                    self._arm_gateway.action(targets, body['duration'], self._lease_deadline,
+                                             speed_is_explicit='speed' in body, **options)
                 except ValueError as error:
                     raise ControlError('invalid_request', str(error)) from None
                 except RuntimeError as error:
@@ -436,19 +425,10 @@ class ControlService:
                 self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
-                name = body['joint']
-                if not isinstance(name, str) or name not in JOINT_LIMITS:
-                    raise ControlError('invalid_request', 'Unsupported arm joint')
-                joint = cast('ArmJoint', name)
-                delta = self._number(body, 'delta', -float('inf'), float('inf'))
-                speed = self._number(body, 'speed', 0.0, MAX_SPEED_DEG_S)
-                acceleration = self._number(body, 'acceleration', 0.0, float('inf')) if 'acceleration' in body else 10.0
-                tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
-                if acceleration <= 0:
-                    raise ControlError('invalid_request', 'acceleration must be greater than zero')
+                options = {key: body[key] for key in ('acceleration', 'tolerance') if key in body}
                 try:
-                    self._arm_gateway.jog(joint, delta, speed, self._lease_deadline,
-                                          acceleration=acceleration, tolerance=tolerance)
+                    self._arm_gateway.jog(body['joint'], body['delta'], body['speed'], self._lease_deadline,
+                                          **options)
                 except ValueError as error:
                     raise ControlError('invalid_request', str(error)) from None
                 except RuntimeError as error:

@@ -85,6 +85,23 @@ class ArmLimitTests(unittest.TestCase):
             with self.assertRaises(ControlError):
                 service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {'b': 0},
                                                 'duration': 1, 'speed': speed})
+        invalid_requests = (
+            ('arm/action', {'targets': {'b': 0}, 'duration': 1, 'speed': None}),
+            ('arm/action', {'targets': {'b': 10 ** 1000}, 'duration': 1}),
+            ('arm/action', {'targets': {'b': 0}, 'duration': False}),
+            ('arm/action', {'targets': {'b': 0}, 'duration': 1, 'acceleration': 0}),
+            ('arm/action', {'targets': {'b': 0}, 'duration': 1, 'tolerance': -1}),
+            ('arm/jog', {'joint': 'b', 'delta': 10 ** 1000, 'speed': 1}),
+            ('arm/jog', {'joint': [], 'delta': 1, 'speed': 1}),
+            ('arm/jog', {'joint': 'b', 'delta': 1, 'speed': None}),
+            ('arm/jog', {'joint': 'b', 'delta': 1, 'speed': 1, 'acceleration': None}),
+            ('arm/jog', {'joint': 'b', 'delta': 1, 'speed': 1, 'tolerance': -1}),
+        )
+        for action, values in invalid_requests:
+            with self.subTest(action=action, values=values):
+                with self.assertRaises(ControlError) as caught:
+                    service.dispatch(action, dict(values, lease=lease, seq=1))
+                self.assertEqual(caught.exception.code, 'invalid_request')
         self.assertEqual(transport.targets, [])
         with patch('src.arm_motion.VERIFY_INTERVAL', .001):
             status = service.dispatch('arm/action', {'lease': lease, 'seq': 1,
@@ -152,7 +169,7 @@ class ArmLimitTests(unittest.TestCase):
         gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
         with patch('src.arm_motion.VERIFY_INTERVAL', .005), patch('src.arm_motion.UPDATE_INTERVAL', .005):
-            initial = gateway.action(dict(b=180, s=90, e=-90, w=90, h=45), .01, 1000)
+            initial = gateway.action(dict(b=180, s=90, e=-90, w=90, h=45), .01, 1000, speed=None)
             wait_for_targets(transport, 1)
             clock.now += .02
             self.assertEqual(finish(gateway, initial)['phase'], 'completed')
