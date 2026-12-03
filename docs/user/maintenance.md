@@ -4,7 +4,7 @@
 
 SDK classes and type aliases use `PascalCase`. Functions and methods use `snake_case`; constants use uppercase names. Public structured inputs and results use dataclasses such as `ArmTargets` and `ActionResult`.
 
-The SDK release is in `VERSION`. This checkout uses SDK version `0.6.0` and control protocol `3`. Keep the SDK and service compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
+The SDK release is in `VERSION`. This checkout uses SDK version `0.7.0` and control protocol `3`. Keep the SDK and service compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
 
 ## Change a robot action
 

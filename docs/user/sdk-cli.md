@@ -71,12 +71,6 @@ Read status without taking control:
 lite3-control --url http://192.168.1.103:8080 status
 ```
 
-Validate a forward command without connecting to the service:
-
-```bash
-lite3-control --url http://192.168.1.103:8080 --transport real dog forward --duration 1 --dry-run
-```
-
 When the robot and work area are ready, use the full `--execute` flag to send the command:
 
 ```bash
@@ -86,7 +80,7 @@ lite3-control --url http://192.168.1.103:8080 --transport real dog forward --dur
 !!! warning "Motion command"
     The last command can move the robot. Read [Before motion](dog.md#before-motion) first. Make sure a physical stop works without the service.
 
-The command prints JSON to standard output. Diagnostics go to standard error. `--dry-run` validates the input. It does not show that the robot is ready or that it will move. Run `lite3-control --help` for more commands.
+The command prints JSON to standard output. Diagnostics go to standard error. Run `lite3-control --help` for more commands.
 
 ## Errors and logs
 

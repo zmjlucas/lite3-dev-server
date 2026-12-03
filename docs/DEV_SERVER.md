@@ -31,11 +31,10 @@ The launcher captures and uploads the server, control modules, fixed arm helper 
 After installing the Python package, use `lite3-deploy` to fetch the upstream branch, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, Git, `ssh` and `scp`. The perception host needs Python 3 and Bash. The command needs access to the upstream repository and the robot.
 
 ```bash
-lite3-deploy --dry-run
 lite3-deploy
 ```
 
-The dry run fetches the selected branch and prints the deployment and restart commands. The branch defaults to `main`; use `--branch BRANCH` to select another upstream branch. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
+The branch defaults to `main`; use `--branch BRANCH` to select another upstream branch. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands on standard error with a `[command]` prefix. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
@@ -240,6 +239,8 @@ The passive arm fields remain optional in protocol 3. The SDK validates them whe
 
 `GET /api/status` returns a full `ControlStatus`, including when its mode is `disabled`. Control, dog and arm fields are required. An SDK release version is independent of the HTTP protocol version.
 
+SDK 0.7.0 and its tools use hardware endpoints. Existing scripts that pass `--dry-run` must remove that option. Deployment and service commands connect to the target and run their operation. Review each command before you run it.
+
 ## Control CLI
 
 Installing the SDK with `python -m pip install .` provides `lite3-control`. You can also run `python -m lite3_dev_server`. Both use Python 3.8+; Python 3.8 additionally installs `typing_extensions` for range annotations. `src/launcher.py` continues to provide deployment and SSH tunnels.
@@ -255,45 +256,42 @@ The default command reads `/api/status`. It acquires no lease and opens no R5 se
 Connect to the robot service, then run a timed action:
 
 ```bash
-lite3-control --transport real dog set-speed --level medium --dry-run
-lite3-control --transport real dog set-speed --level medium --execute
-lite3-control --transport real dog forward --duration 1 --dry-run
-lite3-control --transport real dog forward --duration 1 --execute
-lite3-control --transport real dog turn_left --speed 0.2 --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real dog set-speed --level medium --execute
+lite3-control --url http://192.168.1.103:8080 --transport real dog forward --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real dog turn_left --speed 0.2 --duration 1 --execute
 ```
 
 Use `dog set-speed --level low|medium|high` to select a gear; omitting `--level` selects low. This command acquires and releases a lease, validates the acknowledged level, and preserves posture. For `forward` and `backward`, supply `--duration`; the parser rejects `--speed`. For `turn_left` and `turn_right`, supply positive `--speed` in rad/s and `--duration`, with the limits in the table above. An executed timed action acquires one lease, starts stand preparation, waits for fresh standing readiness, submits one action and waits for its terminal result. Lease heartbeats continue through preparation and execution. Cancellation and faults return failure. Further motion requires a new invocation.
 
-Motion and gear selection require both an explicit transport and the full `--execute` flag. Abbreviations such as `--exec` are rejected. `--dry-run` validates arguments and prints the proposed parameters and lifecycle requests using full joint names without connecting, even if `--execute` is also supplied. Lease, sequence and operation-ID placeholders describe values that the SDK supplies during execution. Offline validation cannot establish live capabilities, measured readiness or successful physical movement.
+Motion and gear selection require both an explicit transport and the full `--execute` flag. Abbreviations such as `--exec` are rejected. Check the robot and work area before you run a motion command.
 
-R5 commands expose feedback, absolute targets and jogs:
+R5 commands expose feedback, absolute targets and jogs. Set all five targets before the first jog:
 
 ```bash
-lite3-control --transport real arm jog elbow --unit deg --delta 1 --speed 2 --execute
 lite3-control --url http://192.168.1.103:8080 --transport real arm state
-lite3-control --transport real arm operation OPERATION_ID
-lite3-control --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 --duration 1 --dry-run
-lite3-control --transport real arm jog elbow --unit deg --delta 10 --speed 5 --dry-run
+lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real arm jog elbow --unit deg --delta 1 --speed 2 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real arm operation OPERATION_ID
 ```
 
 `arm state` explicitly requests serial feedback. Motion requires `--execute` and an explicit transport. The CLI polls acknowledged operations while renewing the lease and accepts `--tolerance` in the selected angle unit. Hardware reports `completed` after feedback confirms the requested target within tolerance. Physical stopping remains unverified. [R5 hardware control](R5_DIAGNOSTICS.md)
 
-For recovery after a failed session, run `lite3-control --transport real arm reconnect`. The next read or action opens the transport. Supply all five targets in the next hardware action.
+For recovery after a failed session, run `lite3-control --url http://192.168.1.103:8080 --transport real arm reconnect`. The next read or action opens the transport. Supply all five targets in the next hardware action.
 
 `dog stop`, `arm stop` and `estop` are explicit observer operations and need no lease or `--execute`. Reset requires a revision obtained from status:
 
 ```bash
-lite3-control dog stop
-lite3-control arm stop
-lite3-control estop
-lite3-control --transport real reset --revision OBSERVED_SAFETY_REVISION --execute
+lite3-control --url http://192.168.1.103:8080 dog stop
+lite3-control --url http://192.168.1.103:8080 arm stop
+lite3-control --url http://192.168.1.103:8080 estop
+lite3-control --url http://192.168.1.103:8080 --transport real reset --revision OBSERVED_SAFETY_REVISION --execute
 ```
 
 Every command except help writes one JSON object to stdout. Success has `ok: true`, `command` and `result`; failures have `ok: false`, `command`, `kind` and `error`. A rejected HTTP request can also include `http_status`. Terminal motion failures include the returned state in `result`. Status and dog actions return `ControlStatus`; arm jogs return the terminal `ArmOperation`. The jog result is the operation snapshot; SDK cleanup then releases any remaining lease. Explicit arm queries return the corresponding SDK response. Private lease IDs are omitted. Diagnostics use stderr.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Successful query, offline validation, or accepted terminal motion result |
+| `0` | Successful query or accepted terminal motion result |
 | `2` | Invalid arguments, missing full execution flag, or missing motion transport |
 | `1` | Transport mismatch, service rejection, failed/cancelled operation, timeout, or cleanup failure |
 | `128 + signal` | Interrupted: SIGINT `130`, SIGTERM `143`, SIGHUP `129` where supported |
@@ -304,7 +302,7 @@ SIGINT (Ctrl+C), SIGTERM and supported SIGHUP handlers prevent subsequent comman
 
 ## Release and build identity
 
-`VERSION` declares SDK release `0.6.0`, which requires control HTTP protocol `3`. Each release increases this three-part version; compatible releases may share a protocol version.
+`VERSION` declares SDK release `0.7.0`, which requires control HTTP protocol `3`. Each release increases this three-part version; compatible releases may share a protocol version.
 
 Built wheels and source distributions contain `_build.json`. It records the release, full source commit, whether the checkout had local changes, and a deterministic SHA-256 build identifier derived from the artifact's source bytes and provenance. Rebuilding a wheel from an unchanged source distribution preserves this information. Changes to its code or `VERSION` produce a new identity with unknown source provenance. Git is needed at build time to establish a source commit; installed wheels and deployed servers can read their metadata without Git.
 
@@ -313,7 +311,7 @@ Install a newer release with a normal upgrade, from its checkout or wheel:
 ```bash
 python -m pip install --upgrade .
 # Or install the wheel built from the desired release:
-python -m pip install --upgrade dist/lite3_dev_server-0.6.0-py3-none-any.whl
+python -m pip install --upgrade dist/lite3_dev_server-0.7.0-py3-none-any.whl
 python -c "import lite3_dev_server as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 python -m pip show lite3-dev-server
 ```
@@ -595,4 +593,4 @@ Polling and renewal run synchronously, with sleeps and HTTP socket operations bo
 `python3 -B scripts/check.py --shell` runs offline syntax, unit and integration checks. `make browser-test` includes viewer and dev console behavior. Fakes and loopback cover UDP, serial, SSH and control lifecycle checks.
 
 Dog feedback decoding and predefined actions have offline coverage only. Robot upload configuration, firmware compatibility, physical direction, motion timing and stopping still require hardware acceptance.
-For package acceptance, install `.[dev]` in a development virtual environment and run `python -B scripts/check_distribution.py`. It checks SDK and context types, service return types, source-distribution and wheel provenance, a normal pip upgrade from a `0.1.0` fixture, and an external typed consumer. An empty environment installs the tools with package-index access disabled. It exercises the installed console commands, launcher dry runs, browser assets, the Python context and the packaged deployment bundle. `node tests/dev_client_test.js` checks browser command serialization, errors and protocol enforcement. Use Python 3.8–3.12 for `python -B scripts/check.py --device-syntax`; this parses every deployed Python module with the device's Python 3.6 grammar. Device runtime and physical motion acceptance remain separate checks.
+For package acceptance, install `.[dev]` in a development virtual environment and run `python -B scripts/check_distribution.py`. It checks SDK and context types, service return types, source-distribution and wheel provenance, a normal pip upgrade from a `0.6.0` fixture, and an external typed consumer. An empty environment installs the tools with package-index access disabled. It exercises the installed console commands, deployment requests, browser assets and the packaged deployment bundle. `node tests/dev_client_test.js` checks browser command serialization, errors and protocol enforcement. Use Python 3.8–3.12 for `python -B scripts/check.py --device-syntax`; this parses every deployed Python module with the device's Python 3.6 grammar. Device runtime and physical motion acceptance remain separate checks.

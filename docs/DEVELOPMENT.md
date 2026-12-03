@@ -29,7 +29,7 @@ Managed sequences require `policy='completed_only'` and stop on any other outcom
 
 Select `DevClient(url, target="hardware")` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
 
-Installation provides `lite3-control` (or `python -m lite3_dev_server`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion requires an explicit `--transport real` and the complete `--execute` flag. `--dry-run` validates and prints requests offline. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
+Installation provides `lite3-control` (or `python -m lite3_dev_server`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion requires an explicit `--transport real` and the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
 The SDK and control console provide timed `forward`, `backward`, `turn_left` and `turn_right` actions with speed and duration. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
@@ -57,10 +57,10 @@ python -m pip install '.[tools]'
 
 Connect the computer to the robot network before deployment.
 
-In another terminal, preview deployment with the installed launcher:
+Deploy the service with the installed launcher:
 
 ```bash
-lite3-launcher deploy ysc@192.168.1.103 --direct --dry-run
+lite3-launcher deploy ysc@192.168.1.103 --direct
 ```
 
 The wheel includes the server modules, remote scripts and browser assets. The `tools` extra adds no dependencies; these tools also ship with a base SDK installation. Hardware dependencies are optional:
@@ -136,7 +136,7 @@ Camera dependencies must match the device architecture, Python version, and vend
 
 On macOS, `doctor`, `deploy`, `service`, and `view` read local routes and Wi-Fi interfaces to select a path to `192.168.1.*` targets. If the target route uses robot Wi-Fi, the launcher connects directly. If the target route uses another interface or gateway, the launcher checks for a direct Wi-Fi link to `192.168.2.1`. If that link is available, the launcher uses `192.168.2.1` as an SSH jump host. When the phone and robot subnets overlap, the launcher uses robot Wi-Fi. The same commands work with robot Wi-Fi alone or with a phone USB hotspot, without changes to system routes.
 
-To select a jump host manually, use `--jump ysc@192.168.2.1`. To use your existing SSH configuration without automatic route selection, use `--direct`. The `--dry-run` option reads local routes and prints the selected path and commands. It does not connect to the robot.
+To select a jump host manually, use `--jump ysc@192.168.2.1`. To use your existing SSH configuration without automatic route selection, use `--direct`.
 
 Automatic selection applies only on macOS when the target is an explicit IPv4 address in `192.168.1.*`. SSH aliases, other subnets, and other operating systems use the existing SSH configuration. After a network change, run the command again. The `deploy` command uploads the server, control modules, arm helper and viewer pages to `~/lite3-dev-server/` and installs/enables the systemd service `lite3-dev-server.service`. The remote host needs systemd and root or sudo access; sudo can prompt in the SSH terminal.
 
@@ -152,7 +152,7 @@ python3 src/launcher.py service restart ysc@192.168.1.103
 python3 src/launcher.py service restart ysc@192.168.1.103 --expect-build sha256:YOUR_DEPLOYED_DIGEST
 ```
 
-These commands support `--jump`, `--direct`, and `--dry-run`, with the usual SSH/sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and HTTP readiness, including `--backend none` deployments. It reports active legacy services and conflicting listeners for the operator to resolve. Deployment preserves the running process; restart interrupts its viewers and control sessions.
+These commands support `--jump` and `--direct`, with the usual SSH/sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and HTTP readiness, including `--backend none` deployments. It reports active legacy services and conflicting listeners for the operator to resolve. Deployment preserves the running process; restart interrupts its viewers and control sessions.
 
 On Windows with robot Wi-Fi and a phone USB hotspot connected together, select the robot gateway explicitly if the direct route goes through the phone: `py -3 src/launcher.py view ysc@192.168.1.103 --jump ysc@192.168.2.1`. Use the same `--jump` option for `doctor`, `deploy`, and `service`. Windows automatic route detection is not implemented.
 
