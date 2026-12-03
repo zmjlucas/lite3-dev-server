@@ -238,7 +238,10 @@ def deploy(args):
             LOG.info('Upstream revision: %s', revision[:6])
             source_path = str(source / 'src')
             env['PYTHONPATH'] = source_path + os.pathsep + env.get('PYTHONPATH', '')
-            launcher = [sys.executable, '-B', str(source / 'src' / 'lite3' / 'tools' / 'launcher.py')]
+            launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
+            if not launcher_path.is_file():
+                launcher_path = source / 'src' / 'launcher.py'
+            launcher = [sys.executable, '-B', str(launcher_path)]
             upload = (launcher + ['deploy', args.target] + launcher_route +
                       ['--backend', 'realsense', '--wide-angle-host', '192.168.1.120',
                        '--env', 'dist', '--control-mode', 'hardware', '--dog-host', '192.168.1.120',
