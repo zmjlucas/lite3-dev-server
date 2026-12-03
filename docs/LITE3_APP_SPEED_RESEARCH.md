@@ -2,7 +2,7 @@
 
 调查日期：2026-11-30。本文记录实现前对公开厂商资料和基线代码的调查，调查过程未连接机器人或下发运动指令。
 
-后续用户已确认采用 `SetSpeed("low" | "medium" | "high")`，并要求前进/后退统一使用档位。当前实现通过平地步态与手动摇杆轴控制定时平移，标称最大速度采用 0.5 / 1.3 / 2.5 m/s；原始导航速度接口保留自身限值。实现契约和验证边界见 [开发服务器文档](DEV_SERVER.md#predefined-dog-actions)。下文的代码行为与建议保留为实现前的调查记录。
+SDK 0.8.0 retains `SetSpeed("low" | "medium" | "high")` and sends autonomous translation commands of 0.1 / 0.15 / 0.2 m/s. See the [current action contract](DEV_SERVER.md#predefined-dog-actions) for migration and hardware validation. The research below records earlier code behavior and recommendations.
 
 ## 已确认的三档速度
 
