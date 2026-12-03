@@ -34,8 +34,8 @@ def main():
                 '#!/bin/sh\n'
                 'if [ "$1" = clone ]; then\n'
                 '  for destination do :; done\n'
-                '  mkdir -p "$destination/src"\n'
-                '  cp "$FAKE_LAUNCHER" "$destination/src/launcher.py"\n'
+                '  mkdir -p "$destination/src/lite3/tools"\n'
+                '  cp "$FAKE_LAUNCHER" "$destination/src/lite3/tools/launcher.py"\n'
                 'else\n'
                 '  printf "fixture-revision\\n"\n'
                 'fi\n', encoding='utf-8')
@@ -79,8 +79,9 @@ def main():
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
 
     # Read the installed bundle and run it with site packages hidden, as on a device.
-    from lite3_dev_server_tools.launcher import SERVER, SERVER_BUNDLE
-    from lite3_dev_server_tools.build_info import write_deployment_manifest
+    from lite3.tools.launcher import BUNDLE_ROOT, SERVER_BUNDLE
+    from lite3.bundle import write_deployment_manifest
+    from lite3.provenance import source_files
     with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-') as directory:
         deployed = Path(directory)
         captured = []
@@ -90,10 +91,12 @@ def main():
             captured.append((name, source.read_bytes()))
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(str(source), str(destination))
-        write_deployment_manifest(SERVER.parent, deployed / '_build.json', captured)
+        package_files = {'lite3/' + name for name, _ in source_files(BUNDLE_ROOT / 'lite3')}
+        assert {name for name, _ in captured} == package_files, 'Deployment bundle omits package files'
+        write_deployment_manifest(BUNDLE_ROOT, deployed / '_build.json', captured)
         subprocess.run([sys.executable, '-I', '-B',
                         str(Path(__file__).with_name('installed_sdk_smoke.py')),
-                        str(deployed / 'server.py')], check=True, timeout=30)
+                        str(deployed)], check=True, timeout=30)
     print('PASS: installed commands, deployment requests, and deployment bundle')
 
 

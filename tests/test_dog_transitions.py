@@ -3,7 +3,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import control, dog_state
+from lite3.server.control import service as control
+from lite3.server.dog import state as dog_state
 from tests.test_control import DatagramSink, TestClock, prepare_dog
 from tests.test_dog_state import state_packet
 
@@ -90,7 +91,7 @@ class DogTransitionSafetyTests(unittest.TestCase):
 
     def test_accepted_arm_command_invalidates_sequence_continuation(self):
         import time
-        from src.arm_motion import ArmMotionGateway
+        from lite3.server.arm.motion import ArmMotionGateway
         from tests.test_r5_full_control import FakeTransport, finish
 
         self.ready()
@@ -98,7 +99,7 @@ class DogTransitionSafetyTests(unittest.TestCase):
         transport = FakeTransport()
         gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=transport)
         self.addCleanup(gateway.close)
-        with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             initial = gateway.action(dict.fromkeys('bsewh', 0.), .01, self.clock() + 2)
             deadline = time.monotonic() + 1
             while not transport.targets and time.monotonic() < deadline:

@@ -11,33 +11,32 @@ import sys
 import threading
 from urllib.request import ProxyHandler, build_opener
 
-import lite3_dev_server
-from lite3_dev_server import AsyncManagedClient, CameraClient, CameraFrameUnavailable, DevClient, Velocity, validate_dog_action
+import lite3.sdk as sdk
+from lite3.sdk import AsyncManagedClient, CameraClient, CameraFrameUnavailable, DevClient, Velocity, validate_dog_action
 
 
 def main():
-    package = Path(lite3_dev_server.__file__).resolve().parent
+    package = Path(sdk.__file__).resolve().parent
     assert Path(sys.prefix).resolve() in package.parents, package
     assert (package / 'py.typed').is_file()
     expected = json.loads(Path('expected-build.json').read_text(encoding='utf-8'))
-    assert version('lite3-dev-server') == lite3_dev_server.__version__ == expected['version']
-    assert dict(lite3_dev_server.BUILD_INFO._asdict()) == {
-        key: expected[key] for key in lite3_dev_server.BuildInfo._fields}
-    assert not (package / 'previous_release.py').exists()
+    assert version('lite3-dev-server') == sdk.__version__ == expected['version']
+    assert dict(sdk.BUILD_INFO._asdict()) == {
+        key: expected[key] for key in sdk.BuildInfo._fields}
     assert find_spec('server') is None
     assert not {'cv2', 'numpy', 'serial', 'server', 'control'} & set(sys.modules)
-    server_path = Path(sys.argv[1]).resolve()
+    deployment = Path(sys.argv[1]).resolve()
     process = subprocess.Popen(
-        [sys.executable, '-E', '-S', '-B', '-u', str(server_path), '--source', 'none',
+        [sys.executable, '-E', '-S', '-B', '-u', '-m', 'lite3.server', '--source', 'none',
          '--control-mode', 'disabled', '--env', 'dist', '--bind', '127.0.0.1', '--port', '0'],
-        cwd=str(server_path.parent), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        cwd=str(deployment), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     lines = queue.Queue()
     threading.Thread(target=lambda: lines.put(process.stdout.readline()), daemon=True).start()
     try:
         origin = lines.get(timeout=10).strip()
         if not origin.startswith('http://127.0.0.1:'):
             raise RuntimeError('Server failed to start: ' + process.stderr.read())
-        deployed = json.loads((server_path.parent / '_build.json').read_text(encoding='utf-8'))
+        deployed = json.loads((deployment / '_build.json').read_text(encoding='utf-8'))
         reader = build_opener(ProxyHandler({}))
         with reader.open(origin + '/api/status', timeout=3) as response:
             assert response.headers['X-Lite3-Release'] == expected['version']

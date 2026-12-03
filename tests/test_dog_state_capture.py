@@ -4,7 +4,7 @@ import socket
 import struct
 import unittest
 
-from src import dog_state_capture as capture
+from lite3.server.dog import state_capture as capture
 
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'dog-state-sz0udr-ipv4.hex'

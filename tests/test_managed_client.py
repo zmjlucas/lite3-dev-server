@@ -13,8 +13,8 @@ from urllib.error import HTTPError, URLError
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from lite3_dev_server import DogAction, ManagedClient
+import lite3.sdk as sdk
+from lite3.sdk import DogAction, ManagedClient
 from tests.test_dev_client import HttpResponse, arm_operation, control_status, protocol_headers
 
 
@@ -161,7 +161,7 @@ class ManagedEndpoint:
 class ManagedClientTests(unittest.TestCase):
     def setUp(self):
         self.endpoint = ManagedEndpoint()
-        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -262,7 +262,7 @@ class ManagedClientTests(unittest.TestCase):
                 endpoint.terminal_phase = phase
                 endpoint.lose_reply = phase == 'unknown'
                 endpoint.complete = phase != 'timed_out'
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.005) as client:
                         outcome = client.run_sequence([DogAction('forward'), sdk.SetSpeed('high')],
@@ -302,7 +302,7 @@ class ManagedClientTests(unittest.TestCase):
                     return original(request, timeout)
 
                 endpoint.open = fail_release
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.01) as client:
                         outcome = client.run_sequence([DogAction('forward'), DogAction('backward')],
@@ -329,7 +329,7 @@ class ManagedClientTests(unittest.TestCase):
                     return original(request, timeout)
 
                 endpoint.open = fail_release
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.01) as client:
                         outcome = (client.run_sequence([sdk.SetSpeed('low')], policy='completed_only')
@@ -398,7 +398,7 @@ class ManagedClientTests(unittest.TestCase):
 
                 endpoint.open = gated_release
                 outcomes = []
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                        poll_interval=.002, heartbeat_interval=.005) as client:
                         def run_with_release_failure():
@@ -425,7 +425,7 @@ class ManagedClientTests(unittest.TestCase):
                     self.assertTrue(all(step.phase == 'completed' for step in outcome.results))
 
     def _check_finalization_evidence(self):
-        from lite3_dev_server._managed import _Execution
+        from lite3.sdk.managed._managed import _Execution
         for length, finalization in ((1, 'cancel'), (2, 'cancel'), (1, 'renewal'), (2, 'renewal')):
             with self.subTest(length=length, finalization=finalization):
                 endpoint = ManagedEndpoint()
@@ -456,7 +456,7 @@ class ManagedClientTests(unittest.TestCase):
                     return original_wait(execution)
 
                 outcomes = []
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                         patch.object(_Execution, 'wait_for_renewal', observe_join):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                        poll_interval=.002, heartbeat_interval=.005) as client:
@@ -503,7 +503,7 @@ class ManagedClientTests(unittest.TestCase):
 
         endpoint.open = gated_heartbeat
         errors = []
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                 patch.object(threading.Thread, 'start', fail_interrupt_start):
             with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                poll_interval=.002, heartbeat_interval=.005) as client:

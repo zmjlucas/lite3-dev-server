@@ -14,10 +14,10 @@ else:
     from typing_extensions import get_type_hints
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from src.arm_motion import ArmMotionGateway, _motion_profile
-from src.control import ControlError, ControlService
-from src.remote.arm_worker import motion_targets
+import lite3.sdk as sdk
+from lite3.server.arm.motion import ArmMotionGateway, _motion_profile
+from lite3.server.control.service import ControlError, ControlService
+from lite3.server.arm.worker import motion_targets
 from tests.test_control import TestClock
 from tests.test_arm_motion import ManualClock, TimedTransport, wait_for_sample, wait_for_targets
 from tests.test_r5_full_control import FakeTransport, finish
@@ -103,7 +103,7 @@ class ArmLimitTests(unittest.TestCase):
                     service.dispatch(action, dict(values, lease=lease, seq=1))
                 self.assertEqual(caught.exception.code, 'invalid_request')
         self.assertEqual(transport.targets, [])
-        with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             status = service.dispatch('arm/action', {'lease': lease, 'seq': 1,
                 'targets': dict(b=180, s=0, e=0, w=0, h=0), 'duration': .01, 'speed': 0})
             operation = status['arm']['hardware_operation']
@@ -133,7 +133,7 @@ class ArmLimitTests(unittest.TestCase):
         transport = FakeTransport()
         gateway = ArmMotionGateway('/dev/testR5', transport=transport)
         self.addCleanup(gateway.close)
-        with patch('src.arm_motion.VERIFY_INTERVAL', .005):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005):
             op = gateway.action(dict(b=0, s=90, e=0, w=0, h=45), .01,
                                 time.monotonic() + 3, speed=0)
             self.assertEqual(finish(gateway, op)['phase'], 'completed')
@@ -144,7 +144,7 @@ class ArmLimitTests(unittest.TestCase):
                 gateway.jog(joint, 1, 360, time.monotonic() + 3)
         self.assertEqual(len(transport.targets), writes)
         self.assertTrue(gateway.status()['motion_enabled'])
-        with patch('src.arm_motion.VERIFY_INTERVAL', .005):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005):
             op = gateway.jog('s', -1, 0, time.monotonic() + 3, acceleration=100000)
             self.assertEqual(finish(gateway, op)['phase'], 'completed')
         self.assertEqual(transport.targets[-1][0]['s'], 89)
@@ -168,7 +168,7 @@ class ArmLimitTests(unittest.TestCase):
         transport = ValidatingTransport(clock)
         gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
-        with patch('src.arm_motion.VERIFY_INTERVAL', .005), patch('src.arm_motion.UPDATE_INTERVAL', .005):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005), patch('lite3.server.arm.motion.UPDATE_INTERVAL', .005):
             initial = gateway.action(dict(b=180, s=90, e=-90, w=90, h=45), .01, 1000, speed=None)
             wait_for_targets(transport, 1)
             clock.now += .02

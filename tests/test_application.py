@@ -3,9 +3,9 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import threading
 import unittest
 
-from src import control
-from src.application import ControlApplication
-from src.remote.arm_worker import observed_state
+from lite3.server.control import service as control
+from lite3.server.control.application import ControlApplication
+from lite3.server.arm.worker import observed_state
 
 
 class ApplicationTests(unittest.TestCase):

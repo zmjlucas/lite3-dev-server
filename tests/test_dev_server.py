@@ -4,14 +4,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from src import control
-from src.application import ControlApplication
-from src.arm_gateway import ArmGateway
-from src.arm_motion import ArmMotionGateway
-from src.camera import LatestFrame
-from src.http_server import CameraRequestHandler
-from src.lite3_dev_server._build_info import UNKNOWN_BUILD
-from src.remote.arm_worker import observed_state
+from lite3.server.control import service as control
+from lite3.server.control.application import ControlApplication
+from lite3.server.arm.gateway import ArmGateway
+from lite3.server.arm.motion import ArmMotionGateway
+from lite3.server.camera.sessions import LatestFrame
+from lite3.server.http.server import CameraRequestHandler
+from lite3.provenance import UNKNOWN_BUILD
+from lite3.server.arm.worker import observed_state
 from fixtures.http_connection import MemoryConnection
 from tests.test_control import TestClock
 

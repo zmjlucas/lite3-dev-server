@@ -3,7 +3,8 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from src import control, dog_state
+from lite3.server.control import service as control
+from lite3.server.dog import state as dog_state
 from tests.test_control import TestClock, DatagramSink, prepare_dog, hardware_service
 from tests.test_dog_state import state_packet
 

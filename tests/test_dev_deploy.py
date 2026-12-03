@@ -4,7 +4,8 @@ import io
 import shlex
 import unittest
 from unittest.mock import patch
-from src import launcher as client, server
+from lite3.tools import launcher as client
+from lite3.server import main as server
 
 
 class DevDeployTests(unittest.TestCase):

@@ -5,7 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src.arm_motion import ArmMotionGateway
+from lite3.server.arm.motion import ArmMotionGateway
 from tests.test_r5_full_control import FakeTransport, finish
 
 
@@ -30,7 +30,7 @@ def pose(h, e=0):
 
 class ArmFeedbackCompletionTests(unittest.TestCase):
     def setUp(self):
-        interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval = patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
 
@@ -89,7 +89,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         transport = DelayedTransport(clock, [.3])
         gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
-        with patch('src.arm_motion.VERIFY_TIMEOUT', .8):
+        with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .8):
             operation = gateway.action(pose(-45), .01, clock() + 3)
             result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'commanded_unverified')
@@ -119,8 +119,8 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
     def test_verification_timeout_preserves_unverified_result(self):
         transport = FeedbackTransport([pose(-40)])
         gateway = self.gateway(transport)
-        with patch('src.arm_motion.VERIFY_TIMEOUT', .08, create=True), \
-                patch('src.arm_motion.VERIFY_INTERVAL', .01, create=True):
+        with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .08, create=True), \
+                patch('lite3.server.arm.motion.VERIFY_INTERVAL', .01, create=True):
             operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
             result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'commanded_unverified')

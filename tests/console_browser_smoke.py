@@ -139,7 +139,7 @@ def main():
     parser.add_argument('--browser', help='Chrome, Chromium or Edge executable')
     args = parser.parse_args()
     browser_path = args.browser or find_browser()
-    page_file = ROOT / 'src/web/console.html'
+    page_file = ROOT / 'src/lite3/server/http/web/console.html'
     page = page_file.read_text(encoding='utf-8').replace('</body>', OBSERVER + '</body>').encode()
     image = (ROOT / 'tests/fixtures/camera-frame.jpg').read_bytes()
     if len(image) % 2 == 0:
@@ -196,7 +196,7 @@ def main():
             if self.path == '/':
                 self.reply(200, page, 'text/html')
             elif self.path == '/static/console.js':
-                path = ROOT / 'src/web/console.js'
+                path = ROOT / 'src/lite3/server/http/web/console.js'
                 self.reply(200 if path.exists() else 404, path.read_bytes() if path.exists() else b'',
                            'application/javascript')
             elif self.path == '/_test/calls':

@@ -11,13 +11,13 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from lite3_dev_server import api, _records
+import lite3.sdk as sdk
+from lite3.sdk import api, _records
 from lite3.protocol import wire as _wire
 from tests.test_dev_client import Endpoint, HttpResponse, arm_operation, control_status
 from tests.test_control import TestClock, DatagramSink, hardware_service, prepare_dog
-from src.control import ControlService
-from src.camera import CaptureController
+from lite3.server.control.service import ControlService
+from lite3.server.camera.controller import CaptureController
 
 
 class ProtocolRecordTests(unittest.TestCase):
@@ -166,7 +166,7 @@ class ProtocolRecordTests(unittest.TestCase):
     def test_arm_operation_lookup_rejects_a_different_operation_id(self):
         endpoint = Endpoint()
         endpoint.response = arm_operation()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             with self.assertRaises(sdk.DevClientError):
                 client.arm_operation('unrelated')
@@ -175,7 +175,7 @@ class ProtocolRecordTests(unittest.TestCase):
         endpoint = Endpoint()
         started, release = threading.Event(), threading.Event()
         errors = []
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             client.acquire()
             original = endpoint.open
@@ -245,7 +245,7 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_direct_default_jog_sends_one_degree_per_second(self):
         endpoint = Endpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             client.acquire()
             client.arm_jog('elbow', sdk.Deg(1))
@@ -260,7 +260,7 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_invalid_jog_preserves_lease_and_next_sequence(self):
         endpoint = Endpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             client.acquire()
             with self.assertRaises(ValueError):
@@ -284,7 +284,7 @@ class ProtocolRecordTests(unittest.TestCase):
         for action in fixture['dog_actions']:
             with self.subTest(name=action['name']):
                 endpoint = Endpoint()
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     client = sdk.DevClient('http://127.0.0.1:8080')
                     client.acquire()
                     client.dog_action(action['name'], duration=action['duration'])
@@ -295,7 +295,7 @@ class ProtocolRecordTests(unittest.TestCase):
                 clock = TestClock()
                 service = hardware_service(clock)
                 try:
-                    with patch('src.control.socket.socket', return_value=DatagramSink()):
+                    with patch('lite3.server.control.service.socket.socket', return_value=DatagramSink()):
                         lease = service.dispatch('control/acquire', {'owner': 'contract-test'})['lease']
                         prepare_dog(service, clock, lease)
                         status = service.dispatch('dog/action', dict(action['wire'], lease=lease, seq=2))

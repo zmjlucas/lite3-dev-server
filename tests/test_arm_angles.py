@@ -10,10 +10,10 @@ import warnings
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from src.control import ControlService
-from src.application import ControlApplication
-from src.arm_motion import ArmMotionGateway
+import lite3.sdk as sdk
+from lite3.server.control.service import ControlService
+from lite3.server.control.application import ControlApplication
+from lite3.server.arm.motion import ArmMotionGateway
 from tests.test_continuous_managed import ControlEndpoint
 from tests.test_dev_client import Endpoint, HttpResponse, arm_operation as diagnostic_operation
 from tests.test_r5_full_control import FakeTransport, finish, initialized_gateway
@@ -21,10 +21,10 @@ from tests.test_r5_full_control import FakeTransport, finish, initialized_gatewa
 
 class ArmAngleTests(unittest.TestCase):
     def setUp(self):
-        interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval = patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
-        period = patch('src.control.PERIOD', .01)
+        period = patch('lite3.server.control.service.PERIOD', .01)
         period.start()
         self.addCleanup(period.stop)
         self.gateway, self.transport = initialized_gateway()
@@ -32,7 +32,7 @@ class ArmAngleTests(unittest.TestCase):
         self.control.start()
         self.addCleanup(self.control.close)
         self.endpoint = ControlEndpoint(ControlApplication(self.control, self.gateway))
-        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -86,7 +86,7 @@ class ArmAngleTests(unittest.TestCase):
 
     def test_direct_converts_angles_and_derivatives_before_transport(self):
         endpoint = Endpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.DevClient('http://127.0.0.1:8080') as client:
                 client.acquire('angle-test')
                 client.arm_action(sdk.ArmTargets(base=sdk.Rad(math.pi / 2), shoulder=sdk.Rad(-math.pi / 4)), .02,
@@ -173,7 +173,7 @@ class ArmAngleTests(unittest.TestCase):
         control.start()
         self.addCleanup(control.close)
         endpoint = ControlEndpoint(control)
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 targets = sdk.ArmTargets(base=sdk.Rad(math.pi / 2), shoulder=sdk.Rad(0), elbow=sdk.Rad(0),
                                          wrist=sdk.Rad(0), hand=sdk.Rad(math.pi / 4))
@@ -202,7 +202,7 @@ class ArmAngleTests(unittest.TestCase):
             warnings.simplefilter('ignore', UserWarning)
             targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
                                      wrist=sdk.Deg(0), hand=sdk.Deg(10))
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = client.run_sequence([
                     sdk.ArmAction(targets, .02),
@@ -232,7 +232,7 @@ class ArmAngleTests(unittest.TestCase):
                 return response
 
         unverified = UnverifiedEndpoint(control)
-        with patch('lite3_dev_server._client.build_opener', return_value=unverified):
+        with patch('lite3.sdk._client.build_opener', return_value=unverified):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 outcome = client.run_sequence([
                     sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5)), .02),
@@ -268,7 +268,7 @@ class ArmAngleTests(unittest.TestCase):
                     warnings.simplefilter('ignore', UserWarning)
                     targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
                                              wrist=sdk.Deg(0), hand=sdk.Deg(10))
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                         result = client.run(sdk.ArmAction(targets, .02), timeout=2)
                 self.assertEqual(result.phase, 'unknown', result)
@@ -312,7 +312,7 @@ class ArmAngleTests(unittest.TestCase):
                                              wrist=sdk.Deg(0), hand=sdk.Deg(10))
                     action = (sdk.ArmAction(targets, .1) if action_type == 'action' else
                               sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(10)))
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                         result = client.run(action, timeout=2)
                 self.assertEqual(result.phase, 'unknown', result)

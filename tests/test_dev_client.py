@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from lite3_dev_server import Deg, DevClient, DevClientError
+from lite3.sdk import Deg, DevClient, DevClientError
 
 
 def protocol_headers(versions=('3',)):
@@ -103,7 +103,7 @@ class Endpoint:
 class DevClientTests(unittest.TestCase):
     def setUp(self):
         self.endpoint = Endpoint()
-        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.client = DevClient('http://127.0.0.1:8080/', timeout=0.75)

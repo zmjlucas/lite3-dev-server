@@ -14,17 +14,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--syntax-only", action="store_true", help="skip the unit tests")
     parser.add_argument("--shell", action="store_true", help="also check remote Bash syntax (requires Bash)")
-    parser.add_argument("--device-syntax", action="store_true", help="only check device Python 3.6 syntax (use Python 3.8-3.12)")
+    parser.add_argument("--device-syntax", action="store_true", help="check robot Python 3.8 syntax and standalone arm worker Python 3.6 syntax (use Python 3.8-3.12)")
     args = parser.parse_args()
     if args.device_syntax:
         if sys.version_info >= (3, 13):
             parser.error("Use Python 3.8-3.12 to check Python 3.6 syntax")
-        sys.path.insert(0, str(ROOT))
-        from src.launcher import SERVER_BUNDLE
-        sources = [path for path, _ in SERVER_BUNDLE if path.suffix == ".py"]
-        sources.extend(sorted((ROOT / "src/remote").glob("*.py")))
-        sources = sorted(set(sources))
-        grammar = (3, 6)
+        sources = sorted((ROOT / "src/lite3").rglob("*.py"))
+        grammar = (3, 8)
+        worker = ROOT / "src/lite3/server/arm/worker.py"
+        ast.parse(worker.read_text(encoding="utf-8"), filename=str(worker), feature_version=(3, 6))
+        print("PASS: standalone arm worker Python 3.6 syntax", flush=True)
     else:
         sources = [path for folder in ("src", "scripts", "tests") for path in sorted((ROOT / folder).rglob("*.py"))]
         grammar = (3, 8)
@@ -35,7 +34,7 @@ def main():
         bash = shutil.which("bash")
         if not bash:
             parser.error("--shell requires Bash; omit it for native Windows checks")
-        for folder in ("src/remote", "tests/fixtures"):
+        for folder in ("src/lite3/tools/remote", "tests/fixtures"):
             for path in sorted((ROOT / folder).glob("*.sh")):
                 subprocess.run([bash, "-n", str(path)], check=True)
         print("PASS: remote Bash syntax", flush=True)

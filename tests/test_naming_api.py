@@ -4,7 +4,7 @@ import inspect
 import unittest
 from unittest.mock import patch
 
-import lite3_dev_server as sdk
+import lite3.sdk as sdk
 from tests.test_managed_client import ManagedEndpoint
 
 
@@ -12,7 +12,7 @@ class NamingApiTests(unittest.TestCase):
     def test_direct_client_set_speed_uses_the_existing_protocol(self):
         self.assertTrue(hasattr(sdk, 'DevClient'))
         endpoint = ManagedEndpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.DevClient('http://127.0.0.1:8080') as robot:
                 robot.acquire()
                 self.assertEqual(robot.set_speed('high').dog.speed_level, 'high')
@@ -37,7 +37,7 @@ class NamingApiTests(unittest.TestCase):
                 self.assertEqual(result.phase, 'completed')
                 self.assertEqual(result.status.dog.speed_level, 'medium')
 
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             asyncio.run(exercise())
         self.assertEqual(endpoint.bodies('dog/set-speed'),
                          [{'lease': 'lease-1', 'seq': 1, 'level': 'medium'}])

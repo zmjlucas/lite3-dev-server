@@ -24,7 +24,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='lite3-arm-mypy-') as directory:
         config = Path(directory) / 'mypy.ini'
         config.write_text('[mypy]\npython_version = 3.8\nstrict = True\n'
-                          'plugins = lite3_dev_server.mypy_plugin\n', encoding='utf-8')
+                          'plugins = lite3.sdk.mypy_plugin\n', encoding='utf-8')
         environment = dict(os.environ)
         command = [sys.executable, '-m', 'mypy', '--config-file', str(config), '--no-incremental']
         if arguments.installed_python:

@@ -9,7 +9,7 @@ import unittest
 
 class BuildInfoTests(unittest.TestCase):
     def setUp(self):
-        self.builds = importlib.import_module('src.lite3_dev_server._build_info')
+        self.builds = importlib.import_module('lite3.provenance')
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)

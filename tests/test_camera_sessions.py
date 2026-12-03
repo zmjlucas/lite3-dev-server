@@ -6,7 +6,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from src import camera, server, wide_angle
+from lite3.server.camera import controller as camera, wide_angle
+from lite3.server.camera.sessions import LatestFrame
+from lite3.server.camera.capture import realsense_frames
+from lite3.server import main as server
 
 
 SOURCES = [
@@ -37,11 +40,11 @@ class CameraSessionTests(unittest.TestCase):
         cv2 = SimpleNamespace(IMWRITE_JPEG_QUALITY=1,
                               imencode=lambda *_args: (True, SimpleNamespace(tobytes=lambda: b"jpeg")))
         np = SimpleNamespace(asanyarray=lambda value: value)
-        frames = camera.LatestFrame("realsense", discover=lambda: SOURCES[:1])
+        frames = LatestFrame("realsense", discover=lambda: SOURCES[:1])
         options = server.parse_args([])
         options.camera_sources = []
         with patch.dict(sys.modules, {"pyrealsense2": rs, "numpy": np, "cv2": cv2}):
-            with closing(camera.realsense_frames(options, frames, threading.Event())) as source:
+            with closing(realsense_frames(options, frames, threading.Event())) as source:
                 preview, image, paired_depth = next(source)
                 frames.publish(preview, image, paired_depth)
         self.assertTrue(stopped.is_set())

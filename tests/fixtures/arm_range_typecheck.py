@@ -1,6 +1,6 @@
 """Inputs checked by the optional mypy range plugin."""
 from math import pi
-from lite3_dev_server import ArmAction, ArmJog, ArmTargets, Deg, DevClient, Rad, validate_arm_jog
+from lite3.sdk import ArmAction, ArmJog, ArmTargets, Deg, DevClient, Rad, validate_arm_jog
 
 
 def check(robot: DevClient, dynamic: float) -> None:

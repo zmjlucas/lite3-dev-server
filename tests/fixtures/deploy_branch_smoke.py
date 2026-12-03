@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / 'src' / 'deploy.py'
+SCRIPT = Path(__file__).resolve().parents[2] / 'src' / 'lite3' / 'tools' / 'deploy.py'
 
 
 @unittest.skipIf(os.name == 'nt', 'Deployment command fixtures require POSIX executables')
@@ -36,10 +36,10 @@ class DeployBranchTests(unittest.TestCase):
 
         run_git('init', '--quiet')
         run_git('symbolic-ref', 'HEAD', 'refs/heads/main')
-        launcher = self.repository / 'src' / 'launcher.py'
-        launcher.parent.mkdir()
+        launcher = self.repository / 'src' / 'lite3' / 'tools' / 'launcher.py'
+        launcher.parent.mkdir(parents=True)
         launcher.write_text("print('MAIN BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
-        run_git('add', 'src/launcher.py')
+        run_git('add', 'src/lite3/tools/launcher.py')
         run_git('commit', '--quiet', '-m', 'main launcher')
         run_git('checkout', '--quiet', '-b', 'feature/field-test')
         launcher.write_text("print('FEATURE BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')

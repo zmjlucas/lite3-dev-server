@@ -22,7 +22,7 @@ def run(arguments, **kwargs):
     subprocess.run([str(argument) for argument in arguments], check=True, **kwargs)
 
 
-def wheel_provenance(path, package='lite3_dev_server'):
+def wheel_provenance(path, package='lite3'):
     with zipfile.ZipFile(str(path)) as wheel:
         return json.loads(wheel.read(package + '/_build.json'))
 
@@ -60,11 +60,11 @@ def previous_release(temporary):
 
 def main():
     # All source checks use the declared Python 3.8 consumer contract.
-    run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3_dev_server'], cwd=ROOT)
+    run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3/sdk'], cwd=ROOT)
     run([sys.executable, 'scripts/check_arm_range_types.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
-         'src/application.py', 'src/control.py', 'src/dog_transitions.py',
-         'src/arm_gateway.py'], cwd=ROOT)
+         'src/lite3/server/control/application.py', 'src/lite3/server/control/service.py',
+         'src/lite3/server/dog/transitions.py', 'src/lite3/server/arm/gateway.py'], cwd=ROOT)
 
     with tempfile.TemporaryDirectory(prefix='lite3-sdk-check-') as directory:
         temporary = Path(directory)
@@ -85,9 +85,6 @@ def main():
         run([sys.executable, '-m', 'build', '--wheel', '--no-isolation', '--outdir', rebuilt, source], cwd=temporary)
         rebuilt_wheel, = rebuilt.glob('*.whl')
         assert wheel_provenance(rebuilt_wheel) == provenance, 'Source distribution lost SDK provenance'
-        tools_package = 'lite3_dev_server_tools'
-        assert wheel_provenance(rebuilt_wheel, tools_package) == wheel_provenance(wheel, tools_package), (
-            'Source distribution lost tools provenance')
         environment = temporary / 'environment'
         # Managed macOS interpreters resolve libpython relative to their real executable.
         venv.EnvBuilder(with_pip=True, symlinks=os.name != 'nt').create(str(environment))

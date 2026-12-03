@@ -1,6 +1,6 @@
 """Static consumer fixture. Copy outside the checkout to check the installed SDK."""
 from typing import Optional, Tuple
-from lite3_dev_server import (
+from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
@@ -284,6 +284,6 @@ async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedCl
 
 
 def logging_configuration() -> bool:
-    from lite3_dev_server import configure_logging, flush_logging
+    from lite3.sdk import configure_logging, flush_logging
     configure_logging(level='DEBUG', color=False)
     return flush_logging(timeout=1.0)

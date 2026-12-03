@@ -6,10 +6,10 @@ import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from src.camera import CaptureController
-from src.control import ControlService
-from src.http_server import CameraHttpServer
+import lite3.sdk as sdk
+from lite3.server.camera.controller import CaptureController
+from lite3.server.control.service import ControlService
+from lite3.server.http.server import CameraHttpServer
 
 
 JPEG = (Path(__file__).parent / 'fixtures/camera-frame.jpg').read_bytes()
