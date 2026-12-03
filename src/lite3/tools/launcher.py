@@ -4,6 +4,7 @@ import argparse
 import base64
 from http.client import HTTPConnection, HTTPException
 import ipaddress
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -372,8 +373,9 @@ def deploy(args, jump):
         commands = [ssh_command(args.target, remote_shell("prepare_deploy.sh", *folders), jump)]
         # Win32 scp interprets a bare single-letter alias plus ':' as a drive letter.
         scp_target = "[{}]".format(args.target) if len(args.target) == 1 else args.target
-        commands.extend(["scp"] + ssh_options(jump) + [str(path), scp_target + ":" + destination]
-                        for path, destination in sources)
+        for destination, files in groupby(sources, key=lambda item: item[1]):
+            commands.append(["scp"] + ssh_options(jump) + [str(path) for path, _ in files]
+                            + [scp_target + ":" + destination])
         options = (["--source", args.backend, "--port", str(args.remote_port)] + camera_options(args)
                    + environment_options(args) + control_options(args))
         # A remote terminal lets sudo prompt normally; no password crosses our Python process.

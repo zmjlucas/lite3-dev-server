@@ -69,17 +69,21 @@ class PackageDeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             first = root / 'one' / '__init__.py'
+            third = root / 'one' / 'camera.py'
             second = root / 'two' / '__init__.py'
-            for path, content in ((first, 'first'), (second, 'second')):
-                path.parent.mkdir()
+            for path, content in ((first, 'first'), (third, 'third'), (second, 'second')):
+                path.parent.mkdir(exist_ok=True)
                 path.write_text(content, encoding='utf-8')
             bundle = ((first, 'lite3-dev-server/lite3/one/'),
+                      (third, 'lite3-dev-server/lite3/one/'),
                       (second, 'lite3-dev-server/lite3/two/'))
-            copied = {}
+            copied = []
 
             def capture(command):
-                if command[0] == 'scp' and Path(command[-2]).name == '__init__.py':
-                    copied[command[-1]] = Path(command[-2]).read_text(encoding='utf-8')
+                if command[0] == 'scp':
+                    files = [Path(value) for value in command[1:-1] if Path(value).is_file()]
+                    copied.append((command[-1], [(path.name, path.read_text(encoding='utf-8'))
+                                                  for path in files]))
                 return 0
 
             def manifest(_directory, path, _files):
@@ -92,5 +96,5 @@ class PackageDeploymentTests(unittest.TestCase):
                     patch.object(launcher.subprocess, 'call', side_effect=capture), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(launcher.deploy(args, None), 0)
-        self.assertEqual(copied, {'robot:lite3-dev-server/lite3/one/': 'first',
-                                  'robot:lite3-dev-server/lite3/two/': 'second'})
+        self.assertIn(('robot:lite3-dev-server/lite3/one/', [('__init__.py', 'first'), ('camera.py', 'third')]), copied)
+        self.assertIn(('robot:lite3-dev-server/lite3/two/', [('__init__.py', 'second')]), copied)
