@@ -440,8 +440,10 @@ class DogTransitions:
         if self._posture_target == 'standing':
             if now < self._stage_deadline:
                 return
-            if self._stage <= 3:
-                code = (MOVE, LOW_GAIT, AUTONOMOUS)[self._stage - 1]
+            if self._stage <= 4:
+                # The voice-stop command can leave the controller in voice mode.
+                # Manual mode clears it before autonomous velocity is selected.
+                code = (MOVE, LOW_GAIT, MANUAL, AUTONOMOUS)[self._stage - 1]
                 if not self._context.send(_command(code), generation):
                     return
                 if code == LOW_GAIT:
