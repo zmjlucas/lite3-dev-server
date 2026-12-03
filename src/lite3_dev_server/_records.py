@@ -302,6 +302,8 @@ _ARM_OPTIONAL: _Fields = {
     'gripper_initialized': _boolean,
 }
 _ARM_STATUS = _shape(_ARM_FIELDS, _ARM_OPTIONAL)
+_EULER_ANGLES = _shape(dict.fromkeys(('roll', 'pitch', 'yaw'), _number))
+_MEASURED_VELOCITY = _shape(dict.fromkeys(get_args(VelocityAxis), _number))
 _DOG_FEEDBACK = _shape({
     'observed': _boolean,
     'simulated': _boolean,
@@ -315,7 +317,9 @@ _DOG_FEEDBACK = _shape({
     'reason': _nullable(_string),
 }, {'posture': _choice('lying', 'standing', 'unknown'), 'sample_monotonic': _nullable(_number),
     'balanced': _nullable(_boolean),
-    'initialization': _choice('awaiting_first_stand', 'initialized', 'unknown')})
+    'initialization': _choice('awaiting_first_stand', 'initialized', 'unknown'),
+    'orientation_deg': _EULER_ANGLES, 'angular_velocity_rad_s': _EULER_ANGLES,
+    'velocity_world': _MEASURED_VELOCITY, 'velocity_body': _MEASURED_VELOCITY})
 _DOG_POSTURE = _shape({
     'id': _string, 'name': _choice('standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'),
     'phase': _choice('running', 'completed', 'cancelled', 'fault'), 'reason': _nullable(_string),

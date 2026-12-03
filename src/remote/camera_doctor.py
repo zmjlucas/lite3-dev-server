@@ -95,14 +95,14 @@ def feedback_report(control):
     if not isinstance(control, dict):
         return {'state': 'unverified', 'reason': 'No compatible running service snapshot'}
     dog = control.get('dog') if isinstance(control.get('dog'), dict) else {}
-    if control.get('mode') in ('disabled', 'readonly') or dog.get('simulated') is True:
+    if control.get('mode') == 'disabled' or dog.get('simulated') is True:
         return {'state': 'not_applicable', 'reason': 'This control mode has no hardware dog receiver'}
     feedback = dog.get('feedback') if isinstance(dog.get('feedback'), dict) else {}
     reason = feedback.get('reason') if isinstance(feedback.get('reason'), str) else ''
     state = 'unverified'
     if feedback.get('observed') is True and type(feedback.get('fresh')) is bool:
         state = 'feedback_fresh' if feedback['fresh'] else 'feedback_stale'
-    elif 'could not bind UDP port' in reason:
+    elif 'could not bind UDP port' in reason or 'could not use UDP port' in reason:
         state = 'port_conflict' if '[Errno 98]' in reason or 'Address already in use' in reason else 'bind_failed'
     elif reason == 'Waiting for dog state feedback':
         state = 'feedback_missing'

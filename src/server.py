@@ -101,7 +101,7 @@ def development_services(options):
             arm_gateway = ArmGateway(device=options.arm_device, host=options.arm_host)
         dog_state = (DogStateReceiver(options.dog_host, options.dog_state_port,
                                      interface=options.dog_state_interface)
-                     if not options.simulate and options.control_mode == "hardware" else None)
+                     if not options.simulate and options.control_mode in ("hardware", "readonly") else None)
         control = ControlService(mode=options.control_mode, dog_host=options.dog_host,
                                  arm_gateway=arm_gateway if options.control_mode == "hardware" else None,
                                  environment=options.env,

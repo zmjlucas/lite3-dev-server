@@ -118,6 +118,20 @@ class ProtocolRecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(absent)
 
+    def test_measured_dog_feedback_is_available_as_typed_sdk_records(self):
+        response = control_status()
+        feedback = response['dog']['feedback']
+        feedback.update(orientation_deg={'roll': 12.5, 'pitch': -3.25, 'yaw': 90.0},
+                        angular_velocity_rad_s={'roll': 0.1, 'pitch': -0.2, 'yaw': 0.3},
+                        velocity_world={'vx': 0.7, 'vy': -0.3, 'yaw': 0.12},
+                        velocity_body={'vx': -0.5, 'vy': 0.4, 'yaw': -0.11})
+        public = _records.from_wire(api.ControlStatus, _records.control_status(response))
+        self.assertTrue(hasattr(public.dog.feedback, 'orientation_deg'))
+        self.assertEqual((public.dog.feedback.orientation_deg.roll,
+                          public.dog.feedback.angular_velocity_rad_s.pitch), (12.5, -0.2))
+        self.assertEqual((public.dog.feedback.velocity_world.vx,
+                          public.dog.feedback.velocity_body.yaw), (0.7, -0.11))
+
     def test_unobserved_arm_records_apply_hardware_precedence(self):
         arm = control_status()['arm']
         arm.update(observed=False, operation=arm_operation(), hardware_operation=None,

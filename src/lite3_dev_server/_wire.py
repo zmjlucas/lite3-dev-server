@@ -66,11 +66,21 @@ ArmJoint = Literal['b', 's', 'e', 'w', 'h']
 ArmFeedbackJoint = Literal['b', 's', 'e', 'w', 'h']
 
 
+class EulerAngles(TypedDict):
+    roll: float
+    pitch: float
+    yaw: float
+
+
 class _OptionalDogFeedback(TypedDict, total=False):
     posture: Posture
     sample_monotonic: Optional[float]
     balanced: Optional[bool]
     initialization: Literal['awaiting_first_stand', 'initialized', 'unknown']
+    orientation_deg: EulerAngles
+    angular_velocity_rad_s: EulerAngles
+    velocity_world: Dict[VelocityAxis, float]
+    velocity_body: Dict[VelocityAxis, float]
 
 
 class DogFeedback(_OptionalDogFeedback):

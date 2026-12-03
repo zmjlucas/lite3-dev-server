@@ -70,6 +70,13 @@ class Velocity:
 
 
 @dataclass(frozen=True)
+class EulerAngles:
+    roll: float
+    pitch: float
+    yaw: float
+
+
+@dataclass(frozen=True)
 class VelocityLimits:
     vx: float
     vy: float
@@ -133,6 +140,10 @@ class DogFeedback:
     sample_monotonic: Optional[float] = None
     balanced: Optional[bool] = None
     initialization: Optional[Literal['awaiting_first_stand', 'initialized', 'unknown']] = None
+    orientation_deg: Optional[EulerAngles] = None
+    angular_velocity_rad_s: Optional[EulerAngles] = None
+    velocity_world: Optional[Velocity] = None
+    velocity_body: Optional[Velocity] = None
 
 
 @dataclass(frozen=True)
