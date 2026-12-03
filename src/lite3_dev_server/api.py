@@ -4,10 +4,16 @@ The device protocol uses JSON internally; callers use these dataclasses.
 Angles in reported positions and limits are expressed in degrees.
 """
 from dataclasses import dataclass
+import sys
 from typing import List, Literal, Optional, Union
 
+if sys.version_info >= (3, 9):
+    from typing import Annotated
+else:
+    from typing_extensions import Annotated
+
 from .angles import Angle
-from .limits import BaseAngle, HandAngle, JointAngle
+from .limits import ValueRange as _Ranged
 from ._wire import (
     CAMERA_PROTOCOL_HEADER as CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION as CAMERA_PROTOCOL_VERSION,
@@ -35,12 +41,22 @@ ArmFeedbackJoint = ArmJoint
 
 @dataclass(frozen=True)
 class ArmTargets:
-    """Absolute angular targets; omit a joint to preserve its previous target."""
-    base: Optional[BaseAngle] = None
-    shoulder: Optional[JointAngle] = None
-    elbow: Optional[JointAngle] = None
-    wrist: Optional[JointAngle] = None
-    hand: Optional[HandAngle] = None
+    """Absolute joint targets. Omit a joint to keep its previous target.
+
+    Bounds are inclusive and expressed in degrees. Use ``Deg`` or ``Rad``.
+
+    Args:
+        base: -180 to 180 degrees.
+        shoulder: -90 to 90 degrees.
+        elbow: -90 to 90 degrees.
+        wrist: -90 to 90 degrees.
+        hand: -45 to 45 degrees.
+    """
+    base: Optional[Annotated[Angle, _Ranged(-180.0, 180.0)]] = None
+    shoulder: Optional[Annotated[Angle, _Ranged(-90.0, 90.0)]] = None
+    elbow: Optional[Annotated[Angle, _Ranged(-90.0, 90.0)]] = None
+    wrist: Optional[Annotated[Angle, _Ranged(-90.0, 90.0)]] = None
+    hand: Optional[Annotated[Angle, _Ranged(-45.0, 45.0)]] = None
 
 
 @dataclass(frozen=True)
