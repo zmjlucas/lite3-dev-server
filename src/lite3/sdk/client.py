@@ -1,0 +1,180 @@
+"""Explicit SDK control client."""
+import sys
+from types import TracebackType
+from typing import Optional, Type
+
+if sys.version_info >= (3, 9):
+    from typing import Annotated
+else:
+    from typing_extensions import Annotated
+
+from . import api, _client
+from ._conversion import _arm_operation_record, _arm_state_record, _arm_reconnect_record, _call
+from ._public_types import MotionParameters, _parameters
+from ._public_types import DevClientError as DevClientError
+from ._public_types import DevClientTimeout as DevClientTimeout
+from ._public_types import PreflightError as PreflightError
+from ._records import from_wire, joint_to_wire, targets_to_wire, to_wire
+from .angles import Angle, Deg
+from .limits import ValueRange as _Ranged
+
+
+class DevClient:
+    """Explicit synchronous control client with dataclass inputs and results."""
+    MAX_RESPONSE = _client.DevClient.MAX_RESPONSE
+
+    def __init__(self, url: str, timeout: float = 2.0, *, target: Optional[api.TargetTransport] = None) -> None:
+        self._client = _client.DevClient(url, timeout, target=target)
+
+    @property
+    def url(self) -> str:
+        return self._client.url
+
+    @url.setter
+    def url(self, value: str) -> None:
+        self._client.url = value
+
+    @property
+    def timeout(self) -> float:
+        return self._client.timeout
+
+    @timeout.setter
+    def timeout(self, value: float) -> None:
+        self._client.timeout = value
+
+    @property
+    def target(self) -> Optional[api.TargetTransport]:
+        return self._client.target
+
+    @property
+    def lease(self) -> Optional[str]:
+        return self._client.lease
+
+    def status(self) -> api.ControlStatus:
+        """Read the service status and its typed dog and arm snapshots."""
+        return from_wire(api.ControlStatus, _call(self._client.status))
+
+    def preflight(self, operation: api.MotionOperation, *, status: Optional[api.ControlStatus] = None,
+                  parameters: Optional[MotionParameters] = None) -> api.PreflightResult:
+        """Evaluate readiness for the selected target using typed parameters."""
+        if status is not None and not isinstance(status, api.ControlStatus):
+            raise TypeError('status must be a ControlStatus dataclass')
+        return from_wire(api.PreflightResult, _call(lambda: self._client.preflight(
+            operation, status=to_wire(status), parameters=_parameters(parameters))))
+
+    def acquire(self, owner: str = 'python-sdk') -> api.AcquireResponse:
+        """Acquire the shared control lease after protocol and target checks."""
+        return from_wire(api.AcquireResponse, _call(lambda: self._client.acquire(owner)))
+
+    def heartbeat(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.heartbeat))
+
+    def stand(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.stand))
+
+    def stand_up(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.stand_up))
+
+    def stand_up_if_not(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.stand_up_if_not))
+
+    def lie_down(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.lie_down))
+
+    def lie_down_if_not(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.lie_down_if_not))
+
+    def velocity(self, vx: float = 0.0, vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.velocity(vx, vy, yaw, ttl)))
+
+    def set_speed(self, level: api.SpeedLevel = 'low') -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.set_speed(level)))
+
+    def dog_action(self, name: api.DogActionName, speed: Optional[float] = None, duration: float = 1.0) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.dog_action(name, speed, duration)))
+
+    def dog_action_status(self, action_id: str) -> api.DogActionStatus:
+        return from_wire(api.DogActionStatus, _call(lambda: self._client.dog_action_status(action_id)))
+
+    def forward(self, duration: float = 1.0) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.forward(duration)))
+
+    def backward(self, duration: float = 1.0) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.backward(duration)))
+
+    def turn_left(self, speed: float = .2, duration: float = 1.0) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.turn_left(speed, duration)))
+
+    def turn_right(self, speed: float = .2, duration: float = 1.0) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.turn_right(speed, duration)))
+
+    def stop(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.stop))
+
+    def release(self) -> Optional[api.ControlStatus]:
+        status = _call(self._client.release)
+        return from_wire(api.ControlStatus, status) if status is not None else None
+
+    def estop(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.estop))
+
+    def reset(self, revision: str) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(lambda: self._client.reset(revision)))
+
+    def arm_jog(self, joint: api.ArmJoint, delta: Angle,
+                speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None, *,
+                acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
+        """Submit a relative joint motion with explicit angular units.
+
+        Args:
+            speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+        """
+        wire_joint = joint_to_wire(joint)
+        return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
+            wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance)))
+
+    def arm_action(self, targets: api.ArmTargets, duration: float, *,
+                   speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None,
+                   acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
+        """Submit absolute targets. The first hardware action requires all five joints.
+
+        Omitted joints retain their last submitted targets. Hardware completion
+        uses controller feedback and the chosen tolerance.
+
+        Args:
+            speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+        """
+        values = targets_to_wire(targets)
+        return from_wire(api.ControlStatus, _call(lambda: self._client.arm_action(
+            values, duration, speed=speed, acceleration=acceleration, tolerance=tolerance)))
+
+    def arm_operation(self, operation_id: str) -> api.ArmOperation:
+        return _arm_operation_record(_call(lambda: self._client.arm_operation(operation_id)))
+
+    def wait_arm_operation(self, operation_id: str, timeout: float = 30.0, poll_interval: float = .1,
+                           renew_lease: bool = True, heartbeat_interval: float = .5) -> api.ArmOperation:
+        """Poll one operation and optionally renew the lease until it terminates.
+
+        A timeout raises DevClientTimeout with the latest available snapshot.
+        """
+        return _arm_operation_record(_call(lambda: self._client.wait_arm_operation(
+            operation_id, timeout, poll_interval, renew_lease, heartbeat_interval)))
+
+    def arm_stop(self) -> api.ControlStatus:
+        return from_wire(api.ControlStatus, _call(self._client.arm_stop))
+
+    def arm_state(self) -> api.ArmState:
+        return _arm_state_record(_call(self._client.arm_state))
+
+    def arm_reconnect(self) -> api.ArmReconnectResponse:
+        return _arm_reconnect_record(_call(self._client.arm_reconnect))
+
+    def close(self) -> None:
+        _call(self._client.close)
+
+    def __enter__(self) -> 'DevClient':
+        return self
+
+    def __exit__(self, exception_type: Optional[Type[BaseException]], exception: Optional[BaseException],
+                 traceback: Optional[TracebackType]) -> None:
+        _call(lambda: self._client.__exit__(exception_type, exception, traceback))

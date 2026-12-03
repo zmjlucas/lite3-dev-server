@@ -1,0 +1,137 @@
+"""Public motion, result, and error types."""
+from dataclasses import dataclass
+import sys
+from typing import Any, Optional, Tuple, Union, cast
+
+if sys.version_info >= (3, 9):
+    from typing import Annotated
+else:
+    from typing_extensions import Annotated
+
+from . import api, _camera, _client
+from .managed import _managed
+from ._records import dog_action_parameters, joint_to_wire, targets_to_wire, to_wire
+from .angles import Angle, Deg
+from .limits import ValueRange as _Ranged
+
+
+DogAction = _managed.DogAction
+DogPosture = _managed.DogPosture
+SetSpeed = _managed.SetSpeed
+LeasePolicy = _managed.LeasePolicy
+SequencePolicy = _managed.SequencePolicy
+ManagedPhase = _managed.ManagedPhase
+DevClientError = _client.DevClientError
+CameraClientError = _camera.CameraClientError
+CameraFrame = _camera.CameraFrame
+DepthFrame = _camera.DepthFrame
+CameraStream = _camera.CameraStream
+
+
+class PreflightError(DevClientError):
+    """Local preflight rejection with a typed decision record."""
+
+    def __init__(self, result: api.PreflightResult) -> None:
+        super().__init__('Preflight blocked: ' + '; '.join(reason.message for reason in result.reasons))
+        self.result = result
+
+
+class DevClientTimeout(DevClientError, TimeoutError):
+    """An arm wait timed out; operation contains the latest known snapshot."""
+
+    def __init__(self, operation_id: str, operation: Optional[api.ArmOperation]) -> None:
+        super().__init__('Timed out waiting for arm operation ' + operation_id)
+        self.operation_id = operation_id
+        self.operation = operation
+
+
+class CameraFrameUnavailable(CameraClientError):
+    """A frame is unavailable; health describes the source's current state."""
+
+    def __init__(self, health: api.CameraHealth) -> None:
+        super().__init__(health.error or 'Camera frame unavailable: ' + health.status, 503)
+        self.health = health
+
+
+@dataclass(frozen=True)
+class ArmJog:
+    """Relative motion for a fully named joint with explicit angular units.
+
+    Args:
+        speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+    """
+
+    joint: api.ArmJoint
+    delta: Angle
+    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None
+    acceleration: Optional[Angle] = None
+    tolerance: Angle = Deg(1)
+
+    def __post_init__(self) -> None:
+        _wire_action(self)
+
+
+@dataclass(frozen=True)
+class ArmAction:
+    """Absolute joint targets; omitted targets retain their last commanded value.
+
+    Args:
+        speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+    """
+
+    targets: api.ArmTargets
+    duration: float
+    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None
+    acceleration: Optional[Angle] = None
+    tolerance: Angle = Deg(1)
+
+    def __post_init__(self) -> None:
+        _wire_action(self)
+
+
+ManagedAction = Union[DogAction, DogPosture, SetSpeed, ArmJog, ArmAction]
+MotionParameters = Union[DogAction, SetSpeed, ArmJog, ArmAction, api.VelocityParameters]
+
+
+@dataclass(frozen=True)
+class ActionResult:
+    """One managed outcome and the available status and operation evidence."""
+
+    phase: ManagedPhase
+    action_id: Optional[str] = None
+    reason: Optional[str] = None
+    status: Optional[api.ControlStatus] = None
+    operation: Optional[api.ArmOperation] = None
+    cleanup_error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class SequenceResult:
+    """Sequence outcome and cleanup error, with attempted step evidence in order."""
+
+    phase: ManagedPhase
+    results: Tuple[ActionResult, ...] = ()
+    reason: Optional[str] = None
+    cleanup_error: Optional[str] = None
+
+
+def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
+    if isinstance(action, ArmJog):
+        return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration, action.tolerance)
+    if isinstance(action, ArmAction):
+        return _managed.ArmAction(targets_to_wire(action.targets), action.duration, action.speed, action.acceleration, action.tolerance)
+    if isinstance(action, (DogAction, DogPosture, SetSpeed)):
+        return action
+    raise ValueError('Expected a managed action dataclass')
+
+
+def _parameters(value: Optional[MotionParameters]) -> Optional[Any]:
+    if value is None:
+        return None
+    if isinstance(value, (ArmAction, ArmJog)):
+        return _managed._arm_parameters(cast(Any, _wire_action(value)))
+    if isinstance(value, DogAction):
+        return dog_action_parameters(value.name, value.speed, value.duration)
+    if isinstance(value, (SetSpeed, api.VelocityParameters)):
+        return to_wire(value)
+    raise TypeError('parameters must be a motion parameter dataclass')

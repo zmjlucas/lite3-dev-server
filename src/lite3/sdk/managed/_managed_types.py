@@ -1,0 +1,214 @@
+"""Action records, validation, and evidence for managed execution."""
+
+from dataclasses import dataclass, field
+import math
+from typing import Dict, Literal, Mapping, Optional, Sequence, Tuple, Union, cast
+
+from .. import _records
+from ..angles import Angle, Deg
+from .._client import DevClientError
+from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action, validate_speed_level
+from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName, SpeedLevel
+
+ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified']
+LeasePolicy = Literal['fail', 'wait']
+SequencePolicy = Literal['completed_only']
+_TERMINAL = ('completed', 'cancelled', 'fault', 'commanded_unverified')
+_POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-not',
+                  'lieDown': 'dog/lie-down', 'lieDownIfNot': 'dog/lie-down-if-not'}
+
+
+@dataclass(frozen=True)
+class DogAction:
+    """Timed gear-controlled translation or turn with an optional rad/s speed."""
+
+    name: DogActionName
+    speed: Optional[float] = None
+    duration: float = 1.0
+
+
+@dataclass(frozen=True)
+class SetSpeed:
+    """Select the persistent gear for later forward/backward actions."""
+
+    level: SpeedLevel = 'low'
+
+
+@dataclass(frozen=True)
+class _SetAutonomous:
+    enabled: bool
+
+
+@dataclass(frozen=True)
+class DogPosture:
+    """Strict or conditional posture operation, also usable in run_sequence."""
+
+    name: DogPostureName
+
+
+@dataclass(frozen=True)
+class ArmJog:
+    """Relative joint motion with explicit, consistent angular units."""
+
+    joint: ArmJoint
+    delta: Angle
+    speed: Optional[Angle] = None
+    acceleration: Optional[Angle] = None
+    tolerance: Angle = Deg(1)
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+@dataclass(frozen=True)
+class ArmAction:
+    """Absolute joint targets and a requested duration in seconds."""
+
+    targets: Mapping[ArmJoint, Angle]
+    duration: float
+    speed: Optional[Angle] = None
+    acceleration: Optional[Angle] = None
+    tolerance: Angle = Deg(1)
+
+    def __post_init__(self) -> None:
+        _validate(self)
+
+
+ManagedAction = Union[DogAction, DogPosture, SetSpeed, _SetAutonomous, ArmJog, ArmAction]
+
+
+@dataclass(frozen=True)
+class ActionResult:
+    """Outcome with unchanged server evidence; physical stop stays unverified."""
+
+    phase: ManagedPhase
+    action_id: Optional[str] = None
+    reason: Optional[str] = None
+    status: Optional[ControlStatus] = None
+    operation: Optional[ArmOperation] = None
+    cleanup_error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class SequenceResult:
+    """Sequence outcome, attempted step evidence, and scoped cleanup errors."""
+
+    phase: ManagedPhase
+    results: Tuple[ActionResult, ...] = ()
+    reason: Optional[str] = None
+    cleanup_error: Optional[str] = None
+    _single_result: Optional[ActionResult] = field(default=None, repr=False, compare=False)
+
+
+class _Abort(Exception):
+    def __init__(self, phase: ManagedPhase, reason: str) -> None:
+        self.phase = phase
+        self.reason = reason
+
+
+class _HeartbeatFailure(Exception):
+    def __init__(self, error: DevClientError) -> None:
+        self.error = error
+
+
+def _number(value: float, name: str, maximum: Optional[float] = None) -> None:
+    valid = isinstance(value, (int, float)) and not isinstance(value, bool)
+    try:
+        valid = valid and math.isfinite(value)
+    except OverflowError:
+        valid = False
+    if not valid or value <= 0 or (maximum is not None and value > maximum):
+        raise ValueError('{} is outside the permitted finite range'.format(name))
+
+
+def _validate(action: ManagedAction) -> None:
+    if isinstance(action, DogAction):
+        validate_dog_action(action.name, action.speed, action.duration)
+    elif isinstance(action, SetSpeed):
+        validate_speed_level(action.level)
+    elif isinstance(action, _SetAutonomous):
+        if type(action.enabled) is not bool:
+            raise ValueError('enabled must be a boolean')
+    elif isinstance(action, DogPosture):
+        if action.name not in _POSTURE_PATHS:
+            raise ValueError('Unsupported dog posture operation')
+    elif isinstance(action, ArmJog):
+        _validate_parameters('arm/jog', _arm_parameters(action))
+    elif isinstance(action, ArmAction):
+        if not isinstance(action.targets, Mapping):
+            raise ValueError('Arm action targets must be a mapping')
+        _validate_parameters('arm/action', _arm_parameters(action))
+    else:
+        raise ValueError('Expected a DogAction, DogPosture, SetSpeed, ArmJog or ArmAction')
+
+
+def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
+    if isinstance(action, ArmAction):
+        return _records.arm_action_parameters(action.targets, action.duration, action.speed,
+                                              action.acceleration, action.tolerance)
+    return _records.arm_jog_parameters(action.joint, action.delta, action.speed,
+                                       action.acceleration, action.tolerance)
+
+
+def _available(state: ControlStatus) -> None:
+    if state['mode'] != 'hardware':
+        raise _Abort('fault', 'Target control mode does not permit actions')
+    if state['dog']['simulated'] or state['arm']['simulated']:
+        raise _Abort('fault', 'Target must use hardware transport')
+    if state['estop'] or state['dog']['error']:
+        raise _Abort('fault', 'Control is latched; explicit caller reset is required')
+
+
+def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> None:
+    _available(state)
+    initialized = state['arm'].get('targets_initialized') is not False
+    selected = state['dog']['speed_level']
+    for action in actions:
+        if isinstance(action, (DogAction, DogPosture, SetSpeed, _SetAutonomous)):
+            if not state['dog']['motion_enabled']:
+                raise _Abort('fault', 'Dog output is disabled on this target')
+            if isinstance(action, DogPosture):
+                if 'posture_action' not in state['dog']:
+                    raise _Abort('fault', 'Target does not support posture operations')
+                continue
+            if isinstance(action, _SetAutonomous):
+                if 'autonomous_action' not in state['dog']:
+                    raise _Abort('fault', 'Target does not support autonomous mode switching')
+                continue
+            dog_caps = state['dog'].get('capabilities')
+            if dog_caps is None:
+                raise _Abort('fault', 'Target speed level capability is unavailable')
+            if isinstance(action, SetSpeed):
+                selected = action.level
+                continue
+            try:
+                validate_dog_action(action.name, action.speed, action.duration,
+                                    capabilities=dog_caps, limits=state['dog']['limits'],
+                                    speed_level=selected)
+            except ValueError as error:
+                raise _Abort('fault', str(error)) from None
+        else:
+            arm = state['arm']
+            if not arm['motion_enabled']:
+                raise _Abort('fault', arm['reason'] or 'Arm motion is disabled on this target')
+            if isinstance(action, ArmAction):
+                caps = arm.get('capabilities')
+                if caps is None or 'max_delta_deg' in caps:
+                    raise _Abort('fault', 'Arm target actions are unavailable on this target')
+                if any(joint not in caps['joints'] for joint in action.targets):
+                    raise _Abort('fault', 'Arm joint is unavailable on this target')
+                if not initialized and set(action.targets) != set('bsewh'):
+                    raise _Abort('fault', 'Set all five joint targets with arm/action first')
+                initialized = True
+                continue
+            caps = arm.get('capabilities')
+            if caps is None:
+                raise _Abort('fault', 'Arm capabilities are unavailable')
+            if not initialized:
+                raise _Abort('fault', 'Set all five joint targets with arm/action first')
+            try:
+                parameters = _arm_parameters(action)
+                validate_arm_jog(action.joint, cast(float, parameters['delta']),
+                                 cast(float, parameters['speed']), capabilities=caps)
+            except ValueError as error:
+                raise _Abort('fault', str(error)) from None
