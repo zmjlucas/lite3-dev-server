@@ -11,8 +11,8 @@ BUNDLE_FILES = (
     "_build_info.py", "build_info.py", "runtime_info.py", "wide_angle.py",
     "arm_actions.py", "dog_actions.py", "dog_transitions.py", "dog_state_capture.py", "dog_state.py", "camera_sources.py", "camera_sessions.py",
     "camera.py", "application.py", "http_server.py", "arm_motion.py",
-    "web/camera.html", "control.py", "arm_gateway.py", "remote/arm_worker.py",
-    "web/control.html", "web/dev_client.js", "server.py",
+    "web/console.html", "web/console.js", "control.py", "arm_gateway.py", "remote/arm_worker.py",
+    "web/dev_client.js", "server.py",
 )
 
 

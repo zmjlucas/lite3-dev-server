@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lite3 | Observation console</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0b1112; color: #e7efeb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 300px; background: #0b1112; }
+    button, select { font: inherit; }
+    button:focus-visible, select:focus-visible { outline: 2px solid #86d6b8; outline-offset: 3px; }
+    .shell { max-width: 1680px; padding: 0 36px 38px; margin: 0 auto; }
+    .topbar { min-height: 90px; display: flex; align-items: center; justify-content: space-between; gap: 20px; border-bottom: 1px solid #263333; }
+    .identity { display: flex; align-items: center; gap: 13px; }
+    .brand-mark { width: 37px; height: 37px; display: grid; place-items: center; border: 1px solid #527d6e; border-radius: 11px; color: #9be2c4; font-weight: 750; font-size: 15px; }
+    .brand-name { font-size: 13px; letter-spacing: .13em; font-weight: 750; }
+    .brand-detail { margin-top: 4px; color: #879b95; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+    .connection { display: flex; align-items: center; gap: 9px; color: #b5c8c1; font-size: 12px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #d7a66d; box-shadow: 0 0 0 4px #d7a66d1a; }
+    .dot.online { background: #8fddb5; box-shadow: 0 0 0 4px #8fddb51c; }
+    .intro { display: flex; justify-content: space-between; align-items: end; gap: 24px; padding: 31px 0 23px; }
+    .eyebrow { color: #8cd5b5; font-size: 10px; font-weight: 750; letter-spacing: .17em; text-transform: uppercase; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { margin-top: 7px; font-size: clamp(26px, 3vw, 36px); letter-spacing: -.045em; font-weight: 650; }
+    .intro p { margin-top: 8px; color: #91a39d; font-size: 13px; line-height: 1.5; }
+    .intro-meta { color: #82958f; font-size: 11px; text-align: right; line-height: 1.6; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, .75fr); gap: 15px; align-items: stretch; }
+    .card { min-width: 0; background: #121b1c; border: 1px solid #263435; border-radius: 16px; overflow: hidden; }
+    .card-head { display: flex; justify-content: space-between; align-items: start; gap: 14px; padding: 20px 22px 16px; }
+    .card-kicker { color: #879d95; font-size: 10px; letter-spacing: .12em; font-weight: 700; text-transform: uppercase; }
+    h2 { margin-top: 5px; font-size: 17px; font-weight: 650; letter-spacing: -.02em; }
+    .tag { flex: none; border: 1px solid #344743; border-radius: 99px; padding: 6px 9px; color: #a9beb5; font-size: 10px; line-height: 1; }
+    .camera-toolbar { display: flex; gap: 8px; padding: 0 22px 16px; }
+    select, button { border: 1px solid #344642; border-radius: 8px; background: #1a2727; color: #deebe5; min-height: 36px; }
+    select { flex: 1; min-width: 0; padding: 0 10px; }
+    button { padding: 0 13px; cursor: pointer; }
+    button:hover { background: #263936; }
+    .camera-stage { position: relative; height: clamp(270px, 31vw, 470px); margin: 0 22px; background: #080e0f; border: 1px solid #24302f; border-radius: 10px; display: grid; place-items: center; overflow: hidden; }
+    .camera-stage img { width: 100%; height: 100%; object-fit: contain; }
+    [hidden] { display: none !important; }
+    .empty { padding: 22px; color: #7f9690; text-align: center; font-size: 12px; line-height: 1.6; }
+    .camera-label { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 6px 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 6px; color: #e5f1eb; background: #101b1bd9; font-size: 11px; }
+    .camera-meta { display: flex; justify-content: space-between; gap: 16px; padding: 13px 22px 19px; color: #8ea39c; font-size: 11px; line-height: 1.5; }
+    .depth { display: grid; grid-template-columns: 112px 1fr; gap: 14px; align-items: center; border-top: 1px solid #263435; padding: 16px 22px; }
+    .depth canvas { width: 112px; height: 70px; object-fit: contain; border-radius: 7px; background: #080e0f; image-rendering: auto; }
+    .depth-title { font-size: 12px; color: #dbe9e2; font-weight: 650; }
+    .depth p { color: #8fa39c; font-size: 11px; line-height: 1.5; margin-top: 5px; }
+    .dog-hero { display: flex; align-items: center; justify-content: space-between; min-height: 150px; margin: 0 22px; padding: 20px; border-radius: 10px; background: #192a28; border: 1px solid #304640; }
+    .posture { margin-top: 6px; color: #eff8f3; font-size: 29px; font-weight: 600; letter-spacing: -.04em; }
+    .dog-hero .muted { max-width: 180px; margin-top: 9px; }
+    .pose-icon { width: min(42%, 175px); color: #84c9ab; opacity: .85; }
+    .muted { color: #8fa39c; font-size: 11px; line-height: 1.5; }
+    .metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 19px 22px; background: #293938; border: 1px solid #293938; border-radius: 9px; overflow: hidden; }
+    .metric { min-width: 0; padding: 13px 12px; background: #152020; }
+    .metric-label { color: #90a49c; font-size: 10px; }
+    .metric-value { margin-top: 8px; color: #e6f2ec; font-size: 17px; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+    .metric-unit { margin-left: 3px; color: #7f968d; font-size: 10px; }
+    .detail-row { display: flex; flex-wrap: wrap; gap: 10px 20px; padding: 0 22px 20px; color: #9badA6; font-size: 11px; }
+    .detail-row strong { color: #d7e7df; font-weight: 600; }
+    .velocity-body { padding: 2px 22px 21px; }
+    .velocity-body .metric-grid { margin: 0; }
+    .section-note { margin-top: 13px; color: #899f97; font-size: 11px; line-height: 1.55; }
+    .arm-table { width: calc(100% - 44px); margin: 0 22px; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }
+    .arm-table th { padding: 4px 0 11px; color: #879e95; font-size: 10px; font-weight: 600; text-align: right; }
+    .arm-table th:first-child, .arm-table td:first-child { text-align: left; }
+    .arm-table td { padding: 10px 0; border-top: 1px solid #283735; color: #dce9e2; text-align: right; }
+    .arm-table td:last-child { color: #99b1a7; }
+    .arm-footer { padding: 13px 22px 20px; }
+    .footer { display: flex; justify-content: space-between; gap: 20px; padding: 22px 2px 0; color: #718981; font-size: 10px; line-height: 1.5; }
+    @media (max-width: 900px) { .shell { padding: 0 20px 30px; } .layout { grid-template-columns: 1fr; } .camera-stage { height: clamp(240px, 55vw, 440px); } }
+    @media (max-width: 520px) { .shell { padding: 0 14px 24px; } .topbar { min-height: 74px; } .intro { align-items: start; flex-direction: column; gap: 10px; padding-top: 24px; } .intro-meta { text-align: left; } .card-head { padding-left: 16px; padding-right: 16px; } .camera-toolbar { padding-left: 16px; padding-right: 16px; } .camera-stage { margin: 0 16px; } .camera-meta { padding-left: 16px; padding-right: 16px; } .dog-hero { margin: 0 16px; } .metric-grid { margin-left: 16px; margin-right: 16px; } .detail-row, .velocity-body { padding-left: 16px; padding-right: 16px; } .arm-table { width: calc(100% - 32px); margin: 0 16px; } .footer { flex-direction: column; gap: 5px; } }
+  </style>
+  <script defer src="/static/console.js"></script>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="identity"><div class="brand-mark" aria-hidden="true">L3</div><div><div class="brand-name">LITE3</div><div class="brand-detail">Observation console</div></div></div>
+    <div class="connection" role="status"><span id="connection-dot" class="dot" aria-hidden="true"></span><span id="connection-status">Connecting</span></div>
+  </header>
+  <main>
+    <div class="intro"><div><div class="eyebrow">Robot overview</div><h1>See what is happening.</h1><p>Camera feeds and current feedback, together in one place.</p></div><div class="intro-meta">LIVE OBSERVATION<br>Values update as data arrives</div></div>
+    <div class="layout">
+      <section class="card" aria-labelledby="camera-heading">
+        <div class="card-head"><div><div class="card-kicker">01 / Vision</div><h2 id="camera-heading">Camera</h2></div><span class="tag" id="camera-status" role="status">Discovering</span></div>
+        <div class="camera-toolbar"><label class="muted" for="camera-source" style="align-self:center">Source</label><select id="camera-source" aria-label="Camera source"><option value="">Searching for cameras</option></select><button id="refresh-sources" type="button">Refresh</button></div>
+        <div class="camera-stage"><div id="camera-empty" class="empty">Waiting for a camera frame.</div><img id="camera-frame" alt="Selected camera view" hidden><div id="camera-current" class="camera-label" hidden></div></div>
+        <div class="camera-meta"><span id="camera-message">Searching for camera sources.</span><span id="camera-age">—</span></div>
+        <div id="depth-section" class="depth" hidden><canvas id="depth-frame" aria-label="Depth image" hidden></canvas><div><div class="depth-title">Depth view</div><p id="depth-summary">Waiting for depth data.</p></div></div>
+      </section>
+      <section class="card" aria-labelledby="dog-heading">
+        <div class="card-head"><div><div class="card-kicker">02 / Quadruped</div><h2 id="dog-heading">Dog posture</h2></div><span class="tag" id="dog-status" role="status">Waiting</span></div>
+        <div class="dog-hero"><div><div class="card-kicker">Reported posture</div><div class="posture" id="dog-posture">Unknown</div><div class="muted" id="dog-age">Waiting for feedback</div></div><svg class="pose-icon" viewBox="0 0 190 105" fill="none" aria-hidden="true"><g id="pose-standing" hidden><path d="M24 45 42 29 108 29 126 39 150 38 164 47 157 57 136 58 128 76 115 76 111 56 67 56 59 77 46 77 45 55 30 54Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M52 77 47 94M59 77 64 94M115 76 110 94M128 76 134 94M38 29 34 19M158 45 164 39" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><circle cx="148" cy="47" r="2" fill="currentColor"/></g><g id="pose-lying" hidden><path d="M25 69 42 53 107 53 126 62 150 61 164 70 157 79 135 80 124 89 105 89 99 80 70 80 62 89 43 89 39 79 29 78Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M43 89 32 94M62 89 72 94M105 89 95 94M124 89 135 94M38 53 34 43M158 68 164 62" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><circle cx="148" cy="70" r="2" fill="currentColor"/></g><path d="M20 98H173" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="3 5"/></svg></div>
+        <div class="metric-grid"><div class="metric"><div class="metric-label">Roll</div><div class="metric-value"><span id="orientation-roll">—</span><span class="metric-unit">°</span></div></div><div class="metric"><div class="metric-label">Pitch</div><div class="metric-value"><span id="orientation-pitch">—</span><span class="metric-unit">°</span></div></div><div class="metric"><div class="metric-label">Yaw</div><div class="metric-value"><span id="orientation-yaw">—</span><span class="metric-unit">°</span></div></div></div>
+        <div class="detail-row"><span>Basic <strong id="dog-basic">—</strong></span><span>Gait <strong id="dog-gait">—</strong></span><span>Motion <strong id="dog-motion">—</strong></span><span>Balance <strong id="dog-balance">—</strong></span></div>
+      </section>
+      <section class="card" aria-labelledby="velocity-heading">
+        <div class="card-head"><div><div class="card-kicker">03 / Motion</div><h2 id="velocity-heading">Measured velocity</h2></div><span class="tag">Body frame</span></div>
+        <div class="velocity-body"><div class="metric-grid"><div class="metric"><div class="metric-label">Forward / X</div><div class="metric-value"><span id="body-vx">—</span><span class="metric-unit">m/s</span></div></div><div class="metric"><div class="metric-label">Lateral / Y</div><div class="metric-value"><span id="body-vy">—</span><span class="metric-unit">m/s</span></div></div><div class="metric"><div class="metric-label">Yaw rate</div><div class="metric-value"><span id="body-yaw">—</span><span class="metric-unit">rad/s</span></div></div></div><p class="section-note" id="velocity-note">Waiting for a current robot state packet.</p><p class="section-note">World frame: <span id="world-velocity">—</span></p><p class="section-note">IMU angular rate: <span id="angular-velocity">—</span></p><p class="section-note">Current velocity setpoint: <span id="command-velocity">—</span></p></div>
+      </section>
+      <section class="card" aria-labelledby="arm-heading">
+        <div class="card-head"><div><div class="card-kicker">04 / R5 arm</div><h2 id="arm-heading">Joint feedback</h2></div><span class="tag" id="arm-status" role="status">Waiting</span></div>
+        <table class="arm-table"><thead><tr><th scope="col">Joint</th><th scope="col">Last observed</th><th scope="col">Target</th></tr></thead><tbody><tr><td>Base</td><td id="joint-b">—</td><td id="target-b">—</td></tr><tr><td>Shoulder</td><td id="joint-s">—</td><td id="target-s">—</td></tr><tr><td>Elbow</td><td id="joint-e">—</td><td id="target-e">—</td></tr><tr><td>Wrist</td><td id="joint-w">—</td><td id="target-w">—</td></tr><tr><td>Hand</td><td id="joint-h">—</td><td id="target-h">—</td></tr></tbody></table>
+        <div class="arm-footer"><button id="arm-observe" type="button" aria-pressed="false">Start feedback</button><p class="section-note">Opening the arm serial connection may reset the controller. Start feedback when it is safe.</p><p class="muted" id="arm-detail">Waiting for controller feedback. Angles are in degrees.</p><p class="muted" id="arm-operation">No recent arm operation.</p></div>
+      </section>
+    </div>
+  </main>
+  <footer class="footer"><span>Lite3 Dev Server / Observation</span><span>Camera frames and device feedback are captured independently.</span></footer>
+</div>
+</body>
+</html>

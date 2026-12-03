@@ -73,7 +73,8 @@ def main():
         assert status.environment == 'dev'
         assert status.dog.simulated and status.arm.simulated
         reader = build_opener(ProxyHandler({}))
-        for path, content in (('/', b'<html'), ('/control', b'Lite3 Dev Server'),
+        for path, content in (('/', b'Observation console'), ('/control', b'Observation console'),
+                              ('/static/console.js', b'/api/diagnostics'),
                               ('/static/dev_client.js', b'DevClient')):
             with reader.open(url.rstrip('/') + path, timeout=2) as response:
                 assert content in response.read(), path

@@ -10,12 +10,10 @@ from urllib.parse import unquote
 if __package__:
     from .application import ControlApplication
     from .build_info import server_build_info
-    from .camera_sources import SOURCE_LABELS
     from .control import ControlError
 else:
     from application import ControlApplication
     from build_info import server_build_info
-    from camera_sources import SOURCE_LABELS
     from control import ControlError
 
 DEFAULT_BIND = "0.0.0.0"
@@ -102,9 +100,12 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/status":
             self._json(200, self.server.application.status())
             return
-        if path == "/control":
-            page = (WEB_DIR / "control.html").read_bytes()
+        if path in ("/", "/control"):
+            page = (WEB_DIR / "console.html").read_bytes()
             self._respond(200, "text/html; charset=utf-8", page)
+            return
+        if path == "/static/console.js":
+            self._respond(200, "application/javascript; charset=utf-8", (WEB_DIR / "console.js").read_bytes())
             return
         if path == "/static/dev_client.js":
             self._respond(200, "application/javascript; charset=utf-8", (WEB_DIR / "dev_client.js").read_bytes())
@@ -125,12 +126,6 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
                 self._camera_frame(frames)
             return
         frames = self.server.frames
-        if path == "/":
-            source_label = SOURCE_LABELS[frames.source]
-            template = (WEB_DIR / "camera.html").read_text(encoding="utf-8")
-            page = template.replace("__SOURCE_LABEL__", source_label).encode()
-            self._respond(200, "text/html; charset=utf-8", page)
-            return
         if path not in ("/healthz", "/snapshot.jpg", "/stream.mjpg", "/sources", "/frame"):
             self._respond(404, "text/plain; charset=utf-8", b"Not found\n")
             return
@@ -170,6 +165,9 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         self.send_header("X-Camera-Kind", kind or "")
         self.send_header("X-Camera-Source-Id", health["source_id"] or "")
         self.send_header("X-Camera-Image-Length", str(len(image)))
+        if health.get("frame_age_s") is not None and health.get("stale_after_s") is not None:
+            self.send_header("X-Camera-Frame-Age-S", str(health["frame_age_s"]))
+            self.send_header("X-Camera-Frame-Max-Age-S", str(health["stale_after_s"]))
         if depth is not None:
             self.send_header("X-Camera-Depth-Width", str(depth[1]))
             self.send_header("X-Camera-Depth-Height", str(depth[2]))
@@ -250,7 +248,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         action = self.path.partition("?")[0][5:]
         allowed = {"control/acquire", "control/heartbeat", "control/release", "control/estop",
                    "control/reset", "dog/stand", "dog/set-speed", "dog/set-autonomous", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
-                   "dog/stop", "arm/jog", "arm/state", "arm/reconnect", "arm/action", "arm/operation",
+                   "dog/stop", "arm/jog", "arm/state", "arm/observe", "arm/reconnect", "arm/action", "arm/operation",
                    "arm/stop", "dog/stand-up", "dog/stand-up-if-not", "dog/lie-down", "dog/lie-down-if-not"}
         if action not in allowed:
             self._json(404, {"error": "Unknown control operation"})
@@ -284,7 +282,12 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
                               parse_constant=reject_constant)
             if not isinstance(body, dict):
                 raise ValueError("Expected a JSON object")
-            result = self.server.application.dispatch(action, body)
+            if action == 'arm/observe':
+                if body:
+                    raise ValueError('This operation takes an empty object')
+                result = self.server.application.observe_arm()
+            else:
+                result = self.server.application.dispatch(action, body)
             self._json(200, result)
         except ControlError as error:
             self._json(CONTROL_ERROR_STATUS[error.code], {"error": str(error), "code": error.code})

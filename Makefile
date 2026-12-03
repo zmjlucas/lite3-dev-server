@@ -29,6 +29,4 @@ browser-client-test:
 	node tests/dev_client_test.js
 
 browser-test:
-	$(PYTHON) -B tests/camera_browser_smoke.py $(if $(BROWSER),--browser "$(BROWSER)")
-	$(PYTHON) -B tests/camera_sources_browser_smoke.py $(if $(BROWSER),--browser "$(BROWSER)")
-	$(PYTHON) -B tests/dev_browser_smoke.py $(if $(BROWSER),--browser "$(BROWSER)")
+	$(PYTHON) -B tests/console_browser_smoke.py $(if $(BROWSER),--browser "$(BROWSER)")
