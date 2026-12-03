@@ -255,7 +255,8 @@ OBSERVER = r"""
     await until(() => $('dog-action-start').disabled && $('dog-feedback').textContent.includes('过期'), 'stale feedback blocks action');
     assert($('dog-feedback').textContent.includes('fixture stale feedback'), 'feedback reason remains visible');
     await fetch('/test/dog-feedback', {method: 'POST', body: JSON.stringify({scenario: 'measured'})});
-    await until(() => $('dog-feedback').textContent.includes('实测'), 'measured feedback restored');
+    await until(() => !$('dog-action-start').disabled && $('dog-feedback').textContent.includes('新鲜'),
+      'fresh measured feedback restored');
     const cancellations = [
       ['turn_left', 0.2, () => window.dispatchEvent(new Event('blur'))],
       ['backward', undefined, () => {
