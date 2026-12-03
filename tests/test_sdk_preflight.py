@@ -31,14 +31,14 @@ class ServiceEndpoint:
 class GuardedClientTests(unittest.TestCase):
     def setUp(self):
         self.clock = TestClock()
-        self.service = control.ControlService(environment='dev', simulate=True, clock=self.clock)
+        self.service = control.ControlService(environment='dev', dog_host='127.0.0.1', clock=self.clock)
         self.addCleanup(self.service.close)
         self.endpoint = ServiceEndpoint(self.service)
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def client(self, target='simulation'):
+    def client(self, target='hardware'):
         return sdk.DevClient('http://127.0.0.1:8080', target=target)
 
     def prepare(self, client):
@@ -54,11 +54,16 @@ class GuardedClientTests(unittest.TestCase):
         status = client.acquire('preflight-feedback').status
         feedback = replace(status.dog.feedback, motion_ready=False, gait_state=0)
         dog = replace(status.dog, phase='ready', raw_velocity_ready=True, feedback=feedback)
-        decision = sdk.check_preflight(replace(status, dog=dog), 'dog/velocity', 'simulation', owns_lease=True)
+        decision = sdk.check_preflight(replace(status, dog=dog), 'dog/velocity', 'hardware', owns_lease=True)
         self.assertFalse(decision.ok)
         self.assertIn('dog_not_ready', [reason.code for reason in decision.reasons])
 
     def test_target_mismatch_preflight_and_acquire_never_submit_control(self):
+        def wrong_transport(action, value):
+            if action == 'status':
+                value['dog']['simulated'] = True
+            return value
+        self.endpoint.transform = wrong_transport
         client = self.client('hardware')
         result = client.preflight('acquire')
         self.assertFalse(result.ok)
@@ -69,6 +74,20 @@ class GuardedClientTests(unittest.TestCase):
         self.assertIsNone(error.exception.code)
         self.assertEqual(self.endpoint.calls, [('status', None), ('status', None)])
         self.assertIsNone(client.lease)
+        for component in ('dog', 'arm', 'feedback'):
+            with self.subTest(component=component):
+                def wrong_default_transport(action, value):
+                    if action == 'status':
+                        source = value['dog']['feedback'] if component == 'feedback' else value[component]
+                        source['simulated'] = True
+                    return value
+                self.endpoint.transform = wrong_default_transport
+                self.endpoint.calls.clear()
+                default_client = self.client(None)
+                with self.assertRaises(sdk.DevClientError):
+                    default_client.acquire()
+                self.assertEqual(self.endpoint.calls, [('status', None)])
+                self.assertIsNone(default_client.lease)
 
 
 if __name__ == '__main__':

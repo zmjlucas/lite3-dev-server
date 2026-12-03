@@ -34,9 +34,7 @@ class DeployOutputTests(unittest.TestCase):
             import time
 
             build = 'sha256:' + 'a' * 64
-            if '--dry-run' in sys.argv:
-                print('planned ssh command')
-            elif sys.argv[1] == 'deploy':
+            if sys.argv[1] == 'deploy':
                 subprocess.run(['ssh', 'robot', 'example-remote'], check=True)
                 subprocess.run(['scp', 'local file', 'robot:destination'], check=True)
                 print('Installing the dev server boot service requires sudo on the perception host.', flush=True)
@@ -221,14 +219,6 @@ class DeployOutputTests(unittest.TestCase):
         self.assertIn('Deployed build: sha256:', result.stdout)
         self.assertIn('HTTP ready on port 8080:\n       environment=dist\n', result.stdout)
         self.assertIn('Deployment succeeded.', result.stdout)
-
-    def test_verbose_dry_run_traces_only_executed_commands(self):
-        result = self.run_deploy('--dry-run', '--verbose')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('[command] ' + str(self.bin / 'git') + ' clone', result.stderr)
-        self.assertIn('planned ssh command', result.stdout)
-        self.assertNotIn('[command] ' + str(self.bin / 'ssh'), result.stdout + result.stderr)
-        self.assertNotIn('[command] ' + str(self.bin / 'scp'), result.stdout + result.stderr)
 
     def test_verbose_includes_legacy_service_stop_when_needed(self):
         result = self.run_deploy('--verbose', env=dict(self.env, LEGACY_ACTIVE='1'))

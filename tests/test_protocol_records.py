@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
 from lite3_dev_server import api, _records, _wire
 from tests.test_dev_client import Endpoint, HttpResponse, arm_operation, control_status
-from tests.test_control import TestClock, prepare_dog
+from tests.test_control import TestClock, DatagramSink, hardware_service, prepare_dog
 from src.control import ControlService
 from src.camera import CaptureController
 
@@ -37,7 +37,6 @@ class ProtocolRecordTests(unittest.TestCase):
             (_wire.ArmStatus, api.ArmStatus),
             (_wire.ArmCapabilities, api.ArmCapabilities),
             (_wire.ArmDiagnosticOperation, api.ArmDiagnosticOperation),
-            (_wire.SimulatedArmOperation, api.SimulatedArmOperation),
             (_wire.ArmHardwareOperation, api.ArmHardwareOperation),
             (_wire.ArmSample, api.ArmSample),
             (_wire.ArmCachedFeedback, api.ArmCachedFeedback),
@@ -239,7 +238,7 @@ class ProtocolRecordTests(unittest.TestCase):
         status = _records.from_wire(api.ControlStatus, _records.control_status(wire))
         for name in ('turn_left', 'turn_right'):
             with self.subTest(name=name):
-                result = sdk.check_preflight(status, 'dog/action', 'simulation', owns_lease=True,
+                result = sdk.check_preflight(status, 'dog/action', 'hardware', owns_lease=True,
                                              parameters=sdk.DogAction(name))
                 self.assertTrue(result.ok, result.reasons)
 
@@ -279,7 +278,7 @@ class ProtocolRecordTests(unittest.TestCase):
                 self.assertFalse(hasattr(sdk, name))
                 self.assertFalse(hasattr(api, name))
 
-    def test_shared_dog_requests_match_sdk_and_simulated_server(self):
+    def test_shared_dog_requests_match_sdk_and_control_service(self):
         fixture = json.loads((Path(__file__).parent / 'fixtures/protocol_contract.json').read_text())
         for action in fixture['dog_actions']:
             with self.subTest(name=action['name']):
@@ -293,13 +292,14 @@ class ProtocolRecordTests(unittest.TestCase):
                                  action['wire'])
 
                 clock = TestClock()
-                service = ControlService(clock=clock, environment='dev', simulate=True)
+                service = hardware_service(clock)
                 try:
-                    lease = service.dispatch('control/acquire', {'owner': 'contract-test'})['lease']
-                    prepare_dog(service, clock, lease)
-                    status = service.dispatch('dog/action', dict(action['wire'], lease=lease, seq=2))
-                    self.assertEqual(status['dog']['action']['name'], action['name'])
-                    self.assertEqual(status['dog']['action']['phase'], 'running')
+                    with patch('src.control.socket.socket', return_value=DatagramSink()):
+                        lease = service.dispatch('control/acquire', {'owner': 'contract-test'})['lease']
+                        prepare_dog(service, clock, lease)
+                        status = service.dispatch('dog/action', dict(action['wire'], lease=lease, seq=2))
+                        self.assertEqual(status['dog']['action']['name'], action['name'])
+                        self.assertEqual(status['dog']['action']['phase'], 'running')
                 finally:
                     service.close()
 

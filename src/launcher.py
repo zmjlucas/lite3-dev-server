@@ -192,19 +192,11 @@ def existing_session_options():
                                  text=True, timeout=2)
         match = re.search(r"OpenSSH(?:_for_Windows)?_(\d+)\.(\d+)", version.stdout)
     except (OSError, subprocess.TimeoutExpired):
-        match = None  # Dry runs remain usable before installing OpenSSH.
+        match = None
     # Older clients have no config setting for backgrounding. Preserve the user's IgnoreUnknown rules.
     if match is None or (int(match[1]), int(match[2])) >= (8, 7):
         options.extend(["-o", "ForkAfterAuthentication=no"])
     return options
-
-
-def show_command(command, file=None):
-    if sys.platform == "win32":
-        # PowerShell 5.1 and 7 differ in native quoting. Show exact argv without promising replay.
-        print("Command argv (JSON, inspection only): " + json.dumps(command), file=file, flush=True)
-    else:
-        print(" ".join(shlex.quote(arg) for arg in command), file=file, flush=True)
 
 
 def ros_script(args):
@@ -245,8 +237,6 @@ def camera_options(args):
 
 def control_options(args):
     values = []
-    if getattr(args, "simulate", False):
-        values.append("--simulate")
     for name in ("control_mode", "dog_host", "dog_state_port", "dog_state_interface",
                  "arm_device", "arm_host"):
         value = getattr(args, name, None)
@@ -363,7 +353,7 @@ def deploy(args, jump):
             staged.write_bytes(content)
             if os.name != "nt":
                 staged.chmod(0o600)
-            sources.append((path if args.dry_run else staged, destination))
+            sources.append((staged, destination))
         manifest = Path(directory) / '_build.json'
         build = write_deployment_manifest(SERVER.parent, manifest, captured)
         # Install provenance immediately before replacing the entry point.
@@ -379,13 +369,10 @@ def deploy(args, jump):
         commands.append(["ssh"] + ssh_options(jump) + ["-tt", args.target,
                         remote_shell("install_service.sh", installer, *options)])
         for command in commands:
-            if args.dry_run:
-                show_command(command)
-            else:
-                code = subprocess.call(command)
-                if code:
-                    return code
-        print("{} build: {}".format("Planned" if args.dry_run else "Deployed", build.build_id), flush=True)
+            code = subprocess.call(command)
+            if code:
+                return code
+        print("Deployed build: {}".format(build.build_id), flush=True)
     return 0
 
 
@@ -396,9 +383,6 @@ def service(args, jump):
         options.extend(["--expect-build", args.expect_build])
     command = ["ssh"] + ssh_options(jump) + ["-tt", args.target,
                remote_shell("manage_service.sh", remote_source("manage_service.py"), *options)]
-    if args.dry_run:
-        show_command(command)
-        return 0
     return subprocess.call(command)
 
 
@@ -559,8 +543,6 @@ def parser():
                              help="set the SSH jump host, e.g. ysc@192.168.2.1 (default: automatic selection on macOS for 192.168.1.*)")
         routing.add_argument("--direct", action="store_true",
                              help="use the existing SSH configuration without automatic route selection")
-        command.add_argument("--dry-run", action="store_true",
-                             help="print commands without a connection. The launcher can read local routes and the SSH version.")
         if name == 'doctor':
             command.add_argument('--remote-port', type=bounded_int(1, 65535), default=8080,
                                  help='running service HTTP port to inspect (default: 8080)')
@@ -599,8 +581,6 @@ def parser():
             command.add_argument("--quality", type=bounded_int(1, 95))
             command.add_argument("--env", choices=("dev", "dist"),
                                  help="project environment (default: dist; native backends only)")
-            command.add_argument("--simulate", action="store_true",
-                                 help="simulate robot control in the dev environment")
             command.add_argument("--control-mode", choices=("disabled", "readonly", "hardware"),
                                  help="control permission (default: hardware)")
             command.add_argument("--dog-host", help="motion host IPv4 (server default: 192.168.1.120, UDP port 43893)")
@@ -622,7 +602,7 @@ def main(argv=None):
     if args.command == "view":
         if existing_only:
             launch_options = ("backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
-                              "width", "height", "fps", "quality", "env", "simulate", "control_mode",
+                              "width", "height", "fps", "quality", "env", "control_mode",
                               "dog_host", "dog_state_port", "dog_state_interface", "arm_device", "arm_host")
             supplied = ["--" + name.replace("_", "-") for name in launch_options
                         if getattr(args, name) is not None and getattr(args, name) is not False]
@@ -644,8 +624,6 @@ def main(argv=None):
                 cli.error("--wide-angle-host requires --backend realsense or v4l2")
         if args.backend == "ros" and (control_options(args) or args.env is not None or getattr(args, "console", False)):
             cli.error("Robot control and --console require a native backend (use --backend none without cameras)")
-        if args.simulate and (args.env != "dev" or (args.control_mode or "hardware") != "hardware"):
-            cli.error("--simulate requires --env dev and --control-mode hardware")
         if args.backend == "ros" and any((args.width, args.height, args.fps, args.quality)):
             cli.error("--width, --height, --fps, and --quality require --backend realsense or v4l2")
         if args.backend != "realsense" and (args.depth or args.serial):
@@ -663,9 +641,6 @@ def main(argv=None):
         if args.command == "doctor":
             diagnostic = doctor_script(args)
             command = ssh_command(args.target, diagnostic, jump)
-            if args.dry_run:
-                show_command(command)
-                return 0
             return subprocess.call(command)
         if args.command == "deploy":
             return deploy(args, jump)
@@ -682,23 +657,15 @@ def main(argv=None):
                    args.target]
         if not existing_only:
             command.append(ros_script(args) if args.backend == "ros" else real_script(args))
-        if args.dry_run:
-            if args.url_only:
-                show_command(command, file=sys.stderr)
-                print(url)
-            else:
-                show_command(command)
-                print("Viewer: " + url)
-            return 0
         if existing_only:
             return run_foreground(command, url, not (args.no_open or args.url_only), existing_only=True,
                                   url_only=args.url_only, wait_timeout=args.wait_timeout or 15)
         expected_identity = None
         if args.backend != "ros":
             expected_identity = {"X-Lite3-Environment": args.env or "dist",
-                                 "X-Lite3-Simulated": "true" if args.simulate else "false",
+                                 "X-Lite3-Simulated": "false",
                                  "X-Lite3-Control-Mode": args.control_mode or "hardware",
-                                 "X-Lite3-Arm-Diagnostics": "true" if not args.simulate and (args.control_mode or "hardware") == "hardware" else "false"}
+                                 "X-Lite3-Arm-Diagnostics": "true" if (args.control_mode or "hardware") == "hardware" else "false"}
         return run_foreground(command, url, not args.no_open, native=args.backend != "ros",
                               expected_identity=expected_identity)
     except KeyboardInterrupt:

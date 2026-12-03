@@ -38,11 +38,11 @@ class DeployBranchTests(unittest.TestCase):
         run_git('symbolic-ref', 'HEAD', 'refs/heads/main')
         launcher = self.repository / 'src' / 'launcher.py'
         launcher.parent.mkdir()
-        launcher.write_text("print('MAIN BRANCH LAUNCHER')\n", encoding='utf-8')
+        launcher.write_text("print('MAIN BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
         run_git('add', 'src/launcher.py')
         run_git('commit', '--quiet', '-m', 'main launcher')
         run_git('checkout', '--quiet', '-b', 'feature/field-test')
-        launcher.write_text("print('FEATURE BRANCH LAUNCHER')\n", encoding='utf-8')
+        launcher.write_text("print('FEATURE BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
         run_git('commit', '--quiet', '-am', 'feature launcher')
 
         for name in ('ssh', 'scp'):
@@ -50,9 +50,15 @@ class DeployBranchTests(unittest.TestCase):
             executable.write_text(
                 '#!/usr/bin/env python3\n'
                 'import os, sys\n'
-                "if '-O' not in sys.argv[1:]:\n"
-                "    open(os.environ['FAKE_SSH_LOG'], 'a').write('contact\\n')\n"
-                'sys.exit(1)\n', encoding='utf-8')
+                "if '-O' in sys.argv[1:]:\n"
+                '    sys.exit(1)\n'
+                "open(os.environ['FAKE_SSH_LOG'], 'a').write('contact\\n')\n"
+                "if sys.argv[-1] == 'python3 - idle':\n"
+                "    print('Robot control is idle.')\n"
+                "elif sys.argv[-1] == 'python3 - backup':\n"
+                "    print('null')\n"
+                "elif sys.argv[-1].startswith('systemctl show'):\n"
+                "    print('inactive')\n", encoding='utf-8')
             executable.chmod(0o755)
 
     def run_deploy(self, *args):
@@ -64,14 +70,14 @@ class DeployBranchTests(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
 
     def test_defaults_to_main_even_when_repository_head_differs(self):
-        result = self.run_deploy('--dry-run')
+        result = self.run_deploy()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('MAIN BRANCH LAUNCHER', result.stdout)
         self.assertNotIn('FEATURE BRANCH LAUNCHER', result.stdout)
         self.assertIn('@main', result.stdout)
 
     def test_uses_the_selected_branch(self):
-        result = self.run_deploy('--dry-run', '--branch', 'feature/field-test')
+        result = self.run_deploy('--branch', 'feature/field-test')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('FEATURE BRANCH LAUNCHER', result.stdout)
         self.assertNotIn('MAIN BRANCH LAUNCHER', result.stdout)

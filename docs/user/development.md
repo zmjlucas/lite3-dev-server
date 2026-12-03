@@ -5,7 +5,7 @@
 | Path | Contents |
 | --- | --- |
 | `src/lite3_dev_server/` | Public Python SDK, records, validation, and clients. |
-| `src/` | Service, control, camera, deployment, and simulation modules. |
+| `src/` | Service, control, camera, and deployment modules. |
 | `src/remote/` | Helpers used on the robot host. |
 | `src/web/` | Browser assets and the browser HTTP client. |
 | `tests/` | Unit tests, integration tests, and browser tests. |
@@ -56,16 +56,8 @@ Run the syntax checks and offline test suite from the repository root:
 
     This command omits the Bash syntax check. Add `--shell` if Bash is installed and you want that check.
 
-For local work with the simulated service, run:
-
-```bash
-lite3-sim --port 8080
-```
-
-The simulator uses a local address. A robot or camera is not necessary. The `lite3_dev_server_tools.testing.simulated_server` context can start a temporary service in Python tests.
-
 !!! note "Test scope"
-    Offline tests use simulated transport and test data. Use a different record for hardware results.
+    Offline tests use controlled device boundaries and test data. Record hardware results separately.
 
 ## Browser tests
 

@@ -70,11 +70,11 @@ class ArmLimitTests(unittest.TestCase):
             sdk.validate_arm_jog('elbow', 2, speed=360, position_deg=sdk.ArmPosition(0, 0, 89, 0, 0))
 
     def test_service_rejects_invalid_requests_without_consuming_sequence(self):
-        clock = TestClock()
-        service = ControlService(environment='dev', simulate=True, clock=clock)
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        service = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
         self.addCleanup(service.close)
         lease = service.dispatch('control/acquire', {'owner': 'bounds'})['lease']
-        before = service.status()['arm']['position_deg']
         for joint, bound in (('b', 180), ('s', 90), ('e', 90), ('w', 90), ('h', 45)):
             for target in (-bound - .01, bound + .01):
                 with self.subTest(joint=joint, target=target):
@@ -85,16 +85,18 @@ class ArmLimitTests(unittest.TestCase):
             with self.assertRaises(ControlError):
                 service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {'b': 0},
                                                 'duration': 1, 'speed': speed})
-        self.assertEqual(service.status()['arm']['position_deg'], before)
-        service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {'b': 180},
-                                        'duration': 1, 'speed': 0})
-        clock.advance(1)
-        service._tick()
-        with self.assertRaises(ControlError):
-            service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b', 'delta': 1, 'speed': 360})
-        self.assertEqual(service.status()['arm']['position_deg']['b'], 180)
-        result = service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b', 'delta': -1, 'speed': 0})
-        self.assertEqual(result['arm']['position_deg']['b'], 179)
+        self.assertEqual(transport.targets, [])
+        with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+            status = service.dispatch('arm/action', {'lease': lease, 'seq': 1,
+                'targets': dict(b=180, s=0, e=0, w=0, h=0), 'duration': .01, 'speed': 0})
+            operation = status['arm']['hardware_operation']
+            self.assertEqual(finish(gateway, operation)['phase'], 'completed')
+            with self.assertRaises(ControlError):
+                service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b', 'delta': 1, 'speed': 360})
+            status = service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b',
+                                                   'delta': -1, 'speed': 360, 'acceleration': 100000})
+            self.assertEqual(finish(gateway, status['arm']['hardware_operation'])['phase'], 'completed')
+        self.assertEqual(transport.targets[-1][0]['b'], 179)
 
     def test_worker_checks_complete_targets_and_speed_at_inclusive_bounds(self):
         for joint, bound in (('b', 180), ('s', 90), ('e', 90), ('w', 90), ('h', 45)):
@@ -164,22 +166,6 @@ class ArmLimitTests(unittest.TestCase):
             clock.now += 1
             self.assertEqual(finish(gateway, action)['phase'], 'completed')
 
-    def test_simulation_preserves_a_stationary_joint_at_the_limit(self):
-        clock = TestClock()
-        clock.now = -1
-        service = ControlService(environment='dev', simulate=True, clock=clock)
-        self.addCleanup(service.close)
-        lease = service.dispatch('control/acquire', {'owner': 'boundary'})['lease']
-        service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {'s': 90}, 'duration': 1})
-        clock.advance(1)
-        service._tick()
-        service.dispatch('arm/action', {'lease': lease, 'seq': 2, 'targets': {'b': 10}, 'duration': 1})
-        clock.advance(.0013)
-        service._tick()
-        self.assertEqual(service.status()['arm']['position_deg']['s'], 90)
-        service.dispatch('arm/stop', {'lease': lease})
-        lease = service.dispatch('control/acquire', {'owner': 'next'})['lease']
-        service.dispatch('arm/jog', {'lease': lease, 'seq': 1, 'joint': 's', 'delta': 0, 'speed': 1})
 
 
 if __name__ == '__main__':

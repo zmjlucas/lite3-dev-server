@@ -28,7 +28,7 @@ def posture_source(feedback, destination=None):
     The standalone deployed server has no SDK dependency. Keep the SDK's
     read-only preflight equivalent to this authoritative direction check.
     """
-    if not feedback['fresh'] or not (feedback['observed'] or feedback['simulated']):
+    if not feedback['fresh'] or not feedback['observed'] or feedback['simulated']:
         return None
     posture = feedback.get('posture', 'unknown')
     if posture in ('lying', 'standing'):

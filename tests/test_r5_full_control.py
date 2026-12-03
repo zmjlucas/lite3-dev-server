@@ -53,6 +53,18 @@ def finish(gateway, operation, timeout=3):
     raise AssertionError('operation did not finish')
 
 
+def initialized_gateway():
+    transport = FakeTransport()
+    transport.position = dict.fromkeys('bsewh', 0.)
+    gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+    with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+        initial = gateway.action(dict.fromkeys('bsewh', 0.), .001, time.monotonic() + 2)
+        if finish(gateway, initial)['phase'] != 'completed':
+            gateway.close()
+            raise AssertionError('Initial arm target was not acknowledged')
+    return gateway, transport
+
+
 class R5HardwareTests(unittest.TestCase):
     def setUp(self):
         interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)

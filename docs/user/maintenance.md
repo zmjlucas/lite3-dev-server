@@ -4,7 +4,7 @@
 
 SDK classes and type aliases use `PascalCase`. Functions and methods use `snake_case`; constants use uppercase names. Public structured inputs and results use dataclasses such as `ArmTargets` and `ActionResult`.
 
-The SDK release is in `VERSION`. This checkout uses SDK version `0.6.0` and control protocol `3`. Keep the SDK and service compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
+The SDK release is in `VERSION`. This checkout uses SDK version `0.7.0` and control protocol `3`. Keep the SDK and service compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
 
 ## Change a robot action
 
@@ -29,7 +29,7 @@ python -c "import lite3_dev_server as sdk; print(sdk.__version__); print(sdk.BUI
 The service returns release and build headers. To read them through the default local tunnel:
 
 ```bash
-curl -sS -D - -o /dev/null http://127.0.0.1:18080/api/status
+curl -sS -D - -o /dev/null http://192.168.1.103:8080/api/status
 ```
 
 The SDK package and the deployed service have separate build identifiers. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the fields and release steps.

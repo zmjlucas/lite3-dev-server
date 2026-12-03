@@ -23,7 +23,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
     ``parameters=None`` checks readiness; a mapping also checks request values.
     """
     if target not in get_args(TargetTransport):
-        raise ValueError('target must be simulation or hardware')
+        raise ValueError('target must be hardware')
     if operation not in get_args(MotionOperation):
         raise ValueError('Unsupported preflight operation')
     if not isinstance(owns_lease, bool):
@@ -36,8 +36,6 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
 
     if status['mode'] != 'hardware':
         block('control_' + status['mode'], 'Control mode is ' + status['mode'])
-    if target == 'simulation' and status['environment'] != 'dev':
-        block('environment_mismatch', 'Simulation requires the dev environment')
     if status['estop']:
         block('estop_latched', 'Software emergency stop is latched; inspect status and reset explicitly')
     dog, arm = status['dog'], status['arm']
@@ -46,7 +44,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
     devices = ('dog', 'arm') if operation == 'acquire' else (operation.split('/')[0],)
     for device in devices:
         simulated = dog['simulated'] if device == 'dog' else arm['simulated']
-        if simulated != (target == 'simulation'):
+        if simulated:
             block('transport_mismatch', '{} transport does not match {}'.format(device, target))
 
     if operation == 'acquire' and not owns_lease:
@@ -74,9 +72,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
             feedback = dog['feedback']
             posture = feedback.get('posture', 'unknown')
             destination = 'lying' if operation.startswith('dog/lie-down') else 'standing'
-            if (posture_source(feedback, destination) is None or
-                    feedback['simulated'] != (target == 'simulation') or
-                    feedback['observed'] != (target == 'hardware')):
+            if posture_source(feedback, destination) is None:
                 block('feedback_unavailable', 'Fresh stationary posture feedback is required')
             if posture == destination and not operation.endswith('-if-not'):
                 hint = 'lie_down_if_not' if destination == 'lying' else 'stand_up_if_not'
@@ -98,24 +94,24 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                     or not any(name in caps['actions'] for name in get_args(DogActionName))):
                 block('capability_unavailable', 'Timed dog actions or their limits are unavailable')
             feedback = dog['feedback']
-            if feedback['simulated'] != (target == 'simulation'):
+            if feedback['simulated']:
                 block('transport_mismatch', 'Dog feedback transport does not match ' + target)
             if (not feedback['fresh'] or not feedback['standing'] or not feedback['motion_ready']
-                    or feedback['observed'] != (target == 'hardware')):
+                    or not feedback['observed']):
                 block('feedback_unavailable', feedback['reason'] or 'Fresh stable standing feedback is required')
     else:
         if operation == 'arm/action':
-            if not arm['motion_enabled'] or (target == 'hardware' and arm.get('capabilities') is None):
+            if not arm['motion_enabled'] or arm.get('capabilities') is None:
                 block('capability_unavailable', arm['reason'] or 'Arm target actions are unavailable')
             action_caps = arm.get('capabilities')
-            if target == 'hardware' and action_caps is not None and 'max_delta_deg' in action_caps:
+            if action_caps is not None and 'max_delta_deg' in action_caps:
                 block('capability_unavailable', 'This server only supports arm diagnostics')
         else:
             arm_caps = arm.get('capabilities')
-            if (not arm['motion_enabled'] or (target == 'hardware' and arm_caps is None)
+            if (not arm['motion_enabled'] or arm_caps is None
                     or (arm_caps is not None and not arm_caps['joints'])):
                 block('capability_unavailable', arm['reason'] or 'Arm jog capability is unavailable')
-        if target == 'hardware' and arm.get('targets_initialized') is False:
+        if arm.get('targets_initialized') is False:
             targets = parameters.get('targets') if parameters is not None else None
             if operation == 'arm/jog' or (parameters is not None and
                     (not isinstance(targets, dict) or set(targets) != set('bsewh'))):

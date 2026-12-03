@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from src import control, dog_state
-from tests.test_control import TestClock, DatagramSink, prepare_dog
+from tests.test_control import TestClock, DatagramSink, prepare_dog, hardware_service
 from tests.test_dog_state import state_packet
 
 
@@ -190,7 +190,7 @@ class DogSpeedTests(unittest.TestCase):
         for stop in ('dog/stop', 'expiry'):
             with self.subTest(stop=stop):
                 clock = TestClock()
-                service = control.ControlService(clock=clock, environment='dev', simulate=True)
+                service = hardware_service(clock)
                 self.addCleanup(service.close)
                 lease = service.dispatch('control/acquire', {'owner': 'test'})['lease']
                 prepare_dog(service, clock, lease)

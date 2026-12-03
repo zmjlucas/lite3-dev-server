@@ -28,12 +28,15 @@ class DevDeployTests(unittest.TestCase):
         host = "ysc@192.168.1.103"
         for action in ("view", "deploy"):
             with self.subTest(action=action), contextlib.redirect_stdout(io.StringIO()):
-                with patch.object(client, "show_command") as printed:
-                    self.assertEqual(client.main([action, "robot", "--backend", "none", "--direct", "--dry-run",
+                with patch.object(client.subprocess, "call", return_value=0) as called, \
+                        patch.object(client, "run_foreground", return_value=0) as foreground:
+                    self.assertEqual(client.main([action, "robot", "--backend", "none", "--direct",
                                                   "--env", "dev", "--control-mode", "hardware",
                                                   "--arm-host", host]), 0)
-                remote = shlex.split(printed.call_args[0][0][-1])
+                command = foreground.call_args[0][0] if action == "view" else called.call_args[0][0]
+                remote = shlex.split(command[-1])
                 self.assertEqual(remote[-4:], ["--control-mode", "hardware", "--arm-host", host])
+
 
 
 if __name__ == '__main__':

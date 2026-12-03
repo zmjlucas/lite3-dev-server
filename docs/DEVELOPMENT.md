@@ -2,36 +2,34 @@
 
 Share cameras and bounded robot communications through one development service. The browser console displays robot and camera feedback. The Python SDK provides Lite3 and R5 operations. RealSense/V4L2 camera streaming and existing SSH workflows remain supported; ROS mode remains camera-only.
 
-Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. `--env dev --simulate` enables offline development. R5 feedback includes five joint angles; physical stopping remains unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
+Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. R5 feedback includes five joint angles; physical stopping remains unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
 
 Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later. Python 3.8 also installs `typing_extensions` for range annotations. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
 
 Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
-Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. For example, start a temporary local simulation and run an action:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. For example, connect to the robot service and run an action:
 
 ```python
 import asyncio
 from lite3_dev_server import AsyncManagedClient, DogAction
-from lite3_dev_server_tools.testing import simulated_server
 
-async def main(url):
-    async with AsyncManagedClient(url) as robot:
+async def main():
+    async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
         result = await robot.run(DogAction('forward', duration=1.0))
         if result.phase != 'completed':
             raise RuntimeError((result.phase, result.reason))
 
-with simulated_server() as url:
-    asyncio.run(main(url))
+asyncio.run(main())
 ```
 
 Managed sequences require `policy='completed_only'` and stop on any other outcome, including `commanded_unverified`. Multi-step sequences hold one lease; consecutive dog actions are scheduled together on the server for continuous transitions. The server must advertise `dog.capabilities.max_sequence_actions` for a multi-step sequence containing dog actions. A dog's stop instruction sequence finishes before the client reports `completed`. Completion describes the software lifecycle; physical stopping remains unverified. Cancelling an awaiting Task requests lease-scoped cleanup and waits for it before propagating `CancelledError`. [Async actions, sequences and cancellation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#managed-actions-and-sequences)
 
 `ManagedClient` remains available for synchronous callers. `DevClient` exposes each HTTP operation for explicit lifecycle control. [Synchronous compatibility](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#synchronous-compatibility) · [Low-level SDK](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control)
 
-Select `DevClient(url, target="simulation")` or `target="hardware"` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
+Select `DevClient(url, target="hardware")` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
 
-Installation provides `lite3-control` (or `python -m lite3_dev_server`). Run `lite3-control --help` for commands, or `lite3-control --url http://127.0.0.1:8080` to query status. Motion requires an explicit `--transport simulated|real` and the complete `--execute` flag. `--dry-run` validates and prints requests offline. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
+Installation provides `lite3-control` (or `python -m lite3_dev_server`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion requires an explicit `--transport real` and the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
 The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with speed and duration. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
@@ -41,20 +39,21 @@ Use `await robot.set_autonomous(True)` or `await robot.set_autonomous(False)` to
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-`arm_action(targets, duration)` accepts absolute joint targets in simulation and hardware mode. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#simulated-arm-actions-and-waiting).
+`arm_action(targets, duration)` accepts absolute joint targets. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#arm-actions-and-waiting).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 
-The launcher, simulation and tests use the Python standard library. The same distribution includes `lite3-sim`, `lite3-launcher`, and the `lite3_dev_server_tools.testing` module. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
+The launcher and tests use the Python standard library. The distribution includes `lite3-launcher`. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
 
 The RealSense/V4L2 viewer has a **Source** dropdown for the Lite3's D435i RGB camera and arm-mounted **SXW USB Camera**. It discovers their usable `/dev/videoN` capture nodes and labels each camera. Add `--wide-angle-host IPV4` to enable the motion host's vendor RTSP stream as a third source. A console source choice applies only to that page. The shared stream selection stays unchanged. See [camera selection](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources) and [wide-angle setup](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#enable-the-lite3-wide-angle-camera).
 
 ## Quick start
 
-Install the tools from this checkout, then open the console through an SSH tunnel:
+Connect the computer to the robot network. Install the tools from this checkout, deploy the service, then open the console through an SSH tunnel:
 
 ```bash
 python -m pip install '.[tools]'
+lite3-launcher deploy ysc@192.168.1.103 --direct
 lite3-launcher view ysc@192.168.1.103 --existing-only --console
 ```
 
@@ -69,8 +68,6 @@ The wheel includes the server modules, remote scripts and browser assets. The `t
 | `python -m pip install '.[realsense]'` | NumPy, OpenCV and pyrealsense2 for RealSense capture |
 
 Select hardware packages on the capture or serial host. They must support that host's architecture, Python version and vendor SDK. Device-specific vendor installation can still be required. OpenSSH, systemd, camera drivers and the wide-angle camera's FFmpeg executable are system dependencies. The standalone deployment bundle retains support for Python 3.6 devices; installing the Python distribution requires Python 3.8 or later.
-
-For Python integration tests, use `from lite3_dev_server_tools.testing import simulated_server`. The context yields a ready HTTP URL and reaps its child process on exit. See the [simulation test example](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#simulation-in-python-tests).
 
 Use these default robot connection values in code and examples:
 
@@ -135,7 +132,7 @@ Camera dependencies must match the device architecture, Python version, and vend
 
 On macOS, `doctor`, `deploy`, `service`, and `view` read local routes and Wi-Fi interfaces to select a path to `192.168.1.*` targets. If the target route uses robot Wi-Fi, the launcher connects directly. If the target route uses another interface or gateway, the launcher checks for a direct Wi-Fi link to `192.168.2.1`. If that link is available, the launcher uses `192.168.2.1` as an SSH jump host. When the phone and robot subnets overlap, the launcher uses robot Wi-Fi. The same commands work with robot Wi-Fi alone or with a phone USB hotspot, without changes to system routes.
 
-To select a jump host manually, use `--jump ysc@192.168.2.1`. To use your existing SSH configuration without automatic route selection, use `--direct`. The `--dry-run` option reads local routes and prints the selected path and commands. It does not connect to the robot.
+To select a jump host manually, use `--jump ysc@192.168.2.1`. To use your existing SSH configuration without automatic route selection, use `--direct`.
 
 Automatic selection applies only on macOS when the target is an explicit IPv4 address in `192.168.1.*`. SSH aliases, other subnets, and other operating systems use the existing SSH configuration. After a network change, run the command again. The `deploy` command uploads the server, control modules, arm helper and viewer pages to `~/lite3-dev-server/` and installs/enables the systemd service `lite3-dev-server.service`. The remote host needs systemd and root or sudo access; sudo can prompt in the SSH terminal.
 
@@ -151,13 +148,13 @@ python3 src/launcher.py service restart ysc@192.168.1.103
 python3 src/launcher.py service restart ysc@192.168.1.103 --expect-build sha256:YOUR_DEPLOYED_DIGEST
 ```
 
-These commands support `--jump`, `--direct`, and `--dry-run`, with the usual SSH/sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and HTTP readiness, including `--backend none` deployments. It reports active legacy services and conflicting listeners for the operator to resolve. Deployment preserves the running process; restart interrupts its viewers and control sessions.
+These commands support `--jump` and `--direct`, with the usual SSH/sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and HTTP readiness, including `--backend none` deployments. It reports active legacy services and conflicting listeners for the operator to resolve. Deployment preserves the running process; restart interrupts its viewers and control sessions.
 
 On Windows with robot Wi-Fi and a phone USB hotspot connected together, select the robot gateway explicitly if the direct route goes through the phone: `py -3 src/launcher.py view ysc@192.168.1.103 --jump ysc@192.168.2.1`. Use the same `--jump` option for `doctor`, `deploy`, and `service`. Windows automatic route detection is not implemented.
 
 The native RealSense/V4L2 server trusts the local network and listens on `0.0.0.0:8080` by default. Open `http://192.168.1.103:8080/` directly from any reachable LAN device, or use `view` for an SSH tunnel at `http://127.0.0.1:18080/`. All camera and control endpoints are available to clients on the trusted LAN. The local tunnel still binds to `127.0.0.1`.
 
-Multiple clients can run `view` against the same native server and remote port. Clients reuse a control-capable listener when its environment, simulation setting, control mode and arm capability match the request. If no server is listening, the first client starts a detached shared server. **Ctrl+C closes that client's tunnel. The native server keeps running**, even after all clients disconnect. The default stream has a shared camera selection. The console and named SDK reads can use other sources. Options such as `--depth`, `--device`, and resolution on `view` only apply when starting a new detached server. On one computer, use different `--local-port` values for separate launcher processes, or open multiple tabs on one tunnel.
+Multiple clients can run `view` against the same native server and remote port. Clients reuse a control-capable listener when its environment, control mode and arm capability match the request. If no server is listening, the first client starts a detached shared server. **Ctrl+C closes that client's tunnel. The native server keeps running**, even after all clients disconnect. The default stream has a shared camera selection. The console and named SDK reads can use other sources. Options such as `--depth`, `--device`, and resolution on `view` only apply when starting a new detached server. On one computer, use different `--local-port` values for separate launcher processes, or open multiple tabs on one tunnel.
 
 To connect to an existing service, including one managed by systemd, use `--existing-only`:
 
@@ -167,7 +164,7 @@ python3 src/launcher.py view ysc@192.168.1.103 --existing-only --url-only \
   --jump ysc@192.168.2.1 --local-port 18081 --remote-port 8080
 ```
 
-This mode creates only an SSH forward and checks the dev server's HTTP protocols. The service keeps its current environment, simulation, control, diagnostics and camera settings. Supply connection options; explicit server launch options such as `--backend` and `--env` are rejected. `--url-only` prints the verified URL to stdout, keeps diagnostics on stderr and leaves the tunnel running for SDK clients. Keep the terminal open until finished. Readiness checks run even with `--no-open`; the default timeout is 15 seconds, configurable with `--wait-timeout SECONDS` (1–300). An unavailable or incompatible listener produces a diagnostic and a failure exit status. See [existing-service connections](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-an-existing-service) for details.
+This mode creates only an SSH forward and checks the dev server's HTTP protocols. The service keeps its current environment, control, diagnostics and camera settings. Supply connection options; explicit server launch options such as `--backend` and `--env` are rejected. `--url-only` prints the verified URL to stdout, keeps diagnostics on stderr and leaves the tunnel running for SDK clients. Keep the terminal open until finished. Readiness checks run even with `--no-open`; the default timeout is 15 seconds, configurable with `--wait-timeout SECONDS` (1–300). An unavailable or incompatible listener produces a diagnostic and a failure exit status. See [existing-service connections](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-an-existing-service) for details.
 
 See [shared server lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#shared-server-lifecycle) for stopping, restarting and updating the server. A manual foreground server can use `--bind 127.0.0.1` to listen only on loopback. Requests carrying an Origin header must still match the request's origin. ROS mode continues to use the upstream `web_video_server` and its foreground SSH lifecycle.
 
@@ -226,7 +223,7 @@ python -B scripts/check_distribution.py
 node tests/dev_client_test.js  # Node 22+ for browser client contract checks
 ```
 
-The distribution check runs SDK and simulation-context typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, both console commands, launcher previews, browser assets, the simulation context and HTTP control against the packaged deployment bundle. Run these checks before a release. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
+The distribution check runs SDK typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, both console commands, deployment requests, browser assets and HTTP control against the packaged deployment bundle. CI runs these checks on Linux, macOS and Windows. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
 
 ## Camera limitations
 
@@ -248,10 +245,7 @@ src/dog_actions.py  Dog action parameters and retained results
 src/dog_state.py  Dog feedback and guarded posture writes
 src/arm_gateway.py  Local/SSH serial transport
 src/arm_motion.py   R5 hardware operations
-src/arm_actions.py  Timed simulated arm targets
 src/launcher.py  SSH deployment, diagnosis and viewing CLI
-src/simulation.py  Installed loopback simulation command
-src/testing.py   Reusable subprocess simulation context
 src/lite3_dev_server/  Installable HTTP SDK, types and response validation
 src/remote/      Remote diagnostic and startup helpers
 src/web/         Observation console and browser HTTP client

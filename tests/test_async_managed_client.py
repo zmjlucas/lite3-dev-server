@@ -424,7 +424,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             self.client.get_dog_action_status('action-1'), self.client.get_arm_operation('operation-1'))
         self.assertEqual((status.dog.speed_level, dog.speed_level, gear),
                          ('medium', 'medium', 'medium'))
-        self.assertEqual(arm.position_deg.elbow, 0)
+        self.assertIsNone(arm.position_deg)
         self.assertEqual(sample.position_deg.elbow, 3)
         self.assertEqual(sample.position_deg.hand, -44.3)
         self.assertTrue(sample.observed)
@@ -517,7 +517,15 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
 
 class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.control = ControlService(environment='dev', simulate=True)
+        self.receiver = DogStateReceiver('127.0.0.1')
+        self.receiver._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
+        self.sink = DatagramSink()
+        for patcher in (patch.object(self.receiver, 'start'),
+                        patch('src.control.socket.socket', return_value=self.sink),
+                        patch('src.control.STOP_BURSTS', 1)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.control = ControlService(environment='dev', dog_host='127.0.0.1', dog_state=self.receiver)
         self.control.start()
         self.addCleanup(self.control.close)
         self.endpoint = ControlEndpoint(self.control)
@@ -532,7 +540,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
     async def test_true_and_false_wait_for_the_matching_mode_command(self):
         results = [await self.client.set_autonomous(enabled, timeout=2) for enabled in (True, False)]
         for result, enabled in zip(results, (True, False)):
-            self.assertEqual(result.phase, 'completed', result)
+            self.assertEqual(result.phase, 'commanded_unverified', result)
             operation = result.status.dog.autonomous_action
             self.assertEqual(operation.id, result.action_id)
             self.assertIs(operation.enabled, enabled)
@@ -548,7 +556,9 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.endpoint.calls, [])
 
     async def test_cancel_releases_a_queued_mode_switch(self):
-        service = ControlService(environment='dev', simulate=True)
+        receiver = DogStateReceiver('127.0.0.1')
+        receiver._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
+        service = ControlService(environment='dev', dog_host='127.0.0.1', dog_state=receiver)
         self.addCleanup(service.close)
         endpoint = ControlEndpoint(service)
         with patch('lite3_dev_server._client.build_opener', return_value=endpoint):

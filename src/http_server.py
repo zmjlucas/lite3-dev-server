@@ -312,7 +312,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
                          else "true" if build.source_dirty else "false")
         control = self.server.application.control
         self.send_header("X-Lite3-Environment", control.environment)
-        self.send_header("X-Lite3-Simulated", "true" if control.simulate else "false")
+        self.send_header("X-Lite3-Simulated", "false")
         self.send_header("X-Lite3-Control-Mode", control.mode)
         self.send_header("X-Lite3-Arm-Diagnostics", "true" if control.arm_diagnostics else "false")
         self.send_header("Cache-Control", "no-store")

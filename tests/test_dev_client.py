@@ -25,7 +25,7 @@ class HttpResponse(io.BytesIO):
         self.headers = protocol_headers(versions)
 
 
-def control_status(mode='hardware', lease_active=False, environment='dev', simulated=True):
+def control_status(mode='hardware', lease_active=False, environment='dev'):
     return {
         'mode': mode,
         'environment': environment,
@@ -35,8 +35,8 @@ def control_status(mode='hardware', lease_active=False, environment='dev', simul
         'dog': {
             'phase': 'disarmed', 'velocity': {'vx': 0, 'vy': 0, 'yaw': 0},
             'limits': {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5},
-            'error': None, 'stop_verified': False, 'simulated': simulated,
-            'motion_enabled': simulated, 'actions_enabled': False, 'speed_level': 'low',
+            'error': None, 'stop_verified': False, 'simulated': False,
+            'motion_enabled': True, 'actions_enabled': False, 'speed_level': 'low',
             'capabilities': {
                 'speed_levels': {'low': .5, 'medium': 1.3, 'high': 2.5},
                 'max_duration': 10., 'max_sequence_actions': 128,
@@ -48,19 +48,15 @@ def control_status(mode='hardware', lease_active=False, environment='dev', simul
                 },
             },
             'feedback': {
-                'observed': False, 'simulated': simulated, 'fresh': simulated,
-                'age_s': 0.0 if simulated else None,
-                'basic_state': 6 if simulated else None,
-                'gait_state': 0 if simulated else None,
-                'motion_state': 0 if simulated else None,
-                'standing': simulated, 'motion_ready': simulated, 'reason': None,
+                'observed': True, 'simulated': False, 'fresh': True,
+                'age_s': 0.0, 'basic_state': 6, 'gait_state': 0, 'motion_state': 0,
+                'standing': True, 'motion_ready': True, 'reason': None,
             },
             'action': None,
         },
         'arm': {
-            'motion_enabled': simulated, 'reason': 'Simulation' if simulated else None,
-            'position_deg': dict(b=0, s=0, e=0, w=0, h=0) if simulated else None,
-            'simulated': simulated,
+            'motion_enabled': True, 'reason': None,
+            'position_deg': None, 'simulated': False,
         },
     }
 
@@ -97,7 +93,7 @@ class Endpoint:
             value = {'lease': self.lease, 'status': control_status(lease_active=True)}
         else:
             value = control_status(lease_active=action in (
-                'control/heartbeat', 'dog/stand-up', 'dog/velocity', 'arm/jog', 'dog/set-speed', 'dog/action',
+                'control/heartbeat', 'dog/stand-up', 'dog/velocity', 'arm/jog', 'arm/action', 'dog/set-speed', 'dog/action',
             ))
         if action == 'dog/set-speed':
             value['dog']['speed_level'] = body['level']
