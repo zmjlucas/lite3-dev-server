@@ -130,8 +130,8 @@ class DevClient:
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or
                 not math.isfinite(timeout) or not 0 < timeout <= 10):
             raise ValueError('timeout must be finite, positive and at most 10 seconds')
-        if target is not None and target not in ('simulation', 'hardware'):
-            raise ValueError('target must be simulation or hardware')
+        if target is not None and target != 'hardware':
+            raise ValueError('target must be hardware')
         self.url = url.rstrip('/')
         self.timeout = float(timeout)
         self._target = target
@@ -310,7 +310,7 @@ class DevClient:
                 dog_action = result['dog']['action']
                 if dog_action is not None:
                     self._dog_action_id = dog_action['id']
-            if action == 'arm/action' or (action == 'arm/jog' and not result['arm']['simulated']):
+            if action in ('arm/action', 'arm/jog'):
                 operation = result['arm'].get('operation')
                 if operation is not None:
                     self._arm_operation_id = operation['operation_id']
@@ -362,6 +362,9 @@ class DevClient:
         body: AcquireRequest = {'owner': owner}
         try:
             status = self._request('status', _records.control_status, epoch=epoch)
+            if self._target is None and (status['dog']['simulated'] or status['arm']['simulated']
+                                         or status['dog']['feedback']['simulated']):
+                raise DevClientError('Target must use hardware transport')
             if self._target is not None:
                 decision = check_preflight(status, 'acquire', self._target)
                 if not decision['ok']:

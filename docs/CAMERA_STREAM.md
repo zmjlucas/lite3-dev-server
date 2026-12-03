@@ -46,11 +46,7 @@ python3 src/launcher.py doctor ysc@192.168.1.103 --service-user ysc \
 
 `--remote-port` selects the existing HTTP listener. `--install-dir` selects a bundle directory (default: `~/lite3-dev-server`). Actual runtime identity and device configuration are used when available; `--service-user`, `--arm-device`, `--dog-host` and `--dog-state-port` provide inspection overrides. UDP feedback retains its actual receiver host/port; requested socket inspections are labeled separately. Defaults are labeled when runtime configuration cannot be obtained. Device permission checks evaluate Unix mode bits and parent traversal for the service account, including its supplementary groups. ACLs and systemd device policies remain unverified. Dependency imports use the doctor's Python interpreter and SSH account; the service interpreter is reported separately, with its environment unverified. An empty ownership list covers only visible processes and cannot establish exclusive availability. RGB ownership by the running service is expected during capture; sibling interfaces and USB device handles are included.
 
-UDP conclusions distinguish `port_conflict`, `bind_failed`, `feedback_missing`, `feedback_stale`, `feedback_fresh` and `invalid_feedback`. A listed UDP socket establishes listener presence; observed packet freshness comes from the running receiver. Simulation and readonly/disabled mode mark hardware dog reception `not_applicable`. The report includes upload destination, source IP, packet-layout and firewall checks. Doctor never binds a UDP port, sends robot commands, opens serial. Remote arm configurations leave local serial checks `not_applicable`.
-
-To inspect the route and commands, add `--dry-run` to `doctor`, `deploy`, or `view`. This option reads local routes and prints the selected path and commands. It does not log in to or probe the robot.
-
-Windows dry-run output shows exact command arguments as JSON for inspection; it is not a PowerShell script to paste and execute. Run the launcher without `--dry-run` to let Python pass the arguments directly to OpenSSH, including embedded quotes and newlines.
+UDP conclusions distinguish `port_conflict`, `bind_failed`, `feedback_missing`, `feedback_stale`, `feedback_fresh` and `invalid_feedback`. A listed UDP socket establishes listener presence; observed packet freshness comes from the running receiver. Readonly/disabled mode marks hardware dog reception `not_applicable`. The report includes upload destination, source IP, packet-layout and firewall checks. Doctor does not bind a UDP port, send robot commands, or open serial. Remote arm configurations leave local serial checks `not_applicable`.
 
 ### Select routes for robot Wi-Fi and phone USB networks
 
@@ -71,8 +67,6 @@ python3 src/launcher.py doctor ysc@192.168.1.103
 python3 src/launcher.py view ysc@192.168.1.103
 # Deploy only when you need the RealSense or V4L2 server described below.
 python3 src/launcher.py deploy ysc@192.168.1.103
-# Inspect the selected route without a robot connection.
-python3 src/launcher.py view ysc@192.168.1.103 --dry-run
 ```
 
 The launcher uses macOS `route -n get` to read routes to the perception host and robot gateway. It uses `networksetup -listallhardwareports` to find Wi-Fi hardware interfaces. Selection does not depend on the phone model or USB interface number.
@@ -314,7 +308,7 @@ The wide-angle host is independent of `--dog-host`. A new detached session start
 
 The RealSense/V4L2 server trusts the LAN and listens on all IPv4 interfaces (`0.0.0.0`) by default. Once it is running, any device that can reach the perception host can open `http://192.168.1.103:8080/`. All native endpoints work without a token, URL fragment, browser session storage or Authorization header. Source selection uses POST with a JSON body; requests with an Origin header must match the current origin.
 
-Alternatively, run `view` on each client. It forwards that computer's `127.0.0.1:18080` to the perception host's `127.0.0.1:8080`. With `--no-open`, open the printed URL manually. A control-capable server must report matching environment, simulation, control mode and arm capability before reuse. Every native listener must advertise the current camera and development protocol headers. If no server is listening, the first client starts a detached server. Camera selection and capture settings are shared. A reuse request keeps the server's current configuration. Use different `--local-port` values for multiple launcher processes on one computer. Clients on separate computers can all use the default local port.
+Alternatively, run `view` on each client. It forwards that computer's `127.0.0.1:18080` to the perception host's `127.0.0.1:8080`. With `--no-open`, open the printed URL manually. A control-capable server must report matching environment, control mode and arm capability before reuse. Every native listener must advertise the current camera and development protocol headers. If no server is listening, the first client starts a detached server. Camera selection and capture settings are shared. A reuse request keeps the server's current configuration. Use different `--local-port` values for multiple launcher processes on one computer. Clients on separate computers can all use the default local port.
 
 Press Ctrl+C (or Ctrl+Break on Windows) to close just that client's tunnel. Other clients keep watching, and the native server remains running even with no viewers. Force-ending the launcher in Task Manager bypasses tunnel cleanup. ROS mode retains its foreground lifecycle: Ctrl+C also stops the ROS preview process it launched.
 
@@ -335,9 +329,9 @@ python3 src/launcher.py view ysc@192.168.1.103 --existing-only --url-only \
 
 Connection setup and readiness have a 15-second timeout. Use `--wait-timeout 30` for a longer SSH login or service restart (valid range: 1–300 seconds). While the remote listener is unavailable, the launcher retries the HTTP check. Expiry or an SSH failure exits with a nonzero status and cleans up the local tunnel. A protocol mismatch fails immediately. Run the command again after resolving the reported problem.
 
-This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--simulate`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available controls. `--no-open` verifies readiness and prints the viewer URL. `--url-only` requires `--existing-only`, suppresses browser opening and prints one URL to stdout after verification; diagnostics go to stderr. The process stays running to maintain the tunnel, so read or copy the URL while it runs instead of waiting for command substitution to finish. `--console` selects `/control`; omit it when producing a base URL for `DevClient`.
+This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available controls. `--no-open` verifies readiness and prints the viewer URL. `--url-only` requires `--existing-only`, suppresses browser opening and prints one URL to stdout after verification; diagnostics go to stderr. The process stays running to maintain the tunnel, so read or copy the URL while it runs instead of waiting for command substitution to finish. `--console` selects `/control`; omit it when producing a base URL for `DevClient`.
 
-`--dry-run` prints the SSH command and URL without connecting or verifying the listener. With `--url-only --dry-run`, the inspection command goes to stderr and the prospective URL goes to stdout. Ctrl+C closes only the local tunnel; the existing service continues running.
+Ctrl+C closes only the local tunnel; the existing service continues running.
 
 ### Boot service
 
@@ -361,7 +355,7 @@ python3 src/launcher.py service logs ysc@192.168.1.103 --lines 100
 python3 src/launcher.py service restart ysc@192.168.1.103
 ```
 
-`service status` shows loaded/enabled/active state, the main PID, unit path, drop-ins and startup command for both unit names. It also reports TCP listeners and their process commands, plus the HTTP build and environment. `service logs` prints the latest 50 journal entries from the current boot across both units; change this with `--lines`. The host needs `systemctl`, `journalctl`, `ss` (iproute2), and `ps`. The commands use the existing SSH routing, `--jump`, `--direct`, and `--dry-run`. Sudo uses the SSH terminal to read the journal and inspect all socket owners. On Windows, replace `python3` with `py -3`.
+`service status` shows loaded/enabled/active state, the main PID, unit path, drop-ins and startup command for both unit names. It also reports TCP listeners and their process commands, plus the HTTP build and environment. `service logs` prints the latest 50 journal entries from the current boot across both units; change this with `--lines`. The host needs `systemctl`, `journalctl`, `ss` (iproute2), and `ps`. The commands use the existing SSH routing, `--jump` and `--direct`. Sudo uses the SSH terminal to read the journal and inspect all socket owners. On Windows, replace `python3` with `py -3`.
 
 To use the service immediately, run `service restart`. It first checks for an active legacy unit and port conflicts, then requests a restart and waits up to 30 seconds for a fresh systemd process to own the port and serve `/api/status`. Set `--timeout SECONDS` to change the deadline. A service restart interrupts viewers and control sessions; existing pages reconnect at the same URL. For a non-default deployment port, supply the matching `--remote-port` to status and restart.
 
@@ -410,4 +404,4 @@ The RealSense and V4L2 pages check the incoming video data. If the stream ends, 
 | The launcher reports missing or unsupported protocol headers | Check that the port belongs to this service. Stop it, deploy the current version, then run `view` again. |
 | Video is delayed or stops briefly | For RealSense or V4L2, restart the shared server with `--quality 55` or a lower supported resolution or frame rate. You can also repeat the test on the vendor's specified wired network. For both backends, `/healthz` shows whether the server received a recent frame. |
 
-Offline tests use simulated camera input to check the browser and video server. Hardware checks covered D435i/SXW source switching and restoration of the false-color depth preview. Distance calibration, USB unplug recovery, long-duration operation and video delay require separate tests.
+Offline tests use test camera input to check the browser and video server. Hardware checks covered D435i/SXW source switching and restoration of the false-color depth preview. Distance calibration, USB unplug recovery, long-duration operation and video delay require separate tests.

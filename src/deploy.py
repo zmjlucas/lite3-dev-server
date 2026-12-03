@@ -243,49 +243,44 @@ def deploy(args):
                        '--dog-state-port', '43897', '--dog-state-interface', 'eth0'])
             restart = launcher + ['service', 'restart', args.target] + launcher_route
 
-            if args.dry_run:
-                LOG.info('Previewing deployment and service restart; no SSH connection will be made.')
-                stream_launcher(upload + ['--dry-run'], env, args.verbose)
-                stream_launcher(restart + ['--dry-run'], env, args.verbose)
+            LOG.info('Connecting to %s%s.', args.target,
+                     ' through ' + args.jump if args.jump else ' directly')
+            LOG.info('Checking robot control before deployment...')
+            idle = remote_action(args.target, ssh_route, 'idle', helper, env)
+            LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
+            LOG.info('Saving the previous deployment...')
+            backup = json.loads(remote_action(args.target, ssh_route, 'backup', helper, env))
+            if backup:
+                size = float(backup['size'])
+                for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+                    if size < 1000 or unit == 'TB':
+                        break
+                    size /= 1000
+                display = '{} B'.format(int(size)) if unit == 'B' else '{:.1f} {}'.format(size, unit)
+                LOG.info('Previous deployment saved to %s (%s).', backup['path'], display)
             else:
-                LOG.info('Connecting to %s%s.', args.target,
-                         ' through ' + args.jump if args.jump else ' directly')
-                LOG.info('Checking robot control before deployment...')
-                idle = remote_action(args.target, ssh_route, 'idle', helper, env)
-                LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
-                LOG.info('Saving the previous deployment...')
-                backup = json.loads(remote_action(args.target, ssh_route, 'backup', helper, env))
-                if backup:
-                    size = float(backup['size'])
-                    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
-                        if size < 1000 or unit == 'TB':
-                            break
-                        size /= 1000
-                    display = '{} B'.format(int(size)) if unit == 'B' else '{:.1f} {}'.format(size, unit)
-                    LOG.info('Previous deployment saved to %s (%s).', backup['path'], display)
-                else:
-                    LOG.info('No previous deployment was found.')
+                LOG.info('No previous deployment was found.')
 
-                LOG.info('Uploading files and installing the service...')
-                build = stream_launcher(upload, env, args.verbose)
-                if not build:
-                    raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
-                LOG.info('Checking robot control before restart...')
-                idle = remote_action(args.target, ssh_route, 'idle', helper, env)
-                LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
-                legacy = subprocess.run(['ssh'] + ssh_route + [args.target,
-                                        'systemctl show --property=ActiveState --value '
-                                        'lite3-camera-server.service 2>/dev/null || true'],
-                                        stdout=subprocess.PIPE, text=True, env=env, check=True).stdout.strip()
-                if legacy in ('active', 'activating', 'deactivating', 'reloading'):
-                    LOG.warning('Stopping the legacy camera service before starting the dev-server.')
-                    subprocess.run(['ssh', '-tt'] + ssh_route + [args.target,
-                                   'sudo -v && sudo -n systemctl stop lite3-camera-server.service'],
-                                   env=env, check=True)
-                elif legacy not in ('inactive', 'failed'):
-                    raise RuntimeError('Cannot determine the legacy camera service state: ' + legacy)
-                LOG.info('Restarting the service and checking build %s...', build)
-                stream_launcher(restart + ['--expect-build', build], env, args.verbose)
+            LOG.info('Uploading files and installing the service...')
+            build = stream_launcher(upload, env, args.verbose)
+            if not build:
+                raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
+            LOG.info('Checking robot control before restart...')
+            idle = remote_action(args.target, ssh_route, 'idle', helper, env)
+            LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
+            legacy = subprocess.run(['ssh'] + ssh_route + [args.target,
+                                    'systemctl show --property=ActiveState --value '
+                                    'lite3-camera-server.service 2>/dev/null || true'],
+                                    stdout=subprocess.PIPE, text=True, env=env, check=True).stdout.strip()
+            if legacy in ('active', 'activating', 'deactivating', 'reloading'):
+                LOG.warning('Stopping the legacy camera service before starting the dev-server.')
+                subprocess.run(['ssh', '-tt'] + ssh_route + [args.target,
+                               'sudo -v && sudo -n systemctl stop lite3-camera-server.service'],
+                               env=env, check=True)
+            elif legacy not in ('inactive', 'failed'):
+                raise RuntimeError('Cannot determine the legacy camera service state: ' + legacy)
+            LOG.info('Restarting the service and checking build %s...', build)
+            stream_launcher(restart + ['--expect-build', build], env, args.verbose)
             code = 0
         except subprocess.CalledProcessError as error:
             code = error.returncode if error.returncode > 0 else 128 - error.returncode
@@ -296,39 +291,38 @@ def deploy(args):
             code = 130
             LOG.warning('Deployment interrupted.')
         finally:
-            if not args.dry_run:
-                running = 'unknown'
-                if ssh:
-                    control = [ssh, '-o', 'ControlPath=' + control_path] + ssh_route
-                    try:
-                        check = control + ['-O', 'check', args.target]
-                        log_command(check, args.verbose)
-                        checked = subprocess.run(check,
-                                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-                        if checked.returncode == 0:
-                            commit = control + ['-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
-                                                '-o', 'ConnectTimeout=5', args.target, 'python3 - commit']
-                            log_command(commit, args.verbose)
-                            result = subprocess.run(commit,
-                                                    input=helper, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                                    text=True, timeout=7)
-                            if result.returncode == 0 and re.fullmatch(r'[0-9a-f]{6}', result.stdout.strip()):
-                                running = result.stdout.strip()
-                    except (OSError, subprocess.TimeoutExpired):
-                        pass
-                if code == 0:
-                    LOG.info('✔ Deployment succeeded.', extra={'color': '32'})
-                else:
-                    LOG.error('❌ Deployment failed (exit %s).', code)
-                if code == 0 and running == 'unknown':
-                    LOG.warning('The running dev-server commit could not be verified.')
-                LOG.info('Running dev-server commit: %s\n', running)
-                tunnel = ['lite3-launcher', 'view', args.target] + launcher_route + [
-                    '--existing-only', '--url-only', '--local-port', '18080']
-                LOG.info('If you are using a USB connection for Hotspot Wi-fi, use the following command '
-                         'to open a SSH tunnel:', extra={'label': 'notice'})
-                LOG.info('%s', ' '.join(shlex.quote(part) for part in tunnel), extra={'color': '32'})
-            if ssh and not args.dry_run:
+            running = 'unknown'
+            if ssh:
+                control = [ssh, '-o', 'ControlPath=' + control_path] + ssh_route
+                try:
+                    check = control + ['-O', 'check', args.target]
+                    log_command(check, args.verbose)
+                    checked = subprocess.run(check,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                    if checked.returncode == 0:
+                        commit = control + ['-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
+                                            '-o', 'ConnectTimeout=5', args.target, 'python3 - commit']
+                        log_command(commit, args.verbose)
+                        result = subprocess.run(commit,
+                                                input=helper, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                                text=True, timeout=7)
+                        if result.returncode == 0 and re.fullmatch(r'[0-9a-f]{6}', result.stdout.strip()):
+                            running = result.stdout.strip()
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            if code == 0:
+                LOG.info('✔ Deployment succeeded.', extra={'color': '32'})
+            else:
+                LOG.error('❌ Deployment failed (exit %s).', code)
+            if code == 0 and running == 'unknown':
+                LOG.warning('The running dev-server commit could not be verified.')
+            LOG.info('Running dev-server commit: %s\n', running)
+            tunnel = ['lite3-launcher', 'view', args.target] + launcher_route + [
+                '--existing-only', '--url-only', '--local-port', '18080']
+            LOG.info('If you are using a USB connection for Hotspot Wi-fi, use the following command '
+                     'to open a SSH tunnel:', extra={'label': 'notice'})
+            LOG.info('%s', ' '.join(shlex.quote(part) for part in tunnel), extra={'color': '32'})
+            if ssh:
                 try:
                     close = [ssh, '-o', 'ControlPath=' + control_path] + ssh_route + ['-O', 'exit', args.target]
                     log_command(close, args.verbose)
@@ -348,7 +342,6 @@ def main(argv=None):
     parser.add_argument('--branch', default='main', help='upstream Git branch to deploy (default: main)')
     parser.add_argument('--direct', dest='jump', action='store_const', const=None,
                         help='connect without a jump host')
-    parser.add_argument('--dry-run', action='store_true', help='clone upstream and print planned commands')
     parser.add_argument('--verbose', action='store_true', help='show executed commands')
     args = parser.parse_args(argv)
 

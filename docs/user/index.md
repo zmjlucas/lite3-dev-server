@@ -30,7 +30,7 @@ The client computer must have Python 3.8 or a newer version, Git, and OpenSSH. T
     lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1
     ```
 
-    This command downloads the `main` branch and installs the service. It then starts the service again. It can show SSH and sudo password prompts. Use `--branch BRANCH` to select a different branch, or `--direct` for a direct SSH connection. `--dry-run` prints the commands and downloads the selected branch.
+    This command downloads the `main` branch and installs the service. It then starts the service again. It can show SSH and sudo password prompts. Use `--branch BRANCH` to select a different branch, or `--direct` for a direct SSH connection.
 
 === "Windows"
 

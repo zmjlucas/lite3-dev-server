@@ -17,7 +17,7 @@ from . import _records
 from .angles import Angle, Deg
 from ._wire import (
     ArmHardwareOperation, ArmJoint, ArmOperation,
-    ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SimulatedArmOperation, SpeedLevel,
+    ControlStatus, DogActionName, DogPostureName, DogSequenceStatus, SpeedLevel,
 )
 from ._async_utils import drain
 from ._observations import ManagedObservations
@@ -172,13 +172,14 @@ def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
 def _available(state: ControlStatus) -> None:
     if state['mode'] != 'hardware':
         raise _Abort('fault', 'Target control mode does not permit actions')
+    if state['dog']['simulated'] or state['arm']['simulated']:
+        raise _Abort('fault', 'Target must use hardware transport')
     if state['estop'] or state['dog']['error']:
         raise _Abort('fault', 'Control is latched; explicit caller reset is required')
 
 
 def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> None:
     _available(state)
-    positions = dict(state['arm']['position_deg'] or {})
     initialized = state['arm'].get('targets_initialized') is not False
     selected = state['dog']['speed_level']
     for action in actions:
@@ -210,36 +211,26 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
             if not arm['motion_enabled']:
                 raise _Abort('fault', arm['reason'] or 'Arm motion is disabled on this target')
             if isinstance(action, ArmAction):
-                if arm['simulated']:
-                    positions.update(cast(Dict[ArmJoint, float], _arm_parameters(action)['targets']))
-                else:
-                    caps = arm.get('capabilities')
-                    if caps is None or 'max_delta_deg' in caps:
-                        raise _Abort('fault', 'Arm target actions are unavailable on this target')
-                    if any(joint not in caps['joints'] for joint in action.targets):
-                        raise _Abort('fault', 'Arm joint is unavailable on this target')
-                    if not initialized and set(action.targets) != set('bsewh'):
-                        raise _Abort('fault', 'Set all five joint targets with arm/action first')
-                    initialized = True
-                continue
-            if arm['simulated']:
-                if action.joint not in positions:
-                    raise _Abort('fault', 'Simulated arm target is unavailable')
-                positions[action.joint] += cast(float, _arm_parameters(action)['delta'])
-                if not math.isfinite(positions[action.joint]):
-                    raise _Abort('fault', 'Simulated arm target must be finite')
-            else:
                 caps = arm.get('capabilities')
-                if caps is None:
-                    raise _Abort('fault', 'Arm capabilities are unavailable')
-                if not initialized:
+                if caps is None or 'max_delta_deg' in caps:
+                    raise _Abort('fault', 'Arm target actions are unavailable on this target')
+                if any(joint not in caps['joints'] for joint in action.targets):
+                    raise _Abort('fault', 'Arm joint is unavailable on this target')
+                if not initialized and set(action.targets) != set('bsewh'):
                     raise _Abort('fault', 'Set all five joint targets with arm/action first')
-                try:
-                    parameters = _arm_parameters(action)
-                    validate_arm_jog(action.joint, cast(float, parameters['delta']),
-                                     cast(float, parameters['speed']), capabilities=caps)
-                except ValueError as error:
-                    raise _Abort('fault', str(error)) from None
+                initialized = True
+                continue
+            caps = arm.get('capabilities')
+            if caps is None:
+                raise _Abort('fault', 'Arm capabilities are unavailable')
+            if not initialized:
+                raise _Abort('fault', 'Set all five joint targets with arm/action first')
+            try:
+                parameters = _arm_parameters(action)
+                validate_arm_jog(action.joint, cast(float, parameters['delta']),
+                                 cast(float, parameters['speed']), capabilities=caps)
+            except ValueError as error:
+                raise _Abort('fault', str(error)) from None
 
 
 class _Execution:
@@ -1057,14 +1048,13 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             step.status = self._request(execution, 'status', _records.control_status)
             _capabilities((action,), step.status)
             previous_arm = step.status['arm'].get('operation')
-            simulated = step.status['arm']['simulated']
-            step.arm_operation_kind = 'simulated_targets' if simulated else 'hardware_targets'
+            step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
             targets = cast(Dict[ArmJoint, float], parameters['targets'])
             step.status = self._motion(step, execution, 'arm/action', parameters)
             step.operation = step.status['arm'].get('operation')
             operation = step.operation
-            if (step.status['arm']['simulated'] != simulated or operation is None or
+            if (step.status['arm']['simulated'] or operation is None or
                     operation.get('kind') != step.arm_operation_kind or not operation['operation_id'] or
                     (previous_arm is not None and operation['operation_id'] == previous_arm['operation_id'])):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
@@ -1072,10 +1062,6 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 hardware = cast(ArmHardwareOperation, operation)
                 if hardware['requested_targets'] != targets or hardware['duration'] != action.duration:
                     raise _Abort('unknown', 'Arm submission acknowledged different targets')
-            elif operation.get('kind') == 'simulated_targets':
-                target_positions = cast('SimulatedArmOperation', operation)['target_position_deg']
-                if any(target_positions[joint] != value for joint, value in targets.items()):
-                    raise _Abort('unknown', 'Simulated arm submission acknowledged different targets')
             else:
                 raise _Abort('unknown', 'Arm submission acknowledged an incompatible operation')
             step.action_id = operation['operation_id']
@@ -1084,20 +1070,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             step.status = self._request(execution, 'status', _records.control_status)
             _capabilities((action,), step.status)
             previous_arm = step.status['arm'].get('operation')
-            simulated = step.status['arm']['simulated']
-            step.arm_operation_kind = 'simulated_targets' if simulated else 'hardware_targets'
-            positions = step.status['arm']['position_deg']
+            step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
             delta, speed = cast(float, parameters['delta']), cast(float, parameters['speed'])
-            target = positions[action.joint] + delta if simulated and positions is not None else None
             step.status = self._motion(step, execution, 'arm/jog', parameters)
-            if simulated:
-                returned = step.status['arm']
-                if (not returned['simulated'] or returned['position_deg'] is None or
-                        returned['position_deg'][action.joint] != target):
-                    raise _Abort('unknown', 'Simulated arm submission has an unexpected target')
-                step.check(execution)
-                return step.result('completed')
             step.operation = step.status['arm'].get('operation')
             operation = step.operation
             if (step.status['arm']['simulated'] or operation is None or
@@ -1317,14 +1293,14 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             except _Abort as error:
                 result = replace(result, phase=error.phase, reason=error.reason)
         if (result.phase == 'completed' and isinstance(action, _SetAutonomous)
-                and result.status is not None and not result.status['dog']['simulated']):
+                and result.status is not None):
             result = replace(result, phase='commanded_unverified',
                              reason='Mode command sent; physical mode is not observable')
         if (observed is None or result.phase == 'completed'
                 or (result.cleanup_error is None and result.phase == observed.phase)):
             return result, result
         if (observed.phase == 'completed' and isinstance(action, _SetAutonomous)
-                and observed.status is not None and not observed.status['dog']['simulated']):
+                and observed.status is not None):
             observed = replace(observed, phase='commanded_unverified',
                                reason='Mode command sent; physical mode is not observable')
         return result, observed

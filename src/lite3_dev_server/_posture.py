@@ -10,7 +10,7 @@ def posture_source(feedback: DogFeedback, destination: Optional[str] = None) -> 
     Startup 98 has no known physical posture. Only verified legacy decoding can
     supply its initialization marker, and only a standing request may use it.
     """
-    if not feedback['fresh'] or not (feedback['observed'] or feedback['simulated']):
+    if not feedback['fresh'] or not feedback['observed'] or feedback['simulated']:
         return None
     posture = feedback.get('posture', 'unknown')
     if posture in ('lying', 'standing'):

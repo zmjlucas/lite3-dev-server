@@ -1,6 +1,6 @@
 """Lease-based Lite3 control with one bounded, independently scheduled UDP writer.
 
-Dev simulation opens no motion socket. Hardware UDP has no acknowledgement, so neither
+Hardware UDP has no acknowledgement, so neither
 successful preparation nor successful stop writes establish a physical state.
 The dog and R5 share ownership and stop handling.
 """
@@ -13,20 +13,18 @@ import time
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
-    from arm_actions import SimulatedArmActions
     from remote.arm_worker import LIMITS_DEG as JOINT_LIMITS, MAX_SPEED_DEG_S
     from dog_transitions import (
         DogTransitions, DOG_REQUESTS, HEARTBEAT, VOICE, STATIONARY, MANUAL_PERIOD, _command,
     )
 else:
-    from .arm_actions import SimulatedArmActions
     from .remote.arm_worker import LIMITS_DEG as JOINT_LIMITS, MAX_SPEED_DEG_S
     from .dog_transitions import (
         DogTransitions, DOG_REQUESTS, HEARTBEAT, VOICE, STATIONARY, MANUAL_PERIOD, _command,
     )
 
 if TYPE_CHECKING:
-    from typing import Any, Dict, Literal, Optional, Union
+    from typing import Any, Literal, Optional, Union
     from lite3_dev_server._wire import (
         AcquireResponse, ArmJoint, ControlMode, ControlStatus, Environment as EnvironmentType,
         ArmOperation, DogActionStatus,
@@ -72,10 +70,6 @@ class _DogControlContext:
         return self._owner._stop_remaining
 
     @property
-    def simulate(self):
-        return self._owner.simulate
-
-    @property
     def dog_enabled(self):
         return self._owner._dog_enabled
 
@@ -117,7 +111,7 @@ class _DogControlContext:
 
 
 class ControlService:
-    """In-memory ownership, simulation, and conservative hardware dog commands.
+    """In-memory ownership and conservative hardware dog commands.
 
     ``start`` runs the watchdog independently of request/camera/arm threads.
     A short private mutex serializes state changes and individual UDP writes;
@@ -127,19 +121,15 @@ class ControlService:
 
     def __init__(self, mode: 'ControlMode' = 'hardware', dog_host='192.168.1.120',
                  dog_port=43893, clock=time.monotonic, arm_gateway=None, dog_enabled=True,
-                 environment: 'EnvironmentType' = 'dist', simulate=False, dog_state=None):
+                 environment: 'EnvironmentType' = 'dist', dog_state=None):
         if mode not in ('disabled', 'readonly', 'hardware'):
             raise ValueError('Unsupported control mode')
         if environment not in ('dev', 'dist'):
             raise ValueError('Unsupported environment')
-        if type(simulate) is not bool:
-            raise ValueError('simulate must be boolean')
-        if simulate and (environment != 'dev' or mode != 'hardware'):
-            raise ValueError('Simulation requires dev environment and hardware control mode')
         if type(dog_enabled) is not bool:
             raise ValueError('dog_enabled must be boolean')
-        if arm_gateway is not None and (simulate or mode != 'hardware'):
-            raise ValueError('A hardware arm gateway requires hardware control without simulation')
+        if arm_gateway is not None and mode != 'hardware':
+            raise ValueError('A hardware arm gateway requires hardware control')
         self._arm_gateway = arm_gateway
         self._gateway_to_close = arm_gateway
         self._dog_enabled = dog_enabled
@@ -156,12 +146,10 @@ class ControlService:
                 raise ValueError('dog_port must be an integer from 1 to 65535')
         self.mode: 'ControlMode' = mode
         self.environment: 'EnvironmentType' = environment
-        self.simulate = simulate
         self._target = (dog_host, dog_port)
         self._clock = clock
         self._dog_state = dog_state
         self._dog_state_to_close = dog_state
-        self._arm_actions = SimulatedArmActions(clock)
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._thread = None
@@ -174,7 +162,6 @@ class ControlService:
         self._lease_deadline = 0.0
         self._sequence = 0
         self._generation = 0
-        self._positions: 'Dict[ArmJoint, float]' = dict((name, 0.0) for name in JOINT_LIMITS)
         self._next_cycle = 0.0
         self._stop_remaining = 0
         self._stop_revision: 'Optional[str]' = None
@@ -248,7 +235,6 @@ class ControlService:
             return self._status_locked()
 
     def _status_locked(self) -> 'ControlStatus':
-        simulated = self.simulate
         feedback = self._dog.feedback()
         result: 'ControlStatus' = {
             'mode': self.mode,
@@ -258,24 +244,20 @@ class ControlService:
             'safety_revision': self._safety_revision,
             'lease_active': self._lease is not None,
             'dog': self._dog.status(
-                feedback, simulated, self._error, self._stop_revision,
+                feedback, self._error, self._stop_revision,
                 self._dog_enabled and self.mode == 'hardware' and not self._closed
                 and not self._estop and not self._error and self._lease is not None,
                 self._dog_enabled and self.mode == 'hardware' and not self._closed and not self._estop),
             'arm': {
-                'motion_enabled': simulated and not self._estop and not self._closed,
-                'reason': ('Simulated joint targets only; no hardware feedback.'
-                           if simulated else ARM_BLOCK_REASON),
-                'position_deg': dict(self._positions) if simulated else None,
-                'simulated': simulated,
+                'motion_enabled': False,
+                'reason': ARM_BLOCK_REASON,
+                'position_deg': None,
+                'simulated': False,
                 'connected': False,
                 'reconnect_required': False,
                 'cached_feedback': None,
             },
         }
-        simulated_operation = self._arm_actions.status()
-        if simulated_operation is not None:
-            result['arm']['operation'] = simulated_operation
         if self._arm_gateway is not None:
             arm = self._arm_gateway.status()
             result['arm'].update({
@@ -349,11 +331,6 @@ class ControlService:
                 self._fields(body, ('id',), ('id',))
                 if not isinstance(body['id'], str) or not 1 <= len(body['id']) <= 128:
                     raise ControlError('invalid_request', 'id must identify an arm operation')
-                if self.simulate:
-                    operation = self._arm_actions.status()
-                    if operation is None or operation['operation_id'] != body['id']:
-                        raise ControlError('not_found', 'Unknown or superseded arm operation')
-                    return operation
                 if self._arm_gateway is None:
                     raise ControlError('not_found', 'No hardware arm operation is available')
                 try:
@@ -416,7 +393,7 @@ class ControlService:
             elif action in DOG_REQUESTS:
                 self._dog.request(action, body)
             elif action == 'arm/action':
-                if not self.simulate and self._arm_gateway is None:
+                if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'targets', 'duration', 'speed', 'acceleration', 'tolerance'),
                              ('lease', 'seq', 'targets', 'duration'))
@@ -434,29 +411,22 @@ class ControlService:
                 tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
                 if acceleration <= 0:
                     raise ControlError('invalid_request', 'acceleration must be greater than zero')
-                if self._arm_actions.running:
-                    raise ControlError('conflict', 'Stop the current arm action before submitting another')
-                if self._arm_gateway is not None:
-                    try:
-                        self._arm_gateway.action(checked, duration, self._lease_deadline,
-                                                 speed=speed, acceleration=acceleration, tolerance=tolerance)
-                    except ValueError as error:
-                        raise ControlError('invalid_request', str(error)) from None
-                    except RuntimeError as error:
-                        raise ControlError('locked', str(error)) from None
-                else:
-                    self._arm_actions.start(self._positions, checked, duration)
+                try:
+                    self._arm_gateway.action(checked, duration, self._lease_deadline,
+                                             speed=speed, acceleration=acceleration, tolerance=tolerance)
+                except ValueError as error:
+                    raise ControlError('invalid_request', str(error)) from None
+                except RuntimeError as error:
+                    raise ControlError('locked', str(error)) from None
                 self._sequence = sequence
                 self._dog.invalidate_continuation()
             elif action == 'arm/jog':
                 # Capability check precedes lease handling and any possible IO.
-                if not self.simulate and self._arm_gateway is None:
+                if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
-                if self._arm_actions.running:
-                    raise ControlError('conflict', 'Stop the current arm action before jogging')
                 name = body['joint']
                 if not isinstance(name, str) or name not in JOINT_LIMITS:
                     raise ControlError('invalid_request', 'Unsupported arm joint')
@@ -467,22 +437,16 @@ class ControlService:
                 tolerance = self._number(body, 'tolerance', 0.0, float('inf')) if 'tolerance' in body else 1.0
                 if acceleration <= 0:
                     raise ControlError('invalid_request', 'acceleration must be greater than zero')
-                if self._arm_gateway is not None:
-                    try:
-                        self._arm_gateway.jog(joint, delta, speed, self._lease_deadline,
-                                              acceleration=acceleration, tolerance=tolerance)
-                    except ValueError as error:
-                        raise ControlError('invalid_request', str(error)) from None
-                    except RuntimeError as error:
-                        raise ControlError('locked', str(error)) from None
-                    self._sequence = sequence
-                    self._dog.invalidate_continuation()
-                    return self._status_locked()
-                target = self._positions[joint] + delta
-                self._number({'target': target}, 'target', -JOINT_LIMITS[joint], JOINT_LIMITS[joint])
+                try:
+                    self._arm_gateway.jog(joint, delta, speed, self._lease_deadline,
+                                          acceleration=acceleration, tolerance=tolerance)
+                except ValueError as error:
+                    raise ControlError('invalid_request', str(error)) from None
+                except RuntimeError as error:
+                    raise ControlError('locked', str(error)) from None
                 self._sequence = sequence
                 self._dog.invalidate_continuation()
-                self._positions[joint] = target
+                return self._status_locked()
             else:
                 raise ControlError('not_found', 'Unknown control action')
             self._wake.set()
@@ -490,9 +454,8 @@ class ControlService:
 
     def _stop_locked(self, reason='stop', action_phase='cancelled'):
         self._stop_revision = secrets.token_urlsafe(12)
-        stopping = self.mode == 'hardware' and not self.simulate and self._dog_enabled
+        stopping = self.mode == 'hardware' and self._dog_enabled
         self._dog.stop(reason, action_phase)
-        self._arm_actions.cancel(reason)
         self._generation += 1
         self._lease = None
         self._lease_deadline = 0.0
@@ -528,7 +491,7 @@ class ControlService:
                 if (generation != self._generation or self._lease is None
                         or self._estop or self._error or self._closed):
                     return False
-            if self.mode != 'hardware' or self.simulate or not self._dog_enabled:
+            if self.mode != 'hardware' or not self._dog_enabled:
                 return True
             try:
                 if self._socket is None:
@@ -582,7 +545,6 @@ class ControlService:
         with self._lock:
             now = self._clock()
             self._expire_locked(now)
-            self._arm_actions.advance(self._positions, now)
             generation = self._generation
             stopping = self._stop_remaining > 0
             if stopping:

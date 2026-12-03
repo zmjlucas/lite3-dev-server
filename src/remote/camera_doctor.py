@@ -235,13 +235,13 @@ def collect_report(options, module_probe=MODULE_PROBE):
     cameras['scope'] = 'Discovery runs as the SSH account; service-user mode bits are evaluated separately'
     cameras['permissions'] = [inspect_device(source['device'], account) for source in sources]
     cameras['hint'] = 'Confirm RGB nodes by camera label and formats. Keep the running service capture; inspect competing PIDs before changing ownership.'
-    local_arm = not configuration.get('arm_host') and not configuration.get('simulate')
+    local_arm = not configuration.get('arm_host')
     serial = {'state': 'inspected' if local_arm else 'not_applicable',
               'hint': 'Check the resolved node and its group. Configure service SupplementaryGroups (commonly dialout), pySerial and device policy; inspect competing PIDs. Serial I/O and reset lines were left untouched.'}
     if local_arm:
         serial['device'] = inspect_device(configuration['arm_device'], account)
     else:
-        serial['reason'] = 'Serial is simulated or belongs to the configured remote arm host'
+        serial['reason'] = 'Serial belongs to the configured remote arm host'
     devices = [device for source in sources for device in source.get('related_devices', [source['device']])]
     if local_arm:
         devices.append(configuration['arm_device'])

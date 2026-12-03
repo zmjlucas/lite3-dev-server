@@ -16,7 +16,7 @@ from tests.test_control import TestClock
 class DevHttpTests(unittest.TestCase):
     def setUp(self):
         self.clock = TestClock()
-        self.control = control.ControlService(clock=self.clock, environment='dev', simulate=True)
+        self.control = control.ControlService(clock=self.clock, environment='dev', dog_host='127.0.0.1')
         self.addCleanup(self.control.close)
 
     def post(self, action, body=b'{}', headers=()):

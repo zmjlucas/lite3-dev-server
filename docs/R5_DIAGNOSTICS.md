@@ -31,12 +31,12 @@ with DevClient('http://127.0.0.1:8080', target='hardware') as robot:
 The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units](user/arm.md#set-absolute-targets). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
 
 ```bash
-lite3-control --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
-  --duration 1 --speed 10 --acceleration 10 --dry-run
-lite3-control --transport real arm jog shoulder --unit deg --delta 5 --speed 2 --acceleration 10 --dry-run
+lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
+  --duration 1 --speed 10 --acceleration 10 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real arm jog shoulder --unit deg --delta 5 --speed 2 --acceleration 10 --execute
 ```
 
-Replace `--dry-run` with `--execute` only when intending to send hardware motion. Operation polling renews the lease while the CLI waits. Increase `--wait-timeout` for a longer planned duration; its default is 15 seconds. `arm/reconnect` clears the transport latch and remembered targets.
+These commands move the arm. Check the robot and work area before you run them. Operation polling renews the lease while the CLI waits. Increase `--wait-timeout` for a longer planned duration; its default is 15 seconds. `arm/reconnect` clears the transport latch and remembered targets.
 
 ## Operation lifecycle
 

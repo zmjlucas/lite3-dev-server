@@ -52,7 +52,7 @@ class ErrorResponse(_OptionalErrorCode):
 
 Environment = Literal['dev', 'dist']
 ControlMode = Literal['disabled', 'readonly', 'hardware']
-TargetTransport = Literal['simulation', 'hardware']
+TargetTransport = Literal['hardware']
 MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
                           'dog/lie-down', 'dog/lie-down-if-not', 'dog/set-speed', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
 DogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'error']
@@ -184,7 +184,7 @@ class ArmCachedFeedback(ArmSample):
 
 
 class ArmCommissioning(TypedDict):
-    state: Literal['unavailable', 'simulated', 'readonly', 'pending_preflight',
+    state: Literal['unavailable', 'readonly', 'pending_preflight',
                    'ready', 'recommission_required', 'closed']
     profile_loaded: bool
     nonce_consumed: bool
@@ -210,21 +210,6 @@ class ArmDiagnosticOperation(TypedDict):
     targets_written: List[Dict[ArmJoint, float]]
     hold_status: Literal['not_needed', 'requested', 'written', 'unavailable']
     observed_stationary: Optional[bool]
-    stop_verified: Literal[False]
-
-
-class SimulatedArmOperation(TypedDict):
-    operation_id: str
-    kind: Literal['simulated_targets']
-    simulated: Literal[True]
-    phase: Literal['moving', 'completed', 'cancelled', 'fault']
-    reason: Optional[str]
-    duration: float
-    elapsed_s: float
-    progress: float
-    start_position_deg: Dict[ArmJoint, float]
-    target_position_deg: Dict[ArmJoint, float]
-    position_deg: Dict[ArmJoint, float]
     stop_verified: Literal[False]
 
 
@@ -254,7 +239,7 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     stop_verified: Literal[False]
 
 
-ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation, ArmHardwareOperation]
+ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation]
 
 
 class _OptionalArmLimits(TypedDict, total=False):
