@@ -43,15 +43,15 @@ def stage_annotation_backport(directory):
 
 
 def previous_release(temporary):
-    """A 0.1.0 distribution fixture exercises pip's installed-version comparison."""
+    """A 0.6.0 distribution fixture exercises pip's installed-version comparison."""
     source = temporary / 'previous'
     package = source / 'lite3_dev_server'
     package.mkdir(parents=True)
-    (package / '__init__.py').write_text("__version__ = '0.1.0'\n", encoding='utf-8')
+    (package / '__init__.py').write_text("__version__ = '0.6.0'\n", encoding='utf-8')
     (package / 'previous_release.py').write_text('# Removed by the upgrade.\n', encoding='utf-8')
     (source / 'pyproject.toml').write_text(
         '[build-system]\nrequires = ["setuptools>=61"]\nbuild-backend = "setuptools.build_meta"\n'
-        '[project]\nname = "lite3-dev-server"\nversion = "0.1.0"\n', encoding='utf-8')
+        '[project]\nname = "lite3-dev-server"\nversion = "0.6.0"\n', encoding='utf-8')
     wheels = source / 'dist'
     run([sys.executable, '-m', 'build', '--wheel', '--no-isolation', '--outdir', wheels, source])
     wheel, = wheels.glob('*.whl')
@@ -94,7 +94,7 @@ def main():
         python = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
         run([python, '-I', '-m', 'pip', 'install', '--no-index', previous_release(temporary)], cwd=temporary)
         run([python, '-I', '-c', 'from importlib.metadata import version; '
-             'assert version("lite3-dev-server") == "0.1.0"'], cwd=temporary)
+             'assert version("lite3-dev-server") == "0.6.0"'], cwd=temporary)
         # The Python 3.8 annotation backport is already installed with the dev tools.
         stage_annotation_backport(rebuilt)
         # Exercise the upgrade by name with the package index disabled.
