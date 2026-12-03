@@ -126,6 +126,83 @@ class CameraSessionTests(unittest.TestCase):
         self.assertEqual(starts.count("arm"), 1)
         self.assertEqual(controller.frames.snapshot()[0]["source_id"], "front")
 
+    def test_named_read_keeps_default_capture_when_sources_share_a_usb_device(self):
+        ready = threading.Event()
+        sources = [SOURCES[0], dict(SOURCES[0], id="second", device="/dev/video5")]
+
+        def capture(options, frames, stop):
+            frames.publish((frames.source_id or "unknown").encode())
+            ready.set()
+            stop.wait()
+
+        options = server.parse_args(["--source", "v4l2", "--device", "/dev/video4"])
+        options.wide_angle_host = None
+        controller = camera.CaptureController(options, discover=lambda: sources, capture_fn=capture,
+                                              stop_timeout=.2)
+        self.addCleanup(controller.shutdown)
+        controller.start()
+        self.assertTrue(ready.wait(.5))
+        self.assertEqual(controller.frames.snapshot()[0]["source_id"], "front")
+        with self.assertRaisesRegex(RuntimeError, "shares"):
+            controller.read_frame(source_id="second", timeout=.5)
+        health, frame, _ = controller.frames.snapshot()
+        self.assertEqual((health["source_id"], frame), ("front", b"front"))
+
+    def test_named_read_keeps_another_clients_shared_usb_capture(self):
+        ready = {name: threading.Event() for name in ('front', 'arm')}
+        sources = SOURCES + [dict(SOURCES[1], id='sibling', kind='d435i', device='/dev/video9')]
+
+        def capture(options, frames, stop):
+            if frames.source_id is None:
+                frames.identify('front', 'depth')
+            frames.publish(frames.source_id.encode())
+            if frames.source_id in ready:
+                ready[frames.source_id].set()
+            stop.wait()
+
+        options = server.parse_args([])
+        options.wide_angle_host = None
+        controller = camera.CaptureController(options, discover=lambda: sources, capture_fn=capture,
+                                              stop_timeout=.2)
+        self.addCleanup(controller.shutdown)
+        controller.start()
+        self.assertTrue(ready['front'].wait(.5))
+        self.assertTrue(ready['arm'].wait(.5))
+        with self.assertRaisesRegex(RuntimeError, 'shares'):
+            controller.read_frame(source_id='sibling', timeout=.5)
+        health, frame, _ = controller.frames_for('arm').snapshot()
+        self.assertEqual((health['status'], frame), ('live', b'arm'))
+        self.assertEqual(controller.frames.snapshot()[0]['source_id'], 'front')
+
+    def test_unidentified_failed_default_can_recover_after_discovery(self):
+        failed = threading.Event()
+        sources = []
+        starts = []
+
+        def capture(options, frames, stop):
+            starts.append(frames.source_id)
+            if len(starts) == 1:
+                frames.fail('Camera not connected')
+                failed.set()
+                return
+            frames.publish(b'recovered')
+            stop.wait()
+
+        options = server.parse_args([])
+        options.wide_angle_host = None
+        controller = camera.CaptureController(options, discover=lambda: list(sources), capture_fn=capture,
+                                              stop_timeout=.2)
+        self.addCleanup(controller.shutdown)
+        controller.start()
+        self.assertTrue(failed.wait(.5))
+        sources.append(SOURCES[0])
+        controller.catalog()
+        try:
+            health, _, image, _ = controller.read_frame(source_id='front', timeout=.5)
+        except RuntimeError as error:
+            self.fail('A recovered source could not start: {}'.format(error))
+        self.assertEqual((health['source_id'], image), ('front', b'recovered'))
+
     def test_kind_read_reports_ambiguity_including_unavailable_sources(self):
         discovered = threading.Event()
         sources = SOURCES + [dict(SOURCES[1], id="other-arm", device="/dev/video9",
