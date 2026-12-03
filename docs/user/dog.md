@@ -1,13 +1,11 @@
 # Lite3 dog control
 
-The examples use `AsyncManagedClient`. Replace the URL with your service address. See [Set up an SSH tunnel](index.md#set-up-an-ssh-tunnel) for a local address.
-
 ## Before motion
 
 Put the robot in a clear area. Keep people and objects away from its movement path. Use a physical stop procedure that works without the service.
 
 !!! warning "Physical stop"
-    The service can send stop commands. Its results do not show that the robot stops. Make sure you can stop the robot independently before you send motion commands.
+    The service can send stop commands. However, its results do not show that the robot stops. Make sure you can stop the robot independently before you send motion commands.
 
 The service must receive stationary, balanced feedback for posture changes and timed actions. The feedback must be less than 0.5 seconds old. The robot must send its state to the service host on the configured UDP port. The default port is `43897`. See [Read dog state](#read-dog-state) before you start.
 
@@ -40,11 +38,11 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Use `await robot.lie_down_if_not()` to send a lie-down command. The strict methods `stand_up()` and `lie_down()` return an error result if the dog is in the target posture. Current feedback is necessary for each command. Read the result before you send a new command.
+Similarly, use `await robot.lie_down_if_not()` to send a lie-down command. The strict methods `stand_up()` and `lie_down()` return an error result if the dog is in the target posture. Always read the result before you send a new command.
 
 ## Move and turn
 
-This example sends a command to move forward for one second. The managed client prepares the dog and releases control after the action.
+This example sends a command to move forward for 1 second. The managed client prepares the dog and releases control after the action.
 
 ```python
 from lite3_dev_server import AsyncManagedClient, DogAction
@@ -54,7 +52,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, set `speed` in radians per second, for example `DogAction("turn_left", speed=0.2, duration=1.0)`. The duration must be greater than zero and at most 10 seconds. Turn speed must be greater than zero and at most `0.3` rad/s.
+Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, set `speed` in radians per second, for example `DogAction("turn_left", speed=0.2, duration=1.0)`. The duration must be in range of $[0, 10]$ seconds. Turn speed must be in range of $[0, 0.3]$ rad/s.
 
 ## Speed and mode
 
@@ -69,7 +67,10 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     print("Selected level:", await robot.get_speed())
 ```
 
-Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `False` for manual mode. The dog must be idle and have current, stationary feedback. Hardware returns `commanded_unverified` after the command is sent. The available feedback cannot show the selected mode. A subsequent action can select its own mode.
+Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `False` for manual mode. The dog must be idle and have current, stationary feedback.
+
+!!! note "`commanded_unverified`"
+    Generally, when a command returns `commanded_unverified`, it means there are no available feedback for verifying whether the action succeeded or not. For `robot.set_autonomous`, it will always return `commanded_unverified`.
 
 ## Action sequences
 

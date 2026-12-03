@@ -13,14 +13,13 @@ from lite3_dev_server import AsyncManagedClient, CameraClientError, CameraFrameU
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     try:
         frame = await robot.get_camera_frame("arm")
+        Path("arm.jpg").write_bytes(frame.image)
+        print("Saved arm.jpg from", frame.source_id)
+
     except CameraFrameUnavailable as error:
         print("Camera:", error.health.status, error.health.error)
-        return
     except CameraClientError as error:
         print("Camera error:", error)
-        return
-    Path("arm.jpg").write_bytes(frame.image)
-    print("Saved arm.jpg from", frame.source_id)
 ```
 
 Use `"wide_angle"` for the wide-angle camera or `"depth"` for the depth camera. The depth source uses the RealSense backend. A depth frame can also contain `frame.depth`, with distance samples and a scale in meters per sample unit. A zero sample has no distance measurement.
