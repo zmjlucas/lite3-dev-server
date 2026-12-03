@@ -11,7 +11,7 @@ import sys
 import time
 
 
-def camera_available(port, starting=False, environment="dist", simulate=False,
+def camera_available(port, starting=False, environment="dist",
                      control_mode="hardware", arm_diagnostics=False):
     # Probe exactly this listener: no environment proxy or HTTP redirects.
     connection = HTTPConnection("127.0.0.1", port, timeout=1)
@@ -30,7 +30,7 @@ def camera_available(port, starting=False, environment="dist", simulate=False,
                     or actual_diagnostics not in ("true", "false")):
                 raise RuntimeError("Cannot verify this server's environment, simulation, control mode and arm diagnostics settings. "
                                    "Deploy and explicitly restart it before reuse.")
-            if (actual_environment != environment or actual_simulated != ("true" if simulate else "false")
+            if (actual_environment != environment or actual_simulated != "false"
                     or actual_mode != control_mode or actual_diagnostics != ("true" if arm_diagnostics else "false")):
                 raise RuntimeError("The running server's environment, simulation, control mode or arm diagnostics setting differs from this launch. "
                                    "Explicitly restart it with the requested settings before reuse.")
@@ -57,14 +57,10 @@ def ensure_server(server_path, port, options):
     options = list(options)
     identity_parser = argparse.ArgumentParser(add_help=False)
     identity_parser.add_argument("--env", choices=("dev", "dist"), default="dist")
-    identity_parser.add_argument("--simulate", action="store_true")
     identity_parser.add_argument("--control-mode", choices=("disabled", "readonly", "hardware"), default="hardware")
     identity, _ = identity_parser.parse_known_args(options)
-    if identity.simulate and identity.env != "dev":
-        raise RuntimeError("--simulate requires --env dev")
-    expected = dict(environment=identity.env, simulate=identity.simulate,
-                    control_mode=identity.control_mode,
-                    arm_diagnostics=not identity.simulate and identity.control_mode == "hardware")
+    expected = dict(environment=identity.env, control_mode=identity.control_mode,
+                    arm_diagnostics=identity.control_mode == "hardware")
     server_path = Path(server_path)
     # A sibling launcher may hold the lock while its new listener initializes.
     if camera_available(port, starting=server_path.is_file(), **expected):

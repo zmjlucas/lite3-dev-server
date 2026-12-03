@@ -4,6 +4,7 @@ from pathlib import Path as _Path
 from ._build_info import BuildInfo, sdk_build_info as _sdk_build_info
 from ._logging import configure_logging, flush_logging
 from .angles import Angle, Deg, Rad
+from .limits import ArmSpeed, BaseAngle, HandAngle, JointAngle, ValueRange
 from .api import (
     AcquireResponse, ArmCachedFeedback, ArmCapabilities, ArmJointValues, ArmPosition, ArmTargets,
     ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
@@ -13,9 +14,9 @@ from .api import (
     CameraSource, CameraSourceCatalog, ControlMode, ControlStatus, DogActionCapability,
     DogActionName, DogActionStatus, DogAutonomousStatus, DogCapabilities,
     DogActionCapabilities, DogFeedback, DogPhase, DogPostureName, DogPostureStatus, DogSequenceActionStatus,
-    DogSequenceStatus, Posture, DogStatus, Environment, ErrorResponse, MotionOperation,
+    DogSequenceStatus, Posture, DogStatus, Environment, ErrorResponse, EulerAngles, MotionOperation,
     ObservedArmState, PreflightReason, PreflightResult, PROTOCOL_HEADER,
-    PROTOCOL_VERSION, SpeedLevel, SimulatedArmOperation, TargetTransport,
+    PROTOCOL_VERSION, SpeedLevel, TargetTransport,
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters, SpeedLevels,
 )
 from ._public import (
@@ -31,6 +32,7 @@ __version__ = BUILD_INFO.version
 
 __all__ = [
     'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad',
+    'ArmSpeed', 'BaseAngle', 'HandAngle', 'JointAngle', 'ValueRange',
     'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmCachedFeedback',
     'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmFeedbackJoint',
     'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJoint', 'ArmObservationStatus',
@@ -42,10 +44,10 @@ __all__ = [
     'DogActionCapabilities', 'DogActionCapability', 'DogActionName', 'DogActionStatus',
     'DogAutonomousStatus', 'DogCapabilities', 'DogFeedback', 'DogPhase', 'DogStatus',
     'DogPosture', 'DogPostureName', 'DogPostureStatus', 'DogSequenceActionStatus', 'DogSequenceStatus', 'Posture',
-    'Environment', 'ErrorResponse', 'LeasePolicy', 'ManagedAction',
+    'Environment', 'ErrorResponse', 'EulerAngles', 'LeasePolicy', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
-    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult', 'SimulatedArmOperation',
+    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult',
     'SetSpeed', 'SpeedLevel', 'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters', 'SpeedLevels',
     'check_preflight', 'configure_logging', 'flush_logging', 'validate_arm_jog', 'validate_dog_action',
     'validate_speed_level', 'validate_velocity',

@@ -71,7 +71,7 @@ Lite3 已有 ControlService 与 arm gateway，最实际的改善是把 HTTP hand
 
 Robot 接口规定 connect/disconnect、离线可查询的 observation/action features、观测读取和动作发送。`send_action()` 返回实际发送的动作，包括限幅后的结果，有助于区分请求动作、已发送动作和设备观测。LeKiwiClient 通过 ZeroMQ 实现远程访问；host 根据命令超时调用 `stop_base()`。[设备接口](https://github.com/huggingface/lerobot/blob/712d75a8ae62b1ddb9219992ad10c118241eb13a/src/lerobot/robots/robot.py#L98-L151)、[动作返回契约](https://github.com/huggingface/lerobot/blob/712d75a8ae62b1ddb9219992ad10c118241eb13a/src/lerobot/robots/robot.py#L212-L240)、[远程 client](https://github.com/huggingface/lerobot/blob/712d75a8ae62b1ddb9219992ad10c118241eb13a/src/lerobot/robots/lekiwi/lekiwi_client.py#L36-L70)、[host watchdog](https://github.com/huggingface/lerobot/blob/712d75a8ae62b1ddb9219992ad10c118241eb13a/src/lerobot/robots/lekiwi/lekiwi_host.py#L62-L101)。
 
-Lite3 的独立 writer/watchdog、TTL 和 observed/simulated/stop_verified 字段值得保留。LeRobot 的这个 watchdog 位于 host 主循环；参考其设备端责任划分时，也应保持 Lite3 现有的独立调度。LeRobot 当前要求 Python 3.12+ 并包含机器学习依赖，适合作为接口语义的比较对象。[运行依赖](https://github.com/huggingface/lerobot/blob/712d75a8ae62b1ddb9219992ad10c118241eb13a/pyproject.toml#L29-L63)。
+Lite3 的独立 writer/watchdog、TTL 和 observed/stop_verified 字段值得保留。LeRobot 的这个 watchdog 位于 host 主循环；参考其设备端责任划分时，也应保持 Lite3 现有的独立调度。LeRobot 当前要求 Python 3.12+ 并包含机器学习依赖，适合作为接口语义的比较对象。[运行依赖](https://github.com/huggingface/lerobot/blob/712d75a8ae62b1ddb9219992ad10c118241eb13a/pyproject.toml#L29-L63)。
 
 ## 与我们的实践逐项比较
 

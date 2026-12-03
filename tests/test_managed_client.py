@@ -217,7 +217,7 @@ class ManagedClientTests(unittest.TestCase):
         state, dog, speed, arm, sample, dog_action, operation = asyncio.run(observe())
         self.assertEqual((state.dog.speed_level, dog.speed_level, speed),
                          ('medium', 'medium', 'medium'))
-        self.assertEqual(arm.position_deg.elbow, 0)
+        self.assertIsNone(arm.position_deg)
         self.assertTrue(sample.observed)
         self.assertEqual(sample.position_deg.elbow, 3)
         self.assertEqual(sample.position_deg.hand, -44.3)

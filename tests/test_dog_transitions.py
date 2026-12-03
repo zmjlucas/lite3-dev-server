@@ -89,21 +89,30 @@ class DogTransitionSafetyTests(unittest.TestCase):
         self.assertTrue(self.service.status()['lease_active'])
 
     def test_accepted_arm_command_invalidates_sequence_continuation(self):
-        simulated = control.ControlService(clock=self.clock, environment='dev', simulate=True)
-        self.addCleanup(simulated.close)
-        lease = simulated.dispatch('control/acquire', {'owner': 'arm-test'})['lease']
-        prepare_dog(simulated, self.clock, lease)
-        body = {'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
-                'actions': [{'name': 'turn_left', 'speed': .2, 'duration': .2}]}
-        sequence = simulated.dispatch('dog/action/sequence', body)['dog']['sequence']
-        simulated._tick()
-        self.clock.advance(.21)
-        simulated._tick()
-        self.assertEqual(simulated.status()['dog']['sequence']['phase'], 'completed')
-        simulated.dispatch('arm/jog', {'lease': lease, 'seq': 3, 'joint': 'b', 'delta': 1, 'speed': 1})
-        body.update(seq=4, continue_from=sequence['id'])
+        import time
+        from src.arm_motion import ArmMotionGateway
+        from tests.test_r5_full_control import FakeTransport, finish
+
+        self.ready()
+        finished = self.finish_sequence()
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=transport)
+        self.addCleanup(gateway.close)
+        with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+            initial = gateway.action(dict.fromkeys('bsewh', 0.), .01, self.clock() + 2)
+            deadline = time.monotonic() + 1
+            while not transport.targets and time.monotonic() < deadline:
+                time.sleep(.001)
+            self.assertTrue(transport.targets)
+            self.clock.advance(.02)
+            self.assertEqual(finish(gateway, initial)['phase'], 'completed')
+            self.service._arm_gateway = gateway
+            status = self.service.dispatch('arm/jog', {'lease': self.lease, 'seq': 3,
+                                                       'joint': 'b', 'delta': 0, 'speed': 1})
+            operation = status['arm']['hardware_operation']
+            self.assertEqual(finish(gateway, operation)['phase'], 'completed')
         with self.assertRaises(control.ControlError) as caught:
-            simulated.dispatch('dog/action/sequence', body)
+            self.start_sequence(seq=4, continue_from=finished['id'])
         self.assertEqual(caught.exception.code, 'conflict')
 
     def test_failed_final_zero_write_faults_sequence_without_completion_time(self):
@@ -178,18 +187,6 @@ class DogTransitionSafetyTests(unittest.TestCase):
         self.assertFalse(any(packet[0] == 0x21010202 for packet in self.sink.packets))
         self.assertFalse(status['lease_active'])
         self.assertEqual(status['dog']['posture_action']['phase'], 'fault')
-
-    def test_simulation_flag_change_cannot_authorize_hardware_with_simulated_feedback(self):
-        simulated = control.ControlService(clock=self.clock, environment='dev', simulate=True)
-        self.addCleanup(simulated.close)
-        lease = simulated.dispatch('control/acquire', {'owner': 'simulation-test'})['lease']
-        prepare_dog(simulated, self.clock, lease)
-        simulated.simulate = False
-        with self.assertRaises(control.ControlError) as caught:
-            simulated.dispatch('dog/velocity', {'lease': lease, 'seq': 2,
-                                                'vx': .1, 'vy': 0, 'yaw': 0, 'ttl': .5})
-        self.assertEqual(caught.exception.code, 'conflict')
-        self.assertFalse(any(packet[0] == 0x0140 and packet[1] for packet in self.sink.packets))
 
     def test_snapshot_remaining_time_is_current_at_server_timestamp(self):
         clock = AdvancingClock()

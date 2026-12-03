@@ -8,6 +8,9 @@ from urllib.error import HTTPError
 import io
 
 from src.control import ControlError, ControlService
+from src.dog_state import DogStateReceiver
+from tests.test_control import DatagramSink
+from tests.test_dog_state import state_packet
 from tests.test_dev_client import HttpResponse, protocol_headers
 from lite3_dev_server import DogAction, ManagedClient
 
@@ -43,9 +46,21 @@ class ControlEndpoint:
 class ContinuousManagedTests(unittest.TestCase):
     def setUp(self):
         clock = lambda: time.monotonic() * 12
-        self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1', clock=clock)
-        self.control._dog._simulated_posture = 'standing'
-        self.control._dog._simulated_sample_at = clock()
+        receiver = DogStateReceiver('127.0.0.1', clock=clock)
+        snapshot = receiver.snapshot
+
+        def fresh_feedback():
+            receiver._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            return snapshot()
+
+        for patcher in (patch.object(receiver, 'snapshot', side_effect=fresh_feedback),
+                        patch.object(receiver, 'start'),
+                        patch('src.control.socket.socket', return_value=DatagramSink()),
+                        patch('src.control.STOP_BURSTS', 1)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.control = ControlService(environment='dev', dog_host='127.0.0.1',
+                                      dog_state=receiver, clock=clock)
         self.assertTrue(self.control.status()['dog']['feedback']['standing'])
         self.control.start()
         self.addCleanup(self.control.close)

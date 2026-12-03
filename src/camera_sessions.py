@@ -300,6 +300,8 @@ class CaptureController:
                     session = next((active for active in self._sessions
                                     if getattr(active.options, "usb_path", None) == entry["usb_path"]), None)
                 if session is not None:
+                    if not select and session.frames.source_id not in (None, source_id):
+                        raise RuntimeError("This source shares an existing camera capture")
                     session.frames.retire("Camera capture is restarting")
                     session.stop.set()
             if session is not None:

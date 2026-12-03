@@ -10,12 +10,7 @@ from lite3_dev_server import (
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
     SetSpeed, SpeedLevel, validate_speed_level, ArmState, ArmStatus, DogStatus,
 )
-from lite3_dev_server_tools.testing import simulated_server
 
-
-def isolated_simulation() -> ControlStatus:
-    with simulated_server(startup_timeout=10.0) as url, DevClient(url) as robot:
-        return robot.status()
 
 
 def status_phase(url: str) -> Optional[DogPhase]:
@@ -26,12 +21,12 @@ def status_phase(url: str) -> Optional[DogPhase]:
         return state.dog.phase
 
 
-def jog_in_simulation(robot: DevClient, joint: ArmJoint) -> Optional[ControlStatus]:
+def jog_in_hardware(robot: DevClient, joint: ArmJoint) -> Optional[ControlStatus]:
     state = robot.status()
-    if state.mode != 'hardware':
+    if state.mode != 'hardware' or state.arm.targets_initialized is not True:
         return None
     current_environment: Environment = state.environment
-    if current_environment != 'dev' or not state.arm.simulated:
+    if current_environment not in ('dev', 'dist'):
         return None
     acquired = robot.acquire('typed-client')
     if acquired.status.arm.motion_enabled:
@@ -168,7 +163,7 @@ def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightRes
     validate_arm_jog('elbow', 1., capabilities=state.arm.capabilities)
     speed = .2 if name in ('turn_left', 'turn_right') else None
     parameters = DogAction(name, speed=speed, duration=1.)
-    return check_preflight(state, 'dog/action', 'simulation', owns_lease=True, parameters=parameters)
+    return check_preflight(state, 'dog/action', 'hardware', owns_lease=True, parameters=parameters)
 
 
 def error_details(error: DevClientError) -> Optional[str]:
@@ -192,8 +187,8 @@ def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
     return arm.cached_feedback
 
 
-def wait_simulated_targets(robot: DevClient) -> Optional[ArmOperation]:
-    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), elbow=Deg(-5.)), duration=3.,
+def wait_arm_targets(robot: DevClient) -> Optional[ArmOperation]:
+    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)), duration=3.,
                                                tolerance=Deg(2.))
     operation = accepted.arm.operation
     assert operation is not None

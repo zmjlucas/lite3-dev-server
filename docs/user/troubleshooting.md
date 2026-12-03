@@ -1,0 +1,39 @@
+# Encountering problems
+
+## Service status
+
+Run these commands on your computer. Replace the SSH target and jump host with your values.
+
+```bash
+lite3-launcher service status ysc@192.168.1.103 --jump ysc@192.168.2.1
+lite3-launcher service logs ysc@192.168.1.103 --jump ysc@192.168.2.1
+```
+
+The status command reports the service state. The logs command shows recent service messages. For a direct SSH route, use `--direct` in place of `--jump` and its value.
+
+If a restart is needed, make sure the robot is idle first:
+
+```bash
+lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
+```
+
+!!! caution "After a restart"
+    The service clears its saved arm targets. Supply all five targets in the next arm action before a jog.
+
+## Connection faults
+
+| Symptom | Action |
+| --- | --- |
+| Connection refused | Make sure the service is running and the URL has the correct port. |
+| Connection timeout | Examine the robot network, SSH route, and firewall. |
+| Incorrect address | Use the robot host address for a direct connection or the printed local URL for a tunnel. |
+| Tunnel closed | Run the [tunnel command](index.md#set-up-an-ssh-tunnel) again and keep its terminal open. |
+| Dog feedback missing or too old | Make sure the robot state upload destination and UDP port are correct. Read `dog.feedback.reason`. |
+
+The launcher can give a read-only report of the host and device state:
+
+```bash
+lite3-launcher doctor ysc@192.168.1.103 --jump ysc@192.168.2.1
+```
+
+The report includes service, feedback, camera, and serial information when available. If a report says `unverified`, get more evidence before you act. For camera errors, see [Camera faults](cameras.md#camera-faults).

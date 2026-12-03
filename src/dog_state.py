@@ -28,7 +28,7 @@ def posture_source(feedback, destination=None):
     The standalone deployed server has no SDK dependency. Keep the SDK's
     read-only preflight equivalent to this authoritative direction check.
     """
-    if not feedback['fresh'] or not (feedback['observed'] or feedback['simulated']):
+    if not feedback['fresh'] or not feedback['observed'] or feedback['simulated']:
         return None
     posture = feedback.get('posture', 'unknown')
     if posture in ('lying', 'standing'):
@@ -73,7 +73,11 @@ def _decode(packet):
     initialization = ('awaiting_first_stand' if size == 200 and basic == 98 else
                       'initialized' if basic in (1, 6) else 'unknown')
     return {'basic_state': basic, 'gait_state': gait, 'motion_state': motion,
-            'balanced': need_move == 0, 'initialization': initialization}
+            'balanced': need_move == 0, 'initialization': initialization,
+            'orientation_deg': dict(zip(('roll', 'pitch', 'yaw'), values[0:3])),
+            'angular_velocity_rad_s': dict(zip(('roll', 'pitch', 'yaw'), values[3:6])),
+            'velocity_world': dict(zip(('vx', 'vy', 'yaw'), values[12:15])),
+            'velocity_body': dict(zip(('vx', 'vy', 'yaw'), values[15:18]))}
 
 
 class DogStateReceiver:
@@ -230,7 +234,7 @@ class DogStateReceiver:
                 reason = 'Cold-start state 98 requires the first guarded stand request'
             elif not ready:
                 reason = 'Dog must be balanced in a supported flat-gait standing or walking state'
-        return {
+        result = {
             'observed': sample is not None,
             'simulated': False,
             'fresh': fresh,
@@ -246,6 +250,10 @@ class DogStateReceiver:
             'sample_monotonic': self._received_at if sample else None,
             'reason': reason,
         }
+        if sample is not None:
+            for name in ('orientation_deg', 'angular_velocity_rad_s', 'velocity_world', 'velocity_body'):
+                result[name] = dict(sample[name])
+        return result
 
     def _invalidate(self, reason):
         with self._lock:

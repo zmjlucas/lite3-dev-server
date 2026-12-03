@@ -46,11 +46,7 @@ python3 src/launcher.py doctor ysc@192.168.1.103 --service-user ysc \
 
 `--remote-port` selects the existing HTTP listener. `--install-dir` selects a bundle directory (default: `~/lite3-dev-server`). Actual runtime identity and device configuration are used when available; `--service-user`, `--arm-device`, `--dog-host` and `--dog-state-port` provide inspection overrides. UDP feedback retains its actual receiver host/port; requested socket inspections are labeled separately. Defaults are labeled when runtime configuration cannot be obtained. Device permission checks evaluate Unix mode bits and parent traversal for the service account, including its supplementary groups. ACLs and systemd device policies remain unverified. Dependency imports use the doctor's Python interpreter and SSH account; the service interpreter is reported separately, with its environment unverified. An empty ownership list covers only visible processes and cannot establish exclusive availability. RGB ownership by the running service is expected during capture; sibling interfaces and USB device handles are included.
 
-UDP conclusions distinguish `port_conflict`, `bind_failed`, `feedback_missing`, `feedback_stale`, `feedback_fresh` and `invalid_feedback`. A listed UDP socket establishes listener presence; observed packet freshness comes from the running receiver. Simulation and readonly/disabled mode mark hardware dog reception `not_applicable`. The report includes upload destination, source IP, packet-layout and firewall checks. Doctor never binds a UDP port, sends robot commands, opens serial. Remote arm configurations leave local serial checks `not_applicable`.
-
-To inspect the route and commands, add `--dry-run` to `doctor`, `deploy`, or `view`. This option reads local routes and prints the selected path and commands. It does not log in to or probe the robot.
-
-Windows dry-run output shows exact command arguments as JSON for inspection; it is not a PowerShell script to paste and execute. Run the launcher without `--dry-run` to let Python pass the arguments directly to OpenSSH, including embedded quotes and newlines.
+UDP conclusions distinguish `port_conflict`, `bind_failed`, `feedback_missing`, `feedback_stale`, `feedback_fresh` and `invalid_feedback`. A listed UDP socket establishes listener presence; observed packet freshness comes from the running receiver. A disabled control service marks hardware dog reception `not_applicable`. The report includes upload destination, source IP, packet-layout and firewall checks. Doctor does not bind a UDP port, send robot commands, or open serial. Remote arm configurations leave local serial checks `not_applicable`.
 
 ### Select routes for robot Wi-Fi and phone USB networks
 
@@ -71,8 +67,6 @@ python3 src/launcher.py doctor ysc@192.168.1.103
 python3 src/launcher.py view ysc@192.168.1.103
 # Deploy only when you need the RealSense or V4L2 server described below.
 python3 src/launcher.py deploy ysc@192.168.1.103
-# Inspect the selected route without a robot connection.
-python3 src/launcher.py view ysc@192.168.1.103 --dry-run
 ```
 
 The launcher uses macOS `route -n get` to read routes to the perception host and robot gateway. It uses `networksetup -listallhardwareports` to find Wi-Fi hardware interfaces. Selection does not depend on the phone model or USB interface number.
@@ -169,15 +163,15 @@ Use `--width`, `--height`, `--fps`, and `--quality` to request settings that the
 
 After deploying the current version, start the RealSense or V4L2 viewer with either command above. Use the **Source** dropdown to select a detected camera. Entries show the current device node and camera name, such as `/dev/video4 — D435i RGB` or `/dev/video6 — Arm camera (SXW USB Camera)`. These numbers are examples; the server detects the current numbering. Use **Refresh** to scan again after connecting a camera.
 
-Local discovery offers supported D435i RGB and SXW USB Camera capture nodes. Auxiliary metadata, depth, infrared and unrelated camera nodes are excluded. Identifiable RGB ports remain in the dropdown when unavailable, with disabled options and the reason shown both in the option and below the controls. For example, a camera held by `realsense-viewer` shows the owning process when it is visible to the server. Release the camera in that application, or correct the reported connection/permission problem, then use **Refresh** to enable the option again. Rejecting an unavailable selection leaves the current capture running.
+Local discovery offers supported D435i RGB and SXW USB Camera capture nodes. Auxiliary metadata, depth, infrared and unrelated camera nodes are excluded. Identifiable RGB ports remain in the dropdown when unavailable, with disabled options. The camera card reports when a frame is unavailable. For example, a camera held by `realsense-viewer` stays unavailable until the other application releases it. Release the camera in that application, or correct the reported connection/permission problem, then use **Refresh** to enable the option again. Rejecting an unavailable selection leaves the current capture running.
 
 Discovery queries capabilities and reads Linux process descriptors without starting capture or stopping other applications. The server ignores its own descriptors so shared viewers can keep using its capture. An external handle on a camera's video interfaces or USB device is conservatively treated as in use. If capability probing fails, sysfs must identify the RGB capture interface; unidentified nodes stay excluded. Process inspection depends on Linux permissions, and another application can acquire a camera after a refresh, so capture may still report a later error.
 
-The server starts the configured camera and prepares the arm and wide-angle cameras in the background. Each camera has its own capture task and latest frame. HTTP requests remain available while cameras start. A blocked driver affects its own capture; the other cameras can continue operating. Selecting another source changes the default stream and snapshot for viewers. Existing viewer streams reconnect to the new selection. Captures remain available for direct SDK reads until the server stops or the source is restarted after an error.
+The server starts the configured camera and prepares the arm and wide-angle cameras in the background. Each camera has its own capture task and latest frame. HTTP requests remain available while cameras start. A blocked driver affects its own capture; the other cameras can continue operating. The console reads the chosen source independently. Its choice does not change the default stream or snapshot. Captures remain available for direct SDK reads until the server stops or the source is restarted after an error.
 
 The SXW arm camera uses V4L2 with MJPG input. A V4L2 session uses YUYV for D435i RGB. A session launched with `--backend realsense` uses the RealSense SDK for D435i and restores its original `--depth` setting when switching back to D435i. The dropdown applies to this server's RealSense/V4L2 viewer. ROS mode uses the external topic viewer.
 
-If a selection fails, read the source error and check the connection, permissions, camera usage, and requested resolution/frame rate. Use **Retry camera** to restart the selected camera after a capture failure, or refresh the list and select another camera. Explicit `--device` paths remain supported for starting V4L2; the web selection API accepts only IDs from the detected catalog, not arbitrary device paths.
+If a selection fails, read the source error and check the connection, permissions, camera usage, and requested resolution/frame rate. Refresh the list and select a camera after correcting the fault. Explicit `--device` paths remain supported for starting V4L2; the web selection API accepts only IDs from the detected catalog, not arbitrary device paths.
 
 ### Python camera SDK
 
@@ -223,7 +217,7 @@ meters = raw.astype(np.float32) * depth.scale
 
 `ManagedClient.get_camera_frame(...)` and `CameraClient.get_frame(...)` provide the same frame contract for synchronous code. Pass a camera kind or a source ID. The `timeout` argument bounds the complete read and defaults to 10 seconds. A read waits for the first frame when its capture is starting. The asynchronous client waits for its worker when a request is cancelled or the client closes; cancellation leaves the shared capture running.
 
-Direct reads reuse active captures and leave the viewer selection unchanged. A warm read uses one HTTP request. Its latency depends on the camera, frame size and network. The latest frame can be returned by successive calls. Frames from different cameras are captured independently and are not time-synchronized. Running multiple captures increases CPU, memory, USB and network usage; supported combinations and frame rates depend on the hardware. A depth-kind read requires the RealSense backend. V4L2 supplies RGB only. On RealSense, depth capture is enabled without `--depth`; that option controls the browser's false-color preview. Update the server and SDK together for direct reads.
+Direct reads reuse active captures and leave the shared selection unchanged. A direct read reports an error if another source ID shares the USB device of an existing capture. A warm read uses one HTTP request. Its latency depends on the camera, frame size and network. The latest frame can be returned by successive calls. Frames from different cameras are captured independently and are not time-synchronized. Running multiple captures increases CPU, memory, USB and network usage; supported combinations and frame rates depend on the hardware. A depth-kind read requires the RealSense backend. V4L2 supplies RGB only. On RealSense, depth capture is enabled without `--depth`; the console displays available depth samples as a color image. Update the server and SDK together for direct reads.
 
 Use the catalog to select a particular source:
 
@@ -295,7 +289,7 @@ def select_camera(source_id: str) -> None:
         print(error.status, str(error))  # Includes the server's unavailable-device reason.
 ```
 
-**Calling `select_source()` changes the default camera for every viewer connected to that service.** Capture starts asynchronously; inspect health or handle `CameraFrameUnavailable` while the selected camera starts. Catalog availability is a point-in-time observation, and the server checks it again when selecting. Reading sources, health, snapshots or streams never selects a source or acquires a robot-control lease.
+**Calling `select_source()` changes the default camera for shared stream and snapshot clients.** The observation console uses its own source choice. Capture starts asynchronously; inspect health or handle `CameraFrameUnavailable` while the selected camera starts. Catalog availability is a point-in-time observation, and the server checks it again when selecting. Reading sources, health, snapshots or streams never selects a source or acquires a robot-control lease.
 
 ### Lite3 wide-angle camera
 
@@ -306,7 +300,7 @@ python3 src/launcher.py deploy ysc@192.168.1.103 --backend realsense --wide-angl
 python3 src/launcher.py view ysc@192.168.1.103 --backend realsense --wide-angle-host 192.168.1.120
 ```
 
-The server starts with the configured local camera. Select **Lite3 wide-angle camera** from **Source**. The preview uses the vendor stream's resolution and frame rate and the server's JPEG quality. If the motion host or stream is unavailable, the source stays visible with a reason. Use **Refresh** after the publisher recovers. If decoding fails after selection, use **Retry camera** or switch to another source.
+The server starts with the configured local camera. Select **Lite3 wide-angle camera** from **Source**. The preview uses the vendor stream's resolution and frame rate and the server's JPEG quality. If the motion host or stream is unavailable, the source stays visible as unavailable. Use **Refresh** after the publisher recovers. If decoding fails after selection, check the connection or choose another source.
 
 The wide-angle host is independent of `--dog-host`. A new detached session started by `view` uses the supplied option. An existing session uses its current configuration. For the boot service, the option saved by `deploy` takes effect at the next boot or explicit service restart.
 
@@ -314,7 +308,7 @@ The wide-angle host is independent of `--dog-host`. A new detached session start
 
 The RealSense/V4L2 server trusts the LAN and listens on all IPv4 interfaces (`0.0.0.0`) by default. Once it is running, any device that can reach the perception host can open `http://192.168.1.103:8080/`. All native endpoints work without a token, URL fragment, browser session storage or Authorization header. Source selection uses POST with a JSON body; requests with an Origin header must match the current origin.
 
-Alternatively, run `view` on each client. It forwards that computer's `127.0.0.1:18080` to the perception host's `127.0.0.1:8080`. With `--no-open`, open the printed URL manually. A control-capable server must report matching environment, simulation, control mode and arm capability before reuse. Every native listener must advertise the current camera and development protocol headers. If no server is listening, the first client starts a detached server. Camera selection and capture settings are shared. A reuse request keeps the server's current configuration. Use different `--local-port` values for multiple launcher processes on one computer. Clients on separate computers can all use the default local port.
+Alternatively, run `view` on each client. It forwards that computer's `127.0.0.1:18080` to the perception host's `127.0.0.1:8080`. With `--no-open`, open the printed URL manually. A control-capable server must report matching environment, control mode and arm capability before reuse. Every native listener must advertise the current camera and development protocol headers. If no server is listening, the first client starts a detached server. The default stream selection and capture settings are shared; each console chooses its own source. A reuse request keeps the server's current configuration. Use different `--local-port` values for multiple launcher processes on one computer. Clients on separate computers can all use the default local port.
 
 Press Ctrl+C (or Ctrl+Break on Windows) to close just that client's tunnel. Other clients keep watching, and the native server remains running even with no viewers. Force-ending the launcher in Task Manager bypasses tunnel cleanup. ROS mode retains its foreground lifecycle: Ctrl+C also stops the ROS preview process it launched.
 
@@ -323,7 +317,7 @@ Press Ctrl+C (or Ctrl+Break on Windows) to close just that client's tunnel. Othe
 Use `view --existing-only` for a service whose lifecycle is managed separately, such as `lite3-dev-server.service`:
 
 ```bash
-# Open the control console through the existing automatic SSH route.
+# Open the observation console through the existing automatic SSH route.
 python3 src/launcher.py view ysc@192.168.1.103 --existing-only --console
 
 # Select a jump host and ports; stdout contains the URL for an SDK client.
@@ -335,9 +329,9 @@ python3 src/launcher.py view ysc@192.168.1.103 --existing-only --url-only \
 
 Connection setup and readiness have a 15-second timeout. Use `--wait-timeout 30` for a longer SSH login or service restart (valid range: 1–300 seconds). While the remote listener is unavailable, the launcher retries the HTTP check. Expiry or an SSH failure exits with a nonzero status and cleans up the local tunnel. A protocol mismatch fails immediately. Run the command again after resolving the reported problem.
 
-This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--simulate`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available controls. `--no-open` verifies readiness and prints the viewer URL. `--url-only` requires `--existing-only`, suppresses browser opening and prints one URL to stdout after verification; diagnostics go to stderr. The process stays running to maintain the tunnel, so read or copy the URL while it runs instead of waiting for command substitution to finish. `--console` selects `/control`; omit it when producing a base URL for `DevClient`.
+This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available sources and feedback. `--no-open` verifies readiness and prints the viewer URL. `--url-only` requires `--existing-only`, suppresses browser opening and prints one URL to stdout after verification; diagnostics go to stderr. The process stays running to maintain the tunnel, so read or copy the URL while it runs instead of waiting for command substitution to finish. `--console` selects `/control`; omit it when producing a base URL for `DevClient`.
 
-`--dry-run` prints the SSH command and URL without connecting or verifying the listener. With `--url-only --dry-run`, the inspection command goes to stderr and the prospective URL goes to stdout. Ctrl+C closes only the local tunnel; the existing service continues running.
+Ctrl+C closes only the local tunnel; the existing service continues running.
 
 ### Boot service
 
@@ -361,7 +355,7 @@ python3 src/launcher.py service logs ysc@192.168.1.103 --lines 100
 python3 src/launcher.py service restart ysc@192.168.1.103
 ```
 
-`service status` shows loaded/enabled/active state, the main PID, unit path, drop-ins and startup command for both unit names. It also reports TCP listeners and their process commands, plus the HTTP build and environment. `service logs` prints the latest 50 journal entries from the current boot across both units; change this with `--lines`. The host needs `systemctl`, `journalctl`, `ss` (iproute2), and `ps`. The commands use the existing SSH routing, `--jump`, `--direct`, and `--dry-run`. Sudo uses the SSH terminal to read the journal and inspect all socket owners. On Windows, replace `python3` with `py -3`.
+`service status` shows loaded/enabled/active state, the main PID, unit path, drop-ins and startup command for both unit names. It also reports TCP listeners and their process commands, plus the HTTP build and environment. `service logs` prints the latest 50 journal entries from the current boot across both units; change this with `--lines`. The host needs `systemctl`, `journalctl`, `ss` (iproute2), and `ps`. The commands use the existing SSH routing, `--jump` and `--direct`. Sudo uses the SSH terminal to read the journal and inspect all socket owners. On Windows, replace `python3` with `py -3`.
 
 To use the service immediately, run `service restart`. It first checks for an active legacy unit and port conflicts, then requests a restart and waits up to 30 seconds for a fresh systemd process to own the port and serve `/api/status`. Set `--timeout SECONDS` to change the deadline. A service restart interrupts viewers and control sessions; existing pages reconnect at the same URL. For a non-default deployment port, supply the matching `--remote-port` to status and restart.
 
@@ -394,7 +388,7 @@ For a foreground server, run `python3 ~/lite3-dev-server/server.py --source real
 
 ## Find faults
 
-The RealSense and V4L2 pages check the incoming video data. If the stream ends, the page hides the last frame and reconnects. The page does the same if no decodable frame arrives for approximately 2.5 seconds. Camera resolution depends on the selected device and options.
+The observation console hides a frame when it becomes stale or unavailable. It requests new frames while the page is open. Camera resolution depends on the selected device and options.
 
 | Symptom | Checks and actions |
 | --- | --- |
@@ -405,9 +399,9 @@ The RealSense and V4L2 pages check the incoming video data. If the stream ends, 
 | RealSense reports a busy device | Check for a ROS camera node or `realsense-viewer` that uses the camera. If ROS publishes images, use ROS mode. |
 | RealSense Python bindings are missing | Use `doctor` to check the Python version and missing modules. The bindings must match the host architecture, Python version, and vendor SDK. |
 | V4L2 shows no image | Confirm that `--device` is an RGB node and no other program uses it. Check that OpenCV supports V4L2. Select a resolution and frame rate that the device supports. |
-| V4L2 ignores requested settings or stops capture | OpenCV requests settings, but the device can select other values. Check the actual resolution and frame rate. After a capture failure, correct device conflicts or connection faults. Then use **Retry camera**, or stop the shared server and run `view` again. |
+| V4L2 ignores requested settings or stops capture | OpenCV requests settings, but the device can select other values. Check the actual resolution and frame rate. After a capture failure, correct device conflicts or connection faults. Then refresh the camera list or restart the shared server. |
 | The local page returns HTTP 502 | Check whether the browser proxy intercepts `127.0.0.1`. The launcher's readiness check bypasses proxies. Use `curl --noproxy '*' http://127.0.0.1:18080/` to check the page. Alternatively, use `--no-proxy-server` only in a temporary Chrome test session. Keep the system proxy settings unchanged. |
 | The launcher reports missing or unsupported protocol headers | Check that the port belongs to this service. Stop it, deploy the current version, then run `view` again. |
 | Video is delayed or stops briefly | For RealSense or V4L2, restart the shared server with `--quality 55` or a lower supported resolution or frame rate. You can also repeat the test on the vendor's specified wired network. For both backends, `/healthz` shows whether the server received a recent frame. |
 
-Offline tests use simulated camera input to check the browser and video server. Hardware checks covered D435i/SXW source switching and restoration of the false-color depth preview. Distance calibration, USB unplug recovery, long-duration operation and video delay require separate tests.
+Offline checks cover the observation console and camera service. The redesigned console has not been checked with connected hardware. Distance calibration, USB unplug recovery, long-duration operation and video delay require separate tests.

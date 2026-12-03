@@ -1,4 +1,5 @@
 """Coordinate control operations and arm observations independently of HTTP."""
+import threading
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING or not __package__:
@@ -24,6 +25,7 @@ class ControlApplication:
                  arm_gateway: 'Optional[Union[ArmGateway, ArmMotionGateway]]' = None) -> None:
         self.control = control
         self.arm_gateway = arm_gateway
+        self._arm_observation_lock = threading.Lock()
 
     def status(self) -> 'ControlStatus':
         return self._with_arm_observation(self.control.status())
@@ -42,6 +44,28 @@ class ControlApplication:
 
     def snapshot(self) -> 'ControlStatus':
         return self._with_arm_observation(self.control.snapshot())
+
+    def observe_arm(self):
+        """Read arm feedback only when the control service admits observation."""
+        if self.arm_gateway is None or self.control.mode == 'disabled':
+            return {'observed': False, 'busy': False}
+        if not self._arm_observation_lock.acquire(False):
+            return {'observed': False, 'busy': True}
+        try:
+            if self.control.mode == 'hardware':
+                gateway = self.control.reserve_arm_observation()
+                if gateway is None:
+                    return {'observed': False, 'busy': True}
+                read = gateway.read_reserved_observation
+            else:
+                read = self.arm_gateway.read_state
+            try:
+                result = read()
+            except (OSError, RuntimeError) as error:
+                raise ControlError('unavailable', str(error)) from error
+            return {'observed': result.get('observed') is True, 'busy': False}
+        finally:
+            self._arm_observation_lock.release()
 
     def dispatch(self, action: str, body: 'Any') -> 'ControlResult':
         if not isinstance(body, dict):

@@ -17,6 +17,17 @@ class DiagnosticOutputTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_readonly_dog_receiver_reports_feedback_and_bind_failures(self):
+        from src.remote.camera_doctor import feedback_report
+
+        control = {'mode': 'readonly', 'dog': {'simulated': False,
+                   'feedback': {'observed': True, 'fresh': True}}}
+        self.assertEqual(feedback_report(control)['state'], 'feedback_fresh')
+        control['dog']['feedback'] = {'observed': False, 'fresh': False,
+                                      'reason': 'Dog state receiver could not use UDP port 43897: '
+                                                '[Errno 98] Address already in use'}
+        self.assertEqual(feedback_report(control)['state'], 'port_conflict')
+
     def test_http_connection_diagnosis_uses_requested_text_and_colors(self):
         output = self.run_script('''
             import io, json, logging, sys

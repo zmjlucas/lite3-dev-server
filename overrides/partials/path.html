@@ -1,0 +1,19 @@
+{% import "partials/path-item.html" as item with context %}
+{% if page %}
+  {% set hidden = "hidden" if page.meta and page.meta.hide and "path" in page.meta.hide else "" %}
+  <nav class="md-path" aria-label="Breadcrumb" {{ hidden }}>
+    <ol class="md-path__list">
+      <li class="md-path__item">
+        <a href="{{ base_url }}/" class="md-path__link">
+          <span class="md-ellipsis">Documentation</span>
+        </a>
+      </li>
+      {% for nav_item in page.ancestors | reverse %}
+        {{ item.render(nav_item) }}
+      {% endfor %}
+      <li class="md-path__item" aria-current="page">
+        <span class="md-ellipsis">{{ page.title }}</span>
+      </li>
+    </ol>
+  </nav>
+{% endif %}

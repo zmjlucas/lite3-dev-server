@@ -156,6 +156,11 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         with build_opener(ProxyHandler({})).open(request, timeout=1) as response:
             self.assertEqual(response.headers['X-Camera-Source-Id'], 'arm')
             self.assertEqual(response.headers['X-Camera-Kind'], 'arm')
+            age = response.headers.get('X-Camera-Frame-Age-S')
+            maximum = response.headers.get('X-Camera-Frame-Max-Age-S')
+            self.assertIsNotNone(age)
+            self.assertIsNotNone(maximum)
+            self.assertLess(float(age), float(maximum))
             self.assertEqual(response.read(), b'arm-jpeg')
         self.assertEqual(self.controller.frames.snapshot()[0]['source_id'], 'front')
 

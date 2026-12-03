@@ -90,10 +90,6 @@ class DogTransitions:
         self._autonomous_action: 'Optional[DogAutonomousStatus]' = None
         self._autonomous_source = None
         self._autonomous_previous_phase = 'disarmed'
-        self._simulated_posture = 'lying'
-        self._simulated_gait = 0
-        self._simulated_sample_at = self._clock()
-        self._simulated_transition = None
 
     @property
     def phase(self):
@@ -147,7 +143,7 @@ class DogTransitions:
     def feedback(self) -> 'DogFeedback':
         return self._feedback_locked()
 
-    def status(self, feedback: 'DogFeedback', simulated: bool, error: 'Optional[str]',
+    def status(self, feedback: 'DogFeedback', error: 'Optional[str]',
                stop_revision: 'Optional[str]', actions_allowed: bool, motion_allowed: bool) -> 'DogStatus':
         return {
             'phase': self._phase,
@@ -161,7 +157,7 @@ class DogTransitions:
             'error': error,
             'stop_verified': False,
             'stop_revision': stop_revision,
-            'simulated': simulated,
+            'simulated': False,
             'feedback': feedback,
             'action': self._actions.status(),
             'sequence': self._actions.sequence_status(),
@@ -390,15 +386,7 @@ class DogTransitions:
                 self._context.stop(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
 
     def _feedback_locked(self):
-        now = self._clock()
-        if self._simulated_transition is not None and now >= self._simulated_transition[1]:
-            self._simulated_posture = self._simulated_transition[0]
-            self._simulated_sample_at = self._simulated_transition[1]
-            self._simulated_transition = None
-        sample_at = now if self._context.simulate and self._phase in ('preparing', 'ready', 'moving') else self._simulated_sample_at
-        phase = 'preparing' if self._drive_stage is not None else self._phase
-        return feedback_status(self._context.simulate, phase, self._context.dog_state,
-                               self._simulated_posture, sample_at, self._simulated_gait)
+        return feedback_status(self._context.dog_state)
 
     def _posture_running(self):
         return self._posture_action is not None and self._posture_action['phase'] == 'running'
@@ -442,9 +430,6 @@ class DogTransitions:
             if not self._context.send(_command(POSTURE_TOGGLE), generation, posture=self._posture_source):
                 return
             self._posture_sent_at = self._clock()
-            if self._context.simulate:
-                self._simulated_posture = 'unknown'
-                self._simulated_transition = (self._posture_target, self._clock() + 5.0)
             return
         feedback = self._feedback_locked()
         if (not feedback['fresh'] or feedback.get('posture') != self._posture_target
@@ -455,14 +440,14 @@ class DogTransitions:
         if self._posture_target == 'standing':
             if now < self._stage_deadline:
                 return
-            if self._stage <= 3:
-                code = (MOVE, LOW_GAIT, AUTONOMOUS)[self._stage - 1]
+            if self._stage <= 4:
+                # The voice-stop command can leave the controller in voice mode.
+                # Manual mode clears it before autonomous velocity is selected.
+                code = (MOVE, LOW_GAIT, MANUAL, AUTONOMOUS)[self._stage - 1]
                 if not self._context.send(_command(code), generation):
                     return
                 if code == LOW_GAIT:
                     self._posture_gait_sent_at = self._clock()
-                    if self._context.simulate:
-                        self._simulated_gait = 0
                 self._stage += 1
                 self._stage_deadline = self._clock() + .2
                 return
@@ -531,11 +516,6 @@ class DogTransitions:
                 return False
             if stage == 1:
                 self._drive_gait_sent_at = self._clock()
-                if self._context.simulate:
-                    self._simulated_gait = target_gait
-            elif stage == 2 and self._context.simulate:
-                # Model a new sample in the next writer stage, after gait dispatch.
-                self._simulated_sample_at = self._clock()
             self._drive_stage += 1
             self._drive_next_at = self._clock() + .2
             return False

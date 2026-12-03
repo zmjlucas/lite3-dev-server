@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3_dev_server as sdk
 from lite3_dev_server import api, _records, _wire
 from tests.test_dev_client import Endpoint, HttpResponse, arm_operation, control_status
-from tests.test_control import TestClock, prepare_dog
+from tests.test_control import TestClock, DatagramSink, hardware_service, prepare_dog
 from src.control import ControlService
 from src.camera import CaptureController
 
@@ -37,7 +37,6 @@ class ProtocolRecordTests(unittest.TestCase):
             (_wire.ArmStatus, api.ArmStatus),
             (_wire.ArmCapabilities, api.ArmCapabilities),
             (_wire.ArmDiagnosticOperation, api.ArmDiagnosticOperation),
-            (_wire.SimulatedArmOperation, api.SimulatedArmOperation),
             (_wire.ArmHardwareOperation, api.ArmHardwareOperation),
             (_wire.ArmSample, api.ArmSample),
             (_wire.ArmCachedFeedback, api.ArmCachedFeedback),
@@ -117,6 +116,20 @@ class ProtocolRecordTests(unittest.TestCase):
         absent['dog']['raw_velocity_ready'] = None
         with self.assertRaises(ValueError):
             validate(absent)
+
+    def test_measured_dog_feedback_is_available_as_typed_sdk_records(self):
+        response = control_status()
+        feedback = response['dog']['feedback']
+        feedback.update(orientation_deg={'roll': 12.5, 'pitch': -3.25, 'yaw': 90.0},
+                        angular_velocity_rad_s={'roll': 0.1, 'pitch': -0.2, 'yaw': 0.3},
+                        velocity_world={'vx': 0.7, 'vy': -0.3, 'yaw': 0.12},
+                        velocity_body={'vx': -0.5, 'vy': 0.4, 'yaw': -0.11})
+        public = _records.from_wire(api.ControlStatus, _records.control_status(response))
+        self.assertTrue(hasattr(public.dog.feedback, 'orientation_deg'))
+        self.assertEqual((public.dog.feedback.orientation_deg.roll,
+                          public.dog.feedback.angular_velocity_rad_s.pitch), (12.5, -0.2))
+        self.assertEqual((public.dog.feedback.velocity_world.vx,
+                          public.dog.feedback.velocity_body.yaw), (0.7, -0.11))
 
     def test_unobserved_arm_records_apply_hardware_precedence(self):
         arm = control_status()['arm']
@@ -225,7 +238,7 @@ class ProtocolRecordTests(unittest.TestCase):
         status = _records.from_wire(api.ControlStatus, _records.control_status(wire))
         for name in ('turn_left', 'turn_right'):
             with self.subTest(name=name):
-                result = sdk.check_preflight(status, 'dog/action', 'simulation', owns_lease=True,
+                result = sdk.check_preflight(status, 'dog/action', 'hardware', owns_lease=True,
                                              parameters=sdk.DogAction(name))
                 self.assertTrue(result.ok, result.reasons)
 
@@ -265,7 +278,7 @@ class ProtocolRecordTests(unittest.TestCase):
                 self.assertFalse(hasattr(sdk, name))
                 self.assertFalse(hasattr(api, name))
 
-    def test_shared_dog_requests_match_sdk_and_simulated_server(self):
+    def test_shared_dog_requests_match_sdk_and_control_service(self):
         fixture = json.loads((Path(__file__).parent / 'fixtures/protocol_contract.json').read_text())
         for action in fixture['dog_actions']:
             with self.subTest(name=action['name']):
@@ -279,13 +292,14 @@ class ProtocolRecordTests(unittest.TestCase):
                                  action['wire'])
 
                 clock = TestClock()
-                service = ControlService(clock=clock, environment='dev', simulate=True)
+                service = hardware_service(clock)
                 try:
-                    lease = service.dispatch('control/acquire', {'owner': 'contract-test'})['lease']
-                    prepare_dog(service, clock, lease)
-                    status = service.dispatch('dog/action', dict(action['wire'], lease=lease, seq=2))
-                    self.assertEqual(status['dog']['action']['name'], action['name'])
-                    self.assertEqual(status['dog']['action']['phase'], 'running')
+                    with patch('src.control.socket.socket', return_value=DatagramSink()):
+                        lease = service.dispatch('control/acquire', {'owner': 'contract-test'})['lease']
+                        prepare_dog(service, clock, lease)
+                        status = service.dispatch('dog/action', dict(action['wire'], lease=lease, seq=2))
+                        self.assertEqual(status['dog']['action']['name'], action['name'])
+                        self.assertEqual(status['dog']['action']['phase'], 'running')
                 finally:
                     service.close()
 

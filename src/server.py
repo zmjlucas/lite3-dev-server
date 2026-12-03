@@ -39,8 +39,6 @@ def parse_args(argv):
     parser.add_argument("--wide-angle-host", metavar="IPV4", help="motion host's RTSP camera address (default: 192.168.1.120)")
     parser.add_argument("--env", choices=("dev", "dist"), default="dist",
                         help="project environment (default: dist, real hardware)")
-    parser.add_argument("--simulate", action="store_true",
-                        help="use simulated dog and arm control (requires --env dev)")
     parser.add_argument("--control-mode", choices=("disabled", "readonly", "hardware"), default="hardware")
     parser.add_argument("--dog-host", default="192.168.1.120", help="motion host IPv4 for UDP port 43893")
     parser.add_argument("--dog-state-port", type=int, default=43897,
@@ -54,8 +52,6 @@ def parse_args(argv):
         options.wide_angle_host = "192.168.1.120"
     if not 1 <= options.dog_state_port <= 65535:
         parser.error("--dog-state-port must be between 1 and 65535")
-    if options.simulate and (options.env != "dev" or options.control_mode != "hardware"):
-        parser.error("--simulate requires --env dev and hardware control mode")
     if options.wide_angle_host is not None:
         try:
             wide_angle.validate_host(options.wide_angle_host)
@@ -91,21 +87,20 @@ def development_services(options):
         from dog_state import DogStateReceiver
     arm_gateway = None
     try:
-        if not options.simulate and options.control_mode == "hardware":
+        if options.control_mode == "hardware":
             if __package__:
                 from .arm_motion import ArmMotionGateway
             else:
                 from arm_motion import ArmMotionGateway
             arm_gateway = ArmMotionGateway(options.arm_device, host=options.arm_host)
-        elif not options.simulate and options.control_mode == "readonly":
+        elif options.control_mode == "readonly":
             arm_gateway = ArmGateway(device=options.arm_device, host=options.arm_host)
         dog_state = (DogStateReceiver(options.dog_host, options.dog_state_port,
                                      interface=options.dog_state_interface)
-                     if not options.simulate and options.control_mode == "hardware" else None)
+                     if options.control_mode in ("hardware", "readonly") else None)
         control = ControlService(mode=options.control_mode, dog_host=options.dog_host,
                                  arm_gateway=arm_gateway if options.control_mode == "hardware" else None,
-                                 environment=options.env,
-                                 simulate=options.simulate, dog_state=dog_state)
+                                 environment=options.env, dog_state=dog_state)
         return control, arm_gateway
     except Exception:
         if arm_gateway is not None:

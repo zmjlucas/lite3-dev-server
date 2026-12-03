@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import List, Literal, Optional, Union
 
 from .angles import Angle
+from .limits import BaseAngle, HandAngle, JointAngle
 from ._wire import (
     CAMERA_PROTOCOL_HEADER as CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION as CAMERA_PROTOCOL_VERSION,
@@ -35,11 +36,11 @@ ArmFeedbackJoint = ArmJoint
 @dataclass(frozen=True)
 class ArmTargets:
     """Absolute angular targets; omit a joint to preserve its previous target."""
-    base: Optional[Angle] = None
-    shoulder: Optional[Angle] = None
-    elbow: Optional[Angle] = None
-    wrist: Optional[Angle] = None
-    hand: Optional[Angle] = None
+    base: Optional[BaseAngle] = None
+    shoulder: Optional[JointAngle] = None
+    elbow: Optional[JointAngle] = None
+    wrist: Optional[JointAngle] = None
+    hand: Optional[HandAngle] = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,13 @@ class ArmPosition:
 class Velocity:
     vx: float
     vy: float
+    yaw: float
+
+
+@dataclass(frozen=True)
+class EulerAngles:
+    roll: float
+    pitch: float
     yaw: float
 
 
@@ -132,6 +140,10 @@ class DogFeedback:
     sample_monotonic: Optional[float] = None
     balanced: Optional[bool] = None
     initialization: Optional[Literal['awaiting_first_stand', 'initialized', 'unknown']] = None
+    orientation_deg: Optional[EulerAngles] = None
+    angular_velocity_rad_s: Optional[EulerAngles] = None
+    velocity_world: Optional[Velocity] = None
+    velocity_body: Optional[Velocity] = None
 
 
 @dataclass(frozen=True)
@@ -245,7 +257,7 @@ class ArmCachedFeedback(ArmSample):
 
 @dataclass(frozen=True)
 class ArmCommissioning:
-    state: Literal['unavailable', 'simulated', 'readonly', 'pending_preflight', 'ready', 'recommission_required', 'closed']
+    state: Literal['unavailable', 'readonly', 'pending_preflight', 'ready', 'recommission_required', 'closed']
     profile_loaded: bool
     nonce_consumed: bool
 
@@ -275,22 +287,6 @@ class ArmDiagnosticOperation:
 
 
 @dataclass(frozen=True)
-class SimulatedArmOperation:
-    operation_id: str
-    kind: Literal['simulated_targets']
-    simulated: Literal[True]
-    phase: Literal['moving', 'completed', 'cancelled', 'fault']
-    reason: Optional[str]
-    duration: float
-    elapsed_s: float
-    progress: float
-    start_position_deg: ArmPosition
-    target_position_deg: ArmPosition
-    position_deg: ArmPosition
-    stop_verified: Literal[False]
-
-
-@dataclass(frozen=True)
 class ArmHardwareOperation:
     operation_id: str
     kind: Literal['hardware_targets']
@@ -314,7 +310,7 @@ class ArmHardwareOperation:
     planned_duration: Optional[float] = None
 
 
-ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation, ArmHardwareOperation]
+ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation]
 
 
 @dataclass(frozen=True)

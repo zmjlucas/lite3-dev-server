@@ -6,9 +6,12 @@ from unittest.mock import patch
 
 from src import control
 from src.application import ControlApplication
+from src.arm_gateway import ArmGateway
+from src.arm_motion import ArmMotionGateway
 from src.camera import LatestFrame
 from src.http_server import CameraRequestHandler
 from src.lite3_dev_server._build_info import UNKNOWN_BUILD
+from src.remote.arm_worker import observed_state
 from fixtures.http_connection import MemoryConnection
 from tests.test_control import TestClock
 
@@ -16,21 +19,30 @@ from tests.test_control import TestClock
 class DevHttpTests(unittest.TestCase):
     def setUp(self):
         self.clock = TestClock()
-        self.control = control.ControlService(clock=self.clock, environment='dev', simulate=True)
+        self.control = control.ControlService(clock=self.clock, environment='dev', dog_host='127.0.0.1')
         self.addCleanup(self.control.close)
 
-    def post(self, action, body=b'{}', headers=()):
+    def post(self, action, body=b'{}', headers=(), application=None):
         fields = [('Host', 'localhost:8080'), ('Content-Type', 'application/json'),
                   ('Content-Length', str(len(body))), *headers]
         header_lines = '\r\n'.join('{}: {}'.format(*field) for field in fields)
         raw = 'POST /api/{} HTTP/1.1\r\n{}\r\n\r\n'.format(action, header_lines)
         conn = MemoryConnection(raw.encode() + body)
-        host = SimpleNamespace(frames=LatestFrame('none'), application=ControlApplication(self.control),
+        host = SimpleNamespace(frames=LatestFrame('none'), application=application or ControlApplication(self.control),
                                build_info=UNKNOWN_BUILD)
         CameraRequestHandler(conn, ('127.0.0.1', 1), host)
 
         head, payload = bytes(conn.output).split(b'\r\n\r\n', 1)
         return int(head.split()[1]), json.loads(payload)
+
+    def get(self, path):
+        raw = 'GET {} HTTP/1.1\r\nHost: localhost:8080\r\n\r\n'.format(path)
+        conn = MemoryConnection(raw.encode())
+        host = SimpleNamespace(frames=LatestFrame('none'), application=ControlApplication(self.control),
+                               build_info=UNKNOWN_BUILD)
+        CameraRequestHandler(conn, ('127.0.0.1', 1), host)
+        head, payload = bytes(conn.output).split(b'\r\n\r\n', 1)
+        return int(head.split()[1]), payload
 
 
     def test_rejects_nonobject_nonfinite_duplicate_and_oversized_json(self):
@@ -60,6 +72,35 @@ class DevHttpTests(unittest.TestCase):
     def test_autonomous_mode_route_uses_normal_lease_validation(self):
         status, body = self.post('dog/set-autonomous', b'{"lease":"expired","seq":1,"enabled":true}')
         self.assertEqual((status, body['code']), (409, 'conflict'))
+
+    def test_browser_entry_points_serve_one_observation_console(self):
+        home_status, home = self.get('/')
+        console_status, console = self.get('/control')
+        script_status, script = self.get('/static/console.js')
+        self.assertEqual((home_status, console_status, script_status), (200, 200, 200))
+        self.assertEqual(home, console)
+        self.assertIn(b'camera-source', home)
+        self.assertTrue(script)
+
+    def test_arm_observation_route_reports_unavailable_gateway_without_control(self):
+        status, body = self.post('arm/observe')
+        self.assertEqual((status, body), (200, {'observed': False, 'busy': False}))
+        self.assertFalse(self.control.snapshot()['lease_active'])
+
+    def test_arm_observation_route_updates_the_cached_controller_feedback(self):
+        transport = ArmGateway('/dev/testR5')
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        service = control.ControlService(arm_gateway=gateway, dog_enabled=False)
+        self.addCleanup(service.close)
+        app = ControlApplication(service, gateway)
+        values = {'b': 12., 's': -3., 'e': 5., 'w': 6., 'h': 7.}
+        with patch.object(transport, '_start'), patch.object(transport, '_exchange', return_value=observed_state(values)):
+            status, result = self.post('arm/observe', application=app)
+        self.assertEqual((status, result), (200, {'observed': True, 'busy': False}))
+        cached = app.snapshot()['arm']['cached_feedback']
+        self.assertEqual(cached['position_deg'], values)
+        self.assertTrue(cached['fresh'])
+        self.assertFalse(app.snapshot()['lease_active'])
 
 
 if __name__ == '__main__':

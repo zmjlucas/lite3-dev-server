@@ -190,7 +190,7 @@ _ARM_CACHED_FEEDBACK = _shape({
     'fresh': _boolean, 'observed': _literal(True),
 })
 _ARM_COMMISSIONING = _shape({
-    'state': _choice('unavailable', 'simulated', 'readonly', 'pending_preflight',
+    'state': _choice('unavailable', 'readonly', 'pending_preflight',
                      'ready', 'recommission_required', 'closed'),
     'profile_loaded': _boolean, 'nonce_consumed': _boolean,
 })
@@ -207,20 +207,6 @@ _ARM_DIAGNOSTIC_OPERATION = _shape({
     'targets_written': _list(_ARM_POSITION),
     'hold_status': _choice('not_needed', 'requested', 'written', 'unavailable'),
     'observed_stationary': _nullable(_boolean),
-    'stop_verified': _literal(False),
-})
-_SIMULATED_ARM_OPERATION = _shape({
-    'operation_id': _string,
-    'kind': _choice('simulated_targets'),
-    'simulated': _literal(True),
-    'phase': _choice('moving', 'completed', 'cancelled', 'fault'),
-    'reason': _nullable(_string),
-    'duration': _number,
-    'elapsed_s': _number,
-    'progress': _number,
-    'start_position_deg': _ARM_POSITION,
-    'target_position_deg': _ARM_POSITION,
-    'position_deg': _ARM_POSITION,
     'stop_verified': _literal(False),
 })
 _HARDWARE_ARM_OPERATION_FIELDS = _shape({
@@ -263,16 +249,14 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
 def _arm_operation_type(value: object, path: str) -> Type[Any]:
     fields = _object(value, path)
     kind = fields.get('kind')
-    if kind is not None and kind not in ('simulated_targets', 'hardware_targets'):
+    if kind is not None and kind != 'hardware_targets':
         raise ValueError(path + '.kind has an unsupported value')
-    return (api.SimulatedArmOperation if kind == 'simulated_targets' else
-            api.ArmHardwareOperation if kind == 'hardware_targets' else api.ArmDiagnosticOperation)
+    return api.ArmHardwareOperation if kind == 'hardware_targets' else api.ArmDiagnosticOperation
 
 
 def _arm_operation(value: object, path: str) -> None:
     variant = _arm_operation_type(value, path)
-    check = (_SIMULATED_ARM_OPERATION if variant is api.SimulatedArmOperation else
-             _validate_hardware_arm_operation if variant is api.ArmHardwareOperation else _ARM_DIAGNOSTIC_OPERATION)
+    check = _validate_hardware_arm_operation if variant is api.ArmHardwareOperation else _ARM_DIAGNOSTIC_OPERATION
     check(value, path)
 
 
@@ -302,6 +286,8 @@ _ARM_OPTIONAL: _Fields = {
     'gripper_initialized': _boolean,
 }
 _ARM_STATUS = _shape(_ARM_FIELDS, _ARM_OPTIONAL)
+_EULER_ANGLES = _shape(dict.fromkeys(('roll', 'pitch', 'yaw'), _number))
+_MEASURED_VELOCITY = _shape(dict.fromkeys(get_args(VelocityAxis), _number))
 _DOG_FEEDBACK = _shape({
     'observed': _boolean,
     'simulated': _boolean,
@@ -315,7 +301,9 @@ _DOG_FEEDBACK = _shape({
     'reason': _nullable(_string),
 }, {'posture': _choice('lying', 'standing', 'unknown'), 'sample_monotonic': _nullable(_number),
     'balanced': _nullable(_boolean),
-    'initialization': _choice('awaiting_first_stand', 'initialized', 'unknown')})
+    'initialization': _choice('awaiting_first_stand', 'initialized', 'unknown'),
+    'orientation_deg': _EULER_ANGLES, 'angular_velocity_rad_s': _EULER_ANGLES,
+    'velocity_world': _MEASURED_VELOCITY, 'velocity_body': _MEASURED_VELOCITY})
 _DOG_POSTURE = _shape({
     'id': _string, 'name': _choice('standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'),
     'phase': _choice('running', 'completed', 'cancelled', 'fault'), 'reason': _nullable(_string),
@@ -519,7 +507,6 @@ _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.ArmStatus: _ARM_STATUS,
     api.ArmCapabilities: _ARM_CAPABILITIES,
     api.ArmDiagnosticOperation: _ARM_DIAGNOSTIC_OPERATION,
-    api.SimulatedArmOperation: _SIMULATED_ARM_OPERATION,
     api.ArmHardwareOperation: _HARDWARE_ARM_OPERATION_FIELDS,
     api.ArmSample: _ARM_SAMPLE,
     api.ArmCachedFeedback: _ARM_CACHED_FEEDBACK,
@@ -623,7 +610,7 @@ def from_wire(record_type: Type[_T], value: Any) -> _T:
         choices = tuple(choice for choice in args if choice is not type(None))
         if len(choices) == 1:
             return cast(_T, from_wire(choices[0], value))
-        if api.SimulatedArmOperation in choices:
+        if api.ArmHardwareOperation in choices:
             return cast(_T, from_wire(_arm_operation_type(value, 'response'), value))
         if api.ObservedArmState in choices:
             return cast(_T, from_wire(_arm_state_type(value, 'response'), value))

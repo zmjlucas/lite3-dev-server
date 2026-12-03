@@ -24,7 +24,7 @@ runs:
         else
           python -m pip install --disable-pip-version-check mypy==1.14.1
         fi
-    - name: Check syntax and run 50 core tests within 5 seconds
+    - name: Check syntax and run core tests within 5 seconds
       shell: bash
       run: |
         python -B scripts/check.py --shell
@@ -32,8 +32,9 @@ runs:
     - name: Check SDK and control types
       shell: bash
       run: |
-        python -m mypy --strict src/lite3_dev_server src/testing.py
-        python -m mypy --follow-imports=silent src/application.py src/control.py src/arm_gateway.py src/arm_actions.py
+        python -m mypy --strict src/lite3_dev_server
+        python -m mypy --follow-imports=silent src/application.py src/control.py src/arm_gateway.py
+        python scripts/check_arm_range_types.py
     - name: Check browser client contracts
       shell: bash
       run: node tests/dev_client_test.js

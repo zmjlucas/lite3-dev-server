@@ -1,0 +1,77 @@
+# Maintain the project and wiki
+
+## Public interfaces
+
+SDK classes and type aliases use `PascalCase`. Functions and methods use `snake_case`; constants use uppercase names. Public structured inputs and results use dataclasses such as `ArmTargets` and `ActionResult`.
+
+The SDK release is in `VERSION`. This checkout uses SDK version `0.7.0` and control protocol `3`. Keep the SDK and service compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
+
+## Change a robot action
+
+Find the public action types in `src/lite3_dev_server/`. Input validation and request conversion are in that package. The HTTP service routes requests through `src/http_server.py` and `src/application.py` to the control and device modules.
+
+Update the applicable SDK, server, and tests together. Include invalid inputs, control ownership, timeout, feedback, and cleanup behavior in the review. The [repository map](development.md#repository-map) gives the main paths.
+
+## Build identification
+
+Build the Python package from a checkout with the development dependencies installed:
+
+```bash
+python -m build
+```
+
+Read the installed SDK version and build information:
+
+```bash
+python -c "import lite3_dev_server as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
+```
+
+The service returns release and build headers. To read them through the default local tunnel:
+
+```bash
+curl -sS -D - -o /dev/null http://192.168.1.103:8080/api/status
+```
+
+The SDK package and the deployed service have separate build identifiers. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the fields and release steps.
+
+## Wiki files and navigation
+
+The published Markdown pages are in `docs/user/`. The navigation, site URL, and theme settings are in `zensical.toml` at the repository root. Add a page to the navigation when it is ready.
+
+Use relative Markdown links between wiki pages. For repository files outside `docs/user/`, use their GitHub URLs so the published links work. See [Writing the user documentation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/WRITING_USER_DOCS.md).
+
+## Images and text
+
+Store wiki images under `docs/user/assets/`. Give each image descriptive alternative text and retain its source and provenance. Before publication, make sure that the arm joint locations and directions agree with the hardware or authoritative material.
+
+For an image that is still needed, leave a callout with a description of the image. Write short sentences and use the same technical name for the same item. Use the project's approved terms and the [ASD-STE100 rules and dictionary](https://www.asd-ste100.org/STE_faq.html) for a full language review.
+
+## Preview and publish
+
+The documentation tools must have Python 3.11 or a newer version. From the repository root, install them in a documentation environment:
+
+=== "macOS / Linux"
+
+    ```bash
+    python3 -m venv .venv-docs
+    source .venv-docs/bin/activate
+    python -m pip install -r requirements-docs.txt
+    zensical serve
+    ```
+
+=== "Windows"
+
+    ```powershell
+    py -3 -m venv .venv-docs
+    .\.venv-docs\Scripts\Activate.ps1
+    python -m pip install -r requirements-docs.txt
+    zensical serve
+    ```
+
+Open the URL printed by `zensical serve`. To build the static site, run:
+
+```bash
+zensical build --clean --strict
+```
+
+The output is in `site/`. The documentation workflow builds and publishes the site for pushes to `main`, or for a selected manual deployment. GitHub Pages must use **GitHub Actions** as its source.

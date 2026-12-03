@@ -7,23 +7,51 @@ repo_name = "zmjlucas/lite3-dev-server"
 docs_dir = "docs/user"
 site_dir = "site"
 extra_css = ["assets/stylesheets/branding.css"]
+extra_javascript = ["https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js"]
 nav = [
-  { "Home" = "index.md" },
-  { "Getting started" = "getting-started.md" },
-  { "Robot arm" = "arm.md" },
-  { "Logging and diagnostics" = "logging.md" },
-  { "DEVELOPMENT" = "development.md" },
+  { "User documentation" = [
+    { "Start here" = "index.md" },
+    { "Lite3 dog control" = "dog.md" },
+    { "R5 arm control" = "arm.md" },
+    { "Cameras" = "cameras.md" },
+    { "Browser console" = "browser-console.md" },
+    { "Python SDK and command-line reference" = "sdk-cli.md" },
+    { "Encountering problems" = "troubleshooting.md" },
+  ] },
+  { "Developer documentation" = [
+    { "System design" = "system-design.md" },
+    { "Develop and test" = "development.md" },
+    { "Maintain the project and wiki" = "maintenance.md" },
+  ] },
 ]
 
 [project.theme]
 font = false
+custom_dir = "overrides"
 logo = "assets/images/lite3-dev-server-banner.png"
 features = [
+  "navigation.path",
   "navigation.sections",
   "navigation.top",
   "content.code.copy",
+  "content.tabs.link",
   "search.highlight",
 ]
+
+[project.markdown_extensions.admonition]
+
+[project.markdown_extensions.footnotes]
+
+[project.markdown_extensions.pymdownx.arithmatex]
+generic = true
+
+[project.markdown_extensions.pymdownx.superfences]
+
+[project.markdown_extensions.pymdownx.tabbed]
+alternate_style = true
+combine_header_slug = true
+slugify.object = "pymdownx.slugs.slugify"
+slugify.kwds.case = "lower"
 
 [project.markdown_extensions.pymdownx.snippets]
 base_path = ["."]

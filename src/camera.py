@@ -101,6 +101,7 @@ class LatestFrame:
                 "source_id": self.source_id,
                 "status": status,
                 "frame_age_s": None if age is None else round(age, 3),
+                "stale_after_s": self.stale_after,
                 "error": error,
                 "generation": self._generation,
             }

@@ -1,0 +1,172 @@
+"""Vendor command limits across typed SDK, service, gateway, and worker."""
+import math
+from pathlib import Path
+import sys
+import time
+import unittest
+import warnings
+from typing import get_args
+from unittest.mock import patch
+
+if sys.version_info >= (3, 9):
+    from typing import get_type_hints
+else:
+    from typing_extensions import get_type_hints
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+import lite3_dev_server as sdk
+from src.arm_motion import ArmMotionGateway, _motion_profile
+from src.control import ControlError, ControlService
+from src.remote.arm_worker import motion_targets
+from tests.test_control import TestClock
+from tests.test_arm_motion import ManualClock, TimedTransport, wait_for_sample, wait_for_targets
+from tests.test_r5_full_control import FakeTransport, finish
+
+
+class ArmLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.warning_filter = warnings.catch_warnings()
+        self.warning_filter.__enter__()
+        warnings.simplefilter('ignore', UserWarning)
+        self.addCleanup(self.warning_filter.__exit__, None, None, None)
+
+    def test_public_type_annotations_publish_degree_ranges(self):
+        ranges = {'base': (-180, 180), 'shoulder': (-90, 90), 'elbow': (-90, 90),
+                  'wrist': (-90, 90), 'hand': (-45, 45)}
+        hints = get_type_hints(sdk.ArmTargets, include_extras=True)
+        for joint, bounds in ranges.items():
+            with self.subTest(joint=joint):
+                annotated = next(arg for arg in get_args(hints[joint]) if arg is not type(None))
+                metadata = annotated.__metadata__[0]
+                self.assertIsInstance(metadata, sdk.ValueRange)
+                self.assertEqual((metadata.lo, metadata.hi), bounds)
+        for action in (sdk.ArmAction, sdk.ArmJog):
+            speed = get_type_hints(action, include_extras=True)['speed']
+            annotated = next(arg for arg in get_args(speed) if arg is not type(None))
+            self.assertEqual((annotated.__metadata__[0].lo, annotated.__metadata__[0].hi), (0, 360))
+
+    def test_sdk_checks_absolute_targets_in_degrees_and_radians(self):
+        ranges = {'base': 180, 'shoulder': 90, 'elbow': 90, 'wrist': 90, 'hand': 45}
+        for joint, bound in ranges.items():
+            for sign in (-1, 1):
+                for factory, scale in ((sdk.Deg, 1), (sdk.Rad, math.pi / 180)):
+                    with self.subTest(joint=joint, sign=sign, unit=factory.__name__):
+                        sdk.ArmAction(sdk.ArmTargets(**{joint: factory(sign * bound * scale)}), 1)
+                        with self.assertRaises(ValueError):
+                            sdk.ArmAction(sdk.ArmTargets(**{joint: factory(sign * (bound + .01) * scale)}), 1)
+
+    def test_sdk_speed_range_and_position_aware_jog(self):
+        for factory, maximum in ((sdk.Deg, 360), (sdk.Rad, 2 * math.pi)):
+            for speed in (0, maximum):
+                sdk.ArmJog('base', factory(0), speed=factory(speed))
+                sdk.ArmAction(sdk.ArmTargets(base=factory(0)), 1, speed=factory(speed))
+            for speed in (-.01, maximum + .01):
+                with self.assertRaises(ValueError):
+                    sdk.ArmJog('base', factory(0), speed=factory(speed))
+                with self.assertRaises(ValueError):
+                    sdk.ArmAction(sdk.ArmTargets(base=factory(0)), 1, speed=factory(speed))
+        sdk.validate_arm_jog('elbow', 1, speed=360, position_deg=sdk.ArmPosition(0, 0, 89, 0, 0))
+        with self.assertRaises(ValueError):
+            sdk.validate_arm_jog('elbow', 2, speed=360, position_deg=sdk.ArmPosition(0, 0, 89, 0, 0))
+
+    def test_service_rejects_invalid_requests_without_consuming_sequence(self):
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        service = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
+        self.addCleanup(service.close)
+        lease = service.dispatch('control/acquire', {'owner': 'bounds'})['lease']
+        for joint, bound in (('b', 180), ('s', 90), ('e', 90), ('w', 90), ('h', 45)):
+            for target in (-bound - .01, bound + .01):
+                with self.subTest(joint=joint, target=target):
+                    with self.assertRaises(ControlError):
+                        service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {joint: target},
+                                                        'duration': 1})
+        for speed in (-.01, 360.01):
+            with self.assertRaises(ControlError):
+                service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {'b': 0},
+                                                'duration': 1, 'speed': speed})
+        self.assertEqual(transport.targets, [])
+        with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+            status = service.dispatch('arm/action', {'lease': lease, 'seq': 1,
+                'targets': dict(b=180, s=0, e=0, w=0, h=0), 'duration': .01, 'speed': 0})
+            operation = status['arm']['hardware_operation']
+            self.assertEqual(finish(gateway, operation)['phase'], 'completed')
+            with self.assertRaises(ControlError):
+                service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b', 'delta': 1, 'speed': 360})
+            status = service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b',
+                                                   'delta': -1, 'speed': 360, 'acceleration': 100000})
+            self.assertEqual(finish(gateway, status['arm']['hardware_operation'])['phase'], 'completed')
+        self.assertEqual(transport.targets[-1][0]['b'], 179)
+
+    def test_worker_checks_complete_targets_and_speed_at_inclusive_bounds(self):
+        for joint, bound in (('b', 180), ('s', 90), ('e', 90), ('w', 90), ('h', 45)):
+            for sign in (-1, 1):
+                targets = dict(b=0, s=0, e=0, w=0, h=0)
+                targets[joint] = sign * bound
+                motion_targets(targets, 0)
+                motion_targets(targets, 360)
+                targets[joint] = sign * (bound + .01)
+                with self.assertRaises(ValueError):
+                    motion_targets(targets, 10)
+        for speed in (-.01, 360.01, True, math.inf, math.nan):
+            with self.assertRaises(ValueError):
+                motion_targets(dict(b=0, s=0, e=0, w=0, h=0), speed)
+
+    def test_gateway_rejects_jog_beyond_last_commanded_target_before_write(self):
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        self.addCleanup(gateway.close)
+        with patch('src.arm_motion.VERIFY_INTERVAL', .005):
+            op = gateway.action(dict(b=0, s=90, e=0, w=0, h=45), .01,
+                                time.monotonic() + 3, speed=0)
+            self.assertEqual(finish(gateway, op)['phase'], 'completed')
+        self.assertEqual(transport.targets[0][1], 0)
+        writes = len(transport.targets)
+        for joint in ('s', 'h'):
+            with self.assertRaises(ValueError):
+                gateway.jog(joint, 1, 360, time.monotonic() + 3)
+        self.assertEqual(len(transport.targets), writes)
+        self.assertTrue(gateway.status()['motion_enabled'])
+        with patch('src.arm_motion.VERIFY_INTERVAL', .005):
+            op = gateway.jog('s', -1, 0, time.monotonic() + 3, acceleration=100000)
+            self.assertEqual(finish(gateway, op)['phase'], 'completed')
+        self.assertEqual(transport.targets[-1][0]['s'], 89)
+        self.assertTrue(all(speed == 0 for _, speed, _ in transport.targets[writes:]))
+
+    def test_motion_planner_caps_derived_speed(self):
+        start = dict(b=-180, s=0, e=0, w=0, h=0)
+        goal = dict(b=180, s=0, e=0, w=0, h=0)
+        duration, speed = _motion_profile(start, goal, .01, None, 1000000)
+        self.assertLessEqual(speed, 360)
+        self.assertGreaterEqual(duration, 1.875)
+
+    def test_interpolation_keeps_other_joints_at_their_boundaries(self):
+        clock = ManualClock()
+
+        class ValidatingTransport(TimedTransport):
+            def write_targets(self, targets, speed, acceleration=10):
+                motion_targets(targets, speed, acceleration)
+                super().write_targets(targets, speed, acceleration)
+
+        transport = ValidatingTransport(clock)
+        gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
+        self.addCleanup(gateway.close)
+        with patch('src.arm_motion.VERIFY_INTERVAL', .005), patch('src.arm_motion.UPDATE_INTERVAL', .005):
+            initial = gateway.action(dict(b=180, s=90, e=-90, w=90, h=45), .01, 1000)
+            wait_for_targets(transport, 1)
+            clock.now += .02
+            self.assertEqual(finish(gateway, initial)['phase'], 'completed')
+            transport.samples.clear()
+            transport.targets.clear()
+            action = gateway.action({'b': 170}, 1, 1000, speed=360, acceleration=1000000)
+            wait_for_targets(transport, 1)
+            clock.now += .0013
+            sample = wait_for_sample(transport, clock.now)
+            self.assertEqual((sample['s'], sample['e'], sample['w'], sample['h']), (90, -90, 90, 45))
+            clock.now += 1
+            self.assertEqual(finish(gateway, action)['phase'], 'completed')
+
+
+
+if __name__ == '__main__':
+    unittest.main()

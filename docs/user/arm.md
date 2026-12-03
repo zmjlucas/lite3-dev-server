@@ -1,64 +1,126 @@
-# Get to know the arm
+# R5 arm control
 
-The R5 arm has four arm joints and a gripper. Python actions, feedback and CLI commands use `base`, `shoulder`, `elbow`, `wrist`, and `hand`. `hand` identifies the gripper.
+The examples use the Python SDK. Replace the URL with your service address. See [Set up an SSH tunnel](index.md#set-up-an-ssh-tunnel) for a local address.
 
-## Move a joint in simulation
+## Joint names
 
-First [install the tools](getting-started.md#install-the-tools). Save the following as `jog.py` and run `python jog.py` in the same virtual environment. It starts a temporary simulator on a free local port and shuts it down when the example finishes.
+The SDK uses five names: `base`, `shoulder`, `elbow`, `wrist`, and `hand`. The `hand` name refers to the gripper.
 
-```python
-import asyncio
+[![R5 arm joint names, command limits, and positive motion directions](assets/images/r5-joints-overview.svg)](assets/images/r5-joints-overview.svg)
 
-from lite3_dev_server import ArmJog, AsyncManagedClient, Deg
-from lite3_dev_server_tools.testing import simulated_server
+R5 arm joints and positive command directions[^docs/arm/#model]. [View full size](assets/images/r5-joints-overview.svg).
 
+The blue arrows show positive command directions. The base and wrist directions are viewed from the elbow toward the wrist. The arm pose in the figure is an illustration reference.
 
-async def main(url):
-    async with AsyncManagedClient(url) as robot:
-        result = await robot.run(ArmJog("elbow", delta=Deg(1.0), speed=Deg(1.0)))
-        if result.phase != "completed":
-            raise RuntimeError((result.phase, result.reason))
-        print("Result:", result.phase)
-        print("Elbow target:", result.status.arm.position_deg.elbow)
+## Before hardware motion
 
+Clear the arm's work area and make sure cables can move freely. Use a physical stop procedure that works without the service.
 
-with simulated_server() as url:
-    asyncio.run(main(url))
+!!! warning "Arm motion"
+    The service has no physical stop or hold command known to stop or hold this arm. The service cannot show that the arm stops or holds its position. Check that target values are safe for your arm and its surroundings.
+
+The first arm action after service start must give absolute targets for all five joints. A restart, reconnect, or transport error clears these saved targets. Supply all five again before a jog or partial target action.
+
+Controller feedback angles can be different from command coordinates. Find safe command values for your arm before use. A target sent to the controller can reach it after a stop command. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for the current limits and test status.
+
+## Joint and speed limits
+
+The SDK, service, and serial worker enforce these inclusive command limits from the 机械臂技术开发文档2025. The table uses degrees; the SDK converts `Rad(...)` inputs before checking them.
+
+| Command | Allowed range |
+| --- | --- |
+| `base` target | −180° to 180° |
+| `shoulder`, `elbow`, `wrist` targets | −90° to 90° |
+| `hand` target | −45° to 45° |
+| Speed | 0°/s to 360°/s |
+
+An invalid target or speed rejects the whole request. A jog is checked against its resulting target, using the last target the service submitted. Reported feedback remains available even when it lies outside the command ranges.
+
+The vendor range includes speed zero. The service forwards an explicitly requested zero to the controller. Its physical effect has yet to be verified, so use a separate physical stop procedure. When planning a later motion at zero speed, the service uses 360°/s as the reference trajectory ceiling.
+
+### Static checking
+
+`ArmTargets` fields and arm speed parameters carry `typing.Annotated` range metadata. The SDK also includes an optional mypy plugin that checks literal `Deg(...)` and `Rad(...)` values and simple literal arithmetic. Install mypy and add this to your project's `mypy.ini`:
+
+```ini
+[mypy]
+plugins = lite3_dev_server.mypy_plugin
 ```
 
-The simulated elbow target changes by one degree. On success, the example prints:
-
-```text
-Result: completed
-Elbow target: 1.0
-```
-
-## Choose an angle unit
-
-Wrap every explicitly supplied arm angle, angular speed, and angular acceleration in `Deg(...)` or `Rad(...)`. Use the same wrapper for those values in one action. For example, `ArmJog("elbow", Rad(math.pi / 2), speed=Rad(math.pi), tolerance=Deg(2))` uses radians for motion and a two-degree completion tolerance. Tolerance defaults to `Deg(1)` and can use either wrapper independently. The SDK converts to degrees for the server; feedback fields ending in `_deg` remain degrees. Duration remains in seconds.
-
-The SDK emits a `UserWarning` when `abs(x) < pi / 4` in `Deg(x)` or `abs(x) > 4 * pi` in `Rad(x)`. The warning asks you to check the unit and does not reject the value. This includes `Deg(0)`; the exact threshold values do not warn. In the browser, choose the unit before moving the arm. Changing the unit clears the previous angular inputs. In the CLI, supply `--unit deg` or `--unit rad` for each arm action or jog.
-
+Run mypy on your code after installing the SDK. Computed values are checked at runtime when an action is constructed or submitted. Without the plugin, ordinary type checkers check the underlying `Deg`/`Rad` type and leave the range metadata to other tools. Python 3.8 installations use `typing_extensions` for these annotations.
 
 ## Set absolute targets
 
-`ArmTargets` is a dataclass. Supply the joints you want to change; omitted joints keep their previous target. For the first hardware action, supply all five joints.
+Use `ArmTargets` along with `ArmAction` to send absolute targets.
 
 ```python
-from lite3_dev_server import ArmAction, ArmTargets, Deg
+from lite3_dev_server import ArmAction, ArmTargets, AsyncManagedClient, Deg
 
-action = ArmAction(ArmTargets(base=Deg(10), shoulder=Deg(20), elbow=Deg(-5),
-                              wrist=Deg(5), hand=Deg(45)), duration=2)
-result = await robot.run(action)
-print(result.phase, result.operation)
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(ArmAction(
+        ArmTargets(
+            base = Deg(0.0),
+            shoulder = Deg(0.0),
+            elbow = Deg(0.0),
+            wrist = Deg(0.0),
+            hand = Deg(0.0)
+        ),
+        duration=2.0
+    ))
+
+    print(result.phase, result.reason, result.cleanup_error)
 ```
 
-SDK status and operation records are also dataclasses. Read fields with attribute access, such as `state.position_deg.hand`.
+Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and acceleration in one action must use the same unit. Tolerance can use either unit and defaults to one degree. Feedback fields that end in `_deg` use degrees.
 
-## When using the physical arm
+!!! note "Angle warnings"
+    `Deg(0)` and `Deg(0.0)` do not trigger a warning. A nonzero degree value with magnitude below $\frac{\pi}{4}$, such as `Deg(0.5)`, or a radian value with magnitude above $4\pi$ triggers a `UserWarning`. Check that the unit is correct. The warning does not reject the action.
 
-Before a hardware jog, the server needs an initial arm action with absolute targets for all five axes. A server restart, arm reconnect, or transport error clears those targets. Hardware feedback uses all five full joint names. A hardware action reports `completed` after two controller feedback samples confirm its requested joints within tolerance. A `commanded_unverified` result means feedback did not confirm the requested targets before the verification deadline. Physical stopping remains unverified.
+After the first complete target, omitted joints keep their last submitted target. The requested duration is a minimum; speed and acceleration can make the planned duration longer.
 
-To read the current arm sample without acquiring control, call `state = await robot.get_arm_state()` on either managed client. When `state.observed` is true, `state.position_deg` contains the controller-reported joint angles. In simulation, `observed` is false and the positions are simulated targets. `await robot.get_arm_status()` instead returns arm metadata and any cached feedback from the service status snapshot.
+## Move one joint
 
-See [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for preparation, operation results, and the current hardware limits.
+A jog changes one joint relative to its last submitted target. Complete the five-joint action in [Set absolute targets](#set-absolute-targets) first. Make sure the direction and movement are safe for your arm.
+
+```python
+from lite3_dev_server import ArmJog, AsyncManagedClient, Deg
+
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(ArmJog(
+        "elbow",
+        delta=Deg(1),
+        speed=Deg(1)
+    ))
+
+    print(result.phase, result.reason, result.cleanup_error)
+```
+
+The example sends a one-degree target change at a speed of one degree per second. The saved target can be different from the arm's current physical position.
+
+## Read arm feedback
+
+```python
+from lite3_dev_server import AsyncManagedClient
+
+async with AsyncManagedClient("http://127.0.0.1:18080") as robot:
+    state = await robot.get_arm_state()
+    print("Observed:", state.observed)
+    if state.observed:
+        print("Joint angles in degrees:", state.position_deg)
+```
+
+When `observed` is true, `position_deg` contains the controller-reported angles. Read [Before hardware motion](#before-hardware-motion) before you use these values to plan a command.
+
+## Read the result
+
+| Result | Meaning |
+| --- | --- |
+| `completed` | Two current controller samples met the target tolerance. |
+| `commanded_unverified` | The service sent the targets. Feedback did not show the target positions within tolerance before the deadline. |
+| `timed_out` | The client reached its deadline. Examine the available operation data. |
+| `fault`, `cancelled`, or `unknown` | The action failed, was cancelled, or its outcome is uncertain. Read `reason` and `cleanup_error`. |
+
+!!! caution "After an uncertain result"
+    Examine the arm and the result before you send a new command. A completed result does not show that the arm stops.
+
+[^docs/arm/#model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.

@@ -20,11 +20,10 @@ def runtime_identity(options, directory=None):
     """Capture once at startup, before a later deployment can replace the files."""
     directory = Path(directory) if directory is not None else Path(__file__).resolve().parent
     config = {name: getattr(options, name, None) for name in (
-        'source', 'device', 'control_mode', 'env', 'simulate', 'dog_host',
+        'source', 'device', 'control_mode', 'env', 'dog_host',
         'dog_state_port', 'dog_state_interface', 'arm_device', 'arm_host',
     )}
-    config['arm_diagnostics'] = bool(not getattr(options, 'simulate', False) and
-                                     getattr(options, 'control_mode', 'hardware') == 'hardware')
+    config['arm_diagnostics'] = getattr(options, 'control_mode', 'hardware') == 'hardware'
     identity = None
     if hasattr(os, 'geteuid'):
         identity = {'uid': os.geteuid(), 'gid': os.getegid(), 'groups': os.getgroups()}

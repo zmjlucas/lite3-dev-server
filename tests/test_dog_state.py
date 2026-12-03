@@ -91,6 +91,36 @@ class DogStateTests(unittest.TestCase):
                     self.clock.now += .501
                     self.assertFalse(self.receiver.snapshot()['motion_ready'])
 
+    def test_measured_vectors_follow_vendor_layouts_and_share_freshness(self):
+        values = (12.5, -3.25, 90.0, 0.1, -0.2, 0.3,
+                  1.0, 2.0, 3.0, 4.0, 5.0, 6.0,
+                  0.7, -0.3, 0.12, -0.5, 0.4, -0.11)
+        for make, offset in ((state_packet, 16), (legacy_state_packet, 8)):
+            with self.subTest(layout=make.__name__):
+                packet = bytearray(make())
+                struct.pack_into('<18d', packet, 12 + offset, *values)
+                state = self.accept(bytes(packet))
+                self.assertIn('orientation_deg', state)
+                self.assertEqual(state['orientation_deg'], {'roll': 12.5, 'pitch': -3.25, 'yaw': 90.0})
+                self.assertEqual(state['angular_velocity_rad_s'], {'roll': 0.1, 'pitch': -0.2, 'yaw': 0.3})
+                self.assertEqual(state['velocity_world'], {'vx': 0.7, 'vy': -0.3, 'yaw': 0.12})
+                self.assertEqual(state['velocity_body'], {'vx': -0.5, 'vy': 0.4, 'yaw': -0.11})
+                self.assertTrue(state['fresh'])
+                self.clock.now += .501
+                self.assertFalse(self.receiver.snapshot()['fresh'])
+
+    def test_readonly_service_receives_dog_state(self):
+        from src.server import development_services, parse_args
+
+        options = parse_args(['--source', 'none', '--control-mode', 'readonly',
+                              '--dog-host', '127.0.0.1'])
+        service, arm = development_services(options)
+        self.addCleanup(service.close)
+        self.addCleanup(arm.close)
+        self.assertIsNotNone(service._dog_state)
+        service._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 12345))
+        self.assertEqual(service.snapshot()['dog']['feedback']['posture'], 'standing')
+
 
 if __name__ == '__main__':
     unittest.main()

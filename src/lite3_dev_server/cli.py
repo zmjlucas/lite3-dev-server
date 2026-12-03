@@ -7,17 +7,16 @@ import math
 import signal
 import time
 from types import FrameType
-from typing import Callable, Dict, Iterator, List, Literal, NoReturn, Optional, Sequence, TypeVar, cast
+from typing import Callable, Dict, Iterator, Literal, NoReturn, Optional, Sequence, TypeVar, cast
 from urllib.parse import urlsplit
 
 from .angles import Deg, Rad, _degrees
 
-from . import _records
 from ._wire import ArmJoint, ControlStatus, DogActionName
 from ._client import DevClient, DevClientError
 from ._preflight import check_preflight
 from ._logging import cli_stderr, safe_log
-from ._validation import validate_arm_jog, validate_dog_action
+from ._validation import _validate_parameters, validate_arm_jog, validate_dog_action
 
 
 _DOG_ACTIONS = ('forward', 'backward', 'turn_left', 'turn_right')
@@ -34,7 +33,7 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
     parser.add_argument('--url', metavar='ORIGIN',
                         default='http://127.0.0.1:8080' if root else argparse.SUPPRESS,
                         help='HTTP(S) service origin (default: http://127.0.0.1:8080)')
-    parser.add_argument('--transport', choices=('simulated', 'real'),
+    parser.add_argument('--transport', choices=('real',),
                         default=None if root else argparse.SUPPRESS, help='required transport for control changes')
     parser.add_argument('--timeout', type=float, metavar='SECONDS', default=2. if root else argparse.SUPPRESS,
                         help='per-request timeout, at most 10 s (default: 2)')
@@ -42,8 +41,6 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
                         help='per-stage wait limit in seconds (default: 15)')
     parser.add_argument('--execute', action='store_true', default=False if root else argparse.SUPPRESS,
                         help='explicitly authorize motion, gear selection or reset')
-    parser.add_argument('--dry-run', action='store_true', default=False if root else argparse.SUPPRESS,
-                        help='validate and print requests offline')
 
 
 _JOINTS = {'base': 'b', 'shoulder': 's', 'elbow': 'e', 'wrist': 'w', 'hand': 'h'}
@@ -132,7 +129,7 @@ def _positive(value: float, maximum: float, name: str) -> None:
 
 
 def _validate(args: argparse.Namespace) -> DevClient:
-    # Validate the origin before constructing requests, including on an offline run.
+    # Validate the origin before constructing requests.
     if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in args.url):
         raise ValueError('--url must contain no whitespace or control characters')
     if any(character in args.url for character in ('?', '#', '\\')):
@@ -144,9 +141,9 @@ def _validate(args: argparse.Namespace) -> DevClient:
     _positive(args.wait_timeout, float('inf'), '--wait-timeout')
     if _requires_lease(args) or args.command == 'reset':
         if args.transport is None:
-            raise ValueError('Control changes require explicit --transport simulated or real')
-        if not args.execute and not args.dry_run:
-            raise ValueError('Control changes require the full --execute flag (or use --dry-run)')
+            raise ValueError('Control changes require explicit --transport real')
+        if not args.execute:
+            raise ValueError('Control changes require the full --execute flag')
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
     if args.command in ('arm.jog', 'arm.action'):
@@ -188,69 +185,17 @@ def _validate(args: argparse.Namespace) -> DevClient:
         if not args.targets or not all(math.isfinite(value) for value in args.targets.values()):
             raise ValueError('Provide at least one finite arm target')
         _positive(args.duration, float('inf'), '--duration')
-        if args.speed is not None:
-            _positive(args.speed, float('inf'), '--speed')
         if args.acceleration is not None:
             _positive(args.acceleration, float('inf'), '--acceleration')
+        parameters: Dict[str, object] = {'targets': args.targets, 'duration': args.duration}
+        if args.speed is not None:
+            parameters['speed'] = args.speed
+        _validate_parameters('arm/action', parameters)
     if args.command == 'arm.operation' and not 1 <= len(args.operation_id) <= 128:
         raise ValueError('operation ID must contain 1 to 128 characters')
     if args.command == 'reset' and (not 1 <= len(args.revision) <= 128 or not args.revision.isascii()):
         raise ValueError('--revision must be an observed ASCII safety revision of 1 to 128 characters')
     return client
-
-
-def _preview(args: argparse.Namespace, client: DevClient) -> Dict[str, object]:
-    requests: List[Dict[str, object]] = [{'method': 'GET', 'path': '/api/status'}]
-
-    def post(path: str, body: Dict[str, object], **metadata: object) -> None:
-        requests.append(dict(method='POST', path='/api/' + path,
-                             body=_records.request_body(path, body), **metadata))
-
-    if _requires_lease(args):
-        post('control/acquire', {'owner': 'lite3-control'})
-        if args.command == 'dog.set-speed':
-            requests.append({'method': 'GET', 'path': '/api/status'})
-            post('dog/set-speed', {'lease': '<SDK lease>', 'seq': '<SDK sequence>', 'level': args.level})
-        elif args.command.startswith('dog.'):
-            post('dog/stand-up-if-not', {'lease': '<SDK lease>', 'seq': '<SDK sequence>'})
-            post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='until standing readiness')
-            action_body: Dict[str, object] = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                                              'name': args.command.split('.')[1], 'duration': args.duration}
-            if args.speed is not None:
-                action_body['speed'] = args.speed
-            requests.append({'method': 'GET', 'path': '/api/status'})
-            post('dog/action', action_body)
-            post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='while action is running')
-        else:
-            if args.command == 'arm.action':
-                body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                        'targets': args.targets, 'duration': args.duration, 'tolerance': args.tolerance_deg}
-                if args.speed is not None:
-                    body['speed'] = args.speed
-                if args.acceleration is not None:
-                    body['acceleration'] = args.acceleration
-                post('arm/action', body)
-            else:
-                body = {'lease': '<SDK lease>', 'seq': '<SDK sequence>',
-                        'joint': args.joint, 'delta': args.delta, 'speed': args.speed,
-                        'tolerance': args.tolerance_deg}
-                if args.acceleration is not None:
-                    body['acceleration'] = args.acceleration
-                post('arm/jog', body)
-            if args.transport == 'real' or args.command == 'arm.action':
-                post('control/heartbeat', {'lease': '<SDK lease>'}, repeat='while operation runs and lease is held')
-                post('arm/operation', {'id': '<acknowledged operation ID>'}, repeat='until terminal phase')
-        post('control/release', {'lease': '<SDK lease>'}, when='SDK still holds this lease on exit')
-    elif args.command != 'status':
-        path = args.command.replace('.', '/') if '.' in args.command else 'control/' + args.command
-        query_body: Dict[str, object] = {}
-        if args.command == 'arm.operation':
-            query_body['id'] = args.operation_id
-        if args.command == 'reset':
-            query_body['revision'] = args.revision
-        post(path, query_body)
-    return dict(dry_run=True, url=client.url, transport=args.transport, requests=requests,
-                timeout=args.timeout, wait_timeout=args.wait_timeout)
 
 
 def _error(command: Optional[str], message: str, kind: str) -> Dict[str, object]:
@@ -312,9 +257,8 @@ def _check_transport(args: argparse.Namespace, state: ControlStatus) -> None:
         ('arm',) if args.command.startswith('arm.') else ('dog', 'arm'))
     for part in parts:
         simulated = state['dog']['simulated'] if part == 'dog' else state['arm']['simulated']
-        if simulated != (args.transport == 'simulated'):
-            raise DevClientError('{} transport mismatch: requested {}, service reports {}'.format(
-                part, args.transport, 'simulated' if simulated else 'real'))
+        if simulated:
+            raise DevClientError('{} transport mismatch: requested real hardware'.format(part))
 
 
 def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
@@ -330,17 +274,16 @@ def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
         arm = state['arm']
         if not arm['motion_enabled']:
             raise DevClientError('Arm motion is unavailable: ' + (arm['reason'] or 'control is disabled'))
-        if not arm['simulated']:
-            capabilities = arm.get('capabilities')
-            if capabilities is None:
-                raise DevClientError('Arm capabilities are unavailable')
-            if arm.get('targets_initialized') is False and (args.command != 'arm.action' or set(args.targets) != set('bsewh')):
-                raise DevClientError('Set all five joint targets with arm action first')
-            if args.command == 'arm.jog':
-                try:
-                    validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed, capabilities=capabilities)
-                except ValueError as error:
-                    raise DevClientError(str(error)) from None
+        capabilities = arm.get('capabilities')
+        if capabilities is None:
+            raise DevClientError('Arm capabilities are unavailable')
+        if arm.get('targets_initialized') is False and (args.command != 'arm.action' or set(args.targets) != set('bsewh')):
+            raise DevClientError('Set all five joint targets with arm action first')
+        if args.command == 'arm.jog':
+            try:
+                validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed, capabilities=capabilities)
+            except ValueError as error:
+                raise DevClientError(str(error)) from None
 
 
 def _check_deadline(cancellation: _Cancellation, deadline: float, stage: str) -> None:
@@ -407,8 +350,6 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
         state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.angle_delta,
                                                         args.angle_speed, acceleration=args.angle_acceleration,
                                                         tolerance=args.angle_tolerance))
-    if state['arm']['simulated'] and args.command == 'arm.jog':
-        return state
     operation = state['arm'].get('operation')
     if operation is None:
         raise DevClientError('Service did not acknowledge an arm operation')
@@ -458,7 +399,7 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
         _check_motion(args, state)
         if args.command == 'dog.set-speed':
             preflight = check_preflight(state, 'dog/set-speed',
-                                        'simulation' if args.transport == 'simulated' else 'hardware',
+                                        'hardware',
                                         parameters={'level': args.level})
             blockers = [reason for reason in preflight['reasons'] if reason['code'] != 'lease_required']
             if blockers:
@@ -467,7 +408,7 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
         _check_motion(args, acquired['status'])
         if args.command == 'dog.set-speed':
             preflight = check_preflight(acquired['status'], 'dog/set-speed',
-                                        'simulation' if args.transport == 'simulated' else 'hardware',
+                                        'hardware',
                                         owns_lease=True, parameters={'level': args.level})
             if not preflight['ok']:
                 raise DevClientError('; '.join(reason['message'] for reason in preflight['reasons']))
@@ -505,9 +446,6 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     except ValueError as error:
         print(json.dumps(_error(args.command if args else None, str(error), 'argument_error')))
         return 2
-    if args.dry_run:
-        print(json.dumps(_display(dict(ok=True, command=args.command, result=_preview(args, client))), allow_nan=False))
-        return 0
     output: Dict[str, object] = {}
     code = 0
     with _handle_signals() as cancellation:
