@@ -24,6 +24,7 @@ import webbrowser
 import zlib
 
 from lite3.bundle import BUNDLE_FILES, bundle_path, write_deployment_manifest
+from lite3.protocol.common import PROTOCOL_VERSION
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
 from lite3.server.dog.state_capture import validate_interface
 
@@ -432,7 +433,7 @@ def wait_for_existing_server(process, url, timeout):
                     break
                 if (response.status not in (200, 503)
                         or response.getheader("X-Lite3-Camera-Protocol") != "1"
-                        or response.getheader("X-Lite3-Dev-Protocol") != "3"):
+                        or response.getheader("X-Lite3-Dev-Protocol") != PROTOCOL_VERSION):
                     raise RuntimeError("The forwarded listener does not advertise compatible camera and development "
                                        "protocols at /healthz (HTTP {}). Check the target and --remote-port.".format(response.status))
                 if process.poll() is None:
@@ -499,7 +500,7 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
                         if native:
                             ready = (ready and response.geturl() == url and
                                      response.headers.get("X-Lite3-Camera-Protocol") == "1" and
-                                     response.headers.get("X-Lite3-Dev-Protocol") == "3")
+                                     response.headers.get("X-Lite3-Dev-Protocol") == PROTOCOL_VERSION)
                             if expected_identity is not None:
                                 ready = ready and all(response.headers.get(name) == value
                                                       for name, value in expected_identity.items())

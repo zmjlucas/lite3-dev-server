@@ -7,6 +7,7 @@ import socket
 from socketserver import TCPServer, ThreadingMixIn
 from urllib.parse import unquote
 
+from lite3.protocol.common import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION
 from lite3.protocol.requests import camera_request_body, request_body
 
 from lite3.bundle import server_build_info
@@ -300,8 +301,8 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
     def _headers(self, status, content_type):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("X-Lite3-Camera-Protocol", "1")
-        self.send_header("X-Lite3-Dev-Protocol", "3")
+        self.send_header(CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION)
+        self.send_header(PROTOCOL_HEADER, PROTOCOL_VERSION)
         build = self.server.build_info
         self.send_header("X-Lite3-Release", build.version)
         self.send_header("X-Lite3-Build", build.build_id)

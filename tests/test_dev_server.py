@@ -1,5 +1,7 @@
 """Exercise the dev API through the real HTTP parser without hardware."""
 import json
+from email.parser import BytesParser
+from io import BytesIO
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -72,6 +74,25 @@ class DevHttpTests(unittest.TestCase):
     def test_autonomous_mode_route_uses_normal_lease_validation(self):
         status, body = self.post('dog/set-autonomous', b'{"lease":"expired","seq":1,"enabled":true}')
         self.assertEqual((status, body['code']), (409, 'conflict'))
+
+    def test_sdk_reads_live_server_protocol_and_speed_capabilities(self):
+        from lite3.sdk import DevClient
+
+        def respond(request, timeout):
+            raw = b'GET /api/status HTTP/1.1\r\nHost: localhost:8080\r\n\r\n'
+            conn = MemoryConnection(raw)
+            host = SimpleNamespace(frames=LatestFrame('none'), application=ControlApplication(self.control),
+                                   build_info=UNKNOWN_BUILD)
+            CameraRequestHandler(conn, ('127.0.0.1', 1), host)
+            head, payload = bytes(conn.output).split(b'\r\n\r\n', 1)
+            response = BytesIO(payload)
+            response.headers = BytesParser().parsebytes(head.split(b'\r\n', 1)[1] + b'\r\n\r\n')
+            return response
+
+        with patch('lite3.sdk._client.build_opener', return_value=SimpleNamespace(open=respond)):
+            status = DevClient('http://127.0.0.1:8080').status()
+        self.assertEqual((status.dog.capabilities.speed_levels.low,
+                          status.dog.capabilities.speed_levels.high), (.1, .2))
 
     def test_browser_entry_points_serve_one_observation_console(self):
         home_status, home = self.get('/')

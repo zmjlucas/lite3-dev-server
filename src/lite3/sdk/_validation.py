@@ -5,6 +5,7 @@ from typing import Dict, Literal, Mapping, Optional, Tuple, cast, get_args
 from . import _records
 from ._records import _JOINT_FROM_WIRE
 from lite3.protocol.arm_validation import _ARM_CAPABILITIES
+from lite3.protocol.dog import SPEED_LEVEL_VELOCITIES
 from .limits import JOINT_RANGES, SPEED_RANGE, check_range
 from lite3.protocol.wire import (
     ArmCapabilities, ArmJoint, ControlStatus, DogActionName, DogCapabilities,
@@ -63,10 +64,10 @@ def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
                         capabilities: Optional[DogCapabilities] = None,
                         limits: Optional[Mapping[VelocityLimit, float]] = None,
                         speed_level: SpeedLevel = 'low') -> Dict[VelocityAxis, float]:
-    """Validate timed action parameters and return nominal directional speeds.
+    """Validate timed action parameters and return directional command speeds.
 
-    Translations use the selected level's nominal speed; turns default to .2
-    rad/s and retain numeric limits. Raw velocity limits apply to turns only.
+    Translations use the selected level; turns default to .2 rad/s. Both use
+    the corresponding velocity limit.
     """
     if not isinstance(name, str) or name not in _ACTION_AXES:
         raise ValueError('Unsupported dog action')
@@ -76,8 +77,8 @@ def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
     if translation and speed is not None:
         raise ValueError('forward/backward do not accept numeric speed; use set_speed(level)')
     max_duration = 10.
-    levels: Dict[SpeedLevel, float] = {'low': .5, 'medium': 1.3, 'high': 2.5}
-    max_speed = levels[speed_level] if translation else _limits(limits)['yaw']
+    maxima = _limits(limits)
+    max_speed = SPEED_LEVEL_VELOCITIES[speed_level] if translation else maxima['yaw']
     if capabilities is not None:
         caps = _records.dog_capabilities(capabilities)
         if name not in caps['actions']:
@@ -85,6 +86,8 @@ def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
         max_speed = (caps['speed_levels'][speed_level] if translation else
                      min(max_speed, caps['actions'][name]['max_speed']))
         max_duration = min(max_duration, caps['max_duration'])
+    if translation and max_speed > maxima['vx']:
+        raise ValueError('Selected translation speed exceeds the velocity limit')
     resolved = max_speed if translation else _range(
         .2 if speed is None else speed, 'speed', 0., max_speed, positive=True)
     _range(duration, 'duration', 0., max_duration, positive=True)

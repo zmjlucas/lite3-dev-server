@@ -93,7 +93,7 @@ class ManagedEndpoint:
             elif path == 'dog/action/status':
                 if body != {'id': 'action-1'}:
                     raise self.error(path, 404, 'Unknown dog action')
-                value = dict(id='action-1', name='forward', speed=1.3, speed_level='medium',
+                value = dict(id='action-1', name='forward', speed=.15, speed_level='medium',
                              duration=1., phase='completed', reason=None, remaining_s=0.)
             elif path == 'control/acquire':
                 if self.lease is not None:
@@ -120,14 +120,14 @@ class ManagedEndpoint:
                 self.state['dog']['speed_level'] = body['level']
                 for name in ('forward', 'backward'):
                     self.state['dog']['capabilities']['actions'][name]['max_speed'] = {
-                        'low': .5, 'medium': 1.3, 'high': 2.5}[body['level']]
+                        'low': .1, 'medium': .15, 'high': .2}[body['level']]
                 value = self.state
             elif path == 'dog/action':
                 self.submissions += 1
                 self.state['dog'].update(phase='moving', actions_enabled=False)
                 self.state['dog']['action'] = dict(
                     id='action-{}'.format(self.submissions), name=body['name'],
-                    speed=(body.get('speed', {'low': .5, 'medium': 1.3, 'high': 2.5}[
+                    speed=(body.get('speed', {'low': .1, 'medium': .15, 'high': .2}[
                         self.state['dog']['speed_level']])),
                     speed_level=(self.state['dog']['speed_level']
                                  if body['name'] in ('forward', 'backward') else None),
@@ -140,7 +140,7 @@ class ManagedEndpoint:
             elif path == 'dog/action/sequence':
                 self.submissions += 1
                 actions = [dict(id='action-{}'.format(self.submissions + index), name=entry['name'],
-                                speed=entry.get('speed', {'low': .5, 'medium': 1.3, 'high': 2.5}[dog['speed_level']]),
+                                speed=entry.get('speed', {'low': .1, 'medium': .15, 'high': .2}[dog['speed_level']]),
                                 speed_level=dog['speed_level'] if entry['name'] in ('forward', 'backward') else None,
                                 duration=entry['duration'],
                                 phase='running' if index == 0 else 'queued', reason=None,

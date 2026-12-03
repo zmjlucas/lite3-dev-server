@@ -7,10 +7,11 @@ from collections import OrderedDict
 import math
 import secrets
 
+from lite3.protocol.dog import SPEED_LEVEL_VELOCITIES as SPEED_LEVELS
+
 
 ACTION_AXES = {'forward': ('vx', 1), 'backward': ('vx', -1),
                'turn_left': ('yaw', -1), 'turn_right': ('yaw', 1)}
-SPEED_LEVELS = {'low': 0.5, 'medium': 1.3, 'high': 2.5}
 SPEED_GAITS = {'low': (0x21010300, 0), 'medium': (0x21010307, 4), 'high': (0x21010303, 5)}
 MAX_DURATION = 10.0
 MAX_SEQUENCE_ACTIONS = 128
@@ -40,7 +41,7 @@ def action_velocity(name, speed, duration, limits, level='low'):
         if speed is not None:
             raise ValueError('Forward/backward use SetSpeed; numeric speed is not accepted')
         speed = SPEED_LEVELS[level]
-    for field, value, maximum in (('speed', speed, SPEED_LEVELS[level] if axis == 'vx' else limits[axis]),
+    for field, value, maximum in (('speed', speed, limits[axis]),
                                   ('duration', duration, MAX_DURATION)):
         if (isinstance(value, bool) or not isinstance(value, (float, int))
                 or not 0 < value <= maximum or not math.isfinite(value)):

@@ -431,12 +431,12 @@ class DevClient:
         return self._owned('dog/velocity', {'vx': vx, 'vy': vy, 'yaw': yaw, 'ttl': ttl}, motion=True)
 
     def set_speed(self, level: SpeedLevel = 'low') -> ControlStatus:
-        """Select the gear for subsequent translations without preparing posture."""
+        """Select the velocity level for subsequent translations."""
         return self._owned('dog/set-speed', {'level': level}, motion=True)
 
     def dog_action(self, name: DogActionName, speed: Optional[float] = None,
                    duration: float = 1.0) -> ControlStatus:
-        """Start a gear-controlled translation or a numeric turn (default .2 rad/s)."""
+        """Start a translation at the selected level or a turn (default .2 rad/s)."""
         try:
             validate_dog_action(name, speed, duration)
         except ValueError as error:

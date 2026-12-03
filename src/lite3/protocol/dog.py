@@ -10,6 +10,9 @@ DogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'erro
 SpeedLevel = Literal['low', 'medium', 'high']
 
 
+SPEED_LEVEL_VELOCITIES: Dict[SpeedLevel, float] = {'low': 0.1, 'medium': 0.15, 'high': 0.2}
+
+
 DogActionName = Literal['forward', 'backward', 'turn_left', 'turn_right']
 
 

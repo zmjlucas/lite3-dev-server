@@ -255,7 +255,7 @@ class DogTransitions:
         self._velocity_deadline = None
         self._actions.start(body['name'], SPEED_LEVELS[self._speed_level] if translation else body['speed'],
                             body['duration'], self._speed_level if translation else None)
-        self._activate_drive(values, self._speed_level if translation else None)
+        self._activate_drive(values, None)
         self._phase = 'moving'
         self._context.schedule(self._clock())
 
@@ -301,7 +301,7 @@ class DogTransitions:
         self._context.accept(sequence, invalidate=True)
         self._velocity_deadline = None
         self._actions.start_sequence(normalized, self._context.lease, deadline)
-        self._activate_drive(velocities[0], normalized[0]['speed_level'])
+        self._activate_drive(velocities[0], None)
         self._phase = 'moving'
         self._context.schedule(self._clock())
 
@@ -351,7 +351,7 @@ class DogTransitions:
                         level = next_action['speed_level']
                         values = action_velocity(next_action['name'], None if level else next_action['speed'],
                                                  next_action['duration'], LIMITS, level or 'low')
-                        self._activate_drive(values, level)
+                        self._activate_drive(values, None)
                     else:
                         self._velocity = dict((name, 0.0) for name, _ in AXES)
                     self._context.bump_generation()

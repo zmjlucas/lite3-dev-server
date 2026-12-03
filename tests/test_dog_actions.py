@@ -43,8 +43,21 @@ class DogActionTests(unittest.TestCase):
                 service.dispatch('control/heartbeat', {'lease': service._lease})
                 service._tick()
 
+    def test_translation_sends_signed_autonomous_velocity(self):
+        for name, vx in (('forward', .1), ('backward', -.1)):
+            with self.subTest(name=name):
+                lease = self.ready()
+                self.sink.packets.clear()
+                self.action(lease, name=name)
+                self.start()
+                moving = [(code, value) for code, value, _, _ in self.sink.packets
+                          if code in (0x21010130, 0x21010131, 0x21010135,
+                                      0x0140, 0x0145, 0x0141) and value]
+                self.service.dispatch('dog/stop', {})
+                self.assertEqual(moving, [(0x0140, vx)])
+
     def test_direction_actions_map_to_native_axes_and_complete_with_stop(self):
-        for name, vx, yaw in (('forward', .5, 0), ('backward', -.5, 0),
+        for name, vx, yaw in (('forward', .1, 0), ('backward', -.1, 0),
                               ('turn_left', 0, -.1), ('turn_right', 0, .1)):
             with self.subTest(name=name):
                 lease = self.ready()
@@ -79,7 +92,7 @@ class DogActionTests(unittest.TestCase):
             feedback._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
             self.clock.advance(.1)
             service._tick()
-            self.assertIn((0x21010130, 32767, 0, ('127.0.0.1', 43893)), sink.packets)
+            self.assertIn((0x0140, .1, 1, ('127.0.0.1', 43893)), sink.packets)
             self.clock.advance(.41)
             service._tick()
             self.assertEqual(service.status()['dog']['action']['phase'], 'fault')
@@ -100,6 +113,7 @@ class DogActionTests(unittest.TestCase):
         self.assertNotEqual(first['id'], second['id'])
         self.start()
         self.clock.advance(.31)
+        self.service._dog_state._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
         self.start()
         state = self.service.status()
         self.assertTrue(state['lease_active'])
@@ -110,6 +124,7 @@ class DogActionTests(unittest.TestCase):
         self.assertEqual(self.service.dispatch('dog/action/status', {'id': first['id']})['phase'],
                          'completed')
         self.clock.advance(.41)
+        self.service._dog_state._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
         self.service._tick()
         state = self.service.status()
         self.assertEqual(state['dog']['sequence']['phase'], 'completed')
@@ -120,6 +135,63 @@ class DogActionTests(unittest.TestCase):
         self.assertTrue(state['lease_active'])
         self.service.dispatch('control/release', {'lease': lease})
         self.assertFalse(self.service.status()['lease_active'])
+
+    def test_translation_turn_translation_sequence_keeps_autonomous_outputs(self):
+        lease = self.ready()
+        self.sink.packets.clear()
+        self.service.dispatch('dog/action/sequence', {
+            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
+            'actions': [{'name': 'forward', 'duration': .1},
+                        {'name': 'turn_left', 'speed': .2, 'duration': .1},
+                        {'name': 'backward', 'duration': .1}],
+        })
+        self.service._tick()
+        for _ in range(3):
+            self.clock.advance(.11)
+            self.service._dog_state._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+            self.service.dispatch('control/heartbeat', {'lease': lease})
+            self.service._tick()
+        axes = [(code, value) for code, value, _, _ in self.sink.packets
+                if code in (0x21010130, 0x21010131, 0x21010135, 0x0140, 0x0145, 0x0141)]
+        nonzero = [(code, value) for code, value in axes if value]
+        self.assertEqual(nonzero, [(0x0140, .1), (0x0141, -.2), (0x0140, -.1)])
+        first_turn = axes.index((0x0141, -.2))
+        backward = axes.index((0x0140, -.1))
+        self.assertIn((0x0140, 0), axes[1:first_turn])
+        self.assertIn((0x0141, 0), axes[first_turn + 1:backward])
+        self.assertNotIn(0x21010C02, [packet[0] for packet in self.sink.packets])
+        state = self.service.status()
+        self.assertTrue(state['lease_active'])
+        self.assertEqual(state['dog']['sequence']['phase'], 'completed')
+        self.assertEqual([entry['phase'] for entry in state['dog']['sequence']['actions']],
+                         ['completed', 'completed', 'completed'])
+        self.assertIsNotNone(state['dog']['sequence']['zeroed_at'])
+
+    def test_stop_or_lease_expiry_cancels_active_translation_sequence(self):
+        for interruption in ('stop', 'expiry'):
+            with self.subTest(interruption=interruption):
+                lease = self.ready()
+                self.service.dispatch('dog/action/sequence', {
+                    'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
+                    'actions': [{'name': 'backward', 'duration': 5},
+                                {'name': 'turn_right', 'speed': .2, 'duration': 1}],
+                })
+                self.start()
+                self.assertEqual(self.service.status()['dog']['velocity']['vx'], -.1)
+                self.sink.packets.clear()
+                if interruption == 'stop':
+                    self.service.dispatch('dog/stop', {'lease': lease})
+                else:
+                    self.clock.advance(2.01)
+                self.service._tick()
+                state = self.service.status()
+                self.assertFalse(state['lease_active'])
+                self.assertEqual(state['dog']['sequence']['phase'], 'cancelled')
+                self.assertEqual([entry['phase'] for entry in state['dog']['sequence']['actions']],
+                                 ['cancelled', 'queued'])
+                self.assertFalse(any(value for code, value, _, _ in self.sink.packets
+                                     if code in (0x21010130, 0x21010131, 0x21010135,
+                                                 0x0140, 0x0145, 0x0141)))
 
 
 if __name__ == '__main__':

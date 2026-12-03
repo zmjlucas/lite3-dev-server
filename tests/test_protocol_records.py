@@ -21,6 +21,20 @@ from lite3.server.camera.controller import CaptureController
 
 
 class ProtocolRecordTests(unittest.TestCase):
+    def test_server_speed_capabilities_match_sdk_translation_validation(self):
+        service = ControlService(dog_host='127.0.0.1')
+        self.addCleanup(service.close)
+        status = _records.from_wire(api.ControlStatus, _records.control_status(service.status()))
+        capabilities = status.dog.capabilities
+        self.assertEqual(sdk.validate_dog_action('forward').vx, .1)
+        self.assertEqual(sdk.validate_dog_action('backward', capabilities=capabilities,
+                                                 limits=status.dog.limits, speed_level='medium').vx, -.15)
+        self.assertEqual(sdk.validate_dog_action('forward', capabilities=capabilities,
+                                                 limits=status.dog.limits, speed_level='high').vx, .2)
+        tighter = api.VelocityLimits(vx=.05, vy=.1, yaw=.3, ttl=.5)
+        with self.assertRaises(ValueError):
+            sdk.validate_dog_action('forward', capabilities=capabilities, limits=tighter)
+
     def test_record_definitions_match_wire_and_public_fields(self):
         definition_for = getattr(_records, 'record_definition', None)
         self.assertTrue(callable(definition_for), 'record definitions must describe validated public records')

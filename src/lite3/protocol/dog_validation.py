@@ -4,7 +4,8 @@ from typing import List, cast, get_args
 from ._fields import (_boolean, _choice, _integer, _lease, _list, _literal, _nominal_speed,
                       _nonnegative_number, _nullable, _number, _object, _positive, _positive_integer,
                       _shape, _sign, _string)
-from .dog import DogActionName, DogActionStatus, DogCapabilities, DogPhase, SpeedLevel, VelocityAxis, VelocityLimit
+from .dog import (SPEED_LEVEL_VELOCITIES, DogActionName, DogActionStatus, DogCapabilities,
+                  DogPhase, SpeedLevel, VelocityAxis, VelocityLimit)
 
 
 _DOG_ACTION_CAPABILITIES = _shape({}, {
@@ -18,7 +19,7 @@ _DOG_ACTION_CAPABILITIES = _shape({}, {
 
 
 _SPEED_LEVELS = _shape({
-    'low': _nominal_speed(.5), 'medium': _nominal_speed(1.3), 'high': _nominal_speed(2.5),
+    level: _nominal_speed(speed) for level, speed in SPEED_LEVEL_VELOCITIES.items()
 })
 
 

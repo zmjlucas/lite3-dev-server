@@ -20,7 +20,7 @@ _POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-no
 
 @dataclass(frozen=True)
 class DogAction:
-    """Timed gear-controlled translation or turn with an optional rad/s speed."""
+    """Timed translation at the selected speed level or a turn in rad/s."""
 
     name: DogActionName
     speed: Optional[float] = None
@@ -29,7 +29,7 @@ class DogAction:
 
 @dataclass(frozen=True)
 class SetSpeed:
-    """Select the persistent gear for later forward/backward actions."""
+    """Select the persistent velocity level for later translations."""
 
     level: SpeedLevel = 'low'
 

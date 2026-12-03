@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from lite3.server.control import service as control
 from lite3.server.dog import state as dog_state
+from lite3.server.dog import transitions
 from tests.test_control import TestClock, DatagramSink, prepare_dog, hardware_service
 from tests.test_dog_state import state_packet
 
@@ -148,23 +149,17 @@ class DogSpeedTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 'conflict')
 
 
-    def test_all_gears_prepare_and_drive_full_axis_with_nominal_result(self):
-        for level, gait, command, nominal in (('low', 0, 0x21010300, .5),
-                                               ('medium', 4, 0x21010307, 1.3),
-                                               ('high', 5, 0x21010303, 2.5)):
+    def test_all_levels_send_the_advertised_autonomous_velocity(self):
+        for level, speed in (('low', .1), ('medium', .15), ('high', .2)):
             with self.subTest(level=level):
                 self.ready()
                 self.select(level)
                 state = self.move()
-                self.assertEqual(state['dog']['action']['speed'], nominal)
+                self.assertEqual(state['dog']['action']['speed'], speed)
                 self.assertEqual(state['dog']['action']['speed_level'], level)
-                self.assertEqual(state['dog']['velocity']['vx'], 0)
-                self.start_motion(gait)
-                codes = [p[0] for p in self.sink.packets]
-                self.assertIn(command, codes)
-                self.assertIn(0x21010C02, codes)
-                self.assertTrue(any(p[0:3] == (0x21010130, 32767, 0) for p in self.nonzero()))
-                self.assertFalse(any(p[0] == 0x140 and p[1] for p in self.sink.packets))
+                self.assertEqual(state['dog']['capabilities']['speed_levels'][level], speed)
+                self.service._tick()
+                self.assertEqual([(p[0], p[1]) for p in self.nonzero()], [(0x0140, speed)])
                 self.assertLessEqual(self.service.status()['dog']['action']['remaining_s'], 1.0)
                 self.service.dispatch('dog/stop', {})
                 for _ in range(10):
@@ -172,20 +167,45 @@ class DogSpeedTests(unittest.TestCase):
                     self.clock.advance(.051)
                 self.lease = self.service.dispatch('control/acquire', {'owner': 'next'})['lease']
 
+    def test_translation_rejects_a_tighter_autonomous_velocity_limit(self):
+        self.ready()
+        self.select('low')
+        with patch.dict(transitions.LIMITS, {'vx': .05}):
+            with self.assertRaises(control.ControlError) as caught:
+                self.move()
+        self.assertEqual(caught.exception.code, 'invalid_request')
+        self.assertEqual(self.nonzero(), [])
+        self.assertTrue(self.service.status()['lease_active'])
+
 
     def test_backward_signed_axis_and_fault_clear_both_transports(self):
         self.ready()
         self.select('high')
         self.move('backward')
-        self.start_motion(5)
-        self.assertTrue(any(p[0:3] == (0x21010130, 0xffff8001, 0) for p in self.nonzero()))
+        self.service._tick()
+        self.assertTrue(any(p[0:2] == (0x0140, -.2) for p in self.nonzero()))
         self.sink.packets.clear()
         self.sink.fail_codes.add(0x21010130)
-        self.tick(.051, gait=0, motion=1)  # wrong gait aborts before next nonzero
+        self.tick(.051, gait=4, motion=1)  # wrong gait aborts before next nonzero
         self.assertEqual(self.service.status()['dog']['action']['phase'], 'fault')
         self.assertEqual(self.nonzero(), [])
         for code in (0x21010130, 0x21010131, 0x21010135, 0x140, 0x145, 0x141):
             self.assertTrue(any(p[0] == code and p[1] == 0 for p in self.sink.packets), hex(code))
+
+    def test_translation_after_manual_switch_reenters_autonomous_mode(self):
+        self.ready()
+        self.service.dispatch('dog/set-autonomous', dict(lease=self.lease, seq=2, enabled=False))
+        self.service._tick()
+        self.sink.packets.clear()
+        self.move(seq=3)
+        self.start_motion(0)
+        codes = [packet[0] for packet in self.sink.packets]
+        self.assertIn(0x21010C03, codes)
+        self.assertNotIn(0x21010C02, codes)
+        first_motion = next(index for index, packet in enumerate(self.sink.packets)
+                            if packet[0] == 0x0140 and packet[1])
+        self.assertLess(codes.index(0x21010C03), first_motion)
+        self.assertTrue(any(p[0:2] == (0x0140, .1) for p in self.nonzero()))
 
     def test_cancel_and_expiry_during_preparation_prevent_late_motion(self):
         for stop in ('dog/stop', 'expiry'):
@@ -195,8 +215,11 @@ class DogSpeedTests(unittest.TestCase):
                 self.addCleanup(service.close)
                 lease = service.dispatch('control/acquire', {'owner': 'test'})['lease']
                 prepare_dog(service, clock, lease)
-                service.dispatch('dog/action', dict(lease=lease, seq=2, name='forward', duration=1))
+                service.dispatch('dog/set-autonomous', dict(lease=lease, seq=2, enabled=False))
                 service._tick()
+                service.dispatch('dog/action', dict(lease=lease, seq=3, name='forward', duration=1))
+                service._tick()
+                self.assertEqual(service.status()['dog']['velocity']['vx'], 0)
                 if stop == 'expiry':
                     clock.advance(2.01)
                 else:

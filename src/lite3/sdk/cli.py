@@ -90,7 +90,7 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--duration', type=float, required=True, help='seconds, at most 10')
             if group == 'dog' and name == 'set-speed':
                 child.add_argument('--level', choices=('low', 'medium', 'high'), default='low',
-                                   help='forward/backward gear (default: low)')
+                                   help='forward/backward m/s: low 0.1, medium 0.15, high 0.2 (default: low)')
             if group == 'arm' and name == 'jog':
                 child.add_argument('joint', choices=tuple(_JOINTS))
                 child.add_argument('--delta', type=float, required=True, help='relative angle in --unit')
