@@ -82,9 +82,7 @@ Run the browser smoke tests with an installed Chrome, Chromium, or Edge browser:
 === "Windows"
 
     ```powershell
-    python -B tests/camera_browser_smoke.py
-    python -B tests/camera_sources_browser_smoke.py
-    python -B tests/dev_browser_smoke.py
+    python -B tests/console_browser_smoke.py
     ```
 
     To select a browser, add `--browser` and the path to its executable to each command.

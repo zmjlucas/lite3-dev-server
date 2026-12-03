@@ -2,7 +2,7 @@
 
 Dev Server centralizes camera streaming, Lite3 UDP commands and R5 serial feedback. Scripts and the browser call one HTTP service; SSH is used for deployment, tunnels and an optional persistent arm helper. No caller can upload arbitrary programs or send arbitrary robot packets through this API.
 
-The camera viewer is at `/`; the control console is `/control`. The service runs from `~/lite3-dev-server/` as `lite3-dev-server.service`. ROS mode uses the external camera-only `web_video_server`.
+The observation console is available at `/` and `/control`. The service runs from `~/lite3-dev-server/` as `lite3-dev-server.service`. ROS mode uses the external camera-only `web_video_server`.
 
 The native server prepares the depth, arm and wide-angle cameras in the background. A direct camera read returns the latest available frame and waits for the first frame when a capture is starting. See [camera reads and source selection](CAMERA_STREAM.md#python-camera-sdk).
 
@@ -16,7 +16,7 @@ The native server prepares the depth, arm and wide-angle cameras in the backgrou
 | Motion control (UDP) | `192.168.1.120:43893` |
 | Dog state listener (UDP on the server host) | `43897` |
 
-Use `ysc@192.168.1.103` for SSH. Enter `'` at SSH or sudo password prompts. The camera page is `http://192.168.1.103:8080/`, and the control console is `http://192.168.1.103:8080/control`. All dev server endpoints are available without authentication. The server assumes a secure, trusted network with no public internet access. Do not add authentication to the dev server.
+Use `ysc@192.168.1.103` for SSH. Enter `'` at SSH or sudo password prompts. The observation console is at `http://192.168.1.103:8080/`. All dev server endpoints are available without authentication. The server assumes a secure, trusted network with no public internet access. Do not add authentication to the dev server.
 
 ## Environments and control modes
 
@@ -42,9 +42,9 @@ Python 3.8+ is recommended for development. No camera, SSH, serial package or ro
 python3 src/server.py --env dev --simulate --source none --bind 127.0.0.1 --port 8080
 ```
 
-Open `http://127.0.0.1:8080/control` and acquire control. Simulation runs without a motion UDP socket, arm SSH session or serial port. The console and SDK can use the API as soon as the server is ready.
+## Browser observation
 
-The console labels the environment separately from control mode. It distinguishes simulated targets, sent commands and observed feedback. Dog action controls show the current action and feedback readiness. Simulation supplies explicitly marked simulated dog feedback. The console exposes arm jog and absolute-target controls in simulation and hardware mode. Camera previews link to the full streaming and source-selection viewer. Camera failure does not disable the control API.
+The observation console shows camera frames, dog feedback and R5 arm status. Camera selection applies to the page. The page does not acquire a control lease or send motion commands. See the [browser console guide](user/browser-console.md).
 
 ## Deploy on the perception host
 
@@ -102,7 +102,7 @@ Pass the second command's URL to `DevClient`, for example `DevClient("http://127
 
 ## Hardware capabilities
 
-For deployment acceptance with **no motion output**, use `--control-mode readonly` with both `deploy` and `view`. This mode provides real camera streams and explicit R5 feedback reads. It rejects ownership and motion actions without opening a dog UDP socket, including on shutdown. Check `/api/status` reports `readonly` after explicitly restarting the service. Serial opening can still affect a controller's reset lines, so use the verified DTR/RTS configuration and an unoccupied device. The service needs access to the serial device group (on Ubuntu, a service-only `SupplementaryGroups=dialout` drop-in can provide it without changing the login account).
+For deployment acceptance with **no motion output**, use `--control-mode readonly` with both `deploy` and `view`. This mode provides camera streams, passive dog feedback and R5 feedback reads. It rejects ownership and motion actions without sending dog motion packets, including on shutdown. Check `/api/status` reports `readonly` after explicitly restarting the service. Serial opening can still affect a controller's reset lines, so use the verified DTR/RTS configuration and an unoccupied device. The service needs access to the serial device group (on Ubuntu, a service-only `SupplementaryGroups=dialout` drop-in can provide it without changing the login account).
 
 Dog and R5 hardware output are available together with the default `hardware` control mode in `dist` and `dev`. The default motion target is `192.168.1.120:43893`. Use `--dog-host 192.168.1.120` to set the same host explicitly. The default serial device is `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`. Use `--arm-device` to select a confirmed serial node. The service account needs serial permissions and pySerial and runs without interactive sudo.
 
@@ -239,6 +239,7 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 | `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2,"tolerance":1}`; relative degrees on any of the five joints. Hardware returns an asynchronous operation. |
 | `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"duration":3,"speed":10,"acceleration":10,"tolerance":1}`; absolute degrees and positive finite seconds. The first hardware action requires all five targets. Speed, acceleration and the nonnegative degree tolerance are optional; tolerance defaults to 1°. |
 | `/api/arm/state` | `{}`; explicit hardware serial query or simulated state |
+| `/api/arm/observe` | `{}`; request one observation when the arm is idle. Returns `observed` and `busy`; the sample is available in cached feedback. |
 | `/api/arm/reconnect` | `{}`; clear a failed read session and leave the transport unopened until the next read. The next hardware action must provide all five targets after reconnect. |
 | `/api/arm/operation` | `{"id":"<operation_id>"}`; read the current/latest matching simulated or hardware operation without a lease. Unknown or superseded IDs return 404. |
 | `/api/arm/stop` | `{}` for an observer stop, or `{"lease":"..."}` for the current owner. Requests cancellation, revokes the shared lease and returns control status. |
@@ -388,7 +389,7 @@ Classes and SDK type aliases use PascalCase; functions and methods use snake_cas
 
 The old SDK class names and camel-case method names have been removed. Pickled objects that refer to old class paths need migration before loading with this SDK.
 
-Use the installed `lite3-launcher` command or `src/launcher.py` for deployment and tunnels. Both use the bundled server modules, browser assets and remote helpers. The console loads its HTTP client from `/static/dev_client.js`; UI timers and local lease state remain in the control page.
+Use the installed `lite3-launcher` command or `src/launcher.py` for deployment and tunnels. Both use the bundled server modules, browser assets and remote helpers. The console loads its observation client from `/static/console.js`. The separate `/static/dev_client.js` remains available to programmatic clients.
 
 ### Managed actions and sequences
 
@@ -470,7 +471,7 @@ async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
     print(arm_state.observed, arm_state.position_deg)
 ```
 
-`get_status()` returns the complete `ControlStatus`; `get_dog_status()` and `get_arm_status()` return its dog and arm sections from their own current snapshot. `get_speed()` returns the selected gear; measured physical speed is unavailable. `get_arm_state()` requests a fresh hardware sample when an arm gateway is available; inspect `observed` before treating positions as hardware feedback. Simulation returns `observed=False` and its simulated targets. Cached feedback includes freshness metadata when available. Angular positions ending in `_deg` are in degrees.
+`get_status()` returns the complete `ControlStatus`; `get_dog_status()` and `get_arm_status()` return its dog and arm sections from their own current snapshot. `get_speed()` returns the selected gear. Observed dog feedback can include body-frame and world-frame velocity. `get_arm_state()` requests a fresh hardware sample when an arm gateway is available; inspect `observed` before treating positions as hardware feedback. Simulation returns `observed=False` and its simulated targets. Cached feedback includes freshness metadata when available. Angular positions ending in `_deg` are in degrees.
 
 Use `get_dog_action_status(action_id)` and `get_arm_operation(operation_id)` to inspect the corresponding operation ID. Unknown IDs and unavailable feedback raise `DevClientError`. Hardware feedback contains the four arm angles and the gripper angle under `hand`.
 
@@ -583,7 +584,7 @@ Hardware `arm_jog()` returns `ControlStatus` with `arm.operation`. Poll its `ope
 
 ### Simulated arm actions and waiting
 
-With `--env dev --simulate`, one `arm_action(targets, duration)` call submits absolute joint targets. Wrap all targets and optional angular speed and acceleration in `Deg(...)` or all in `Rad(...)`; different units in the same action raise `ValueError`, and unwrapped angular values raise `TypeError`. The SDK emits a `UserWarning` for $0 < |x| < \frac{\pi}{4}$ in `Deg(x)` or $|x| > 4\pi$ in `Rad(x)`. `Deg(0)` does not warn. These warnings do not prevent use. The SDK converts radians to degrees for the HTTP protocol. Omitted speed and acceleration retain their existing degree-based defaults. CLI arm motion requires `--unit deg` or `--unit rad`; the browser requires a unit selection and clears angular inputs when it changes. `ArmTargets` must specify at least one of `base`, `shoulder`, `elbow`, `wrist`, or `hand`. The server validates every target and duration before accepting the group. Base targets are limited to −180° through 180°, shoulder/elbow/wrist to −90° through 90°, and hand to −45° through 45°. Speed is limited to 0 through 360°/s inclusive. Values must be finite and duration must be positive. Invalid members reject the whole action without changing targets or consuming its sequence. The [arm guide](user/arm.md#joint-and-speed-limits) describes jog checks and the optional mypy plugin.
+With `--env dev --simulate`, one `arm_action(targets, duration)` call submits absolute joint targets. Wrap all targets and optional angular speed and acceleration in `Deg(...)` or all in `Rad(...)`; different units in the same action raise `ValueError`, and unwrapped angular values raise `TypeError`. The SDK emits a `UserWarning` for $0 < |x| < \frac{\pi}{4}$ in `Deg(x)` or $|x| > 4\pi$ in `Rad(x)`. `Deg(0)` does not warn. These warnings do not prevent use. The SDK converts radians to degrees for the HTTP protocol. Omitted speed and acceleration retain their existing degree-based defaults. CLI arm motion requires `--unit deg` or `--unit rad`. `ArmTargets` must specify at least one of `base`, `shoulder`, `elbow`, `wrist`, or `hand`. The server validates every target and duration before accepting the group. Base targets are limited to −180° through 180°, shoulder/elbow/wrist to −90° through 90°, and hand to −45° through 45°. Speed is limited to 0 through 360°/s inclusive. Values must be finite and duration must be positive. Invalid members reject the whole action without changing targets or consuming its sequence. The [arm guide](user/arm.md#joint-and-speed-limits) describes jog checks and the optional mypy plugin.
 
 The watchdog linearly advances all supplied targets from their starting values at its 50 ms cadence; omitted axes retain their targets. The accepted response includes `arm.operation.operation_id`. Its `SimulatedArmOperation` reports `kind="simulated_targets"`, `simulated=true`, phase, reason, duration, `elapsed_s`, fractional `progress`, and full `start_position_deg`, `target_position_deg` and `position_deg` records. These values describe simulated targets. `stop_verified` remains false. `ArmOperation` also includes hardware operation snapshots.
 
@@ -636,7 +637,7 @@ The context selects dev simulation without camera capture, serial access or SSH.
 
 ## Verification
 
-`python3 -B scripts/check.py --shell` runs offline syntax, unit and integration checks. `make browser-test` includes viewer and dev console behavior. Fakes and loopback cover UDP, serial, SSH and control lifecycle checks.
+`python3 -B scripts/check.py --shell` runs offline syntax, unit and integration checks. `make browser-test` checks observation console behavior. Fakes and loopback cover UDP, serial, SSH and control lifecycle checks.
 
 Dog feedback decoding and predefined actions have offline coverage only. Robot upload configuration, firmware compatibility, physical direction, motion timing and stopping still require hardware acceptance.
 For package acceptance, install `.[dev]` in a development virtual environment and run `python -B scripts/check_distribution.py`. It checks SDK and context types, service return types, source-distribution and wheel provenance, a normal pip upgrade from a `0.1.0` fixture, and an external typed consumer. An empty environment installs the tools with package-index access disabled. It exercises the installed console commands, launcher dry runs, browser assets, the Python context and the packaged deployment bundle. `node tests/dev_client_test.js` checks browser command serialization, errors and protocol enforcement. Use Python 3.8–3.12 for `python -B scripts/check.py --device-syntax`; this parses every deployed Python module with the device's Python 3.6 grammar. Device runtime and physical motion acceptance remain separate checks.

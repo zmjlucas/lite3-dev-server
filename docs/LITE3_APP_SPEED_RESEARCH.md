@@ -58,7 +58,7 @@
 | [SDK `validation.py`](../src/lite3_dev_server/validation.py)，第 12、45–52 行 | SDK 保留同样的本地上限，并取本地上限与服务端声明值中的较小值 |
 | [起立后的准备流程](../src/control.py)，第 615–627 行 | 固定发送移动模式、低速步态 `0x21010300`、自主模式 |
 | [反馈就绪判断](../src/dog_state.py)，第 187–206 行 | 定时动作所需的运动就绪状态要求 `gait_state == 0`，对应平地低速步态 |
-| [控制页面](../src/web/control.html)，第 104、415 行 | 平移动作输入框另有 0.2 m/s 上限 |
+| [控制页面](https://github.com/zmjlucas/lite3-dev-server/blob/7d060a5d7e9f76b5cfe80b18be334d43bbe88528/src/web/control.html)，第 104、415 行 | 平移动作输入框另有 0.2 m/s 上限 |
 
 三项速度上限均为上述官方导航接口范围的 20%；当前前后速度上限相当于手册慢档最大速度的 40%。Git 历史显示这组服务端限值由 `3fad885`（2026-11-27，首次加入开发服务器控制功能）引入，提交中的 `docs/DEV_SERVER.md` 将其列为 Server limit。
 

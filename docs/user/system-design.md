@@ -38,4 +38,4 @@ The first hardware action must give five absolute targets. The service keeps the
 
 The service discovers supported camera sources and maintains capture sessions. Each session holds the latest frame for one source. Use a camera kind or source ID for a direct SDK read.
 
-The shared source selection changes the default stream and snapshot for viewers. A direct frame read does not change that selection. See [Cameras](cameras.md) and the [camera source guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources).
+The shared source selection changes the default stream and snapshot. The browser console uses direct frame reads for its own camera choice. See [Cameras](cameras.md) and the [camera source guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources).
