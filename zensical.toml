@@ -34,6 +34,7 @@ features = [
   "navigation.sections",
   "navigation.top",
   "content.code.copy",
+  "content.footnote.tooltips",
   "content.tabs.link",
   "search.highlight",
 ]
