@@ -247,6 +247,15 @@ class ControlService:
         with self._lock:
             return self._status_locked()
 
+    def reserve_arm_observation(self):
+        """Reserve an idle arm read when there is no current lease."""
+        with self._lock:
+            gateway = self._arm_gateway
+            if (self._closed or self.mode != 'hardware' or self._lease is not None or
+                    self._stop_remaining or gateway is None or not gateway.reserve_observation()):
+                return None
+            return gateway
+
     def _status_locked(self) -> 'ControlStatus':
         simulated = self.simulate
         feedback = self._dog.feedback()

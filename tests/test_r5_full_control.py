@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from src.arm_gateway import ArmGatewayError
 from src.arm_motion import ArmMotionGateway
+from src.application import ControlApplication
+from src.control import ControlError, ControlService
 
 
 class FakeTransport:
@@ -93,6 +95,118 @@ class R5HardwareTests(unittest.TestCase):
         self.gateway.reconnect()
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.jog('b', 1, 1, time.monotonic() + 2)
+
+    def test_control_action_waits_for_an_inflight_observation(self):
+        self.transport.read_release = threading.Event()
+        service = ControlService(arm_gateway=self.gateway, dog_enabled=False)
+        self.addCleanup(service.close)
+        app = ControlApplication(service, self.gateway)
+        reader = threading.Thread(target=app.observe_arm)
+        reader.start()
+        self.addCleanup(lambda: (self.transport.read_release.set(), reader.join(1)))
+        self.assertTrue(self.transport.read_entered.wait(.5))
+        lease = service.dispatch('control/acquire', {'owner': 'operator'})['lease']
+        try:
+            result = service.dispatch('arm/action', {
+                'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0), 'duration': .01,
+            })
+        except ControlError as error:
+            self.fail('A read blocked the control action: {}'.format(error))
+        self.assertTrue(result['lease_active'])
+        self.assertEqual(self.transport.targets, [])
+        operation = result['arm']['hardware_operation']
+        self.transport.read_release.set()
+        reader.join(1)
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
+        self.assertEqual(len(self.transport.targets), 1)
+
+    def test_stopping_an_action_queued_behind_observation_sends_no_targets(self):
+        self.transport.read_release = threading.Event()
+        reader = threading.Thread(target=self.gateway.read_state)
+        reader.start()
+        self.addCleanup(lambda: (self.transport.read_release.set(), reader.join(1)))
+        self.assertTrue(self.transport.read_entered.wait(.5))
+        try:
+            operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), .01, time.monotonic() + 2)
+        except ArmGatewayError as error:
+            self.fail('A read blocked the control action: {}'.format(error))
+        self.gateway.stop('operator stop')
+        self.assertEqual(finish(self.gateway, operation, timeout=.5)['phase'], 'cancelled')
+        self.transport.read_release.set()
+        reader.join(1)
+        self.assertEqual(self.transport.targets, [])
+
+    def test_queued_action_expires_while_observation_is_blocked(self):
+        self.transport.read_release = threading.Event()
+        reader = threading.Thread(target=self.gateway.read_state)
+        reader.start()
+        self.addCleanup(lambda: (self.transport.read_release.set(), reader.join(1)))
+        self.assertTrue(self.transport.read_entered.wait(.5))
+        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), .01, time.monotonic() + .05)
+        result = finish(self.gateway, operation, timeout=.5)
+        self.assertEqual((result['phase'], result['reason']), ('cancelled', 'lease_expired'))
+        self.transport.read_release.set()
+        reader.join(1)
+        self.assertEqual(self.transport.targets, [])
+
+    def test_failed_observation_faults_queued_action_without_a_write(self):
+        entered, release = threading.Event(), threading.Event()
+        errors = []
+
+        def fail_read():
+            entered.set()
+            release.wait(1)
+            raise ArmGatewayError('Read failed')
+
+        def read():
+            try:
+                self.gateway.read_state()
+            except ArmGatewayError as error:
+                errors.append(error)
+
+        with patch.object(self.transport, 'read_state', side_effect=fail_read):
+            reader = threading.Thread(target=read)
+            reader.start()
+            try:
+                self.assertTrue(entered.wait(.5))
+                operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), .01, time.monotonic() + 2)
+                release.set()
+                reader.join(1)
+                self.assertEqual(finish(self.gateway, operation)['phase'], 'fault')
+                self.assertTrue(errors)
+                self.assertEqual(self.transport.targets, [])
+            finally:
+                release.set()
+                reader.join(1)
+
+    def test_dashboard_observation_respects_an_existing_control_lease(self):
+        service = ControlService(arm_gateway=self.gateway, dog_enabled=False)
+        self.addCleanup(service.close)
+        app = ControlApplication(service, self.gateway)
+        service.dispatch('control/acquire', {'owner': 'operator'})
+        self.assertTrue(callable(getattr(app, 'observe_arm', None)))
+        self.assertEqual(app.observe_arm(), {'observed': False, 'busy': True})
+        self.assertFalse(self.transport.read_entered.is_set())
+        self.assertTrue(service.snapshot()['lease_active'])
+
+    def test_multiple_dashboard_observers_share_one_inflight_read(self):
+        service = ControlService(arm_gateway=self.gateway, dog_enabled=False)
+        self.addCleanup(service.close)
+        app = ControlApplication(service, self.gateway)
+        self.assertTrue(callable(getattr(app, 'observe_arm', None)))
+        self.transport.read_release = threading.Event()
+        results = []
+        reader = threading.Thread(target=lambda: results.append(app.observe_arm()))
+        reader.start()
+        try:
+            self.assertTrue(self.transport.read_entered.wait(.5))
+            self.assertEqual(app.observe_arm(), {'observed': False, 'busy': True})
+            self.transport.read_release.set()
+            reader.join(1)
+            self.assertEqual(results, [{'observed': True, 'busy': False}])
+        finally:
+            self.transport.read_release.set()
+            reader.join(1)
 
 
 if __name__ == '__main__':

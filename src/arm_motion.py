@@ -131,6 +131,7 @@ class ArmMotionGateway:
         self._active = None
         self._last = None
         self._busy = False
+        self._reading = False
         self._closed = False
         self._failed = False
         self._targets = None
@@ -148,18 +149,32 @@ class ArmMotionGateway:
                     'active_operation': copy.deepcopy(self._active.state) if self._active else None,
                     'last_operation': copy.deepcopy(self._last.state) if self._last else None}
 
-    def _available(self):
+    def _available(self, allow_read=False):
         if self._closed:
             raise ArmGatewayError('Arm gateway is closed.')
         if self._failed:
             raise ArmGatewayError('Arm transport failed; explicit reconnect required.')
-        if self._busy or self._active is not None:
+        if (self._busy and not (allow_read and self._reading)) or self._active is not None:
             raise ArmGatewayError('Arm gateway is busy.')
 
     def read_state(self):
         with self._gate:
             self._available()
             self._busy = True
+            self._reading = True
+        return self.read_reserved_observation()
+
+    def reserve_observation(self):
+        """Reserve an idle gateway without waiting for device I/O."""
+        with self._gate:
+            if self._closed or self._failed or self._busy or self._active is not None:
+                return False
+            self._busy = True
+            self._reading = True
+            return True
+
+    def read_reserved_observation(self):
+        """Read one sample after reserving the gateway."""
         try:
             state = self._transport.read_state()
             with self._gate:
@@ -174,6 +189,7 @@ class ArmMotionGateway:
         finally:
             with self._gate:
                 self._busy = False
+                self._reading = False
                 self._gate.notify_all()
 
     def reconnect(self):
@@ -211,7 +227,7 @@ class ArmMotionGateway:
 
     def _start(self, operation):
         with self._gate:
-            self._available()
+            self._available(allow_read=True)
             if not math.isfinite(operation.lease_deadline) or operation.lease_deadline <= self._clock():
                 raise ArmGatewayError('Arm lease expired.')
             if self._targets is None and (operation.joint is not None or set(operation.requested) != JOINTS):
@@ -266,6 +282,7 @@ class ArmMotionGateway:
             if operation.writing or operation.state['writes']:
                 operation.state['hold_status'] = 'unavailable'
             operation.cancel.set()
+            self._gate.notify_all()
 
     def renew(self, deadline):
         with self._gate:
@@ -346,7 +363,12 @@ class ArmMotionGateway:
         phase, reason = 'commanded_unverified', None
         try:
             with self._gate:
+                while self._reading:
+                    self._check(operation)
+                    self._gate.wait(timeout=max(0.0, operation.lease_deadline - self._clock()))
                 self._check(operation)
+                if self._failed:
+                    raise ArmGatewayError('Arm transport failed; explicit reconnect required.')
                 initial = self._targets is None
                 if initial:
                     # The controller gives no trustworthy complete starting
