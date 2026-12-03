@@ -563,7 +563,7 @@ One `arm_action(targets, duration)` call submits absolute joint targets. Supply 
 
 The accepted response includes `arm.operation.operation_id`. The operation reports target positions, observed positions, phase, and tolerance. Physical stopping remains unverified.
 
-A running action rejects another arm action or manual arm jog with HTTP 409. Arm stop, dog stop, estop, release, lease expiry and shutdown cancel subsequent updates. The latest operation retains its terminal snapshot until another action is accepted. Normal completion retains the lease so another arm action can follow.
+A running action rejects another arm action or manual arm jog with HTTP 423. Arm stop, dog stop, estop, release, lease expiry and shutdown cancel subsequent updates. The latest operation retains its terminal snapshot until another action is accepted. Normal completion retains the lease so another arm action can follow.
 
 ```python
 from lite3_dev_server import ArmTargets, Deg, DevClient, DevClientTimeout
