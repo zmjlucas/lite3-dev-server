@@ -60,10 +60,27 @@ def prepare_dog(service, clock, lease):
         service._tick()
 
 
+def hardware_service(clock, arm_gateway=None):
+    from src.dog_state import DogStateReceiver
+    receiver = DogStateReceiver('127.0.0.1', clock=clock)
+    return control.ControlService(clock=clock, dog_host='127.0.0.1',
+                                  dog_state=receiver, arm_gateway=arm_gateway)
+
+
+def finish_stop(service, clock):
+    while service._stop_remaining:
+        service._tick()
+        clock.advance(.051)
+
+
 class ControlTests(unittest.TestCase):
     def setUp(self):
         self.clock = TestClock()
-        self.service = control.ControlService(clock=self.clock, environment='dev', simulate=True)
+        self.sink = DatagramSink()
+        patcher = patch.object(control.socket, 'socket', return_value=self.sink)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.service = hardware_service(self.clock)
         self.addCleanup(self.service.close)
 
     def acquire(self, service=None):
@@ -101,6 +118,7 @@ class ControlTests(unittest.TestCase):
         self.assertNotIn(lease, json.dumps(self.service.status()))
         self.assert_error('conflict', 'control/heartbeat', {'lease': 'wrong'})
         self.service.dispatch('control/release', {'lease': lease})
+        finish_stop(self.service, self.clock)
         self.assertNotEqual(lease, self.acquire())
 
     def test_heartbeat_does_not_extend_velocity_deadline(self):
@@ -110,6 +128,7 @@ class ControlTests(unittest.TestCase):
         self.service.dispatch('control/heartbeat', {'lease': lease})
         self.clock.advance(.1)
         self.service._tick()
+        finish_stop(self.service, self.clock)
         status = self.service.status()
         self.assertEqual(status['dog']['velocity'], {'vx': 0.0, 'vy': 0.0, 'yaw': 0.0})
         self.assertFalse(status['lease_active'])
@@ -118,6 +137,9 @@ class ControlTests(unittest.TestCase):
     def test_stale_scoped_stop_cannot_revoke_a_new_owner(self):
         old = self.acquire()
         self.service.dispatch('control/release', {'lease': old})
+        finish_stop(self.service, self.clock)
+        from tests.test_dog_state import state_packet
+        self.service._dog_state._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
         current = self.acquire()
         self.service.dispatch('dog/stand', {'lease': current, 'seq': 1})
         self.assert_error('conflict', 'dog/stop', {'lease': old})

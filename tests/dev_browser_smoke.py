@@ -172,31 +172,10 @@ OBSERVER = r"""
     assert(hardware_jog.joint === 's' && hardware_jog.delta === 1 && hardware_jog.speed === 0 && hardware_jog.acceleration === 8,
       'hardware shoulder jog');
     $('release').click();
-    await until(() => !$('acquire').disabled, 'released before simulation');
-
-    await arm_environment('simulated');
-    await until(() => $('arm-mode').textContent.includes('模拟'), 'simulation indicated by arm status');
-    assert($('environment').textContent.includes('dev') && $('mode').textContent.includes('硬件'),
-      'simulation must keep the separate development and hardware labels');
-    await ready();
-    $('arm-unit').value = 'rad';
-    $('arm-unit').dispatchEvent(new Event('change'));
-    assert($('arm-acceleration').value === '' && $('arm-jog-speed').value === '', 'switching units clears angular inputs');
-    $('arm-jog-speed').value = String(2 * Math.PI / 180);
-    $('arm-acceleration').value = String(8 * Math.PI / 180);
-    assert(!joint('s').disabled && $('joint-h').textContent === '0.0', 'simulated shoulder and gripper targets available');
-    assert($('arm-jog-mode').textContent.includes('rad'), 'jog increment uses the selected display unit');
-    joint('h').click();
-    await until(async () => await count('arm/jog') === 2, 'simulated jog');
-    const simulated_jog = (await calls()).filter(row => row.action === 'arm/jog')[1].body;
-    assert(simulated_jog.delta === 1 && simulated_jog.speed === 2, 'simulation uses its own jog limits');
-    $('release').click();
     await until(() => !$('acquire').disabled, 'released before distribution restart');
 
     await arm_environment('distribution');
     await until(() => $('environment').textContent.includes('dist'), 'distribution restart');
-    assert($('joint-h').textContent === '未知' && $('joint-e').textContent === '未知' &&
-      !$('arm-caption').textContent.includes('模拟'), 'distribution restart discards simulated targets');
 
     await ready();
     await until(() => !$('dog-action-start').disabled, 'feedback enables predefined action');
@@ -275,8 +254,6 @@ OBSERVER = r"""
     await fetch('/test/dog-feedback', {method: 'POST', body: JSON.stringify({scenario: 'stale'})});
     await until(() => $('dog-action-start').disabled && $('dog-feedback').textContent.includes('过期'), 'stale feedback blocks action');
     assert($('dog-feedback').textContent.includes('fixture stale feedback'), 'feedback reason remains visible');
-    await fetch('/test/dog-feedback', {method: 'POST', body: JSON.stringify({scenario: 'simulated'})});
-    await until(() => !$('dog-action-start').disabled && $('dog-feedback').textContent.includes('模拟'), 'simulated feedback is labeled');
     await fetch('/test/dog-feedback', {method: 'POST', body: JSON.stringify({scenario: 'measured'})});
     await until(() => $('dog-feedback').textContent.includes('实测'), 'measured feedback restored');
     const cancellations = [
@@ -363,18 +340,16 @@ def main():
                'delay_action': None, 'posture': 'lying', 'posture_action': None, 'targets_initialized': False, 'speed_level': 'low'}
 
     def status():
-        simulated = fixture['arm_environment'] == 'simulated'
         commissioned = fixture['arm_environment'] == 'commissioned'
-        feedback = {'observed': True, 'simulated': fixture['dog_feedback'] == 'simulated',
+        feedback = {'observed': True, 'simulated': False,
                     'fresh': fixture['dog_feedback'] != 'stale',
                     'age_s': 1.5 if fixture['dog_feedback'] == 'stale' else 0.05,
                     'basic_state': 6 if fixture['posture'] == 'standing' else 1, 'gait_state': 0, 'motion_state': 0,
                     'standing': fixture['posture'] == 'standing', 'posture': fixture['posture'],
                     'motion_ready': fixture['dog_feedback'] != 'stale' and fixture['posture'] == 'standing',
                     'reason': 'fixture stale feedback' if fixture['dog_feedback'] == 'stale' else None}
-        arm = {'motion_enabled': simulated or commissioned,
-               'reason': 'Fixture arm state', 'simulated': simulated,
-               'position_deg': dict.fromkeys('bsewh', 0) if simulated else None}
+        arm = {'motion_enabled': commissioned,
+               'reason': 'Fixture arm state', 'simulated': False, 'position_deg': None}
         if commissioned:
             arm.update(hardware_operation=None, targets_initialized=fixture['targets_initialized'], hardware_capabilities={
                 'joints': ['b', 's', 'e', 'w', 'h'], 'asynchronous': True,
@@ -386,12 +361,12 @@ def main():
                           'limits': {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3}, 'error': fixture['dog_error'],
                           'speed_level': fixture['speed_level'],
                           'capabilities': {'speed_levels': {'low': .5, 'medium': 1.3, 'high': 2.5}},
-                          'stop_verified': False, 'simulated': simulated, 'motion_enabled': True,
+                          'stop_verified': False, 'simulated': False, 'motion_enabled': True,
                           'feedback': feedback, 'action': fixture['dog_action'], 'posture_action': fixture['posture_action'],
                           'actions_enabled': fixture['phase'] == 'ready' and feedback['motion_ready']},
                   'arm': arm}
         if fixture['arm_environment'] != 'legacy':
-            result['environment'] = 'dev' if simulated else 'dist'
+            result['environment'] = 'dist'
         return result
 
     class HttpHandler(BaseHTTPRequestHandler):
@@ -583,7 +558,7 @@ def main():
                 browser.wait()
             server.shutdown()
     assert result['ok'], result.get('error', 'Browser checks failed')
-    print('PASS: Chrome control lifecycle, dog actions, R5 hardware controls, and simulation.')
+    print('PASS: Chrome control lifecycle, dog actions, and R5 hardware controls.')
 
 
 if __name__ == '__main__':

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "lite3-dev-server"
 dynamic = ["version"]
-description = "Typed Lite3 SDK, local simulation and robot deployment tools"
+description = "Typed Lite3 SDK and robot deployment tools"
 readme = "README.md"
 requires-python = ">=3.8"
 dependencies = ["typing-extensions>=4.1; python_version < '3.9'"]
@@ -19,7 +19,6 @@ dev = ["build>=1.2,<2", "mypy==1.14.1", "setuptools>=61", "wheel"]
 
 [project.scripts]
 lite3-control = "lite3_dev_server.cli:main"
-lite3-sim = "lite3_dev_server_tools.simulation:main"
 lite3-launcher = "lite3_dev_server_tools.launcher:main"
 lite3-deploy = "lite3_dev_server_tools.deploy:main"
 

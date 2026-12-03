@@ -3,18 +3,23 @@ import unittest
 from unittest.mock import patch
 
 from src import control, dog_state
-from tests.test_control import TestClock, DatagramSink, prepare_dog
+from tests.test_control import TestClock, DatagramSink, prepare_dog, hardware_service, finish_stop
 from tests.test_dog_state import state_packet
 
 
 class DogActionTests(unittest.TestCase):
     def setUp(self):
         self.clock = TestClock()
-        self.service = control.ControlService(clock=self.clock, environment='dev', simulate=True)
+        self.sink = DatagramSink()
+        patcher = patch.object(control.socket, 'socket', return_value=self.sink)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.service = hardware_service(self.clock)
         self.addCleanup(self.service.close)
 
     def ready(self, service=None):
         service = service or self.service
+        finish_stop(service, self.clock)
         lease = service.dispatch('control/acquire', {'owner': 'actions'})['lease']
         prepare_dog(service, self.clock, lease)
         return lease
@@ -48,9 +53,11 @@ class DogActionTests(unittest.TestCase):
                 self.start()
                 self.assertEqual(self.service.status()['dog']['velocity'], dict(vx=vx, vy=0, yaw=yaw))
                 self.clock.advance(.9)
+                self.service._dog_state._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
                 self.service.dispatch('control/heartbeat', {'lease': lease})
                 self.assertEqual(self.service.status()['dog']['action']['phase'], 'running')
                 self.clock.advance(.1)
+                self.service._dog_state._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
                 self.service._tick()
                 state = self.service.status()
                 self.assertEqual(state['dog']['action']['phase'], 'completed')

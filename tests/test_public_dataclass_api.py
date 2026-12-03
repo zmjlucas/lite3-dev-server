@@ -1,4 +1,4 @@
-"""Public SDK contracts against the simulated control service."""
+"""Public SDK contracts against the hardware control service."""
 import asyncio
 from dataclasses import fields, is_dataclass
 from pathlib import Path
@@ -14,14 +14,20 @@ from lite3_dev_server import _wire
 from src.control import ControlService
 from src.application import ControlApplication
 from tests.test_continuous_managed import ControlEndpoint
+from tests.test_r5_full_control import initialized_gateway
 
 
 class PublicDataclassTests(unittest.TestCase):
     def setUp(self):
-        self.control = ControlService(environment='dev', simulate=True, dog_host='127.0.0.1')
+        self.gateway, self.transport = initialized_gateway()
+        for patcher in (patch('src.arm_motion.VERIFY_INTERVAL', .001),
+                        patch('src.arm_motion.UPDATE_INTERVAL', .005)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.control = ControlService(environment='dev', dog_enabled=False, arm_gateway=self.gateway)
         self.control.start()
         self.addCleanup(self.control.close)
-        self.endpoint = ControlEndpoint(ControlApplication(self.control))
+        self.endpoint = ControlEndpoint(ControlApplication(self.control, self.gateway))
         patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -34,14 +40,17 @@ class PublicDataclassTests(unittest.TestCase):
         with sdk.DevClient('http://127.0.0.1:8080') as client:
             acquired = client.acquire('public-contract')
             self.assertTrue(is_dataclass(acquired))
-            self.assertTrue(is_dataclass(acquired.status.arm.position_deg))
-            status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)), .02)
+            self.assertIsNone(acquired.status.arm.position_deg)
+            status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)), .02,
+                                       speed=sdk.Deg(360), acceleration=sdk.Deg(100000))
             self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
             client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
-            status = client.arm_jog('elbow', sdk.Deg(2))
+            status = client.arm_jog('elbow', sdk.Deg(2), speed=sdk.Deg(360), acceleration=sdk.Deg(100000))
+            client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
-            self.assertEqual(status.arm.position_deg.elbow, 2)
-            self.assertEqual(client.arm_state().position_deg.hand, -3)
+            observed = client.arm_state()
+            self.assertEqual(observed.position_deg.elbow, 2)
+            self.assertEqual(observed.position_deg.hand, -3)
 
     def test_legacy_joint_and_mapping_targets_are_rejected_before_request(self):
         with sdk.DevClient('http://127.0.0.1:8080') as client:
@@ -58,7 +67,8 @@ class PublicDataclassTests(unittest.TestCase):
     def test_managed_results_and_observations_contain_nested_dataclasses(self):
         async def exercise():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
-                result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)), .02), timeout=2)
+                result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)), .02,
+                                                        speed=sdk.Deg(360), acceleration=sdk.Deg(100000)), timeout=2)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertTrue(is_dataclass(result.status))
                 self.assertEqual(result.operation.target_position_deg.shoulder, 5)
@@ -70,7 +80,7 @@ class PublicDataclassTests(unittest.TestCase):
         asyncio.run(exercise())
 
     def test_preflight_uses_dataclass_status_and_result(self):
-        with sdk.DevClient('http://127.0.0.1:8080', target='simulation') as client:
+        with sdk.DevClient('http://127.0.0.1:8080', target='hardware') as client:
             status = client.status()
             for name, expected_unit in (('forward', 'm/s'), ('turn_left', 'rad/s')):
                 capability = getattr(status.dog.capabilities.actions, name)
@@ -81,16 +91,17 @@ class PublicDataclassTests(unittest.TestCase):
             result = client.preflight('acquire', status=status)
             self.assertTrue(is_dataclass(result))
             self.assertTrue(result.ok)
-            self.assertEqual(result.status.arm.position_deg.hand, 0)
+            self.assertIsNone(result.status.arm.position_deg)
+            self.assertEqual(client.arm_state().position_deg.hand, 0)
 
     def test_preflight_parameters_and_validators_accept_records(self):
-        with sdk.DevClient('http://127.0.0.1:8080', target='simulation') as client:
+        with sdk.DevClient('http://127.0.0.1:8080', target='hardware') as client:
             client.acquire('preflight-contract')
             status = client.status()
             action = sdk.ArmAction(sdk.ArmTargets(wrist=sdk.Deg(3)), .1)
             decision = client.preflight('arm/action', status=status, parameters=action)
             self.assertTrue(decision.ok, decision.reasons)
-            pure = sdk.check_preflight(status, 'arm/action', 'simulation', owns_lease=True, parameters=action)
+            pure = sdk.check_preflight(status, 'arm/action', 'hardware', owns_lease=True, parameters=action)
             self.assertTrue(pure.ok, pure.reasons)
             with self.assertRaises(TypeError):
                 client.preflight('arm/action', status=status, parameters={'targets': {'w': 3}})
@@ -124,7 +135,7 @@ class PublicDataclassTests(unittest.TestCase):
                 for item in value:
                     inspect(item)
 
-        with sdk.DevClient('http://127.0.0.1:8080', target='simulation') as client:
+        with sdk.DevClient('http://127.0.0.1:8080', target='hardware') as client:
             inspect(client.preflight('acquire'))
             acquired = client.acquire('nested-contract')
             inspect(acquired)

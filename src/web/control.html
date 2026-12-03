@@ -187,7 +187,7 @@ const unknown_environment = '服务端环境未知。请更新并重启服务后
 
 function notice(message) { $('notice').textContent = message; }
 function has_environment() { return state?.environment === 'dev' || state?.environment === 'dist'; }
-function can_control() { return connected && has_environment() && state.mode === 'hardware' && !state.estop; }
+function can_control() { return connected && has_environment() && state.mode === 'hardware' && !state.estop && !state.dog?.simulated && !state.arm?.simulated; }
 function has_speed_levels() {
   const dog = state?.dog, levels = dog?.capabilities?.speed_levels;
   return ['low', 'medium', 'high'].includes(dog?.speed_level) &&
@@ -196,7 +196,7 @@ function has_speed_levels() {
 function render() {
   const dog = state?.dog || {}, arm = state?.arm || {};
   const capabilities = arm.hardware_capabilities || arm.capabilities;
-  const arm_diagnostics = Boolean(arm.simulated || capabilities);
+  const arm_diagnostics = Boolean(capabilities);
   const operation = arm_diagnostics ? (arm.hardware_operation || arm.operation) : null;
   const arm_active = Boolean(operation && ['preflight', 'moving', 'stopping'].includes(operation.phase));
   const dog_action_active = dog.action?.phase === 'running';
@@ -217,7 +217,7 @@ function render() {
   const posture_name = ({lying: '趴下', standing: '站立', unknown: '未知 / 转换中'})[dog.feedback?.posture] || '未知';
   $('posture-status').textContent = `当前姿态：${posture_name}${posture_action ? ' · ' + (action_phases[posture_action.phase] || posture_action.phase) + (posture_action.reason ? ' · ' + posture_action.reason : '') : ''}`;
   const dog_phase = state?.estop ? '软件急停已锁定' : phase_labels[dog.phase] || '等待状态';
-  $('dog-phase').textContent = dog.simulated ? '模拟 · ' + dog_phase : dog_phase;
+  $('dog-phase').textContent = dog_phase;
   for (const button of drive_buttons) button.disabled = !usable || !lease || motion_busy || dog_action_active || dog.motion_enabled === false || !['ready', 'moving'].includes(dog.phase) || Boolean(hold && hold.button !== button);
   const turning = $('dog-action-name').value.startsWith('turn_');
   const gear_available = has_speed_levels();
@@ -230,13 +230,13 @@ function render() {
   const action = dog.action;
   $('dog-action-status').textContent = action ? `${action_names[action.name] || action.name} · ${action_phases[action.phase] || action.phase} · ${action.speed_level ? action.speed_level + ' · 标称最大 ' : ''}${action.speed} ${action.name?.startsWith('turn_') ? 'rad/s' : 'm/s'} · ${action.duration} 秒${action.phase === 'running' && Number.isFinite(action.remaining_s) ? ' · 剩余 ' + action.remaining_s.toFixed(1) + ' 秒' : ''}${action.reason ? ' · ' + action.reason : ''}` : '当前无定时动作。';
   const feedback = dog.feedback;
-  const feedback_source = feedback?.simulated ? '模拟反馈' : feedback?.observed ? '实测反馈' : '尚无实测反馈';
+  const feedback_source = feedback?.observed && !feedback?.simulated ? '实测反馈' : '尚无实测反馈';
   const feedback_state = !feedback?.fresh ? '等待新鲜反馈' : feedback.standing ? '稳定站立' : feedback.motion_ready ? '运动状态有效' : '姿态未就绪';
   $('dog-feedback').textContent = feedback ? `${feedback_source} · ${feedback.fresh ? '新鲜' : feedback.observed ? '已过期' : '等待上报'}${Number.isFinite(feedback.age_s) ? ' · ' + feedback.age_s.toFixed(2) + ' 秒前' : ''} · 基本 / 步态 / 运动：${feedback.basic_state ?? '—'} / ${feedback.gait_state ?? '—'} / ${feedback.motion_state ?? '—'} · ${feedback_state}${feedback.fresh && feedback.standing && dog.actions_enabled ? ' · 可开始动作' : ''}${feedback.reason ? ' · ' + feedback.reason : ''}` : '机器狗反馈：等待状态';
   for (const element of arm_diagnostics_elements) element.hidden = !arm_diagnostics;
   for (const button of joint_buttons) {
-    const supported = arm.simulated || capabilities?.joints?.includes(button.dataset.joint);
-    button.disabled = !arm_diagnostics || !usable || !lease || motion_busy || arm_busy || arm_active || Boolean(hold) || !arm.motion_enabled || !supported || !$('arm-unit').value || (!arm.simulated && arm.targets_initialized === false);
+    const supported = capabilities?.joints?.includes(button.dataset.joint);
+    button.disabled = !arm_diagnostics || !usable || !lease || motion_busy || arm_busy || arm_active || Boolean(hold) || !arm.motion_enabled || !supported || !$('arm-unit').value || arm.targets_initialized === false;
     const increment = $('arm-unit').value === 'rad' ? '0.01745 rad' : '1°';
     button.setAttribute('aria-label', `${({b: 'base', s: 'shoulder', e: 'elbow', w: 'wrist', h: 'hand'})[button.dataset.joint]} ${Number(button.dataset.delta) > 0 ? '+' : '−'}${increment}`);
   }
@@ -250,8 +250,8 @@ function render() {
   const velocity = dog.velocity || {};
   $('dog-velocity').textContent = `最后接受的速度指令：vx ${velocity.vx ?? '—'} · vy ${velocity.vy ?? '—'} · yaw ${velocity.yaw ?? '—'}`;
   if (arm_diagnostics) {
-    $('arm-mode').textContent = arm.simulated ? '模拟目标角度' : '硬件控制';
-    $('arm-reason').textContent = arm.simulated ? '点动更新模拟目标。' : !arm.motion_enabled ? '硬件动作不可用 · ' + (arm.reason || '检查连接状态。') : arm.targets_initialized === false ? '首次发送目标时请填写全部五个关节；重连后需要重新填写。' : '五个关节均可操作；可读取控制器反馈。';
+    $('arm-mode').textContent = '硬件控制';
+    $('arm-reason').textContent = !arm.motion_enabled ? '硬件动作不可用 · ' + (arm.reason || '检查连接状态。') : arm.targets_initialized === false ? '首次发送目标时请填写全部五个关节；重连后需要重新填写。' : '五个关节均可操作；可读取控制器反馈。';
     $('arm-jog-mode').textContent = $('arm-unit').value === 'rad' ? '点动 0.01745 rad' : '点动 1°';
   } else if (state?.mode === 'disabled') {
     $('arm-mode').textContent = '控制已禁用';
@@ -263,8 +263,7 @@ function render() {
     $('arm-mode').textContent = '等待状态';
     $('arm-reason').textContent = '确认服务端环境后可读取机械臂状态。';
   }
-  $('arm-operation').textContent = operation ? `动作 ${operation.phase}${operation.simulated ? ' · 模拟目标' : ' · 已发送 ' + (operation.writes ?? 0) + ' 次' + (Number.isFinite(operation.planned_duration) ? ' · 计划发送 ' + operation.planned_duration.toFixed(2) + ' 秒' : '') + ' · 实体停止未验证'}${operation.reason ? ' · ' + operation.reason : ''}` : '当前无动作。';
-  if (arm_diagnostics && arm.simulated) render_arm(arm);
+  $('arm-operation').textContent = operation ? `动作 ${operation.phase} · 已发送 ${operation.writes ?? 0} 次${Number.isFinite(operation.planned_duration) ? ' · 计划发送 ' + operation.planned_duration.toFixed(2) + ' 秒' : ''} · 实体停止未验证${operation.reason ? ' · ' + operation.reason : ''}` : '当前无动作。';
 }
 function update_state(value) {
   if (!value?.mode) return;
@@ -292,7 +291,7 @@ function render_arm(arm) {
     const value = positions[joint];
     $('joint-' + joint).textContent = Number.isFinite(value) ? value.toFixed(1) : '未知';
   }
-  $('arm-caption').textContent = arm.simulated ? '模拟关节目标' : arm.observed ? '刚读取的硬件反馈 · ' + new Date().toLocaleTimeString() : '等待显式读取硬件反馈';
+  $('arm-caption').textContent = arm.observed ? '刚读取的硬件反馈 · ' + new Date().toLocaleTimeString() : '等待显式读取硬件反馈';
 }
 function clear_local_control() {
   epoch++;
@@ -370,8 +369,7 @@ async function acquire() {
     start_heartbeat(stamp);
     const instructions = ['已获取控制权。'];
     if (state.dog?.motion_enabled) instructions.push('移动前请点击「按需起立 / 准备」。');
-    if (state.arm?.simulated) instructions.push('模拟机械臂可直接点动。');
-    else if (state.arm?.hardware_capabilities || state.arm?.capabilities) instructions.push('机械臂首次动作请填写五个关节目标。');
+    if (state.arm?.hardware_capabilities || state.arm?.capabilities) instructions.push('机械臂首次动作请填写五个关节目标。');
     notice(instructions.join(''));
   } catch (error) { if (stamp === epoch) fail(error); }
   finally { if (stamp === epoch) { acquiring = false; render(); } }
@@ -519,7 +517,7 @@ $('arm-action-start').addEventListener('click', () => {
   if (!Object.keys(targets).length || !duration.reportValidity() || Number(duration.value) <= 0) {
     notice('请输入至少一个目标和有效时长。'); return;
   }
-  if (!state.arm.simulated && state.arm.targets_initialized === false && Object.keys(targets).length !== 5) {
+  if (state.arm.targets_initialized === false && Object.keys(targets).length !== 5) {
     notice('首次硬件动作请填写全部五个关节目标。'); return;
   }
   const speed = $('arm-action-speed'), acceleration = $('arm-acceleration');
@@ -537,7 +535,7 @@ async function read_arm(action) {
   try {
     const data = await api_client[action]();
     if (stamp !== epoch || requested_lease !== lease || revision !== arm_revision) return;
-    if (action === 'arm_reconnect' && state?.arm && !state.arm.simulated) {
+    if (action === 'arm_reconnect' && state?.arm) {
       arm_revision++;
       state.arm.targets_initialized = false;
       state.arm.gripper_initialized = false;

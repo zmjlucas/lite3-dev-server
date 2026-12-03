@@ -92,9 +92,9 @@ async function check_camera_catalog_shape() {
 
 async function check_gear_controls() {
   let state = {mode: 'hardware', environment: 'dev', lease_active: true, estop: false,
-    dog: {phase: 'disarmed', motion_enabled: true, simulated: true, speed_level: 'low',
+    dog: {phase: 'disarmed', motion_enabled: true, simulated: false, speed_level: 'low',
       actions_enabled: false, capabilities: {speed_levels: {low: .5, medium: 1.3, high: 2.5}}},
-    arm: {simulated: true}};
+    arm: {simulated: false}};
   const calls = [];
   const page = browser_page('control', {
     acquire: async () => ({lease: 'owned', status: state}),
@@ -132,7 +132,8 @@ async function check_gear_controls() {
 
 async function check_arm_units() {
   const state = {mode: 'hardware', environment: 'dev', lease_active: true, estop: false,
-    dog: {phase: 'disarmed'}, arm: {simulated: true, motion_enabled: true, position_deg: {}}};
+    dog: {phase: 'disarmed', simulated: false}, arm: {simulated: false, motion_enabled: true,
+      targets_initialized: true, hardware_capabilities: {joints: ['b', 's', 'e', 'w', 'h']}}};
   const calls = [];
   const page = browser_page('control', {arm_action: async (lease, seq, values) => {
     calls.push({lease, seq, values}); return state;

@@ -16,7 +16,7 @@ from .api import (
     DogActionCapabilities, DogFeedback, DogPhase, DogPostureName, DogPostureStatus, DogSequenceActionStatus,
     DogSequenceStatus, Posture, DogStatus, Environment, ErrorResponse, MotionOperation,
     ObservedArmState, PreflightReason, PreflightResult, PROTOCOL_HEADER,
-    PROTOCOL_VERSION, SpeedLevel, SimulatedArmOperation, TargetTransport,
+    PROTOCOL_VERSION, SpeedLevel, TargetTransport,
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters, SpeedLevels,
 )
 from ._public import (
@@ -47,7 +47,7 @@ __all__ = [
     'Environment', 'ErrorResponse', 'LeasePolicy', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
-    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult', 'SimulatedArmOperation',
+    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult',
     'SetSpeed', 'SpeedLevel', 'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters', 'SpeedLevels',
     'check_preflight', 'configure_logging', 'flush_logging', 'validate_arm_jog', 'validate_dog_action',
     'validate_speed_level', 'validate_velocity',

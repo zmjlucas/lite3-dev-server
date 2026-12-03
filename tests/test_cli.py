@@ -19,19 +19,19 @@ class CliOfflineTests(unittest.TestCase):
         return code, output.getvalue(), diagnostic.getvalue()
 
     def test_mutation_requires_full_execute_flag_at_every_parser_level(self):
-        command = ['dog', 'forward', '--duration', '1', '--transport', 'simulated']
+        command = ['dog', 'forward', '--duration', '1', '--transport', 'real']
         cases = [command, ['--exec'] + command, ['dog', '--exec'] + command[1:],
                  command + ['--exec'], command + ['--execut'],
-                 ['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1', '--transport', 'simulated'],
-                 ['reset', '--revision', 'observed', '--transport', 'simulated'],
-                 ['dog', 'set-speed', '--transport', 'simulated']]
+                 ['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1', '--transport', 'real'],
+                 ['reset', '--revision', 'observed', '--transport', 'real'],
+                 ['dog', 'set-speed', '--transport', 'real']]
         for arguments in cases:
             with self.subTest(arguments=arguments):
                 self.assert_argument_error(arguments)
 
     def test_arm_motion_requires_unit_and_previews_converted_degrees(self):
         base = ['arm', 'action', '--base', str(math.pi / 2), '--speed', str(math.pi),
-                '--acceleration', str(math.pi / 2), '--duration', '1', '--transport', 'simulated', '--dry-run']
+                '--acceleration', str(math.pi / 2), '--duration', '1', '--transport', 'real', '--dry-run']
         self.assert_argument_error(base)
         code, output, _ = self.invoke(base + ['--unit', 'rad'])
         self.assertEqual(code, 0, output)
@@ -49,18 +49,18 @@ class CliOfflineTests(unittest.TestCase):
         self.assertAlmostEqual(body['tolerance'], 2.)
         self.assert_argument_error(base + ['--unit', 'rad', '--tolerance', '-1'])
         code, output, diagnostic = self.invoke(['arm', 'jog', 'elbow', '--delta', '0.5', '--speed', '2',
-                                                '--unit', 'deg', '--transport', 'simulated', '--dry-run'])
+                                                '--unit', 'deg', '--transport', 'real', '--dry-run'])
         self.assertEqual(code, 0, output)
         self.assertIn('unit', diagnostic.lower())
         self.assert_argument_error(['arm', 'action', '--base', '181', '--unit', 'deg', '--duration', '1',
-                                    '--transport', 'simulated', '--dry-run'])
+                                    '--transport', 'real', '--dry-run'])
         self.assert_argument_error(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '361', '--unit', 'deg',
-                                    '--transport', 'simulated', '--dry-run'])
+                                    '--transport', 'real', '--dry-run'])
         code, output, _ = self.invoke(['arm', 'action', '--base', '1', '--speed', '0', '--unit', 'deg',
-                                       '--duration', '1', '--transport', 'simulated', '--dry-run'])
+                                       '--duration', '1', '--transport', 'real', '--dry-run'])
         self.assertEqual(code, 0, output)
         self.assert_argument_error(['arm', 'jog', 'e', '--delta', '1', '--speed', '1', '--unit', 'deg',
-                                    '--transport', 'simulated', '--dry-run'])
+                                    '--transport', 'real', '--dry-run'])
 
         operation = {'operation_id': 'arm-1', 'phase': 'commanded_unverified',
                      'reason': 'target outside tolerance'}
@@ -73,7 +73,7 @@ class CliOfflineTests(unittest.TestCase):
             cli._arm_jog(args, client, cli._Cancellation())
         self.assertIs(error.exception.result, operation)
         code, output, diagnostic = self.invoke(['arm', 'action', '--base', '1', '--acceleration', '13', '--unit', 'rad',
-                                                '--duration', '1', '--transport', 'simulated', '--dry-run'])
+                                                '--duration', '1', '--transport', 'real', '--dry-run'])
         self.assertEqual(code, 0, output)
         self.assertIn('unit', diagnostic.lower())
 

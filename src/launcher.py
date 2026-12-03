@@ -245,8 +245,6 @@ def camera_options(args):
 
 def control_options(args):
     values = []
-    if getattr(args, "simulate", False):
-        values.append("--simulate")
     for name in ("control_mode", "dog_host", "dog_state_port", "dog_state_interface",
                  "arm_device", "arm_host"):
         value = getattr(args, name, None)
@@ -599,8 +597,6 @@ def parser():
             command.add_argument("--quality", type=bounded_int(1, 95))
             command.add_argument("--env", choices=("dev", "dist"),
                                  help="project environment (default: dist; native backends only)")
-            command.add_argument("--simulate", action="store_true",
-                                 help="simulate robot control in the dev environment")
             command.add_argument("--control-mode", choices=("disabled", "readonly", "hardware"),
                                  help="control permission (default: hardware)")
             command.add_argument("--dog-host", help="motion host IPv4 (server default: 192.168.1.120, UDP port 43893)")
@@ -622,7 +618,7 @@ def main(argv=None):
     if args.command == "view":
         if existing_only:
             launch_options = ("backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
-                              "width", "height", "fps", "quality", "env", "simulate", "control_mode",
+                              "width", "height", "fps", "quality", "env", "control_mode",
                               "dog_host", "dog_state_port", "dog_state_interface", "arm_device", "arm_host")
             supplied = ["--" + name.replace("_", "-") for name in launch_options
                         if getattr(args, name) is not None and getattr(args, name) is not False]
@@ -644,8 +640,6 @@ def main(argv=None):
                 cli.error("--wide-angle-host requires --backend realsense or v4l2")
         if args.backend == "ros" and (control_options(args) or args.env is not None or getattr(args, "console", False)):
             cli.error("Robot control and --console require a native backend (use --backend none without cameras)")
-        if args.simulate and (args.env != "dev" or (args.control_mode or "hardware") != "hardware"):
-            cli.error("--simulate requires --env dev and --control-mode hardware")
         if args.backend == "ros" and any((args.width, args.height, args.fps, args.quality)):
             cli.error("--width, --height, --fps, and --quality require --backend realsense or v4l2")
         if args.backend != "realsense" and (args.depth or args.serial):
@@ -696,9 +690,9 @@ def main(argv=None):
         expected_identity = None
         if args.backend != "ros":
             expected_identity = {"X-Lite3-Environment": args.env or "dist",
-                                 "X-Lite3-Simulated": "true" if args.simulate else "false",
+                                 "X-Lite3-Simulated": "false",
                                  "X-Lite3-Control-Mode": args.control_mode or "hardware",
-                                 "X-Lite3-Arm-Diagnostics": "true" if not args.simulate and (args.control_mode or "hardware") == "hardware" else "false"}
+                                 "X-Lite3-Arm-Diagnostics": "true" if (args.control_mode or "hardware") == "hardware" else "false"}
         return run_foreground(command, url, not args.no_open, native=args.backend != "ros",
                               expected_identity=expected_identity)
     except KeyboardInterrupt:

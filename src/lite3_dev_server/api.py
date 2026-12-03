@@ -246,7 +246,7 @@ class ArmCachedFeedback(ArmSample):
 
 @dataclass(frozen=True)
 class ArmCommissioning:
-    state: Literal['unavailable', 'simulated', 'readonly', 'pending_preflight', 'ready', 'recommission_required', 'closed']
+    state: Literal['unavailable', 'readonly', 'pending_preflight', 'ready', 'recommission_required', 'closed']
     profile_loaded: bool
     nonce_consumed: bool
 
@@ -276,22 +276,6 @@ class ArmDiagnosticOperation:
 
 
 @dataclass(frozen=True)
-class SimulatedArmOperation:
-    operation_id: str
-    kind: Literal['simulated_targets']
-    simulated: Literal[True]
-    phase: Literal['moving', 'completed', 'cancelled', 'fault']
-    reason: Optional[str]
-    duration: float
-    elapsed_s: float
-    progress: float
-    start_position_deg: ArmPosition
-    target_position_deg: ArmPosition
-    position_deg: ArmPosition
-    stop_verified: Literal[False]
-
-
-@dataclass(frozen=True)
 class ArmHardwareOperation:
     operation_id: str
     kind: Literal['hardware_targets']
@@ -315,7 +299,7 @@ class ArmHardwareOperation:
     planned_duration: Optional[float] = None
 
 
-ArmOperation = Union[ArmDiagnosticOperation, SimulatedArmOperation, ArmHardwareOperation]
+ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation]
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,4 @@
-"""Build, install and check the SDK and tools outside this checkout; simulate HTTP only.
+"""Build, install and check the SDK and tools outside this checkout.
 
 Install development tools first: python -m pip install '.[dev]'.
 """
@@ -61,11 +61,10 @@ def previous_release(temporary):
 def main():
     # All source checks use the declared Python 3.8 consumer contract.
     run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3_dev_server'], cwd=ROOT)
-    run([sys.executable, '-m', 'mypy', '--strict', 'src/testing.py'], cwd=ROOT)
     run([sys.executable, 'scripts/check_arm_range_types.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
          'src/application.py', 'src/control.py', 'src/dog_transitions.py',
-         'src/arm_gateway.py', 'src/arm_actions.py'], cwd=ROOT)
+         'src/arm_gateway.py'], cwd=ROOT)
 
     with tempfile.TemporaryDirectory(prefix='lite3-sdk-check-') as directory:
         temporary = Path(directory)
@@ -124,7 +123,7 @@ def main():
         expected.write_text(json.dumps(provenance), encoding='utf-8')
         run([python, '-I', '-B', consumer / 'installed_tools_smoke.py'],
             cwd=consumer, env=environment_variables)
-    print('PASS: SDK types, wheel and sdist provenance, pip upgrade, installed tools and deployed simulation')
+    print('PASS: SDK types, wheel and sdist provenance, pip upgrade, installed tools and deployed server')
 
 
 if __name__ == '__main__':
