@@ -29,7 +29,7 @@ python -c "import lite3_dev_server as sdk; print(sdk.__version__); print(sdk.BUI
 The service returns release and build headers. To read them through the default local tunnel:
 
 ```bash
-curl -sS -D - -o /dev/null http://127.0.0.1:18080/api/status
+curl -sS -D - -o /dev/null http://192.168.1.103:8080/api/status
 ```
 
 The SDK package and the deployed service have separate build identifiers. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the fields and release steps.
