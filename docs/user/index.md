@@ -4,8 +4,9 @@
 
 Lite3 Dev Server connects a computer to a Lite3 robot, an R5 arm, and cameras. Your Python program sends requests to the service on the robot. The service sends commands to the devices and returns their state.
 
-!!! example "Image placeholder"
-    A diagram of the computer, robot service, dog, arm, and cameras. Show the network connection and device connections.
+[![System overview showing the client computer, robot service, dog, arm, and cameras](assets/images/system-overview.png)](assets/images/system-overview.png)
+
+System overview[^docs/index/#system-model]. [View full size](assets/images/system-overview.png).
 
 !!! warning "Use a trusted network"
     The service accepts requests without authentication. Connect it to a trusted network with no public internet access.
@@ -55,8 +56,9 @@ These examples select the RealSense backend. The host must have the camera depen
 
 A USB phone hotspot can change the route to the robot network. A jump host can send the SSH connection through the robot network. The tunnel gives your program a local address for the service.
 
-!!! example "Image placeholder"
-    A diagram with two paths: a direct connection to the robot host, and a connection through the robot gateway with a local SSH tunnel.
+[![Direct HTTP access and an SSH tunnel through a jump host](assets/images/ssh-connection-paths.png)](assets/images/ssh-connection-paths.png)
+
+Direct HTTP and SSH tunnel connections[^docs/index/#ssh-model]. [View full size](assets/images/ssh-connection-paths.png).
 
 For an installed service, run this command in a terminal:
 
@@ -107,3 +109,6 @@ asyncio.run(main())
 ```
 
 Run `python first_arm_move.py`. If `observed` is true, the output includes the controller-reported elbow angle. See [Read the result](arm.md#read-the-result) if the action does not complete.
+
+[^docs/index/#system-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
+[^docs/index/#ssh-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.

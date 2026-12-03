@@ -40,6 +40,8 @@ features = [
 
 [project.markdown_extensions.admonition]
 
+[project.markdown_extensions.footnotes]
+
 [project.markdown_extensions.pymdownx.arithmatex]
 generic = true
 

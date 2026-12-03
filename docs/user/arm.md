@@ -6,10 +6,11 @@ The examples use the Python SDK. Replace the URL with your service address. See 
 
 The SDK uses five names: `base`, `shoulder`, `elbow`, `wrist`, and `hand`. The `hand` name refers to the gripper.
 
-!!! example "Image placeholder"
-    An image of the R5 arm with the five joint names. Before you add the image, make sure the labels agree with the hardware or the manufacturer's material.
+[![R5 arm joint names, command limits, and positive motion directions](assets/images/r5-joints-overview.svg)](assets/images/r5-joints-overview.svg)
 
-*Rendered using publically available model file*[^/docs/arm/#model].
+R5 arm joints and positive command directions[^docs/arm/#model]. [View full size](assets/images/r5-joints-overview.svg).
+
+The blue arrows show positive command directions. The base and wrist directions are viewed from the elbow toward the wrist. The arm pose in the figure is an illustration reference.
 
 ## Before hardware motion
 
@@ -122,4 +123,4 @@ When `observed` is true, `position_deg` contains the controller-reported angles.
 !!! caution "After an uncertain result"
     Examine the arm and the result before you send a new command. A completed result does not show that the arm stops.
 
-[^/docs/arm/#model]: Rendered using publically available model file, with secondary drawings.
+[^docs/arm/#model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
