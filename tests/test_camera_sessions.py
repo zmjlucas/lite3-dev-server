@@ -1,4 +1,5 @@
 """Capture-session startup and direct reads with controlled camera producers."""
+from contextlib import closing
 import threading
 import sys
 from types import SimpleNamespace
@@ -17,6 +18,62 @@ SOURCES = [
 
 
 class CameraSessionTests(unittest.TestCase):
+    def test_realsense_capture_reports_identity_with_paired_depth(self):
+        stopped = threading.Event()
+        depth = SimpleNamespace(shape=(1, 2), astype=lambda *_args, **_kwargs: depth,
+                                tobytes=lambda: b"\x01\x00\x02\x00")
+        captured = SimpleNamespace(get_color_frame=lambda: SimpleNamespace(get_data=lambda: b"rgb"),
+                                   get_depth_frame=lambda: SimpleNamespace(get_data=lambda: depth))
+        device = SimpleNamespace(get_info=lambda key: {"port": "/sys/front/interface", "serial": "sdk-front"}[key],
+                                 first_depth_sensor=lambda: SimpleNamespace(get_depth_scale=lambda: .001))
+        pipeline = SimpleNamespace(start=lambda _config: SimpleNamespace(get_device=lambda: device),
+                                   wait_for_frames=lambda _timeout: captured, stop=stopped.set)
+        config = SimpleNamespace(enable_stream=lambda *_args: None)
+        rs = SimpleNamespace(config=lambda: config, pipeline=lambda: pipeline,
+                             camera_info=SimpleNamespace(physical_port="port", serial_number="serial"),
+                             stream=SimpleNamespace(color="color", depth="depth"),
+                             format=SimpleNamespace(bgr8="bgr8", z16="z16"),
+                             align=lambda _stream: SimpleNamespace(process=lambda frames: frames))
+        cv2 = SimpleNamespace(IMWRITE_JPEG_QUALITY=1,
+                              imencode=lambda *_args: (True, SimpleNamespace(tobytes=lambda: b"jpeg")))
+        np = SimpleNamespace(asanyarray=lambda value: value)
+        frames = camera.LatestFrame("realsense", discover=lambda: SOURCES[:1])
+        options = server.parse_args([])
+        options.camera_sources = []
+        with patch.dict(sys.modules, {"pyrealsense2": rs, "numpy": np, "cv2": cv2}):
+            with closing(camera.realsense_frames(options, frames, threading.Event())) as source:
+                preview, image, paired_depth = next(source)
+                frames.publish(preview, image, paired_depth)
+        self.assertTrue(stopped.is_set())
+        health, kind, image, paired_depth = frames.frame_data()
+        self.assertEqual((health["source_id"], kind, image), ("front", "depth", b"jpeg"))
+        self.assertEqual(paired_depth, (b"\x01\x00\x02\x00", 2, 1, .001))
+
+    def test_capture_identity_uses_the_observed_physical_port(self):
+        ready = threading.Event()
+        failures = []
+
+        def capture(options, frames, stop):
+            try:
+                frames.observe_usb_port("/sys/front/interface")
+                frames.publish(b"front")
+            except Exception as error:
+                failures.append(error)
+            finally:
+                ready.set()
+            stop.wait()
+
+        options = server.parse_args([])
+        options.wide_angle_host = None
+        controller = camera.CaptureController(options, discover=lambda: SOURCES[:1], capture_fn=capture,
+                                              stop_timeout=.2)
+        self.addCleanup(controller.shutdown)
+        controller.start()
+        self.assertTrue(ready.wait(.5))
+        self.assertEqual(failures, [])
+        health, kind, image, _ = controller.read_frame(source_id="front", timeout=.5)
+        self.assertEqual((health["source_id"], kind, image), ("front", "depth", b"front"))
+
     def test_prewarms_usb_cameras_while_wide_angle_probe_is_blocked(self):
         ready = {name: threading.Event() for name in ("depth", "arm", "wide_angle")}
         probe_started = threading.Event()

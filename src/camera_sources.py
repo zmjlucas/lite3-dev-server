@@ -16,6 +16,13 @@ SOURCE_LABELS = {"realsense": "RealSense", "v4l2": "V4L2 RGB", "none": "No camer
 SOURCE_KINDS = {"d435i": "depth", "sxw": "arm", "rtsp": "wide_angle"}
 
 
+def physical_port_matches(physical_port, usb_path):
+    if not physical_port or not usb_path:
+        return False
+    port, parent = Path(physical_port), Path(usb_path)
+    return port == parent or parent in port.parents
+
+
 def v4l2_formats(device):
     """Read Linux V4L2 capabilities/formats without configuring or starting capture."""
     import fcntl  # Keep the module importable on Windows and macOS.

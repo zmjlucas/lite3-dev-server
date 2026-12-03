@@ -1,89 +1,234 @@
-"""Shared capture sessions and viewer source selection."""
+"""Capture session state, identity, and lifetime."""
 import argparse
-import hashlib
-import math
 import os
 import threading
 import time
 
 if __package__:
-    from . import wide_angle
-    from .camera_sources import SOURCE_KINDS, discover_sources
+    from .camera_sources import SOURCE_KINDS, discover_sources, physical_port_matches
 else:
-    import wide_angle
-    from camera_sources import SOURCE_KINDS, discover_sources
+    from camera_sources import SOURCE_KINDS, discover_sources, physical_port_matches
 
 
-class _CaptureSession:
-    def __init__(self, options, frames, stop, producer):
+class LatestFrame:
+    """Share the latest frame between the capture thread and all viewer requests."""
+
+    def __init__(self, source, stale_after=2.0, source_id=None, kind=None, discover=None):
+        self.source = source
+        self.source_id = source_id
+        self.kind = kind
+        self._discover = discover or discover_sources
+        self.stale_after = stale_after
+        self._changed = threading.Condition()
+        self._frame = None
+        self._image = None
+        self._depth = None
+        self._captured_at = None
+        self._sequence = 0
+        self._generation = 0
+        self._error = None
+        self._retired = False
+
+    def _age(self):
+        if self._captured_at is not None:
+            return time.monotonic() - self._captured_at
+        return None
+
+    def publish(self, jpeg, image=None, depth=None):
+        with self._changed:
+            if self._retired:
+                return
+            age = self._age()
+            if self._error or (age is not None and age >= self.stale_after):
+                self._generation += 1
+            self._frame = jpeg
+            self._image = jpeg if image is None else image
+            self._depth = depth
+            self._captured_at = time.monotonic()
+            self._error = None
+            self._sequence += 1
+            self._changed.notify_all()
+
+    def fail(self, message):
+        with self._changed:
+            if self._retired:
+                return False
+            changed = message != self._error
+            self._error = message
+            self._changed.notify_all()
+            return changed
+
+    def retire(self, message):
+        """End this capture generation permanently, including any late producer writes."""
+        with self._changed:
+            self._retired = True
+            self._frame = None
+            self._image = None
+            self._depth = None
+            self._error = message
+            self._generation += 1
+            self._changed.notify_all()
+
+    def identify(self, source_id, kind=None):
+        """Bind a discovered identity without replacing an established one."""
+        with self._changed:
+            if not self._retired and (self._sequence == 0 or
+                                      (self.source_id is None and source_id is not None)):
+                self.source_id = source_id
+                if kind is not None:
+                    self.kind = kind
+                self._changed.notify_all()
+
+    def observe_usb_port(self, physical_port, detected=None):
+        """Identify a RealSense capture from the SDK's physical-port report."""
+        initial = detected is not None
+        if detected is None:
+            try:
+                detected = self._discover()
+            except (OSError, RuntimeError):
+                detected = []
+        matching = [entry["id"] for entry in detected if entry["kind"] == "d435i"
+                    and physical_port_matches(physical_port, entry["usb_path"])]
+        if len(matching) == 1:
+            self.identify(matching[0], "depth")
+        elif initial:
+            self.identify(None, "depth")
+
+    def observe_v4l2(self, device, source_id):
+        """Refresh the identity and format of a V4L2 capture."""
+        try:
+            detected = self._discover()
+        except (OSError, RuntimeError):
+            detected = []
+        matching = ([entry for entry in detected if entry["id"] == source_id] if source_id else
+                    [entry for entry in detected
+                     if os.path.realpath(entry["device"]) == os.path.realpath(device)])
+        if source_id and len(matching) != 1:
+            raise RuntimeError("The selected camera is unavailable. Refresh the source list.")
+        if len(matching) != 1:
+            return None
+        entry = matching[0]
+        self.identify(entry["id"], SOURCE_KINDS[entry["kind"]])
+        return entry
+
+    def snapshot(self):
+        with self._changed:
+            age = self._age()
+            error = self._error
+            if error:
+                status = "error"
+            elif age is None:
+                status = "starting"
+            elif age >= self.stale_after:
+                status = "stale"
+                error = "No recent frames. The server will wait for video."
+            else:
+                status = "live"
+            health = {
+                "source": self.source,
+                "source_id": self.source_id,
+                "status": status,
+                "frame_age_s": None if age is None else round(age, 3),
+                "stale_after_s": self.stale_after,
+                "error": error,
+                "generation": self._generation,
+            }
+            return health, self._frame if status == "live" else None, self._sequence
+
+    def frame_data(self):
+        """Take one consistent snapshot of the source identity and paired images."""
+        with self._changed:
+            health, preview, _ = self.snapshot()
+            if preview is None:
+                return health, None, None, None
+            return health, self.kind, self._image, self._depth
+
+    def wait_for_data(self, deadline, source_id=None):
+        """Wait for a live frame and, when requested, its source identity."""
+        with self._changed:
+            while True:
+                data = self.frame_data()
+                health, _, image, _ = data
+                identified = health["source_id"]
+                if (health["status"] in ("error", "stale") or
+                        (source_id is not None and identified is not None and identified != source_id) or
+                        (image is not None and (source_id is None or identified == source_id))):
+                    return data
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if source_id is not None and identified is None and image is not None:
+                        return (dict(health, status="starting", error="Timed out waiting for camera identity"),
+                                data[1], None, None)
+                    return data
+                self._changed.wait(remaining)
+
+    def wait_for_frame(self, sequence, generation):
+        with self._changed:
+            while not self._error and generation == self._generation:
+                age = self._age()
+                if age is None or age >= self.stale_after:
+                    break
+                if sequence != self._sequence:
+                    return self._frame, self._sequence
+                self._changed.wait(self.stale_after - age)
+            return None, sequence
+
+
+class _CaptureSession(LatestFrame):
+    def __init__(self, options, source_id, kind, capture_fn, discover):
+        super().__init__(options.source, source_id=source_id, kind=kind, discover=discover)
         self.options = options
-        self.frames = frames
-        self.stop = stop
-        self.producer = producer
+        self.frames = self
+        self.stop = threading.Event()
+        # The RTSP owner must finish reaping its child even if shutdown times out.
+        self.producer = threading.Thread(target=capture_fn, args=(options, self, self.stop),
+                                         daemon=options.source != "rtsp")
 
+    def usable(self):
+        return (self.producer.is_alive() and not self.stop.is_set()
+                and self.snapshot()[0]["status"] in ("live", "starting"))
 
-class CaptureController:
-    """Own one reusable capture per source and a default viewer selection."""
+    def retire_capture(self, message):
+        self.retire(message)
+        self.stop.set()
 
-    def __init__(self, options, discover=None, capture_fn=None, stop_timeout=3.0):
-        if __package__:
-            from .camera import LatestFrame, capture
-        else:
-            from camera import LatestFrame, capture
-        self._frame_type = LatestFrame
+    def wait_until_stopped(self, timeout):
+        self.producer.join(timeout)
+        return not self.producer.is_alive()
+
+class _CaptureSessions:
+    """Reuse, select, and retire captures under the controller's shared lock."""
+
+    def __init__(self, options, discover, capture_fn, stop_timeout, lock):
         self.options = options
-        self.discover = discover or discover_sources
-        self.capture_fn = capture_fn or capture
+        self.discover = discover
+        self.capture_fn = capture_fn
         self.stop_timeout = stop_timeout
-        self.frames = self._frame_type(options.source)
+        self._lock = lock
+        self._frame_type = LatestFrame
+        self.frames = LatestFrame(options.source)
         self._sessions = []
-        self._initial = None
+        self.initial = None
         self._pending = {}
         self._source_locks = {}
-        self._lock = threading.RLock()
-        self._changed = threading.Condition(self._lock)
-        self._stopping = threading.Event()
-        self._startup_workers = []
-        self._usb_sources = []
-        self._wide_sources = []
-        self._usb_ready = False
-        self._wide_ready = not bool(options.wide_angle_host)
-        self._started = False
         self._closed = False
 
-    def _find_session(self, source_id):
+    def find(self, source_id):
         return next((session for session in self._sessions
                      if session.frames.snapshot()[0]["source_id"] == source_id), None)
 
     @staticmethod
-    def _usable(session):
-        return (session.producer.is_alive() and not session.stop.is_set()
-                and session.frames.snapshot()[0]["status"] in ("live", "starting"))
-
-    def _catalog(self, detected):
-        public = []
-        for entry in detected:
-            session = self._find_session(entry["id"])
-            live = session is not None and session.frames.snapshot()[0]["status"] == "live"
-            public.append({"id": entry["id"], "label": entry["label"], "device": entry["device"],
-                           "backend": self._backend(entry), "available": live or entry["available"],
-                           "error": None if live else entry["error"], "kind": self._kind(entry)})
-        source_id = self.frames.snapshot()[0]["source_id"]
-        selected = source_id if any(entry["id"] == source_id for entry in detected) else None
-        return {"sources": public, "selected": selected}
-
-    @staticmethod
-    def _kind(entry):
+    def kind_for(entry):
         return SOURCE_KINDS[entry["kind"]]
 
-    def _backend(self, entry):
+    def backend_for(self, entry):
         if entry["kind"] == "rtsp":
             return "rtsp"
         return "realsense" if entry["kind"] == "d435i" and self.options.source == "realsense" else "v4l2"
 
-    def _source_options(self, entry):
+    def source_options(self, entry):
         options = argparse.Namespace(**vars(self.options))
-        options.source = self._backend(entry)
+        options.source = self.backend_for(entry)
         if options.source == "realsense":
             options.device = None
             options.usb_path = entry["usb_path"]
@@ -99,158 +244,32 @@ class CaptureController:
                 options.device = None
         return options
 
-    def _switchable_sources(self):
-        detected = self.discover()
-        host = self.options.wide_angle_host
-        if not host:
-            return detected
-        identity = hashlib.sha256(wide_angle.endpoint(host).encode("ascii")).hexdigest()[:24]
-        error = None
-        try:
-            wide_angle.probe(host)
-        except RuntimeError as failure:
-            error = str(failure)
-        return [*detected, {"id": "camera-" + identity, "kind": "rtsp", "label": wide_angle.LABEL,
-                           "device": host, "available": error is None, "error": error}]
-
-    def _launch(self, options, selected, detected, initial=False):
+    def launch(self, options, selected, detected, initial=False):
         options = argparse.Namespace(**vars(options))
         options.camera_sources = detected
         options.camera_source_id = selected
         entry = next((item for item in detected if item["id"] == selected), None)
-        kind = self._kind(entry) if entry else ("depth" if options.source == "realsense" else None)
-        frames = self._frame_type(options.source, source_id=selected, kind=kind)
-        stop = threading.Event()
-        # The RTSP owner must finish reaping its child even if shutdown times out.
-        producer = threading.Thread(target=self.capture_fn, args=(options, frames, stop),
-                                    daemon=options.source != "rtsp")
-        session = _CaptureSession(options, frames, stop, producer)
+        kind = self.kind_for(entry) if entry else ("depth" if options.source == "realsense" else None)
+        session = _CaptureSession(options, selected, kind, self.capture_fn, self.discover)
         self._sessions.append(session)
         if initial:
-            self._initial = session
-            self.frames = frames
-        producer.start()
+            self.initial = session
+            self.frames = session.frames
+        session.producer.start()
         return session
 
-    def start(self):
-        with self._lock:
-            if self._started or self._closed:
-                return
-            self._started = True
-            if self.options.source != "v4l2":
-                self._launch(self.options, None, [], initial=True)
-            workers = [threading.Thread(target=self._prewarm_usb, daemon=True)]
-            if self.options.wide_angle_host:
-                workers.append(threading.Thread(target=self._prewarm_wide, daemon=True))
-            self._startup_workers.extend(workers)
-            for worker in workers:
-                worker.start()
-
-    def _prewarm_usb(self, once=False):
-        while not self._stopping.is_set():
-            try:
-                detected = self.discover()
-            except (OSError, RuntimeError):
-                detected = []
-            with self._changed:
-                if self._closed:
-                    return
-                self._usb_sources = [entry for entry in detected if entry["kind"] != "rtsp"]
-                self._usb_ready = True
-                initial = self._initial
-                if initial is None and self.options.source == "v4l2":
-                    matches = [entry for entry in self._usb_sources
-                               if os.path.realpath(entry["device"]) == os.path.realpath(self.options.device)]
-                    entry = matches[0] if len(matches) == 1 else None
-                    options = self._source_options(entry) if entry else self.options
-                    options.device = self.options.device
-                    self._launch(options, entry["id"] if entry else None, self._usb_sources, initial=True)
-                sources = self._usb_sources + self._wide_sources
-                self._changed.notify_all()
-            arms = [entry for entry in sources if entry["kind"] == "sxw"]
-            if len(arms) == 1 and arms[0]["available"]:
-                try:
-                    self._activate(arms[0]["id"], False, sources)
-                except (OSError, RuntimeError, ValueError):
-                    pass
-            if once or not getattr(self.options, "retry_camera", False) or self._stopping.wait(5):
-                return
-
-    def _prewarm_wide(self, once=False):
-        host = self.options.wide_angle_host
-        identity = hashlib.sha256(wide_angle.endpoint(host).encode("ascii")).hexdigest()[:24]
-        while not self._stopping.is_set():
-            error = None
-            try:
-                wide_angle.probe(host)
-            except RuntimeError as failure:
-                error = str(failure)
-            entry = {"id": "camera-" + identity, "kind": "rtsp", "label": wide_angle.LABEL,
-                     "device": host, "available": error is None, "error": error}
-            with self._changed:
-                if self._closed:
-                    return
-                self._wide_sources = [entry]
-                self._wide_ready = True
-                sources = self._usb_sources + self._wide_sources
-                self._changed.notify_all()
-            if entry["available"]:
-                try:
-                    self._activate(entry["id"], False, sources)
-                except (OSError, RuntimeError, ValueError):
-                    pass
-            if once or not getattr(self.options, "retry_camera", False) or self._stopping.wait(5):
-                return
-
-    def catalog(self):
-        detected = self._switchable_sources()
-        with self._changed:
-            self._usb_sources = [entry for entry in detected if entry["kind"] != "rtsp"]
-            self._wide_sources = [entry for entry in detected if entry["kind"] == "rtsp"]
-            self._usb_ready = self._wide_ready = True
-            self._changed.notify_all()
-            return self._catalog(detected)
-
-    def _unidentified_initial(self, entry):
-        session = self._initial
+    def unidentified_initial(self, entry):
+        session = self.initial
         if session is None or session not in self._sessions or session.frames.snapshot()[0]["source_id"] is not None:
             return None
         if session.options.source == "realsense" and entry["kind"] == "d435i":
             return session
-        if session.options.source == "v4l2" and self._backend(entry) == "v4l2":
+        if session.options.source == "v4l2" and self.backend_for(entry) == "v4l2":
             if os.path.realpath(session.options.device) == os.path.realpath(entry["device"]):
                 return session
         return None
 
-    def _resolve_source_serial(self, entry, deadline):
-        """Match a USB path to its RealSense SDK serial within the read deadline."""
-        result = []
-        done = threading.Event()
-
-        def resolve():
-            try:
-                import pyrealsense2 as rs
-                if __package__:
-                    from .camera import realsense_serial_for_source
-                else:
-                    from camera import realsense_serial_for_source
-                result.append(realsense_serial_for_source(rs, entry["usb_path"]))
-            except Exception as error:
-                result.append(error)
-            finally:
-                done.set()
-
-        threading.Thread(target=resolve, daemon=True).start()
-        remaining = None if deadline is None else max(0, deadline - time.monotonic())
-        if not done.wait(remaining):
-            raise TimeoutError("Timed out waiting for camera identity")
-        if isinstance(result[0], Exception):
-            raise RuntimeError("Cannot identify the selected RealSense camera: {}".format(result[0]))
-        return result[0]
-
-    def _activate(self, source_id, select, detected=None, deadline=None):
-        if detected is None:
-            detected = self._switchable_sources()
+    def activate(self, source_id, select, detected, deadline, resolve_source_serial):
         entry = next((item for item in detected if item["id"] == source_id), None)
         if entry is None:
             raise ValueError("That camera is unavailable. Refresh the source list.")
@@ -267,33 +286,33 @@ class CaptureController:
             with self._lock:
                 if self._closed:
                     raise RuntimeError("The camera server is stopping")
-                session = self._find_session(source_id)
-                if session is not None and self._usable(session):
+                session = self.find(source_id)
+                if session is not None and session.usable():
                     if select:
                         self.frames = session.frames
-                    return self._catalog(detected)
+                    return
                 if not entry["available"]:
                     raise RuntimeError(entry["error"] or "That camera is unavailable. Refresh the source list.")
-                initial = self._unidentified_initial(entry) if session is None else None
+                initial = self.unidentified_initial(entry) if session is None else None
                 needs_serial = (initial is not None and initial.options.source == "realsense" and
                                 bool(self.options.serial))
-            if needs_serial and self._resolve_source_serial(entry, deadline) != self.options.serial:
+            if needs_serial and resolve_source_serial(entry, deadline) != self.options.serial:
                 initial = None
             with self._lock:
                 if self._closed:
                     raise RuntimeError("The camera server is stopping")
-                session = self._find_session(source_id) or session
-                if session is not None and self._usable(session):
+                session = self.find(source_id) or session
+                if session is not None and session.usable():
                     if select:
                         self.frames = session.frames
-                    return self._catalog(detected)
-                if initial is not None and self._unidentified_initial(entry) is not initial:
+                    return
+                if initial is not None and self.unidentified_initial(entry) is not initial:
                     initial = None
-                if initial is not None and self._usable(initial):
+                if initial is not None and initial.usable():
                     if select:
                         raise RuntimeError("The initial camera is still being identified. Try again shortly.")
                     self._pending[source_id] = initial
-                    return self._catalog(detected)
+                    return
                 if session is None:
                     session = initial
                 if session is None and entry.get("usb_path"):
@@ -302,13 +321,11 @@ class CaptureController:
                 if session is not None:
                     if not select and session.frames.source_id not in (None, source_id):
                         raise RuntimeError("This source shares an existing camera capture")
-                    session.frames.retire("Camera capture is restarting")
-                    session.stop.set()
+                    session.retire_capture("Camera capture is restarting")
             if session is not None:
                 wait = self.stop_timeout if deadline is None else min(
                     self.stop_timeout, max(0, deadline - time.monotonic()))
-                session.producer.join(wait)
-                if session.producer.is_alive():
+                if not session.wait_until_stopped(wait):
                     if deadline is not None and time.monotonic() >= deadline:
                         raise TimeoutError("Timed out waiting for the camera")
                     raise RuntimeError("The camera did not stop. Restart the server after resolving the device problem.")
@@ -320,28 +337,20 @@ class CaptureController:
                 if session is not None and session in self._sessions:
                     self._sessions.remove(session)
                 was_default = session is not None and self.frames is session.frames
-                was_initial = session is not None and self._initial is session
-                session = self._launch(self._source_options(entry), source_id, detected)
+                was_initial = session is not None and self.initial is session
+                session = self.launch(self.source_options(entry), source_id, detected)
                 if was_initial:
-                    self._initial = session
+                    self.initial = session
                 self._pending.pop(source_id, None)
                 if select or was_default:
                     self.frames = session.frames
-                return self._catalog(detected)
+                return
         finally:
             source_lock.release()
 
-    def select(self, source_id):
-        """Select a source for legacy viewer routes, starting it if needed."""
-        return self._activate(source_id, True)
-
-    def activate(self, source_id):
-        """Start a source for named reads without changing the viewer selection."""
-        return self._activate(source_id, False)
-
     def frames_for(self, source_id):
         with self._lock:
-            session = self._find_session(source_id)
+            session = self.find(source_id)
             if session is not None:
                 return session.frames
             pending = self._pending.get(source_id)
@@ -353,141 +362,21 @@ class CaptureController:
                 frames.fail(health["error"] or "The initial camera could not be identified.")
             return frames
 
-    def _refresh(self, wide):
-        if wide:
-            self._wide_ready = False
-        else:
-            self._usb_ready = False
-        self._startup_workers = [worker for worker in self._startup_workers if worker.is_alive()]
-        target = self._prewarm_wide if wide else self._prewarm_usb
-        worker = threading.Thread(target=target, args=(True,), daemon=True)
-        self._startup_workers.append(worker)
-        worker.start()
-
-    def read_frame(self, kind=None, source_id=None, timeout=10.0):
-        """Return a current frame from one named kind or verified source."""
-        if (kind is None) == (source_id is None):
-            raise ValueError("Choose one camera kind or source ID")
-        if kind is not None and kind not in ("wide_angle", "arm", "depth"):
-            raise ValueError("Unknown camera kind")
-        if kind == "depth" and self.options.source != "realsense":
-            raise RuntimeError("Depth data requires the RealSense backend")
-        if source_id is not None and (not isinstance(source_id, str) or not 1 <= len(source_id) <= 128):
-            raise ValueError("Invalid camera source ID")
-        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or
-                not math.isfinite(timeout) or not 0 < timeout <= 60):
-            raise ValueError("Camera timeout must be finite, positive and at most 60 seconds")
-        deadline = time.monotonic() + timeout
-        retried_wide = False
-        retried_usb = False
-        activated = set()
-        while True:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Timed out waiting for the camera")
-            with self._changed:
-                if self._closed:
-                    raise RuntimeError("The camera server is stopping")
-                sources = self._usb_sources + self._wide_sources
-                initial = self._initial
-                configured = (initial is not None and kind is not None and
-                              ((kind == "depth" and initial.options.source == "realsense" and
-                                bool(getattr(self.options, "serial", None))) or
-                               (initial.options.source == "v4l2" and initial.frames.kind == kind)))
-                known = self._find_session(source_id) if source_id is not None else None
-                if known is not None and self._usable(known):
-                    frames = known.frames
-                    selected_id = source_id
-                    activate = False
-                elif configured:
-                    frames = initial.frames
-                    selected_id = None
-                    activate = False
-                else:
-                    matches = ([entry for entry in sources if entry["id"] == source_id] if source_id else
-                               [entry for entry in sources if self._kind(entry) == kind])
-                    pending = ((not self._wide_ready if kind == "wide_angle" else not self._usb_ready)
-                               if kind else not (self._usb_ready and self._wide_ready))
-                    if not matches and pending:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            raise TimeoutError("Timed out waiting for camera discovery")
-                        self._changed.wait(remaining)
-                        continue
-                    if len(matches) > 1:
-                        raise ValueError("Multiple {} cameras found; select a source ID".format(kind))
-                    if not matches:
-                        if kind != "wide_angle" and not retried_usb:
-                            self._refresh(False)
-                            retried_usb = True
-                            continue
-                        raise ValueError("That camera is unavailable. Refresh the source list.")
-                    entry = matches[0]
-                    if kind == "depth" and self._backend(entry) != "realsense":
-                        raise RuntimeError("Depth data requires the RealSense backend")
-                    selected_id = entry["id"]
-                    session = self._find_session(selected_id)
-                    if session is None:
-                        session = self._unidentified_initial(entry)
-                    needs_identity = (session is initial and session is not None and
-                                      session.frames.snapshot()[0]["source_id"] is None and
-                                      session.options.source == "realsense" and bool(self.options.serial) and
-                                      selected_id not in activated)
-                    if needs_identity:
-                        frames = None
-                        activate = True
-                    elif session is not None and (self._usable(session) or selected_id in activated):
-                        frames = session.frames
-                        activate = False
-                    else:
-                        if not entry["available"] and entry["kind"] == "rtsp":
-                            if not self._wide_ready:
-                                self._changed.wait(max(0, deadline - time.monotonic()))
-                                continue
-                            if not retried_wide:
-                                self._refresh(True)
-                                retried_wide = True
-                                continue
-                        if not entry["available"] and entry["kind"] != "rtsp":
-                            if not self._usb_ready:
-                                self._changed.wait(max(0, deadline - time.monotonic()))
-                                continue
-                            if not retried_usb:
-                                self._refresh(False)
-                                retried_usb = True
-                                continue
-                        if not entry["available"]:
-                            raise RuntimeError(entry["error"] or "That camera is unavailable")
-                        frames = None
-                        activate = True
-            if activate:
-                self._activate(selected_id, False, sources, deadline)
-                activated.add(selected_id)
-                continue
-            data = frames.wait_for_data(deadline, selected_id)
-            health = data[0]
-            if selected_id is not None and health["source_id"] not in (None, selected_id):
-                continue
-            if (selected_id is not None and health["source_id"] is None and health["status"] == "error"
-                    and selected_id not in activated):
-                continue
-            if data[2] is None and health["status"] == "starting" and time.monotonic() >= deadline:
-                return (dict(health, error=health["error"] or "Timed out waiting for the camera frame"),) + data[1:]
-            return data
-
-    def shutdown(self):
-        with self._changed:
+    def close(self):
+        with self._lock:
             self._closed = True
-            self._stopping.set()
             sessions = list(self._sessions)
-            workers = list(self._startup_workers)
             for session in sessions:
-                session.stop.set()
-                session.frames.retire("The server stopped")
-            self._changed.notify_all()
-        deadline = time.monotonic() + self.stop_timeout
-        for session in sessions:
-            session.producer.join(max(0, deadline - time.monotonic()))
-        for worker in workers:
-            worker.join(max(0, deadline - time.monotonic()))
-        return all(not session.producer.is_alive() for session in sessions) and all(
-            not worker.is_alive() for worker in workers)
+                session.retire_capture("The server stopped")
+            return sessions
+
+
+def __getattr__(name):
+    # Keep the old import available while the camera controller moves modules.
+    if name == "CaptureController":
+        if __package__:
+            from .camera import CaptureController
+        else:
+            from camera import CaptureController
+        return CaptureController
+    raise AttributeError(name)
