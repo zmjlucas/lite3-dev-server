@@ -74,6 +74,20 @@ class GuardedClientTests(unittest.TestCase):
         self.assertIsNone(error.exception.code)
         self.assertEqual(self.endpoint.calls, [('status', None), ('status', None)])
         self.assertIsNone(client.lease)
+        for component in ('dog', 'arm', 'feedback'):
+            with self.subTest(component=component):
+                def wrong_default_transport(action, value):
+                    if action == 'status':
+                        source = value['dog']['feedback'] if component == 'feedback' else value[component]
+                        source['simulated'] = True
+                    return value
+                self.endpoint.transform = wrong_default_transport
+                self.endpoint.calls.clear()
+                default_client = self.client(None)
+                with self.assertRaises(sdk.DevClientError):
+                    default_client.acquire()
+                self.assertEqual(self.endpoint.calls, [('status', None)])
+                self.assertIsNone(default_client.lease)
 
 
 if __name__ == '__main__':

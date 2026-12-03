@@ -362,6 +362,9 @@ class DevClient:
         body: AcquireRequest = {'owner': owner}
         try:
             status = self._request('status', _records.control_status, epoch=epoch)
+            if self._target is None and (status['dog']['simulated'] or status['arm']['simulated']
+                                         or status['dog']['feedback']['simulated']):
+                raise DevClientError('Target must use hardware transport')
             if self._target is not None:
                 decision = check_preflight(status, 'acquire', self._target)
                 if not decision['ok']:
