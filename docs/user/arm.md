@@ -34,7 +34,7 @@ An invalid target or speed rejects the whole request. A jog is checked against i
 
 ```ini
 [mypy]
-plugins = lite3_dev_server.mypy_plugin
+plugins = lite3.sdk.mypy_plugin
 ```
 
 Run mypy on your code after installing the SDK. Computed values are checked at runtime when an action is constructed or submitted. Without the plugin, ordinary type checkers check the underlying `Deg`/`Rad` type and leave the range metadata to other tools. Python 3.8 installations use `typing_extensions` for these annotations.
@@ -44,7 +44,7 @@ Run mypy on your code after installing the SDK. Computed values are checked at r
 Use `ArmTargets` along with `ArmAction` to send absolute targets.
 
 ```python
-from lite3_dev_server import ArmAction, ArmTargets, AsyncManagedClient, Deg
+from lite3.sdk import ArmAction, ArmTargets, AsyncManagedClient, Deg
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.run(ArmAction(
@@ -73,7 +73,7 @@ After the first complete target, omitted joints keep their last submitted target
 A jog changes one joint relative to its last submitted target. Complete the five-joint action in [Set absolute targets](#set-absolute-targets) first. Make sure the direction and movement are safe for your arm.
 
 ```python
-from lite3_dev_server import ArmJog, AsyncManagedClient, Deg
+from lite3.sdk import ArmJog, AsyncManagedClient, Deg
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.run(ArmJog(
@@ -90,7 +90,7 @@ The example sends a one-degree target change at a speed of one degree per second
 ## Read arm feedback
 
 ```python
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     state = await robot.get_arm_state()

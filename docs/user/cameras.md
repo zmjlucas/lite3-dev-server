@@ -8,7 +8,7 @@ This example reads one frame from the arm camera and saves the JPEG image. It do
 
 ```python
 from pathlib import Path
-from lite3_dev_server import AsyncManagedClient, CameraClientError, CameraFrameUnavailable
+from lite3.sdk import AsyncManagedClient, CameraClientError, CameraFrameUnavailable
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     try:
@@ -34,7 +34,7 @@ To see the available source IDs, call `await robot.camera_sources()` inside the 
 Read the camera health when a frame is unavailable:
 
 ```python
-from lite3_dev_server import CameraClient
+from lite3.sdk import CameraClient
 
 camera = CameraClient("http://192.168.1.103:8080")
 health = camera.health()

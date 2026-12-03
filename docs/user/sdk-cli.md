@@ -11,11 +11,30 @@
 
 Start with `AsyncManagedClient` for Python actions. It handles control ownership, renewal, and cleanup. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for direct lifecycle control.
 
+## Python imports
+
+The public SDK exports clients, actions, and records from `lite3.sdk`:
+
+```python
+from lite3.sdk import ArmTargets, AsyncManagedClient, Deg
+```
+
+You can also import from the modules that own these types:
+
+```python
+from lite3.sdk.angles import Deg
+from lite3.sdk.managed.async_client import AsyncManagedClient
+from lite3.sdk.records.arm import ArmTargets
+```
+
+!!! note "Updating an existing program"
+    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. See [Static checking](arm.md#static-checking).
+
 ## Connect a Python client
 
 ```python
 import asyncio
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
@@ -49,7 +68,7 @@ Observation methods do not take a control lease. They can run while an action is
 
 ```python
 import asyncio
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
@@ -80,7 +99,7 @@ lite3-control --url http://192.168.1.103:8080 --transport real dog forward --dur
 !!! warning "Motion command"
     The last command can move the robot. Read [Before motion](dog.md#before-motion) first. Make sure a physical stop works without the service.
 
-The command prints JSON to standard output. Diagnostics go to standard error. Run `lite3-control --help` for more commands.
+The command prints JSON to standard output. Diagnostics go to standard error. Run `lite3-control --help` for more commands. You can also run the CLI with `python -m lite3.sdk`.
 
 ## Errors and logs
 
@@ -90,7 +109,7 @@ To see HTTP request events, configure the SDK logger:
 
 ```python
 import logging
-from lite3_dev_server import configure_logging
+from lite3.sdk import configure_logging
 
 configure_logging(level=logging.DEBUG)
 ```

@@ -4,17 +4,19 @@
 
 | Path | Contents |
 | --- | --- |
-| `src/lite3_dev_server/` | Public Python SDK, records, validation, and clients. |
-| `src/` | Service, control, camera, and deployment modules. |
-| `src/remote/` | Helpers used on the robot host. |
-| `src/web/` | Browser assets and the browser HTTP client. |
+| `src/lite3/sdk/` | Public Python SDK, managed clients, records, and validation. |
+| `src/lite3/protocol/` | Shared wire contracts and request validation. |
+| `src/lite3/server/` | Robot service, control, dog, arm, camera, and HTTP modules. |
+| `src/lite3/server/http/web/` | Browser assets and the browser HTTP client. |
+| `src/lite3/tools/` | Deployment tools and remote helpers. |
+| `src/lite3/bundle.py` and `src/lite3/provenance.py` | Deployment bundle and build identification. |
 | `tests/` | Unit tests, integration tests, and browser tests. |
 | `scripts/` | Repository checks and package checks. |
 | `docs/` | User and developer documentation. |
 
 ## Development environment
 
-Clone the repository and make a virtual environment. A maintained Python version is recommended. The SDK operates with Python 3.8 and later.
+The SDK and main robot service require Python 3.8 or later. Clone the repository and make a virtual environment. A maintained Python version is recommended.
 
 === "macOS / Linux"
 
@@ -35,6 +37,10 @@ Clone the repository and make a virtual environment. A maintained Python version
     .\.venv\Scripts\Activate.ps1
     python -m pip install -e '.[dev]'
     ```
+
+## Robot deployment layout
+
+Deployment copies the full `lite3` package to `/home/ysc/lite3-dev-server/lite3/`, with a build manifest in `/home/ysc/lite3-dev-server/_build.json`. The installed service uses `/home/ysc/lite3-dev-server` as its working directory and starts `python3 -m lite3.server` with its configured options. The arm worker can also run independently on an SSH host.
 
 ## Offline tests
 

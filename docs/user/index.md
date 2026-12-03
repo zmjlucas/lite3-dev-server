@@ -1,8 +1,5 @@
 # Start here
 
-!!! warning ""
-    This documentation works for v0.7 or earlier. We are intended to drop a project architecture update, which will make this page no longer up-to-date.
-
 ## About
 
 Lite3 Dev Server provides high level API/SDK warping around hardware communications on the Lite3 robot. It unifies the control and camera interfaces into a single HTTP service. Your Python program sends requests to the service on the robot. The service then sends commands to the devices and returns their state.
@@ -16,7 +13,7 @@ Figure: System overview[^docs/index/#system-model]. [View full size](assets/imag
 
 ## How to install
 
-The client computer must have Python >= 3.8, Git, and OpenSSH. The robot host must have Python 3, Bash, and the dependencies for its devices. Connect the computer to the robot's Wi-Fi before deployment.
+The client computer and robot host must have Python 3.8 or later. The client also needs Git and OpenSSH. The robot host needs Bash and the dependencies for its devices. Connect the computer to the robot's Wi-Fi before deployment.
 
 === "macOS / Linux"
 
@@ -25,16 +22,16 @@ The client computer must have Python >= 3.8, Git, and OpenSSH. The robot host mu
     ```bash
     python3 -m venv .venv
     source .venv/bin/activate
-    python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
+    python -m pip install --upgrade --force-reinstall 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
     Install the service with `lite3-deploy`:
 
     ```bash
-    lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1
+    lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1 --branch main
     ```
 
-    This command downloads the `main` branch by default and installs the service. It then starts the service again. You can use `--branch BRANCH` to select a different branch, or `--direct` for a direct SSH connection.
+    This command downloads the selected branch, installs the service, and starts it again. Use `--branch BRANCH` to select another branch, or `--direct` for a direct SSH connection..
 
 === "Windows"
 
@@ -43,17 +40,17 @@ The client computer must have Python >= 3.8, Git, and OpenSSH. The robot host mu
     ```powershell
     py -3 -m venv .venv
     .\.venv\Scripts\Activate.ps1
-    python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
+    python -m pip install --upgrade --force-reinstall 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Use the launcher to install the service. Start it again after deployment:
+    Use the launcher to install the service from the installed package. Start it again after deployment:
 
     ```powershell
     lite3-launcher deploy ysc@192.168.1.103 --backend realsense --jump ysc@192.168.2.1
     lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
     ```
 
-If you are not using RealSense as camera backend, check [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
+For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
 
 ## Set up an SSH tunnel
 
@@ -83,7 +80,7 @@ This example sends five initial arm targets, moves the elbow, and reads feedback
 
 ```python
 import asyncio
-from lite3_dev_server import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg
+from lite3.sdk import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg
 
 targets = ArmTargets(
     base = Deg(0),

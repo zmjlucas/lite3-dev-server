@@ -14,7 +14,7 @@ The service must receive stationary, balanced feedback for posture changes and t
 This read does not take control of the robot:
 
 ```python
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     dog = await robot.get_dog_status()
@@ -31,7 +31,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
 This program sends a stand-up command. The `if_not` method also accepts a dog that is standing.
 
 ```python
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.stand_up_if_not()
@@ -45,7 +45,7 @@ Similarly, use `await robot.lie_down_if_not()` to send a lie-down command. The s
 This example sends a command to move forward for 1 second. The managed client prepares the dog and releases control after the action.
 
 ```python
-from lite3_dev_server import AsyncManagedClient, DogAction
+from lite3.sdk import AsyncManagedClient, DogAction
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.run(DogAction("forward", duration=1.0))
@@ -59,7 +59,7 @@ Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, 
 Forward and backward actions use the selected speed level. The nominal maximum speeds are `0.5`, `1.3`, and `2.5` m/s for `low`, `medium`, and `high`. Hardware tests are necessary to establish actual motion and stopping distance.
 
 ```python
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.set_speed("low")
@@ -77,7 +77,7 @@ Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `
 A sequence holds one control lease for its steps. The `completed_only` policy stops the sequence if a step has a different result.
 
 ```python
-from lite3_dev_server import AsyncManagedClient, DogAction, SetSpeed
+from lite3.sdk import AsyncManagedClient, DogAction, SetSpeed
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.run_sequence(

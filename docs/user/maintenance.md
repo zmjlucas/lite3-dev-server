@@ -4,11 +4,11 @@
 
 SDK classes and type aliases use `PascalCase`. Functions and methods use `snake_case`; constants use uppercase names. Public structured inputs and results use dataclasses such as `ArmTargets` and `ActionResult`.
 
-The SDK release is in `VERSION`. This checkout uses SDK version `0.7.0` and control protocol `3`. Keep the SDK and service compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
+The SDK release is in `VERSION`. This checkout uses SDK version `0.7.0` and control protocol `3`. The package update also uses version `0.7.0`, so check the build identity and import path when you identify an installation. Keep the SDK and service compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
 
 ## Change a robot action
 
-Find the public action types in `src/lite3_dev_server/`. Input validation and request conversion are in that package. The HTTP service routes requests through `src/http_server.py` and `src/application.py` to the control and device modules.
+Find the public action types and records in `src/lite3/sdk/`. Shared wire contracts and request checks are in `src/lite3/protocol/`. The HTTP service routes control requests through `src/lite3/server/http/server.py` and `src/lite3/server/control/application.py` to the control and device modules.
 
 Update the applicable SDK, server, and tests together. Include invalid inputs, control ownership, timeout, feedback, and cleanup behavior in the review. The [repository map](development.md#repository-map) gives the main paths.
 
@@ -23,10 +23,10 @@ python -m build
 Read the installed SDK version and build information:
 
 ```bash
-python -c "import lite3_dev_server as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
+python -c "import lite3.sdk as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 ```
 
-The service returns release and build headers. To read them through the default local tunnel:
+The service returns release and build headers. To read them from the robot host:
 
 ```bash
 curl -sS -D - -o /dev/null http://192.168.1.103:8080/api/status
