@@ -22,13 +22,18 @@ with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
     accepted = robot.arm_action(ArmTargets(base=Deg(0), shoulder=Deg(0), elbow=Deg(0), wrist=Deg(0), hand=Deg(45)),
                                 duration=1, speed=Deg(10), acceleration=Deg(10))
     operation = accepted.arm.operation
+    assert operation is not None
     result = robot.wait_arm_operation(operation.operation_id, timeout=10)
     print(result.phase, result.commanded_position_deg)
+    if result.phase != 'completed':
+        raise RuntimeError((result.phase, result.reason))
     accepted = robot.arm_jog('shoulder', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
-    print(robot.wait_arm_operation(accepted.arm.operation.operation_id, timeout=10))
+    operation = accepted.arm.operation
+    assert operation is not None
+    print(robot.wait_arm_operation(operation.operation_id, timeout=10))
 ```
 
-The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units](user/arm.md#set-absolute-targets). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
+The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units and target examples](DEV_SERVER.md#arm-actions-and-waiting). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. The observation console displays arm status. Use the command-line interface for arm operations:
 
 ```bash
 lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from lite3.sdk import Deg, DevClient, DevClientError
 
 
-def protocol_headers(versions=('4',)):
+def protocol_headers(versions=('5',)):
     headers = HTTPMessage()
     for version in versions:
         headers.add_header('X-Lite3-Dev-Protocol', version)
@@ -20,7 +20,7 @@ def protocol_headers(versions=('4',)):
 
 
 class HttpResponse(io.BytesIO):
-    def __init__(self, body, versions=('4',)):
+    def __init__(self, body, versions=('5',)):
         super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
         self.headers = protocol_headers(versions)
 
@@ -34,15 +34,14 @@ def control_status(mode='hardware', lease_active=False, environment='dev'):
         'lease_active': lease_active,
         'dog': {
             'phase': 'disarmed', 'velocity': {'vx': 0, 'vy': 0, 'yaw': 0},
-            'limits': {'vx': 0.2, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5},
+            'limits': {'vx': 1.0, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5},
             'error': None, 'stop_verified': False, 'simulated': False,
-            'motion_enabled': True, 'actions_enabled': False, 'speed_level': 'low',
+            'motion_enabled': True, 'actions_enabled': False,
             'capabilities': {
-                'speed_levels': {'low': .1, 'medium': .15, 'high': .2},
                 'max_duration': 10., 'max_sequence_actions': 128,
                 'actions': {
-                    'forward': {'axis': 'vx', 'sign': 1, 'max_speed': .1, 'speed_unit': 'm/s'},
-                    'backward': {'axis': 'vx', 'sign': -1, 'max_speed': .1, 'speed_unit': 'm/s'},
+                    'forward': {'axis': 'vx', 'sign': 1, 'max_speed': 1., 'speed_unit': 'm/s'},
+                    'backward': {'axis': 'vx', 'sign': -1, 'max_speed': 1., 'speed_unit': 'm/s'},
                     'turn_left': {'axis': 'yaw', 'sign': -1, 'max_speed': .3, 'speed_unit': 'rad/s'},
                     'turn_right': {'axis': 'yaw', 'sign': 1, 'max_speed': .3, 'speed_unit': 'rad/s'},
                 },
@@ -78,7 +77,7 @@ class Endpoint:
         self.calls = []
         self.failure = None
         self.response = None
-        self.versions = ('4',)
+        self.versions = ('5',)
         self.lease = 'opaque-lease'
 
     def open(self, request, timeout):
@@ -93,10 +92,8 @@ class Endpoint:
             value = {'lease': self.lease, 'status': control_status(lease_active=True)}
         else:
             value = control_status(lease_active=action in (
-                'control/heartbeat', 'dog/stand-up', 'dog/velocity', 'arm/jog', 'arm/action', 'dog/set-speed', 'dog/action',
+                'control/heartbeat', 'dog/stand-up', 'dog/velocity', 'arm/jog', 'arm/action', 'dog/action',
             ))
-        if action == 'dog/set-speed':
-            value['dog']['speed_level'] = body['level']
         return HttpResponse(value, self.versions)
 
 
@@ -118,15 +115,15 @@ class DevClientTests(unittest.TestCase):
         self.assertFalse(hasattr(state.position_deg, 'h'))
         self.assertFalse(hasattr(state, 'gripper_position_deg'))
 
-    def test_control_protocol_rejects_pre_autonomous_translation_servers(self):
-        self.endpoint.versions = ('3',)
+    def test_control_protocol_rejects_level_based_translation_servers(self):
+        self.endpoint.versions = ('4',)
         with self.assertRaises(DevClientError):
             self.client.status()
         self.endpoint.calls.clear()
         with self.assertRaises(DevClientError):
             self.client.acquire()
         self.assertEqual([call[0].full_url.split('/api/')[1] for call in self.endpoint.calls], ['status'])
-        self.endpoint.versions = ('4',)
+        self.endpoint.versions = ('5',)
         self.assertEqual(self.client.status().mode, 'hardware')
 
     def test_direct_arm_operation_rejects_inconsistent_completed_feedback(self):
@@ -152,22 +149,19 @@ class DevClientTests(unittest.TestCase):
         with self.assertRaises(DevClientError):
             self.client.arm_operation('arm-1')
 
-    def test_set_speed_and_translation_payloads_share_owned_sequence(self):
-        self.assertTrue(hasattr(self.client, 'set_speed'), 'direct SetSpeed API is required')
+    def test_numeric_translation_payloads_share_owned_sequence(self):
         self.client.acquire()
-        self.client.set_speed('high')
-        self.client.forward(duration=.4)
+        self.client.forward(duration=.4, speed=.8)
         self.client.backward(duration=.6)
         self.client.dog_action('turn_left')
-        self.client.set_speed()
+        self.client.dog_action('forward', speed=0.)
         requests = [call[1] for call in self.endpoint.calls if call[1] is not None
                     and not call[0].full_url.endswith('/api/control/acquire')]
         self.assertEqual(requests, [
-            {'lease': 'opaque-lease', 'seq': 1, 'level': 'high'},
-            {'lease': 'opaque-lease', 'seq': 2, 'name': 'forward', 'duration': .4},
-            {'lease': 'opaque-lease', 'seq': 3, 'name': 'backward', 'duration': .6},
-            {'lease': 'opaque-lease', 'seq': 4, 'name': 'turn_left', 'speed': .2, 'duration': 1.},
-            {'lease': 'opaque-lease', 'seq': 5, 'level': 'low'},
+            {'lease': 'opaque-lease', 'seq': 1, 'name': 'forward', 'speed': .8, 'duration': .4},
+            {'lease': 'opaque-lease', 'seq': 2, 'name': 'backward', 'speed': .1, 'duration': .6},
+            {'lease': 'opaque-lease', 'seq': 3, 'name': 'turn_left', 'speed': .2, 'duration': 1.},
+            {'lease': 'opaque-lease', 'seq': 4, 'name': 'forward', 'speed': 0., 'duration': 1.},
         ])
 
 
@@ -205,7 +199,7 @@ class DevClientTests(unittest.TestCase):
 
 
     def test_missing_incompatible_and_ambiguous_protocol_fail_without_retry(self):
-        for versions in ((), ('1',), ('2',), ('3',), ('',), ('4, 4',), ('4', '4'), ('3', '4')):
+        for versions in ((), ('1',), ('2',), ('3',), ('4',), ('',), ('5, 5',), ('5', '5'), ('4', '5')):
             with self.subTest(versions=versions):
                 self.client.acquire()
                 self.endpoint.versions = versions
@@ -216,7 +210,7 @@ class DevClientTests(unittest.TestCase):
                     self.assertIsNone(self.client.lease)
                     self.assertEqual(len(self.endpoint.calls), requests + 1)
                 finally:
-                    self.endpoint.versions = ('4',)
+                    self.endpoint.versions = ('5',)
                     self.client.release()
 
 if __name__ == '__main__':

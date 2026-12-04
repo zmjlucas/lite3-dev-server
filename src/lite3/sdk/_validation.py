@@ -1,19 +1,19 @@
 """Pure parameter rules for SDK and CLI callers; the server remains authoritative."""
 import math
-from typing import Dict, Literal, Mapping, Optional, Tuple, cast, get_args
+from typing import Dict, Literal, Mapping, Optional, Tuple, cast
 
 from . import _records
 from ._records import _JOINT_FROM_WIRE
 from lite3.protocol.arm_validation import _ARM_CAPABILITIES
-from lite3.protocol.dog import SPEED_LEVEL_VELOCITIES
+from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
 from .limits import JOINT_RANGES, SPEED_RANGE, check_range
 from lite3.protocol.wire import (
     ArmCapabilities, ArmJoint, ControlStatus, DogActionName, DogCapabilities,
-    MotionOperation, SpeedLevel, VelocityAxis, VelocityLimit,
+    MotionOperation, VelocityAxis, VelocityLimit,
 )
 
 
-_VELOCITY_LIMITS: Dict[VelocityLimit, float] = {'vx': .2, 'vy': .1, 'yaw': .3, 'ttl': .5}
+_VELOCITY_LIMITS: Dict[VelocityLimit, float] = {'vx': 1., 'vy': .1, 'yaw': .3, 'ttl': .5}
 _ACTION_AXES: Dict[DogActionName, Tuple[VelocityAxis, int]] = {
     'forward': ('vx', 1), 'backward': ('vx', -1),
     'turn_left': ('yaw', -1), 'turn_right': ('yaw', 1),
@@ -53,43 +53,26 @@ def _limits(actual: Optional[Mapping[VelocityLimit, float]]) -> Dict[VelocityLim
     return limits
 
 
-def validate_speed_level(level: SpeedLevel) -> None:
-    """Accept the three protocol speed levels without coercion."""
-    if not isinstance(level, str) or level not in get_args(SpeedLevel):
-        raise ValueError('speed level must be low, medium or high')
-
-
 def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
                         duration: float = 1., *,
                         capabilities: Optional[DogCapabilities] = None,
-                        limits: Optional[Mapping[VelocityLimit, float]] = None,
-                        speed_level: SpeedLevel = 'low') -> Dict[VelocityAxis, float]:
-    """Validate timed action parameters and return directional command speeds.
-
-    Translations use the selected level; turns default to .2 rad/s. Both use
-    the corresponding velocity limit.
-    """
+                        limits: Optional[Mapping[VelocityLimit, float]] = None) -> Dict[VelocityAxis, float]:
+    """Validate a timed action and return its signed velocity command."""
     if not isinstance(name, str) or name not in _ACTION_AXES:
         raise ValueError('Unsupported dog action')
-    validate_speed_level(speed_level)
     axis, sign = _ACTION_AXES[name]
     translation = axis == 'vx'
-    if translation and speed is not None:
-        raise ValueError('forward/backward do not accept numeric speed; use set_speed(level)')
     max_duration = 10.
     maxima = _limits(limits)
-    max_speed = SPEED_LEVEL_VELOCITIES[speed_level] if translation else maxima['yaw']
+    max_speed = maxima[axis]
     if capabilities is not None:
         caps = _records.dog_capabilities(capabilities)
         if name not in caps['actions']:
             raise ValueError('Dog action is unavailable: ' + name)
-        max_speed = (caps['speed_levels'][speed_level] if translation else
-                     min(max_speed, caps['actions'][name]['max_speed']))
+        max_speed = min(max_speed, caps['actions'][name]['max_speed'])
         max_duration = min(max_duration, caps['max_duration'])
-    if translation and max_speed > maxima['vx']:
-        raise ValueError('Selected translation speed exceeds the velocity limit')
-    resolved = max_speed if translation else _range(
-        .2 if speed is None else speed, 'speed', 0., max_speed, positive=True)
+    default = DEFAULT_TRANSLATION_SPEED if translation else DEFAULT_TURN_SPEED
+    resolved = _range(default if speed is None else speed, 'speed', 0., max_speed)
     _range(duration, 'duration', 0., max_duration, positive=True)
     velocity: Dict[VelocityAxis, float] = {'vx': 0., 'vy': 0., 'yaw': 0.}
     velocity[axis] = sign * resolved
@@ -140,37 +123,32 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
     fields = {
         'acquire': (), 'dog/stand': (), 'dog/stand-up': (), 'dog/stand-up-if-not': (),
         'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
-        'dog/action': ('name', 'duration'), 'dog/set-speed': (), 'arm/jog': ('joint', 'delta', 'speed'),
+        'dog/action': ('name', 'duration'), 'arm/jog': ('joint', 'delta', 'speed'),
         'arm/action': ('targets', 'duration'),
     }
     required = set(fields[operation])
-    if operation == 'dog/action' and parameters.get('name') in ('turn_left', 'turn_right'):
-        required.add('speed')
     optional = ({'acceleration', 'tolerance'} if operation == 'arm/jog' else
                 {'speed', 'acceleration', 'tolerance'} if operation == 'arm/action' else
-                {'level'} if operation == 'dog/set-speed' else set())
+                {'speed'} if operation == 'dog/action' else set())
     if not required.issubset(parameters) or set(parameters) - required - optional:
         raise ValueError('Unexpected or missing motion parameters')
-    for field in optional - {'level', 'tolerance'}:
+    for field in optional - {'tolerance'}:
         if field in parameters:
+            if operation == 'dog/action':
+                continue
             if field == 'speed' and operation == 'arm/action':
                 check_range(_finite(parameters[field], field), SPEED_RANGE, field)
             else:
                 _maximum(parameters[field], field)
     if 'tolerance' in parameters:
         _range(parameters['tolerance'], 'tolerance', 0., float('inf'))
-    if operation == 'dog/set-speed':
-        validate_speed_level(cast(SpeedLevel, parameters.get('level', 'low')))
+    if operation == 'dog/action':
         if status is not None and status['dog'].get('capabilities') is None:
-            raise ValueError('Target speed level capability is unavailable')
-    elif operation == 'dog/action':
-        if status is not None and status['dog'].get('capabilities') is None:
-            raise ValueError('Target speed level capability is unavailable')
+            raise ValueError('Target dog action capability is unavailable')
         validate_dog_action(cast(DogActionName, parameters['name']),
                             cast(Optional[float], parameters.get('speed')), cast(float, parameters['duration']),
                             capabilities=status['dog'].get('capabilities') if status else None,
-                            limits=status['dog']['limits'] if status else None,
-                            speed_level=status['dog']['speed_level'] if status else 'low')
+                            limits=status['dog']['limits'] if status else None)
     elif operation == 'dog/velocity':
         validate_velocity(cast(float, parameters['vx']), cast(float, parameters['vy']),
                           cast(float, parameters['yaw']), cast(float, parameters['ttl']),

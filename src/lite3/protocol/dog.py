@@ -7,10 +7,8 @@ from .common import MotionRequest
 DogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'error']
 
 
-SpeedLevel = Literal['low', 'medium', 'high']
-
-
-SPEED_LEVEL_VELOCITIES: Dict[SpeedLevel, float] = {'low': 0.1, 'medium': 0.15, 'high': 0.2}
+DEFAULT_TRANSLATION_SPEED = 0.1
+DEFAULT_TURN_SPEED = 0.2
 
 
 DogActionName = Literal['forward', 'backward', 'turn_left', 'turn_right']
@@ -59,7 +57,6 @@ class DogFeedback(_OptionalDogFeedback):
 
 
 class DogActionStatus(TypedDict):
-    speed_level: Optional[SpeedLevel]
     id: str
     name: DogActionName
     speed: float
@@ -70,7 +67,6 @@ class DogActionStatus(TypedDict):
 
 
 class DogSequenceActionStatus(TypedDict):
-    speed_level: Optional[SpeedLevel]
     id: str
     name: DogActionName
     speed: float
@@ -113,7 +109,6 @@ class _OptionalDogCapabilities(TypedDict, total=False):
 
 
 class DogCapabilities(_OptionalDogCapabilities):
-    speed_levels: Dict[SpeedLevel, float]
     actions: Dict[DogActionName, DogActionCapability]
     max_duration: float
 
@@ -128,7 +123,6 @@ class _OptionalDogStatus(TypedDict, total=False):
 
 
 class DogStatus(_OptionalDogStatus):
-    speed_level: SpeedLevel
     phase: DogPhase
     velocity: Dict[VelocityAxis, float]
     limits: Dict[VelocityLimit, float]
@@ -155,10 +149,6 @@ class _OptionalDogActionRequest(MotionRequest, total=False):
 class DogActionRequest(_OptionalDogActionRequest):
     name: DogActionName
     duration: float
-
-
-class SetSpeedRequest(MotionRequest, total=False):
-    level: SpeedLevel
 
 
 class DogActionStatusRequest(TypedDict):

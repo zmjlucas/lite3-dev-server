@@ -56,6 +56,73 @@ class DogActionTests(unittest.TestCase):
                 self.service.dispatch('dog/stop', {})
                 self.assertEqual(moving, [(0x0140, vx)])
 
+    def test_numeric_translation_speed_is_sent_in_each_direction(self):
+        for name, speed, vx in (('forward', 1.0, 1.0), ('backward', .75, -.75)):
+            with self.subTest(name=name):
+                lease = self.ready()
+                self.sink.packets.clear()
+                accepted = self.action(lease, name=name, speed=speed)
+                self.start()
+                moving = [(code, value) for code, value, _, _ in self.sink.packets
+                          if code in (0x0140, 0x0145, 0x0141) and value]
+                self.service.dispatch('dog/stop', {})
+                self.assertEqual(accepted['dog']['action']['speed'], speed)
+                self.assertEqual(moving, [(0x0140, vx)])
+
+    def test_zero_speed_action_completes_after_its_duration(self):
+        lease = self.ready()
+        self.sink.packets.clear()
+        self.action(lease, name='forward', speed=0.0, duration=.2)
+        self.service._tick()
+        self.clock.advance(.1)
+        self.service._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+        self.service._tick()
+        self.assertEqual(self.service.status()['dog']['action']['phase'], 'running')
+        self.clock.advance(.11)
+        self.service._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+        self.service._tick()
+        state = self.service.status()
+        self.assertEqual(state['dog']['action']['phase'], 'completed')
+        self.assertFalse(state['lease_active'])
+        self.assertFalse(any(value for code, value, _, _ in self.sink.packets
+                             if code in (0x0140, 0x0145, 0x0141)))
+
+    def test_zero_speed_sequence_advances_to_the_next_action(self):
+        lease = self.ready()
+        self.sink.packets.clear()
+        self.service.dispatch('dog/action/sequence', {
+            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
+            'actions': [{'name': 'forward', 'speed': 0., 'duration': .2},
+                        {'name': 'backward', 'speed': .7, 'duration': .2}],
+        })
+        self.service._tick()
+        self.clock.advance(.21)
+        self.service._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+        self.service._tick()
+        state = self.service.status()
+        self.assertEqual([entry['phase'] for entry in state['dog']['sequence']['actions']],
+                         ['completed', 'running'])
+        self.assertIn((0x0140, -.7, 1, ('127.0.0.1', 43893)), self.sink.packets)
+        self.clock.advance(.21)
+        self.service._dog_state._accept_datagram(state_packet(motion=1), ('127.0.0.1', 50000))
+        self.service._tick()
+        self.assertEqual(self.service.status()['dog']['sequence']['phase'], 'completed')
+        self.assertTrue(self.service.status()['lease_active'])
+
+    def test_raw_velocity_accepts_manufacturer_vx_boundaries(self):
+        for vx in (-1.0, 1.0):
+            with self.subTest(vx=vx):
+                lease = self.ready()
+                self.sink.packets.clear()
+                self.service.dispatch('dog/velocity', {'lease': lease, 'seq': 2,
+                                                      'vx': vx, 'vy': 0, 'yaw': 0, 'ttl': .3})
+                self.clock.advance(.051)
+                self.service._tick()
+                moving = [(code, value) for code, value, _, _ in self.sink.packets
+                          if code in (0x0140, 0x0145, 0x0141) and value]
+                self.service.dispatch('dog/stop', {})
+                self.assertEqual(moving, [(0x0140, vx)])
+
     def test_direction_actions_map_to_native_axes_and_complete_with_stop(self):
         for name, vx, yaw in (('forward', .1, 0), ('backward', -.1, 0),
                               ('turn_left', 0, -.1), ('turn_right', 0, .1)):
@@ -141,9 +208,9 @@ class DogActionTests(unittest.TestCase):
         self.sink.packets.clear()
         self.service.dispatch('dog/action/sequence', {
             'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
-            'actions': [{'name': 'forward', 'duration': .1},
+            'actions': [{'name': 'forward', 'speed': .7, 'duration': .1},
                         {'name': 'turn_left', 'speed': .2, 'duration': .1},
-                        {'name': 'backward', 'duration': .1}],
+                        {'name': 'backward', 'speed': .4, 'duration': .1}],
         })
         self.service._tick()
         for _ in range(3):
@@ -154,9 +221,9 @@ class DogActionTests(unittest.TestCase):
         axes = [(code, value) for code, value, _, _ in self.sink.packets
                 if code in (0x21010130, 0x21010131, 0x21010135, 0x0140, 0x0145, 0x0141)]
         nonzero = [(code, value) for code, value in axes if value]
-        self.assertEqual(nonzero, [(0x0140, .1), (0x0141, -.2), (0x0140, -.1)])
+        self.assertEqual(nonzero, [(0x0140, .7), (0x0141, -.2), (0x0140, -.4)])
         first_turn = axes.index((0x0141, -.2))
-        backward = axes.index((0x0140, -.1))
+        backward = axes.index((0x0140, -.4))
         self.assertIn((0x0140, 0), axes[1:first_turn])
         self.assertIn((0x0141, 0), axes[first_turn + 1:backward])
         self.assertNotIn(0x21010C02, [packet[0] for packet in self.sink.packets])

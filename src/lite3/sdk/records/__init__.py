@@ -21,7 +21,6 @@ from .arm import ArmReconnectResponse as ArmReconnectResponse
 from .dog import Velocity as Velocity
 from .dog import EulerAngles as EulerAngles
 from .dog import VelocityLimits as VelocityLimits
-from .dog import SpeedLevels as SpeedLevels
 from .dog import DogFeedback as DogFeedback
 from .dog import DogActionStatus as DogActionStatus
 from .dog import DogSequenceActionStatus as DogSequenceActionStatus
@@ -37,7 +36,6 @@ from lite3.protocol.dog import DogActionName as DogActionName
 from lite3.protocol.dog import DogPhase as DogPhase
 from lite3.protocol.dog import DogPostureName as DogPostureName
 from lite3.protocol.dog import Posture as Posture
-from lite3.protocol.dog import SpeedLevel as SpeedLevel
 from lite3.protocol.dog import VelocityAxis as VelocityAxis
 from lite3.protocol.dog import VelocityLimit as VelocityLimit
 from .camera import CameraSource as CameraSource

@@ -42,9 +42,10 @@ The branch defaults to `main`; use `--branch BRANCH` to select another upstream 
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands on standard error with a `[command]` prefix. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
-Deploy from the checkout:
+To deploy code from a checkout, install the package from that checkout first. The launcher uploads files from the installed package:
 
 ```bash
+python -m pip install --upgrade .
 lite3-launcher deploy ysc@192.168.1.103 \
   --backend v4l2 --device /dev/v4l/by-id/CONFIRMED_RGB_CAMERA \
   --env dist
@@ -125,13 +126,13 @@ The R5 helper sends `{"T":105}` and validates `T=1051` replies. It converts cont
 
 | Field | Server limit | Meaning |
 | --- | --- | --- |
-| `vx` | ±0.2 m/s | Native forward velocity |
+| `vx` | ±1.0 m/s | Native forward velocity |
 | `vy` | ±0.1 m/s | Native lateral velocity |
 | `yaw` | ±0.3 rad/s | Native yaw rate |
 | `ttl` | >0, ≤0.5 s | Command lifetime using server monotonic time |
-| `set_speed` level | `low`, `medium`, `high` | Forward/backward commands 0.1, 0.15, 0.2 m/s; default low |
-| Action turn `speed` | >0, ≤0.3 rad/s | Positive speed for left/right turns |
-| Action `duration` | >0, ≤10 s | Monotonic lifetime from the first nonzero movement output |
+| Translation `speed` | 0–1 m/s | Requested speed magnitude; default 0.1 m/s |
+| Action turn `speed` | 0–0.3 rad/s | Positive speed for left/right turns |
+| Action `duration` | >0, ≤10 s | Monotonic lifetime from the first movement output |
 | Arm joints | finite values | Absolute targets or relative jogs on `base`, `shoulder`, `elbow`, `wrist`, `hand` |
 | Arm `speed` | >0 and <360°/s | Requested action or jog speed |
 | Arm `duration` | finite and >0 | Requested target duration |
@@ -140,21 +141,21 @@ Limits reject out-of-range inputs, boolean values, NaN/infinity, unknown fields/
 
 ### Predefined dog actions
 
-The selected forward/backward speed level lives in server memory. `set_speed()` defaults to `low`; accepted values are `low`, `medium` and `high`, which command 0.1, 0.15 and 0.2 m/s. These are requested velocities within the server’s 0.2 m/s autonomous `vx` limit. Actual speed requires measurement. Setting requires an idle valid lease, increasing sequence and normal control permissions. It records the selection in `disarmed` or `ready` without posture preparation or walking. Stop, release and later leases preserve the setting; service restart restores low.
+Set `speed` on each `DogAction` or translation request. The value is a magnitude from 0 to 1 m/s, inclusive. `forward` sends a positive `vx` command and `backward` sends a negative one. An omitted translation speed defaults to 0.1 m/s. Zero holds zero velocity for the action duration. The manufacturer specifies an autonomous `vx` command range of −1 to 1 m/s. Actual speed, stopping distance, and firmware behavior require hardware validation.
 
 All timed movement uses low gait and autonomous mode. After an explicit switch to manual mode, the writer zeros both command families, selects movement mode and low gait, sends the autonomous-mode command, and waits for a fresh stationary sample newer than the gait command. Standing preparation retains its manual-mode command to clear voice control. Actual speed, backward behavior and stopping distance require hardware acceptance.
 
-`dog.capabilities.actions` publishes each supported action’s native `axis`, `sign`, `max_speed` and `speed_unit`; `dog.capabilities.max_duration` publishes the duration bound in seconds. `dog.capabilities.max_sequence_actions` gives the maximum number of actions accepted in one continuous batch. `dog.capabilities.speed_levels` publishes the command for each level, and `dog.speed_level` reports the selection. Translation `max_speed` follows that selection. `dog.limits` describes the autonomous velocity bounds. Capability metadata describes supported parameters, while `actions_enabled` describes current readiness.
+`dog.capabilities.actions` publishes each supported action’s native `axis`, `sign`, `max_speed` and `speed_unit`; `dog.capabilities.max_duration` publishes the duration bound in seconds. `dog.capabilities.max_sequence_actions` gives the maximum number of actions accepted in one continuous batch. `dog.limits` describes the autonomous velocity bounds. Capability metadata describes supported parameters, while `actions_enabled` describes current readiness.
 
-While an action runs, the server continues checking fresh suitable feedback and accepts `motion_state` 0 or 1. Missing, stale or unsuitable feedback stops the action. `dog.raw_velocity_ready` indicates whether fresh suitable feedback and the current autonomous mode permit a new raw velocity request. The duration begins with the first nonzero movement output. Timed actions use a 20 Hz autonomous writer. A second action or raw velocity request cannot replace an active action. Keep sending lease heartbeats until the action ends; lease expiry takes precedence over the requested duration. The browser and low-level `DevClient` require explicit acquisition, preparation and heartbeats. Both managed clients handle those steps automatically.
+While an action runs, the server continues checking fresh suitable feedback and accepts `motion_state` 0 or 1. Missing, stale or unsuitable feedback stops the action. `dog.raw_velocity_ready` indicates whether fresh suitable feedback and the current autonomous mode permit a new raw velocity request. The duration begins with the first movement output. A zero-speed action starts its duration after the zero-velocity writes. Timed actions use a 20 Hz autonomous writer. A second action or raw velocity request cannot replace an active action. Keep sending lease heartbeats until the action ends; lease expiry takes precedence over the requested duration. The low-level `DevClient` and programmatic browser client require explicit acquisition, preparation and heartbeats. Both managed clients handle those steps automatically.
 
-`dog.action` is null before the first action. Thereafter it contains `id`, `name`, `speed`, `speed_level`, `duration`, `phase`, `reason` and `remaining_s`. Translations record the accepted level and commanded speed; turns have `speed_level=null` and report rad/s. The phase is `running`, `completed`, `cancelled` or `fault`. A standalone `dog/action` completion runs the bounded stop sequence and revokes ownership. Inspect the terminal phase and reason before proceeding. Reported completion describes the server’s timed command lifecycle; physical stopping remains unverified.
+`dog.action` is null before the first action. Thereafter it contains `id`, `name`, `speed`, `duration`, `phase`, `reason` and `remaining_s`. Translation speed is in m/s; turn speed is in rad/s. The phase is `running`, `completed`, `cancelled` or `fault`. A standalone `dog/action` completion runs the bounded stop sequence and revokes ownership. Inspect the terminal phase and reason before proceeding. Reported completion describes the server’s timed command lifecycle; physical stopping remains unverified.
 
-`dog/action/sequence` accepts 1–128 consecutive dog actions and validates the whole batch before starting. The first action requires fresh standing feedback. At each transition the writer checks fresh motion-ready feedback, accepts standing or walking, clears axes no longer in use, and changes output without a client round trip. Translations and turns use the same autonomous mode. Preparation after an explicit manual switch has a three-second deadline; action duration starts with its first nonzero output. `dog.sequence` reports the batch ID, phase and ordered action records; an action awaiting its turn has phase `queued`. On successful completion, the writer sends zero velocity, records its server-monotonic `zeroed_at` time, returns the dog to `ready` and retains the lease. The caller must keep the lease alive while needed and release it when finished. Failure, lease expiry, cancellation and estop stop further actions. Each active or completed action also has an ordinary action ID for lookup.
+`dog/action/sequence` accepts 1–128 consecutive dog actions and validates the whole batch before starting. The first action requires fresh standing feedback. At each transition the writer checks fresh motion-ready feedback, accepts standing or walking, clears axes no longer in use, and changes output without a client round trip. Translations and turns use the same autonomous mode. Preparation after an explicit manual switch has a three-second deadline. Action duration starts after its first movement output, or after zero-velocity writes for a zero-speed action. `dog.sequence` reports the batch ID, phase and ordered action records; an action awaiting its turn has phase `queued`. On successful completion, the writer sends zero velocity, records its server-monotonic `zeroed_at` time, returns the dog to `ready` and retains the lease. The caller must keep the lease alive while needed and release it when finished. Failure, lease expiry, cancellation and estop stop further actions. Each active or completed action also has an ordinary action ID for lookup.
 
 If connectivity is lost while a cancellation or release is being sent, lease expiry or the batch deadline stops the server. Queued actions can begin before either guard fires. Physical stopping remains unverified.
 
-Every batch requires a future `deadline_monotonic` in the server's clock domain, at most one hour from submission. `GET /api/status` includes a `server_monotonic` snapshot for deriving this deadline without synchronized wall clocks. The managed SDK combines that snapshot with its remaining execution time; network transit makes the server deadline conservative. The writer stops the batch when that deadline expires, even if the client cannot send release. A continuation submitted within two seconds may identify the immediately preceding completed batch with `continue_from` while feedback still reports walking. Intervening arm, posture, speed-selection or velocity commands invalidate that continuation.
+Every batch requires a future `deadline_monotonic` in the server's clock domain, at most one hour from submission. `GET /api/status` includes a `server_monotonic` snapshot for deriving this deadline without synchronized wall clocks. The managed SDK combines that snapshot with its remaining execution time; network transit makes the server deadline conservative. The writer stops the batch when that deadline expires, even if the client cannot send release. A continuation submitted within two seconds may identify the immediately preceding completed batch with `continue_from` while feedback still reports walking. Intervening arm, posture, mode-switch or velocity commands invalidate that continuation.
 
 Keep the returned action `id` to query it through `POST /api/dog/action/status` after another action starts or control changes hands. The lookup returns the active action or a retained terminal snapshot with the original ID, parameters, phase and reason. The process retains at most 128 terminal records for 300 seconds from each terminal transition, evicting the oldest completions first. Reads leave that retention deadline unchanged. Running actions remain queryable independently of these limits. Unknown, evicted or expired IDs return HTTP 404 with `code: "not_found"`; restarting the process clears history. The global `dog.action` summary continues to show the current or most recent action, including its terminal state after lookup retention expires.
 
@@ -182,11 +183,17 @@ Posture requests return status immediately. `dog.posture_action` contains `id`, 
 Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with the conditional-method hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing `stand()` method and `/api/dog/stand` now have strict semantics and reject an already standing dog. Updated client aliases use the new `/api/dog/stand-up` route, so an older server rejects the request without entering its legacy voice-start path. Upgrade the server before using these clients. Replace repeated preparation calls with explicit `stand_up_if_not()` calls.
 
 ```python
-async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-    result = await robot.stand_up_if_not(timeout=15)
-    if result.phase != 'completed':
-        raise RuntimeError(result.reason)
-    result = await robot.lie_down(timeout=15)
+import asyncio
+from lite3.sdk import AsyncManagedClient
+
+async def main():
+    async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
+        result = await robot.stand_up_if_not(timeout=15)
+        if result.phase != 'completed':
+            raise RuntimeError(result.reason)
+        result = await robot.lie_down(timeout=15)
+
+asyncio.run(main())
 ```
 
 For sequences, use `DogPosture('standUp')`, `DogPosture('standUpIfNot')`, `DogPosture('lieDown')` or `DogPosture('lieDownIfNot')` alongside `DogAction` and `ArmJog`. Multi-step managed sequences retain one lease. At a boundary from a dog action to an arm or posture step, the client waits for zero-velocity writes and fresh stationary feedback sampled afterward. A later dog action prepares again if the posture step left the dog unprepared.
@@ -212,9 +219,8 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 | `/api/dog/lie-down-if-not` | `{"lease":"...","seq":2}`; accept an already lying posture |
 | `/api/dog/stand` | `{"lease":"...","seq":1}`; compatibility alias for strict stand-up |
 | `/api/dog/velocity` | `{"lease":"...","seq":2,"vx":0.1,"vy":0,"yaw":0,"ttl":0.3}` |
-| `/api/dog/set-speed` | `{"lease":"...","seq":2,"level":"medium"}`; level defaults to `low`; returns control status synchronously |
 | `/api/dog/set-autonomous` | `{"lease":"...","seq":2,"enabled":true}`; returns `dog.autonomous_action`, which tracks writer dispatch |
-| `/api/dog/action` | `{"lease":"...","seq":3,"name":"forward","duration":1.0}`; translations reject a `speed` field; turns additionally require positive `speed` in rad/s; returns control status immediately |
+| `/api/dog/action` | `{"lease":"...","seq":3,"name":"forward","speed":0.5,"duration":1.0}`; speed defaults to 0.1 m/s for translations and 0.2 rad/s for turns |
 | `/api/dog/action/sequence` | `{"lease":"...","seq":4,"deadline_monotonic":12345.0,"actions":[{"name":"forward","duration":1.0},{"name":"turn_left","speed":0.2,"duration":0.5}]}`; deadline uses `server_monotonic` from status; returns `dog.sequence` |
 | `/api/dog/action/status` | `{"id":"<action_id>"}`; ID must be a string of 1–128 characters; returns `DogActionStatus` without a lease or sequence |
 | `/api/dog/stop` | `{}` for an observer stop, or current `lease`; a stale supplied lease is rejected |
@@ -232,11 +238,11 @@ Control-service errors also carry an optional stable `code`: `invalid_request`, 
 
 ### Protocol contract
 
-Responses must advertise exactly one `X-Lite3-Dev-Protocol: 4` header. The Python SDK and browser command client reject missing, empty, ambiguous or different protocol values. A failed check never replays a command. Update the server, SDK and browser assets together.
+Responses must advertise exactly one `X-Lite3-Dev-Protocol: 5` header. The Python SDK and browser command client reject missing, empty, ambiguous or different protocol values. A failed check never replays a command. Update the server, SDK and browser assets together.
 
-SDK 0.3.0 introduces the protocol 2 translation contract. Remove `speed` from forward/backward requests and use `SetSpeed(level)` or `DevClient.set_speed(level)` before translating. Numeric `DogAction` translation speed fails offline, and the server rejects old HTTP translation bodies containing `speed` even when a caller bypasses protocol checks. Status includes required `dog.speed_level`, action status includes `speed_level`, and gear-capable services advertise `dog.capabilities.speed_levels`. The independent camera protocol is unchanged.
+SDK 0.9.0 requires control protocol 5. Update the SDK, server, browser assets and deployment tools together. Replace `SetSpeed` and `set_speed` calls with a numeric `speed` on each forward or backward action. The old `SpeedLevel`, speed-level status and capability fields, and `get_speed` observation are removed. Raw `vx` now accepts −1 to 1 m/s. The camera protocol remains version 1.
 
-SDK 0.8.0 requires control protocol 4. Update the SDK, server, browser assets and deployment tools together. Existing `SetSpeed` calls keep their syntax, but their translation commands now use 0.1, 0.15 or 0.2 m/s. Earlier releases selected manual flat gaits with nominal maxima of 0.5, 1.3 and 2.5 m/s. Review action durations and expected travel before migration. The new mapping and its stopping behavior require acceptance on the applicable robot firmware. The camera protocol remains version 1.
+SDK 0.8.0 used protocol 4 and three translation speed levels. Review action durations and expected travel when migrating to numeric speeds.
 
 SDK 0.6.0 requires protocol 3, explicit `Deg(...)` or `Rad(...)` motion values, and a matching updated server. Arm tolerance defaults to `Deg(1)` and can use a different angle wrapper from the motion values. HTTP bodies use numeric degrees.
 
@@ -264,14 +270,13 @@ The default command reads `/api/status`. It acquires no lease and opens no R5 se
 Connect to the robot service, then run a timed action:
 
 ```bash
-lite3-control --url http://192.168.1.103:8080 --transport real dog set-speed --level medium --execute
-lite3-control --url http://192.168.1.103:8080 --transport real dog forward --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real dog forward --speed 0.5 --duration 1 --execute
 lite3-control --url http://192.168.1.103:8080 --transport real dog turn_left --speed 0.2 --duration 1 --execute
 ```
 
-Use `dog set-speed --level low|medium|high` to select a gear; omitting `--level` selects low. This command acquires and releases a lease, validates the acknowledged level, and preserves posture. For `forward` and `backward`, supply `--duration`; the parser rejects `--speed`. For `turn_left` and `turn_right`, supply positive `--speed` in rad/s and `--duration`, with the limits in the table above. An executed timed action acquires one lease, starts stand preparation, waits for fresh standing readiness, submits one action and waits for its terminal result. Lease heartbeats continue through preparation and execution. Cancellation and faults return failure. Further motion requires a new invocation.
+Use `--speed` with `forward` or `backward` to select a speed from 0 to 1 m/s. The default is 0.1 m/s. For `turn_left` and `turn_right`, `--speed` is 0 to 0.3 rad/s and defaults to 0.2 rad/s. Supply `--duration` for each action. An executed timed action acquires one lease, starts stand preparation, waits for fresh standing readiness, submits one action and waits for its terminal result. Lease heartbeats continue through preparation and execution. Cancellation and faults return failure.
 
-Motion and gear selection require both an explicit transport and the full `--execute` flag. Abbreviations such as `--exec` are rejected. Check the robot and work area before you run a motion command.
+Motion and reset require both an explicit transport and the full `--execute` flag. Abbreviations such as `--exec` are rejected. Check the robot and work area before you run a motion command.
 
 R5 commands expose feedback, absolute targets and jogs. Set all five targets before the first jog:
 
@@ -310,7 +315,7 @@ SIGINT (Ctrl+C), SIGTERM and supported SIGHUP handlers prevent subsequent comman
 
 ## Release and build identity
 
-`VERSION` declares SDK release `0.8.0`, which requires control HTTP protocol `4`. Each release increases this three-part version; compatible releases may share a protocol version.
+`VERSION` declares SDK release `0.9.0`, which requires control HTTP protocol `5`. Each release increases this three-part version; compatible releases may share a protocol version.
 
 Built wheels and source distributions contain `_build.json`. It records the release, full source commit, whether the checkout had local changes, and a deterministic SHA-256 build identifier derived from the artifact's source bytes and provenance. Rebuilding a wheel from an unchanged source distribution preserves this information. Changes to its code or `VERSION` produce a new identity with unknown source provenance. Git is needed at build time to establish a source commit; installed wheels and deployed servers can read their metadata without Git.
 
@@ -319,7 +324,7 @@ Install a newer release with a normal upgrade, from its checkout or wheel:
 ```bash
 python -m pip install --upgrade .
 # Or install the wheel built from the desired release:
-python -m pip install --upgrade dist/lite3_dev_server-0.8.0-py3-none-any.whl
+python -m pip install --upgrade dist/lite3_dev_server-0.9.0-py3-none-any.whl
 python -c "import lite3.sdk as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 python -m pip show lite3-dev-server
 ```
@@ -355,18 +360,18 @@ Install the SDK from the repository root on your development machine. It needs P
 python -m pip install --upgrade .
 ```
 
-The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `SetSpeed`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`; `DogStatus` includes `feedback`, `action`, optional `sequence`, `actions_enabled` and required `speed_level`. `SpeedLevel` is the literal type `low | medium | high`. Use the installed `lite3.sdk` package for Python callers. Robot deployment uses the standalone server files.
+The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`. Use the installed `lite3.sdk` package for Python callers. Robot deployment uses a standalone `lite3` package bundle.
 
-The low-level request dataclasses `AcquireRequest`, `LeaseRequest`, `MotionRequest`, `StopRequest`, `ResetRequest`, `VelocityRequest`, `DogActionRequest`, `SetSpeedRequest`, `DogActionStatusRequest`, `ArmJogRequest`, `ArmOperationRequest` and `ArmActionRequest` are no longer exported. Use client methods and high-level values such as `DogAction`, `ArmJog`, `ArmAction` and `ArmTargets`; the clients manage their own leases and motion sequence numbers. An omitted jog speed now resolves to 1 degree per second in `DevClient`, managed clients and `validate_arm_jog`.
+Use client methods and high-level values such as `DogAction`, `ArmJog`, `ArmAction` and `ArmTargets`; the clients manage their own leases and motion sequence numbers. An omitted jog speed resolves to 1 degree per second in `DevClient`, managed clients and `validate_arm_jog`.
 
 Classes and SDK type aliases use PascalCase; functions and methods use snake_case. Update imports and calls that use the previous lower-camel class names. Existing HTTP routes, fields and posture values retain their established spelling.
 
 | Previous name | Current name |
 | --- | --- |
 | `asyncManagedClient`, `managedClient`, `devClient` | `AsyncManagedClient`, `ManagedClient`, `DevClient` |
-| `dogAction`, `dogPosture`, `setSpeed` | `DogAction`, `DogPosture`, `SetSpeed` |
+| `dogAction`, `dogPosture` | `DogAction`, `DogPosture` |
 | `armJog`, `armAction`, `armTargets`, `deg`, `rad` | `ArmJog`, `ArmAction`, `ArmTargets`, `Deg`, `Rad` |
-| `setSpeed()`, `setAutonomous()` | `set_speed()`, `set_autonomous()` |
+| `setAutonomous()` | `set_autonomous()` |
 | `standUp()`, `standUpIfNot()` | `stand_up()`, `stand_up_if_not()` |
 | `lieDown()`, `lieDownIfNot()` | `lie_down()`, `lie_down_if_not()` |
 
@@ -395,12 +400,12 @@ For a single `run`, the client acquires a private lease, prepares the dog with t
 
 ```python
 import asyncio
-from lite3.sdk import AsyncManagedClient, DogAction, SetSpeed
+from lite3.sdk import AsyncManagedClient, DogAction
 
 async def main():
     async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
         result = await robot.run_sequence(
-            [SetSpeed('medium'), DogAction('forward', duration=1.0),
+            [DogAction('forward', speed=0.5, duration=1.0),
              DogAction('turn_left', speed=0.2, duration=0.5)],
             policy='completed_only',
             timeout=30,
@@ -412,7 +417,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`await robot.set_speed("medium")` and `await robot.run(SetSpeed("medium"))` select a gear without posture preparation. In a sequence, setters share the same lease as other steps and require idle output. A selected gear is checked before each later dog batch; an unexpected change faults the sequence.
+Set each translation speed on its `DogAction`. For example, `DogAction("forward", speed=0.5)` commands 0.5 m/s. The default translation speed is 0.1 m/s.
 
 `await robot.set_autonomous(True)` sends the autonomous-mode command; pass `False` to select manual mode. The argument must be a boolean. The dog must be idle with fresh, stationary lying or standing feedback. The server zeros both control families and checks feedback again before dispatch. This call does not stand the dog or start movement. The client acquires and releases its own lease, waits for the writer and stop cleanup, and returns an `ActionResult`. The result is `commanded_unverified` after the UDP command is sent because available feedback does not confirm the selected mode. Inspect `reason` and `cleanup_error` for other outcomes.
 
@@ -445,16 +450,21 @@ Successful dog runs and completed multi-step sequences include the final stop in
 Both `AsyncManagedClient` and `ManagedClient` provide awaitable observation methods. They require no control lease and can be used while an action is running:
 
 ```python
-async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-    gear = await robot.get_speed()               # 'low', 'medium' or 'high'
-    dog = await robot.get_dog_status()          # includes feedback and action
-    arm_status = await robot.get_arm_status()   # metadata and cached feedback
-    arm_state = await robot.get_arm_state()      # requests an arm sample
-    print(gear, dog.feedback, arm_status.cached_feedback)
-    print(arm_state.observed, arm_state.position_deg)
+import asyncio
+from lite3.sdk import AsyncManagedClient
+
+async def main():
+    async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
+        dog = await robot.get_dog_status()          # includes feedback and action
+        arm_status = await robot.get_arm_status()   # metadata and cached feedback
+        arm_state = await robot.get_arm_state()     # requests an arm sample
+        print(dog.feedback, arm_status.cached_feedback)
+        print(arm_state.observed, arm_state.position_deg)
+
+asyncio.run(main())
 ```
 
-`get_status()` returns the complete `ControlStatus`; `get_dog_status()` and `get_arm_status()` return its dog and arm sections from their own current snapshot. `get_speed()` returns the selected gear. Observed dog feedback can include body-frame and world-frame velocity. `get_arm_state()` requests a fresh hardware sample when an arm gateway is available; inspect `observed` before treating positions as hardware feedback. Cached feedback includes freshness metadata when available. Angular positions ending in `_deg` are in degrees.
+`get_status()` returns the complete `ControlStatus`; `get_dog_status()` and `get_arm_status()` return its dog and arm sections from their own current snapshot. Observed dog feedback can include body-frame and world-frame velocity. `get_arm_state()` requests a fresh hardware sample when an arm gateway is available; inspect `observed` before treating positions as hardware feedback. Cached feedback includes freshness metadata when available. Angular positions ending in `_deg` are in degrees.
 
 Use `get_dog_action_status(action_id)` and `get_arm_operation(operation_id)` to inspect the corresponding operation ID. Unknown IDs and unavailable feedback raise `DevClientError`. Hardware feedback contains the four arm angles and the gripper angle under `hand`.
 
@@ -485,15 +495,15 @@ Choose `DevClient(url, target="hardware")` to check the device transport and cap
 
 Acquisition reads status to check the protocol before requesting a lease. With a target selected, it also checks the status against that target before and after acquisition. A rejected acquisition response triggers a release scoped to the returned lease. In target mode, each motion call fetches a fresh status, checks that the same local ownership session is still current, and applies the advertised limits before submitting a command. Stops and heartbeats remain independently callable. The server validates every submitted command against its current state.
 
-`robot.preflight(operation)` sends only a status GET. Pass `status=state` to evaluate an already received snapshot without I/O. It returns `PreflightResult` with `ok`, `operation`, `target`, `status` and `reasons`, whose entries contain stable local `code` and readable `message` fields. `parameters=ArmAction(...)`, `ArmJog(...)`, `DogAction(...)`, `SetSpeed(...)`, or `VelocityParameters(...)` additionally validates motion parameters. Supported operations are `acquire`, the five posture routes above, `dog/set-speed`, `dog/velocity`, `dog/action`, `arm/jog` and `arm/action`.
+`robot.preflight(operation)` sends only a status GET. Pass `status=state` to evaluate an already received snapshot without I/O. It returns `PreflightResult` with `ok`, `operation`, `target`, `status` and `reasons`. Its `parameters` argument accepts `ArmAction`, `ArmJog`, `DogAction`, or `VelocityParameters` to validate motion parameters. Supported operations include `acquire`, the posture routes, `dog/velocity`, `dog/action`, `arm/jog` and `arm/action`.
 
 Arm preflight actions use `Deg(...)` or `Rad(...)`, as do motion methods. The pure `validate_arm_jog` helper accepts numeric degrees.
 
-Preparation and action readiness are separate checks. Starting posture preparation requires fresh feedback confirming a permitted source posture. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback matching the selected transport. `lease_active` alone cannot establish ownership. Control protocol 4 and `dog.speed_level` are required. Gear selection and translations require `dog.capabilities.speed_levels`; missing capability metadata blocks submission.
+Preparation and action readiness are separate checks. Starting posture preparation requires fresh feedback confirming a permitted source posture. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback. Control protocol 5 and `dog.capabilities.actions` are required for timed actions.
 
 Common reason codes include `transport_mismatch`, `control_disabled`, `control_readonly`, `estop_latched`, `control_error`, `capability_unavailable`, `lease_busy`, `lease_required`, `dog_not_disarmed`, `dog_not_ready`, `feedback_unavailable`, `action_running`, `arm_busy`, `stop_in_progress` and `invalid_parameters`. Automatic status/capability blockers raise `PreflightError`, which subclasses `DevClientError` and exposes the decision as `.result`. Its `.status` and `.code` are `None`; local reason codes live in `.result.reasons`. Offline protocol parameter validation raises `DevClientError` before any request; invalid arm angle wrappers or mixed units raise `TypeError` or `ValueError`. Parameter and capability blockers preserve a live local lease. In target mode, fresh status confirming `lease_active=false` clears that session's expired token; reacquisition remains explicit. Public `preflight("acquire")` also blocks an existing or pending local acquisition.
 
-SDK and CLI callers share the exported pure functions `validate_dog_action(name, speed=None, duration=1.0)`, `validate_velocity(vx=0, vy=0, yaw=0, ttl=0.3)` and `validate_arm_jog(joint, delta, speed=1)`. They raise `ValueError` for unsupported directions/joints, booleans, non-finite numbers and out-of-range values. `validate_dog_action` also returns the signed commanded `Velocity` dataclass. Translation validation uses the selected gear capability; supplying numeric translation speed raises `ValueError`. Pass `speed_level` to validate a particular translation gear. Use the validators' optional `limits`, `capabilities` or `position_deg` arguments to apply service bounds; these may tighten the shipped offline limits. Diagnostic arm capabilities additionally apply the 0.1° minimum and five-second travel limit. `check_preflight(state, operation, target, owns_lease=False, parameters=None)` exposes the same pure readiness checks for CLI consumers. Use `owns_lease=True` to check an acquired response or owned motion; prospective acquisition uses `False`.
+SDK and CLI callers share `validate_dog_action(name, speed=None, duration=1.0)`, `validate_velocity(vx=0, vy=0, yaw=0, ttl=0.3)` and `validate_arm_jog(joint, delta, speed=1)`. They reject non-finite and out-of-range inputs. `validate_dog_action` returns a signed `Velocity` record. Optional `limits`, `capabilities` and `position_deg` apply service bounds. The optional mypy plugin `lite3.sdk.mypy_plugin` checks literal dog speed and `vx` values; computed values are checked at runtime. Parameter docstrings show bounds in editor signature help.
 
 ```python
 from lite3.sdk import DevClient, validate_dog_action
@@ -508,7 +518,7 @@ with DevClient("http://192.168.1.103:8080", target="hardware") as robot:
 
 ### Timed action example
 
-`dog_action(name, speed=None, duration=1.0)` returns `ControlStatus` immediately. Convenience methods `forward(duration=1.0)` and `backward(duration=1.0)` use the current gear and omit speed from requests. `turn_left(speed=0.2, duration=1.0)` and `turn_right(speed=0.2, duration=1.0)` retain positive rad/s speed; generic `dog_action` defaults turns to 0.2. Call `set_speed(level="low")` with an idle lease to change the gear. The following example keeps the lease alive throughout preparation and execution:
+`dog_action(name, speed=None, duration=1.0)` returns `ControlStatus` immediately. `forward(duration=1.0, speed=0.1)` and `backward(duration=1.0, speed=0.1)` accept keyword-only speed in m/s. Turns accept speed in rad/s and default to 0.2. The following example keeps the lease alive throughout preparation and execution:
 
 ```python
 import time
@@ -516,7 +526,6 @@ from lite3.sdk import DevClient, DevClientError
 
 with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
     robot.acquire('hardware-demo')
-    robot.set_speed('medium')
     state = robot.stand_up_if_not()
     deadline = time.monotonic() + 10
     while not robot.preflight('dog/action', status=state).ok:
@@ -525,7 +534,7 @@ with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
         time.sleep(0.2)
         state = robot.heartbeat()
 
-    state = robot.forward(duration=1.0)
+    state = robot.forward(duration=1.0, speed=0.5)
     action = state.dog.action
     assert action is not None
     action_id = action.id

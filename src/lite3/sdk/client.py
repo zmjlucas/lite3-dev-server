@@ -84,28 +84,63 @@ class DevClient:
     def lie_down_if_not(self) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(self._client.lie_down_if_not))
 
-    def velocity(self, vx: float = 0.0, vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
+    def velocity(self, vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0,
+                 vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
+        """Send raw velocity.
+
+        Args:
+            vx: Forward velocity from -1 to 1 m/s, inclusive.
+        """
         return from_wire(api.ControlStatus, _call(lambda: self._client.velocity(vx, vy, yaw, ttl)))
 
-    def set_speed(self, level: api.SpeedLevel = 'low') -> api.ControlStatus:
-        return from_wire(api.ControlStatus, _call(lambda: self._client.set_speed(level)))
+    def dog_action(self, name: api.DogActionName,
+                   speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None,
+                   duration: float = 1.0) -> api.ControlStatus:
+        """Start an action with its requested speed.
 
-    def dog_action(self, name: api.DogActionName, speed: Optional[float] = None, duration: float = 1.0) -> api.ControlStatus:
+        Args:
+            speed: Translation speed is 0 to 1 m/s, inclusive. Turn speed is
+                0 to 0.3 rad/s. Defaults are 0.1 m/s and 0.2 rad/s.
+        """
         return from_wire(api.ControlStatus, _call(lambda: self._client.dog_action(name, speed, duration)))
 
     def dog_action_status(self, action_id: str) -> api.DogActionStatus:
         return from_wire(api.DogActionStatus, _call(lambda: self._client.dog_action_status(action_id)))
 
-    def forward(self, duration: float = 1.0) -> api.ControlStatus:
-        return from_wire(api.ControlStatus, _call(lambda: self._client.forward(duration)))
+    def forward(self, duration: float = 1.0, *,
+                speed: Annotated[float, _Ranged(0.0, 1.0)] = 0.1) -> api.ControlStatus:
+        """Start forward motion.
 
-    def backward(self, duration: float = 1.0) -> api.ControlStatus:
-        return from_wire(api.ControlStatus, _call(lambda: self._client.backward(duration)))
+        Args:
+            speed: 0 to 1 m/s, inclusive. Default is 0.1 m/s.
+        """
+        return from_wire(api.ControlStatus, _call(lambda: self._client.forward(duration, speed=speed)))
 
-    def turn_left(self, speed: float = .2, duration: float = 1.0) -> api.ControlStatus:
+    def backward(self, duration: float = 1.0, *,
+                 speed: Annotated[float, _Ranged(0.0, 1.0)] = 0.1) -> api.ControlStatus:
+        """Start backward motion.
+
+        Args:
+            speed: 0 to 1 m/s, inclusive. Default is 0.1 m/s.
+        """
+        return from_wire(api.ControlStatus, _call(lambda: self._client.backward(duration, speed=speed)))
+
+    def turn_left(self, speed: Annotated[float, _Ranged(0.0, 0.3)] = .2,
+                  duration: float = 1.0) -> api.ControlStatus:
+        """Start a left turn.
+
+        Args:
+            speed: 0 to 0.3 rad/s, inclusive. Default is 0.2 rad/s.
+        """
         return from_wire(api.ControlStatus, _call(lambda: self._client.turn_left(speed, duration)))
 
-    def turn_right(self, speed: float = .2, duration: float = 1.0) -> api.ControlStatus:
+    def turn_right(self, speed: Annotated[float, _Ranged(0.0, 0.3)] = .2,
+                   duration: float = 1.0) -> api.ControlStatus:
+        """Start a right turn.
+
+        Args:
+            speed: 0 to 0.3 rad/s, inclusive. Default is 0.2 rad/s.
+        """
         return from_wire(api.ControlStatus, _call(lambda: self._client.turn_right(speed, duration)))
 
     def stop(self) -> api.ControlStatus:

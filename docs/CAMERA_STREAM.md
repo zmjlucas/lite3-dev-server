@@ -2,7 +2,13 @@
 
 The computer connects to the Linux perception host through SSH. The browser shows the camera stream through this connection. The Windows or macOS client needs Python 3.8 or later, OpenSSH (`ssh` and `scp`), and a browser. The camera commands do not send motion commands. Camera drivers, ROS and Bash run on the perception host.
 
-Run these commands from the repository root. All robot connection examples use these defaults:
+Install the package from a checkout. Run this command from the repository root:
+
+```bash
+python3 -m pip install --upgrade .
+```
+
+The package provides `lite3-launcher` and the Python SDK. All robot connection examples use these defaults:
 
 | Setting | Default |
 | --- | --- |
@@ -13,15 +19,20 @@ Run these commands from the repository root. All robot connection examples use t
 
 Use `ysc@192.168.1.103` for SSH. Enter `'` at SSH or sudo password prompts. The camera and control APIs are available without authentication on the trusted LAN.
 
-Examples below use `python3` for macOS/Linux. In Windows PowerShell, replace it with `py -3` or your installed `python` command. No local Bash or WSL is required. Confirm `Get-Command ssh, scp` succeeds; otherwise install **OpenSSH Client** in Windows Optional Features and reopen the terminal. See [Microsoft's instructions](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse).
+On Windows, install the package with `py -3 -m pip install --upgrade .`. Use PowerShell for the launcher commands. No local Bash or WSL is required. Confirm `Get-Command ssh, scp` succeeds; otherwise install **OpenSSH Client** in Windows Optional Features and reopen the terminal. See [Microsoft's instructions](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse).
 
 ```powershell
-py -3 src/launcher.py doctor ysc@192.168.1.103
-py -3 src/launcher.py deploy ysc@192.168.1.103
-py -3 src/launcher.py view ysc@192.168.1.103 --backend realsense
+lite3-launcher doctor ysc@192.168.1.103
+lite3-launcher deploy ysc@192.168.1.103
+lite3-launcher service restart ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103 --backend realsense
 ```
 
-Deployment refuses symbolic links in source paths and, on Windows, all reparse points including junctions. Use a normal local checkout if a redirected or cloud-managed folder is rejected. Capture files are read before SSH login and only allowlisted runtime assets are uploaded. The service also provides the [development control API and console](DEV_SERVER.md).
+If a detached server owns the port, stop it before restarting the boot service. See [Detached and foreground servers](#detached-and-foreground-servers).
+
+If the installed launcher is not on PATH, replace `lite3-launcher` with `py -3 -m lite3.tools.launcher` on Windows or `python3 -m lite3.tools.launcher` on macOS/Linux. Use the Python interpreter that installed the package.
+
+Deployment refuses symbolic links in the installed package paths and, on Windows, all reparse points including junctions. Use a normal local installation if a redirected or cloud-managed folder is rejected. Capture files are read before SSH login and only allowlisted runtime assets are uploaded. The service also provides the [development control API and console](DEV_SERVER.md).
 
 ## Connect to the robot
 
@@ -30,7 +41,7 @@ Deployment refuses symbolic links in source paths and, on Windows, all reparse p
 3. Check the camera interfaces on the perception host:
 
 ```bash
-python3 src/launcher.py doctor ysc@192.168.1.103
+lite3-launcher doctor ysc@192.168.1.103
 ```
 
 The `doctor` command summarizes the installed bundle, running service, RGB devices, UDP feedback and serial readiness, alongside system details and ROS environments. It works before deployment. Checks use filesystem metadata, visible process descriptors, query-only V4L2 discovery and the running service's passive `OPTIONS /api/diagnostics` snapshot. Legacy servers reject this method without entering their control status handlers. Existing camera capture, control ownership and serial sessions are preserved. Doctor leaves service lifecycle and device settings unchanged.
@@ -38,9 +49,9 @@ The `doctor` command summarizes the installed bundle, running service, RGB devic
 The report identifies the installed bundle by SHA-256 and compares it with the bundle fingerprint captured at server startup. `matches_running: false` indicates changed files on disk; schedule an explicit restart when ready to load them. An older server without passive diagnostics leaves the running version and feedback `unverified`. Each missing tool or inaccessible source of evidence is reported independently.
 
 ```bash
-python3 src/launcher.py doctor ysc@192.168.1.103 --remote-port 8080
+lite3-launcher doctor ysc@192.168.1.103 --remote-port 8080
 # Optional paths and account for checking a planned installation:
-python3 src/launcher.py doctor ysc@192.168.1.103 --service-user ysc \
+lite3-launcher doctor ysc@192.168.1.103 --service-user ysc \
   --arm-device /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0 --dog-state-port 43897
 ```
 
@@ -52,21 +63,22 @@ UDP conclusions distinguish `port_conflict`, `bind_failed`, `feedback_missing`, 
 
 On macOS, use the same commands with robot Wi-Fi alone or with robot Wi-Fi and a phone USB hotspot. The launcher selects the connection path. You do not need to add or remove `--jump` for these two network conditions.
 
-On Windows, the launcher uses your existing SSH configuration and system routes. With a phone hotspot and robot Wi-Fi connected together, select the robot gateway with `--jump` if the direct target route goes through the phone. Apply this option to all three commands:
+On Windows, the launcher uses your existing SSH configuration and system routes. With a phone hotspot and robot Wi-Fi connected together, select the robot gateway with `--jump` if the direct target route goes through the phone. Apply this option to each command:
 
 ```powershell
-py -3 src/launcher.py doctor ysc@192.168.1.103 --jump ysc@192.168.2.1
-py -3 src/launcher.py deploy ysc@192.168.1.103 --jump ysc@192.168.2.1
-py -3 src/launcher.py view ysc@192.168.1.103 --backend realsense --jump ysc@192.168.2.1
+lite3-launcher doctor ysc@192.168.1.103 --jump ysc@192.168.2.1
+lite3-launcher deploy ysc@192.168.1.103 --jump ysc@192.168.2.1
+lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
+lite3-launcher view ysc@192.168.1.103 --backend realsense --jump ysc@192.168.2.1
 ```
 
 The automatic selection details below apply to macOS only.
 
 ```bash
-python3 src/launcher.py doctor ysc@192.168.1.103
-python3 src/launcher.py view ysc@192.168.1.103
+lite3-launcher doctor ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103
 # Deploy only when you need the RealSense or V4L2 server described below.
-python3 src/launcher.py deploy ysc@192.168.1.103
+lite3-launcher deploy ysc@192.168.1.103
 ```
 
 The launcher uses macOS `route -n get` to read routes to the perception host and robot gateway. It uses `networksetup -listallhardwareports` to find Wi-Fi hardware interfaces. Selection does not depend on the phone model or USB interface number.
@@ -85,8 +97,8 @@ Automatic selection requires macOS and an explicit `192.168.1.*` IPv4 target. Au
 Use a manual option to select the robot gateway or a preferred wired interface:
 
 ```bash
-python3 src/launcher.py view ysc@192.168.1.103 --jump ysc@192.168.2.1
-python3 src/launcher.py view ysc@192.168.1.103 --direct
+lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1
+lite3-launcher view ysc@192.168.1.103 --direct
 ```
 
 The `--jump` and `--direct` options both bypass automatic selection. You cannot use them together. The `--direct` option adds no automatic jump but still uses proxies from the existing SSH configuration. The `--jump` option accepts one SSH alias, hostname, or SSH target such as `ysc@192.168.2.1`. It uses OpenSSH `-J` for SSH and SCP.
@@ -100,7 +112,7 @@ The launcher selects the route each time a command starts. After a USB or Wi-Fi 
 Use an active RGB image topic when one is available. The perception host must run a camera publisher node. Its ROS environment must contain `web_video_server`. The `view` command starts the preview service and forwards its port. The browser page lists the available image topics.
 
 ```bash
-python3 src/launcher.py view ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103
 ```
 
 If the host has multiple ROS environments, use `--ros-setup` to select the camera node's environment. For example, use `--ros-setup /opt/ros/melodic/setup.bash`. You can also select a workspace `setup.bash` that provides the required packages. The launcher uses `ROS_VERSION` to select ROS 1 or ROS 2. After you find the image topic, use `--topic /camera/image_topic` with its actual name.
@@ -122,13 +134,14 @@ Older environments, such as Melodic or Foxy, might have no candidate package. In
 You can read RGB frames directly when the camera is not in use. Python 3 on the perception host must import `pyrealsense2`, `numpy`, and `cv2`. The vendor manual states that the system image includes native librealsense. Use `doctor` to check whether the Python bindings are available.
 
 ```bash
-python3 src/launcher.py deploy ysc@192.168.1.103
-python3 src/launcher.py view ysc@192.168.1.103 --backend realsense
+lite3-launcher deploy ysc@192.168.1.103
+lite3-launcher service restart ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103 --backend realsense
 ```
 
-The `deploy` command uploads the server, control modules, fixed arm helper and viewer pages to `~/lite3-dev-server/` and its `web/` and `remote/` subdirectories on the perception host, then runs a remote installer to enable the [systemd boot service](#boot-service). It rejects symlinked source paths and does not copy unrelated files or Git-ignored content. Defaults are 640 x 480 pixels, 15 fps, and JPEG quality 70. Use `deploy --width`, `--height`, `--fps`, and `--quality` to save boot settings. If multiple RealSense cameras are connected, use `deploy --serial` to select one. Matching options on `view` apply only if it starts a new detached server.
+The `deploy` command uploads the `lite3` package to `~/lite3-dev-server/lite3/` on the perception host. Server modules, browser assets and remote helpers keep their package directories. A remote installer then enables the [systemd boot service](#boot-service). The restart starts the service with the deployed settings. If a detached server already owns the port, stop it before restarting the service; see [Detached and foreground servers](#detached-and-foreground-servers). Deployment rejects symlinked source paths and does not copy unrelated files or Git-ignored content. Defaults are 640 x 480 pixels, 15 fps, and JPEG quality 70. Use `deploy --width`, `--height`, `--fps`, and `--quality` to save boot settings. If multiple RealSense cameras are connected, use `deploy --serial` to select one. Matching options on `view` apply only if it starts a new detached server.
 
-The RealSense backend captures RGB and depth together, choosing a supported native depth resolution at the configured frame rate and aligning the result to RGB. To show a depth preview beside RGB, add `--depth`. The preview uses false colors; use the SDK's depth data for measurements. If the selected RGB configuration cannot run alongside depth and `--depth` is absent, the server logs the failure and keeps an RGB-only preview; named depth requests report that depth is unavailable.
+The RealSense backend captures RGB and depth together, choosing a supported native depth resolution at the configured frame rate and aligning the result to RGB. To show false-color depth beside RGB in `/snapshot.jpg` and `/stream.mjpg`, add `--depth` to `deploy` and restart the service. For a new detached server, add `--depth` to `view`. The observation console displays available depth samples separately without this option. Use the SDK's depth data for measurements. If the selected RGB configuration cannot run alongside depth and `--depth` is absent, the server logs the failure and keeps an RGB-only preview; named depth requests report that depth is unavailable.
 
 ### Read RGB through V4L2
 
@@ -144,20 +157,21 @@ Before you deploy the server, confirm these conditions:
 
 - The node provides RGB frames.
 - The device supports the selected resolution and frame rate.
-- No ROS camera node, vendor viewer, or other program uses the device.
+- Other camera applications have released the device. A service restart releases and reopens its own capture.
 
 If the camera already publishes ROS images, use the existing topic. Do not stop vendor services for a preview.
 
 From the client computer, run these commands in order:
 
 ```bash
-python3 src/launcher.py deploy ysc@192.168.1.103 --backend v4l2 --device /dev/video4
-python3 src/launcher.py view ysc@192.168.1.103 --backend v4l2 --device /dev/video4
+lite3-launcher deploy ysc@192.168.1.103 --backend v4l2 --device /dev/video4
+lite3-launcher service restart ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103 --backend v4l2 --device /dev/video4
 ```
 
 The launcher selects the connection path with the rules above. Set `--device` to a confirmed `/dev/videoN` or `/dev/v4l/by-id/name` path. Device numbers can change after a restart or a USB connection change. V4L2 mode provides RGB only. It does not support `--depth` or `--serial`.
 
-Use `--width`, `--height`, `--fps`, and `--quality` to request settings that the device supports. Check the actual image resolution and frame rate after the stream starts.
+Use `--width`, `--height`, `--fps`, and `--quality` to request settings that the device supports. Pass these options to `deploy` and restart the boot service. A new detached server uses the options passed to `view`. Check the actual image resolution and frame rate after the stream starts.
 
 ### Switch camera sources
 
@@ -183,7 +197,7 @@ The managed clients provide the same named frame call for each camera:
 import asyncio
 from io import BytesIO
 from PIL import Image  # Optional: pip install Pillow
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
@@ -223,7 +237,7 @@ Use the catalog to select a particular source:
 
 ```python
 import asyncio
-from lite3_dev_server import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient
 
 async def read_source(source_id):
     async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
@@ -239,7 +253,7 @@ Choose the source ID from the catalog for your application. Source IDs can chang
 
 ```python
 from pathlib import Path
-from lite3_dev_server import CameraClient, CameraFrameUnavailable
+from lite3.sdk import CameraClient, CameraFrameUnavailable
 
 camera = CameraClient("http://192.168.1.103:8080")
 health = camera.health()
@@ -275,7 +289,7 @@ except CameraFrameUnavailable as error:
 Source selection is a separate, explicit request:
 
 ```python
-from lite3_dev_server import CameraClientError
+from lite3.sdk import CameraClientError
 
 catalog = camera.sources()  # CameraSourceCatalog, containing CameraSource entries
 for source in catalog.sources:
@@ -296,8 +310,9 @@ def select_camera(source_id: str) -> None:
 The server prepares the wide-angle camera at `192.168.1.120` by default. Use `--wide-angle-host` to select another motion host. The decoder runs on the Linux perception host and needs OpenCV with the FFmpeg backend and RTSP capture timeout support. Keep the vendor publisher running on the motion host. The perception host reads its TCP RTSP stream on port 8554 at `/test`.
 
 ```bash
-python3 src/launcher.py deploy ysc@192.168.1.103 --backend realsense --wide-angle-host 192.168.1.120
-python3 src/launcher.py view ysc@192.168.1.103 --backend realsense --wide-angle-host 192.168.1.120
+lite3-launcher deploy ysc@192.168.1.103 --backend realsense --wide-angle-host 192.168.1.120
+lite3-launcher service restart ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103 --backend realsense --wide-angle-host 192.168.1.120
 ```
 
 The server starts with the configured local camera. Select **Lite3 wide-angle camera** from **Source**. The preview uses the vendor stream's resolution and frame rate and the server's JPEG quality. If the motion host or stream is unavailable, the source stays visible as unavailable. Use **Refresh** after the publisher recovers. If decoding fails after selection, check the connection or choose another source.
@@ -318,14 +333,14 @@ Use `view --existing-only` for a service whose lifecycle is managed separately, 
 
 ```bash
 # Open the observation console through the existing automatic SSH route.
-python3 src/launcher.py view ysc@192.168.1.103 --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --existing-only --console
 
 # Select a jump host and ports; stdout contains the URL for an SDK client.
-python3 src/launcher.py view ysc@192.168.1.103 --existing-only --url-only \
+lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
   --jump ysc@192.168.2.1 --local-port 18081 --remote-port 8081
 ```
 
-`--direct` uses the existing SSH configuration; `--jump` and automatic macOS routing work as usual. The launcher runs `ssh -N -T` with a loopback forward and verifies `/healthz` through it. Routing and authentication follow the SSH configuration; this mode uses a dedicated foreground connection so cleanup releases the forward. All remote service files, settings and processes remain under their existing management. The connection requires HTTP 200 or 503 with both `X-Lite3-Camera-Protocol: 1` and `X-Lite3-Dev-Protocol: 3`. A camera outage can return 503 while the console and control API remain usable. Redirects and incompatible protocol responses fail the check.
+`--direct` uses the existing SSH configuration; `--jump` and automatic macOS routing work as usual. The launcher runs `ssh -N -T` with a loopback forward and verifies `/healthz` through it. Routing and authentication follow the SSH configuration; this mode uses a dedicated foreground connection so cleanup releases the forward. All remote service files, settings and processes remain under their existing management. The connection requires HTTP 200 or 503 with both `X-Lite3-Camera-Protocol: 1` and `X-Lite3-Dev-Protocol: 5`. A camera outage can return 503 while the console and control API remain usable. Redirects and incompatible protocol responses fail the check.
 
 Connection setup and readiness have a 15-second timeout. Use `--wait-timeout 30` for a longer SSH login or service restart (valid range: 1–300 seconds). While the remote listener is unavailable, the launcher retries the HTTP check. Expiry or an SSH failure exits with a nonzero status and cleans up the local tunnel. A protocol mismatch fails immediately. Run the command again after resolving the reported problem.
 
@@ -347,15 +362,15 @@ For a stable V4L2 boot device, use the camera's confirmed RGB `/dev/v4l/by-id/NA
 
 ```bash
 # On the client; replace NAME with the host's actual RGB device link.
-python3 src/launcher.py deploy ysc@192.168.1.103 --backend v4l2 --device /dev/v4l/by-id/NAME
+lite3-launcher deploy ysc@192.168.1.103 --backend v4l2 --device /dev/v4l/by-id/NAME
 
 # On the client:
-python3 src/launcher.py service status ysc@192.168.1.103
-python3 src/launcher.py service logs ysc@192.168.1.103 --lines 100
-python3 src/launcher.py service restart ysc@192.168.1.103
+lite3-launcher service status ysc@192.168.1.103
+lite3-launcher service logs ysc@192.168.1.103 --lines 100
+lite3-launcher service restart ysc@192.168.1.103
 ```
 
-`service status` shows loaded/enabled/active state, the main PID, unit path, drop-ins and startup command for both unit names. It also reports TCP listeners and their process commands, plus the HTTP build and environment. `service logs` prints the latest 50 journal entries from the current boot across both units; change this with `--lines`. The host needs `systemctl`, `journalctl`, `ss` (iproute2), and `ps`. The commands use the existing SSH routing, `--jump` and `--direct`. Sudo uses the SSH terminal to read the journal and inspect all socket owners. On Windows, replace `python3` with `py -3`.
+`service status` shows loaded/enabled/active state, the main PID, unit path, drop-ins and startup command for both unit names. It also reports TCP listeners and their process commands, plus the HTTP build and environment. `service logs` prints the latest 50 journal entries from the current boot across both units; change this with `--lines`. The host needs `systemctl`, `journalctl`, `ss` (iproute2), and `ps`. The commands use the existing SSH routing, `--jump` and `--direct`. Sudo uses the SSH terminal to read the journal and inspect all socket owners.
 
 To use the service immediately, run `service restart`. It first checks for an active legacy unit and port conflicts, then requests a restart and waits up to 30 seconds for a fresh systemd process to own the port and serve `/api/status`. Set `--timeout SECONDS` to change the deadline. A service restart interrupts viewers and control sessions; existing pages reconnect at the same URL. For a non-default deployment port, supply the matching `--remote-port` to status and restart.
 
@@ -384,7 +399,14 @@ kill -TERM <PID>
 
 Use the PID and log filenames matching `--remote-port`. A manually launched server has no launcher PID file; stop it in its own terminal. After the process exits, run `deploy` if updating code, then start the service or run `view` again with the desired options. Reload browser pages after an update. Native `view` requires both current protocol headers and refuses to reuse or replace a listener that fails the check.
 
-For a foreground server, run `python3 ~/lite3-dev-server/server.py --source realsense` on the host. Add `--bind 127.0.0.1` to restrict it to SSH tunnel access, or bind to a particular LAN address. Its terminal owns the server lifetime; stopping it disconnects all viewers.
+For a foreground server, run these commands on the host:
+
+```bash
+cd ~/lite3-dev-server
+python3 -m lite3.server --source realsense
+```
+
+Add `--bind 127.0.0.1` to restrict access to an SSH tunnel, or bind to a particular LAN address. Its terminal owns the server lifetime; stopping it disconnects all viewers.
 
 ## Find faults
 
@@ -402,6 +424,6 @@ The observation console hides a frame when it becomes stale or unavailable. It r
 | V4L2 ignores requested settings or stops capture | OpenCV requests settings, but the device can select other values. Check the actual resolution and frame rate. After a capture failure, correct device conflicts or connection faults. Then refresh the camera list or restart the shared server. |
 | The local page returns HTTP 502 | Check whether the browser proxy intercepts `127.0.0.1`. The launcher's readiness check bypasses proxies. Use `curl --noproxy '*' http://127.0.0.1:18080/` to check the page. Alternatively, use `--no-proxy-server` only in a temporary Chrome test session. Keep the system proxy settings unchanged. |
 | The launcher reports missing or unsupported protocol headers | Check that the port belongs to this service. Stop it, deploy the current version, then run `view` again. |
-| Video is delayed or stops briefly | For RealSense or V4L2, restart the shared server with `--quality 55` or a lower supported resolution or frame rate. You can also repeat the test on the vendor's specified wired network. For both backends, `/healthz` shows whether the server received a recent frame. |
+| Video is delayed or stops briefly | For RealSense or V4L2, deploy with `--quality 55` or a lower supported resolution or frame rate, then restart the boot service. For a detached server, stop it and run `view` with the desired settings. You can also repeat the test on the vendor's specified wired network. For both backends, `/healthz` shows whether the server received a recent frame. |
 
 Offline checks cover the observation console and camera service. The redesigned console has not been checked with connected hardware. Distance calibration, USB unplug recovery, long-duration operation and video delay require separate tests.

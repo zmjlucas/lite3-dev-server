@@ -1,8 +1,15 @@
 """Typed dog records used by the SDK."""
 from dataclasses import dataclass
+import sys
 from typing import List, Literal, Optional
 
-from lite3.protocol.dog import (DogActionName, DogPhase, DogPostureName, Posture, SpeedLevel,
+if sys.version_info >= (3, 9):
+    from typing import Annotated
+else:
+    from typing_extensions import Annotated
+
+from ..limits import ValueRange as _Ranged
+from lite3.protocol.dog import (DogActionName, DogPhase, DogPostureName, Posture,
                                 VelocityAxis, VelocityLimit)
 
 
@@ -29,13 +36,6 @@ class VelocityLimits:
 
 
 @dataclass(frozen=True)
-class SpeedLevels:
-    low: float
-    medium: float
-    high: float
-
-
-@dataclass(frozen=True)
 class DogFeedback:
     observed: bool
     simulated: bool
@@ -59,7 +59,6 @@ class DogFeedback:
 
 @dataclass(frozen=True)
 class DogActionStatus:
-    speed_level: Optional[SpeedLevel]
     id: str
     name: DogActionName
     speed: float
@@ -71,7 +70,6 @@ class DogActionStatus:
 
 @dataclass(frozen=True)
 class DogSequenceActionStatus:
-    speed_level: Optional[SpeedLevel]
     id: str
     name: DogActionName
     speed: float
@@ -125,7 +123,6 @@ class DogAutonomousStatus:
 
 @dataclass(frozen=True)
 class DogCapabilities:
-    speed_levels: SpeedLevels
     actions: DogActionCapabilities
     max_duration: float
     max_sequence_actions: Optional[int] = None
@@ -133,7 +130,6 @@ class DogCapabilities:
 
 @dataclass(frozen=True)
 class DogStatus:
-    speed_level: SpeedLevel
     phase: DogPhase
     velocity: Velocity
     limits: VelocityLimits
@@ -154,8 +150,18 @@ class DogStatus:
 
 @dataclass(frozen=True)
 class VelocityParameters:
-    vx: float = 0.0
+    """Raw velocity parameters.
+
+    Args:
+        vx: Forward velocity from -1 to 1 m/s, inclusive.
+    """
+
+    vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0
     vy: float = 0.0
     yaw: float = 0.0
     ttl: float = 0.3
+
+    def __post_init__(self) -> None:
+        from .._validation import validate_velocity
+        validate_velocity(self.vx, self.vy, self.yaw, self.ttl)
 

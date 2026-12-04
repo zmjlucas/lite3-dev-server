@@ -52,7 +52,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, set `speed` in radians per second, for example `DogAction("turn_left", speed=0.2, duration=1.0)`. The duration must be in range of $[0, 10]$ seconds. Turn speed must be in range of $[0, 0.3]$ rad/s.
+Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, set `speed` in radians per second, for example `DogAction("turn_left", speed=0.2, duration=1.0)`. The duration must be in range of $(0, 10]$ seconds. Turn speed must be in range of $(0, 0.3]$ rad/s.
 
 ## Speed and mode
 
@@ -70,7 +70,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
 Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `False` for manual mode. The dog must be idle and have current, stationary feedback.
 
 !!! note "`commanded_unverified`"
-    Generally, when a command returns `commanded_unverified`, it means there are no available feedback for verifying whether the action succeeded or not. For `robot.set_autonomous`, it will always return `commanded_unverified`.
+    Generally, when a command returns `commanded_unverified`, it means that the command has been sent. However, there are no available feedback for verifying whether the action succeeded or not. For `robot.set_autonomous`, it will return `commanded_unverified` instead of `completed`.
 
 ## Action sequences
 

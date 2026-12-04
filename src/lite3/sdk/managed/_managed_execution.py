@@ -11,9 +11,9 @@ from ._managed_lease import _Lease
 from ._managed_sequence import _SequenceRunner
 from ._managed_step import _StepRunner
 from ._managed_types import (
-    ActionResult, ManagedAction, SequenceResult, SetSpeed, _Abort, _capabilities,
+    ActionResult, ManagedAction, SequenceResult, _Abort, _capabilities,
 )
-from lite3.protocol.wire import ControlStatus, SpeedLevel
+from lite3.protocol.wire import ControlStatus
 
 if TYPE_CHECKING:
     from ._managed import ManagedClient
@@ -102,7 +102,6 @@ class _Execution:
     def _execute(self) -> SequenceResult:
         steps = self.actions
         results: List[ActionResult] = []
-        expected_speed: Optional[SpeedLevel] = None
         try:
             state = self.request('status', _records.control_status)
             self.check()
@@ -111,13 +110,11 @@ class _Execution:
                 return self._sequences._execute_shared(steps, self, state)
             for action in steps:
                 self.check()
-                result, observed = self._steps._run_step(action, self, expected_speed)
+                result, observed = self._steps._run_step(action, self)
                 results.append(observed)
                 if result.phase != 'completed':
                     return SequenceResult(result.phase, tuple(results), result.reason, result.cleanup_error,
                                           _single_result=result)
-                if isinstance(action, SetSpeed):
-                    expected_speed = action.level
             return SequenceResult('completed', tuple(results))
         except _Abort as error:
             return SequenceResult(error.phase, tuple(results), error.reason)

@@ -62,6 +62,7 @@ def main():
     # All source checks use the declared Python 3.8 consumer contract.
     run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3/sdk'], cwd=ROOT)
     run([sys.executable, 'scripts/check_arm_range_types.py'], cwd=ROOT)
+    run([sys.executable, 'scripts/check_dog_range_types.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
          'src/lite3/server/control/application.py', 'src/lite3/server/control/service.py',
          'src/lite3/server/dog/transitions.py', 'src/lite3/server/arm/gateway.py'], cwd=ROOT)
@@ -114,6 +115,8 @@ def main():
              '--python-executable', python, 'sdk_typecheck.py'],
             cwd=consumer, env=environment_variables)
         run([sys.executable, ROOT / 'scripts' / 'check_arm_range_types.py', '--installed-python', python],
+            cwd=consumer, env=environment_variables)
+        run([sys.executable, ROOT / 'scripts' / 'check_dog_range_types.py', '--installed-python', python],
             cwd=consumer, env=environment_variables)
 
         expected = consumer / 'expected-build.json'

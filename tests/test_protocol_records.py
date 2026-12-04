@@ -21,16 +21,30 @@ from lite3.server.camera.controller import CaptureController
 
 
 class ProtocolRecordTests(unittest.TestCase):
+    def test_sdk_accepts_numeric_translation_speeds_and_rejects_invalid_inputs(self):
+        self.assertEqual(sdk.validate_dog_action('forward', speed=1.0).vx, 1.0)
+        self.assertEqual(sdk.validate_dog_action('backward', speed=.75).vx, -.75)
+        self.assertEqual(sdk.validate_dog_action('forward').vx, .1)
+        self.assertEqual(sdk.validate_dog_action('forward', speed=0.0).vx, 0.0)
+        for speed in (-.01, 1.01, float('nan'), float('inf'), True):
+            with self.subTest(speed=speed), self.assertRaises(ValueError):
+                sdk.DogAction('forward', speed=speed)
+        sdk.validate_velocity(vx=-1.0)
+        sdk.validate_velocity(vx=1.0)
+        with self.assertRaises(ValueError):
+            sdk.validate_velocity(vx=1.01)
+
     def test_server_speed_capabilities_match_sdk_translation_validation(self):
         service = ControlService(dog_host='127.0.0.1')
         self.addCleanup(service.close)
         status = _records.from_wire(api.ControlStatus, _records.control_status(service.status()))
         capabilities = status.dog.capabilities
         self.assertEqual(sdk.validate_dog_action('forward').vx, .1)
-        self.assertEqual(sdk.validate_dog_action('backward', capabilities=capabilities,
-                                                 limits=status.dog.limits, speed_level='medium').vx, -.15)
-        self.assertEqual(sdk.validate_dog_action('forward', capabilities=capabilities,
-                                                 limits=status.dog.limits, speed_level='high').vx, .2)
+        self.assertEqual(capabilities.actions.forward.max_speed, 1.)
+        self.assertEqual(sdk.validate_dog_action('backward', speed=.75, capabilities=capabilities,
+                                                 limits=status.dog.limits).vx, -.75)
+        self.assertEqual(sdk.validate_dog_action('forward', speed=1., capabilities=capabilities,
+                                                 limits=status.dog.limits).vx, 1.)
         tighter = api.VelocityLimits(vx=.05, vy=.1, yaw=.3, ttl=.5)
         with self.assertRaises(ValueError):
             sdk.validate_dog_action('forward', capabilities=capabilities, limits=tighter)
@@ -287,7 +301,7 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_low_level_request_types_are_no_longer_public(self):
         for name in ('AcquireRequest', 'LeaseRequest', 'MotionRequest', 'StopRequest', 'ResetRequest',
-                     'VelocityRequest', 'DogActionRequest', 'SetSpeedRequest', 'DogActionStatusRequest',
+                     'VelocityRequest', 'DogActionRequest', 'DogActionStatusRequest',
                      'ArmJogRequest', 'ArmOperationRequest', 'ArmActionRequest'):
             with self.subTest(name=name):
                 self.assertFalse(hasattr(sdk, name))

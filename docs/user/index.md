@@ -89,7 +89,7 @@ targets = ArmTargets(
     wrist = Deg(0),
     hand = Deg(0),
 )
-elbow_delta = Deg(5)  # Enter a safe change.
+elbow_delta = Deg(0)  # Enter a safe change.
 
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080") as robot:

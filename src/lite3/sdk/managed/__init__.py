@@ -9,6 +9,5 @@ from .._public_types import ManagedAction as ManagedAction
 from .._public_types import ManagedPhase as ManagedPhase
 from .._public_types import SequencePolicy as SequencePolicy
 from .._public_types import SequenceResult as SequenceResult
-from .._public_types import SetSpeed as SetSpeed
 from .client import ManagedClient as ManagedClient
 from .async_client import AsyncManagedClient as AsyncManagedClient

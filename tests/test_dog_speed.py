@@ -1,4 +1,4 @@
-"""Gear-selected movement exercises real guards and wire bytes without a robot."""
+"""Dog speed tests exercise real guards and wire bytes without a robot."""
 import struct
 import unittest
 from unittest.mock import patch
@@ -31,9 +31,6 @@ class DogSpeedTests(unittest.TestCase):
     def ready(self):
         prepare_dog(self.service, self.clock, self.lease)
         self.sink.packets.clear()
-
-    def select(self, level, seq=2):
-        return self.service.dispatch('dog/set-speed', {'lease': self.lease, 'seq': seq, 'level': level})
 
     def move(self, name='forward', **extra):
         body = dict(lease=self.lease, seq=3, name=name, duration=1.0)
@@ -149,15 +146,13 @@ class DogSpeedTests(unittest.TestCase):
                 self.assertEqual(caught.exception.code, 'conflict')
 
 
-    def test_all_levels_send_the_advertised_autonomous_velocity(self):
-        for level, speed in (('low', .1), ('medium', .15), ('high', .2)):
-            with self.subTest(level=level):
+    def test_requested_speeds_use_the_advertised_autonomous_limit(self):
+        for speed in (.1, .15, 1.):
+            with self.subTest(speed=speed):
                 self.ready()
-                self.select(level)
-                state = self.move()
+                state = self.move(speed=speed)
                 self.assertEqual(state['dog']['action']['speed'], speed)
-                self.assertEqual(state['dog']['action']['speed_level'], level)
-                self.assertEqual(state['dog']['capabilities']['speed_levels'][level], speed)
+                self.assertEqual(state['dog']['capabilities']['actions']['forward']['max_speed'], 1.)
                 self.service._tick()
                 self.assertEqual([(p[0], p[1]) for p in self.nonzero()], [(0x0140, speed)])
                 self.assertLessEqual(self.service.status()['dog']['action']['remaining_s'], 1.0)
@@ -169,7 +164,6 @@ class DogSpeedTests(unittest.TestCase):
 
     def test_translation_rejects_a_tighter_autonomous_velocity_limit(self):
         self.ready()
-        self.select('low')
         with patch.dict(transitions.LIMITS, {'vx': .05}):
             with self.assertRaises(control.ControlError) as caught:
                 self.move()
@@ -180,10 +174,9 @@ class DogSpeedTests(unittest.TestCase):
 
     def test_backward_signed_axis_and_fault_clear_both_transports(self):
         self.ready()
-        self.select('high')
-        self.move('backward')
+        self.move('backward', speed=1.)
         self.service._tick()
-        self.assertTrue(any(p[0:2] == (0x0140, -.2) for p in self.nonzero()))
+        self.assertTrue(any(p[0:2] == (0x0140, -1.) for p in self.nonzero()))
         self.sink.packets.clear()
         self.sink.fail_codes.add(0x21010130)
         self.tick(.051, gait=4, motion=1)  # wrong gait aborts before next nonzero

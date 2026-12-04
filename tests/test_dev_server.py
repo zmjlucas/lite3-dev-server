@@ -92,8 +92,8 @@ class DevHttpTests(unittest.TestCase):
 
         with patch('lite3.sdk._client.build_opener', return_value=SimpleNamespace(open=respond)):
             status = DevClient('http://127.0.0.1:8080').status()
-        self.assertEqual((status.dog.capabilities.speed_levels.low,
-                          status.dog.capabilities.speed_levels.high), (.1, .2))
+        self.assertEqual(status.dog.capabilities.actions.forward.max_speed, 1.0)
+        self.assertEqual(status.dog.limits.vx, 1.0)
 
     def test_browser_entry_points_serve_one_observation_console(self):
         home_status, home = self.get('/')

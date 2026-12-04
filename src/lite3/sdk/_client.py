@@ -25,7 +25,7 @@ from lite3.protocol.wire import (
     ArmOperation, ArmOperationRequest,
     ControlStatus, DogActionName, DogActionStatus, DogActionStatusRequest, LeaseRequest,
     MotionOperation, PreflightResult, PROTOCOL_HEADER, PROTOCOL_VERSION, ResetRequest,
-    SpeedLevel, StopRequest, TargetTransport,
+    StopRequest, TargetTransport,
 )
 from ._preflight import check_preflight
 from ._validation import _validate_parameters, validate_dog_action
@@ -272,8 +272,7 @@ class DevClient:
             if epoch != self._epoch or self._lease is None:
                 raise DevClientError('Control operation was superseded by a session change')
             lease = self._lease
-        gear_operation = action in ('dog/set-speed', 'dog/action')
-        if motion and (self._target is not None or gear_operation):
+        if motion and (self._target is not None or action == 'dog/action'):
             status = self._request('status', _records.control_status, epoch=epoch)
             if self._target is None:
                 try:
@@ -301,8 +300,6 @@ class DevClient:
             if sequence is not None:
                 self._sequence = sequence
         result = self._request(action, _records.control_status, body, epoch)
-        if action == 'dog/set-speed' and result['dog']['speed_level'] != body.get('level', 'low'):
-            raise DevClientError('set_speed submission did not acknowledge the requested speed level')
         with self._lock:
             if epoch != self._epoch:
                 raise DevClientError('Control operation was superseded by a session change')
@@ -430,13 +427,9 @@ class DevClient:
         """Submit m/s, m/s, rad/s for at most ttl seconds; no automatic renewal."""
         return self._owned('dog/velocity', {'vx': vx, 'vy': vy, 'yaw': yaw, 'ttl': ttl}, motion=True)
 
-    def set_speed(self, level: SpeedLevel = 'low') -> ControlStatus:
-        """Select the velocity level for subsequent translations."""
-        return self._owned('dog/set-speed', {'level': level}, motion=True)
-
     def dog_action(self, name: DogActionName, speed: Optional[float] = None,
                    duration: float = 1.0) -> ControlStatus:
-        """Start a translation at the selected level or a turn (default .2 rad/s)."""
+        """Start a translation or turn with its requested speed."""
         try:
             validate_dog_action(name, speed, duration)
         except ValueError as error:
@@ -459,13 +452,13 @@ class DevClient:
         body: DogActionStatusRequest = {'id': action_id}
         return self._request('dog/action/status', validate, body, forget_on_error=False)
 
-    def forward(self, duration: float = 1.0) -> ControlStatus:
-        """Start forward motion using the selected speed level."""
-        return self.dog_action('forward', duration=duration)
+    def forward(self, duration: float = 1.0, *, speed: float = 0.1) -> ControlStatus:
+        """Start forward motion at 0 to 1 m/s."""
+        return self.dog_action('forward', speed=speed, duration=duration)
 
-    def backward(self, duration: float = 1.0) -> ControlStatus:
-        """Start backward motion using the selected speed level."""
-        return self.dog_action('backward', duration=duration)
+    def backward(self, duration: float = 1.0, *, speed: float = 0.1) -> ControlStatus:
+        """Start backward motion at 0 to 1 m/s."""
+        return self.dog_action('backward', speed=speed, duration=duration)
 
     def turn_left(self, speed: float = 0.2, duration: float = 1.0) -> ControlStatus:
         """Start a left turn at positive speed (rad/s), at most 0.3 rad/s."""

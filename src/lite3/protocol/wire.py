@@ -20,7 +20,6 @@ from .camera import CameraSource as CameraSource
 from .camera import CameraSourceCatalog as CameraSourceCatalog
 from .camera import CameraHealth as CameraHealth
 from .dog import DogPhase as DogPhase
-from .dog import SpeedLevel as SpeedLevel
 from .dog import DogActionName as DogActionName
 from .dog import DogPostureName as DogPostureName
 from .dog import Posture as Posture
@@ -38,7 +37,6 @@ from .dog import DogCapabilities as DogCapabilities
 from .dog import DogStatus as DogStatus
 from .dog import VelocityRequest as VelocityRequest
 from .dog import DogActionRequest as DogActionRequest
-from .dog import SetSpeedRequest as SetSpeedRequest
 from .dog import DogActionStatusRequest as DogActionStatusRequest
 from .arm import ArmJoint as ArmJoint
 from .arm import ArmFeedbackJoint as ArmFeedbackJoint

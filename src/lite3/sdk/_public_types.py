@@ -17,7 +17,6 @@ from .limits import ValueRange as _Ranged
 
 DogAction = _managed.DogAction
 DogPosture = _managed.DogPosture
-SetSpeed = _managed.SetSpeed
 LeasePolicy = _managed.LeasePolicy
 SequencePolicy = _managed.SequencePolicy
 ManagedPhase = _managed.ManagedPhase
@@ -89,8 +88,8 @@ class ArmAction:
         _wire_action(self)
 
 
-ManagedAction = Union[DogAction, DogPosture, SetSpeed, ArmJog, ArmAction]
-MotionParameters = Union[DogAction, SetSpeed, ArmJog, ArmAction, api.VelocityParameters]
+ManagedAction = Union[DogAction, DogPosture, ArmJog, ArmAction]
+MotionParameters = Union[DogAction, ArmJog, ArmAction, api.VelocityParameters]
 
 
 @dataclass(frozen=True)
@@ -120,7 +119,7 @@ def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
         return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration, action.tolerance)
     if isinstance(action, ArmAction):
         return _managed.ArmAction(targets_to_wire(action.targets), action.duration, action.speed, action.acceleration, action.tolerance)
-    if isinstance(action, (DogAction, DogPosture, SetSpeed)):
+    if isinstance(action, (DogAction, DogPosture)):
         return action
     raise ValueError('Expected a managed action dataclass')
 
@@ -132,6 +131,6 @@ def _parameters(value: Optional[MotionParameters]) -> Optional[Any]:
         return _managed._arm_parameters(cast(Any, _wire_action(value)))
     if isinstance(value, DogAction):
         return dog_action_parameters(value.name, value.speed, value.duration)
-    if isinstance(value, (SetSpeed, api.VelocityParameters)):
+    if isinstance(value, api.VelocityParameters):
         return to_wire(value)
     raise TypeError('parameters must be a motion parameter dataclass')
