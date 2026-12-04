@@ -1,9 +1,9 @@
 """Run the core tests within a five-second process budget."""
-from contextlib import ExitStack
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 
@@ -33,51 +33,62 @@ def partition(suite, worker):
 
 def main():
     if sys.argv[1:2] == ['--worker']:
-        if len(sys.argv) > 3 or (len(sys.argv) == 3 and sys.argv[2] not in map(str, range(WORKER_COUNT))):
+        if len(sys.argv) < 5 or sys.argv[2] not in map(str, range(WORKER_COUNT)) or not sys.argv[3].isdigit():
             print('FAIL: invalid core test worker', flush=True)
             return 1
         sys.path.insert(0, str(ROOT))
         sys.path.insert(0, str(ROOT / 'src'))
-        suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'))
+        sys.path.insert(0, str(ROOT / 'tests'))
+        suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[4:])
         count = suite.countTestCases()
-        if count != TEST_COUNT:
-            print('FAIL: expected {} core tests, found {}'.format(TEST_COUNT, count), flush=True)
+        expected = int(sys.argv[3])
+        if count != expected:
+            print('FAIL: expected {} worker tests, found {}'.format(expected, count), flush=True)
             return 1
-        if len(sys.argv) == 3:
-            suite = unittest.TestSuite(partition(suite, int(sys.argv[2])))
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         if result.skipped:
             print('FAIL: core tests must run without skips', flush=True)
         return int(not result.wasSuccessful() or not result.testsRun or bool(result.skipped)
                    or bool(result.expectedFailures))
 
-    started = time.monotonic()
-    with ExitStack() as stack:
-        outputs = [stack.enter_context(tempfile.TemporaryFile(mode='w+t', encoding='utf-8'))
-                   for _ in range(WORKER_COUNT)]
-        workers = [subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(index)],
-                                    cwd=str(ROOT), stdout=output, stderr=subprocess.STDOUT)
-                   for index, output in enumerate(outputs)]
-        timed_out = False
-        try:
-            for worker in workers:
-                worker.wait(timeout=max(0, TIME_LIMIT - (time.monotonic() - started)))
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            for worker in workers:
-                if worker.poll() is None:
-                    worker.kill()
-            for worker in workers:
-                worker.wait()
-        for output in outputs:
-            output.seek(0)
-            sys.stdout.write(output.read())
-        if timed_out:
-            print('FAIL: core tests exceeded {:.1f}s'.format(TIME_LIMIT), flush=True)
+    if sys.argv[1:] == ['--coordinator']:
+        sys.path.insert(0, str(ROOT))
+        sys.path.insert(0, str(ROOT / 'src'))
+        loader = unittest.TestLoader()
+        suite = loader.discover(str(ROOT / 'tests'))
+        if loader.errors:
+            print('\n'.join(loader.errors), flush=True)
             return 1
+        count = suite.countTestCases()
+        if count != TEST_COUNT:
+            print('FAIL: expected {} core tests, found {}'.format(TEST_COUNT, count), flush=True)
+            return 1
+        shards = [list(partition(suite, worker)) for worker in range(WORKER_COUNT)]
+        workers = [subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--worker',
+                                     str(index), str(len(shards[index]))] +
+                                    sorted({test.__class__.__module__ for test in shards[index]}),
+                                    cwd=str(ROOT)) for index in range(WORKER_COUNT)]
+        for worker in workers:
+            worker.wait()
+        return int(any(worker.returncode for worker in workers))
+
+    started = time.monotonic()
+    worker = subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--coordinator'],
+                              cwd=str(ROOT), start_new_session=os.name != 'nt')
+    try:
+        code = worker.wait(timeout=max(0, TIME_LIMIT - (time.monotonic() - started)))
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/PID', str(worker.pid), '/T', '/F'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        else:
+            os.killpg(worker.pid, signal.SIGKILL)
+        worker.wait(timeout=2)
+        print('FAIL: core tests interrupted or exceeded {:.1f}s'.format(TIME_LIMIT), flush=True)
+        return 1
     elapsed = time.monotonic() - started
     print('Core test process: {:.3f}s / {:.1f}s'.format(elapsed, TIME_LIMIT), flush=True)
-    return int(any(worker.returncode for worker in workers) or elapsed >= TIME_LIMIT)
+    return int(code != 0 or elapsed >= TIME_LIMIT)
 
 
 if __name__ == '__main__':

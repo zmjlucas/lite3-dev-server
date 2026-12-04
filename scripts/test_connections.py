@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TIME_LIMIT = 5.0
-SHARD_COUNT = 5
+SHARD_COUNT = 3
 
 
 def partition(suite, shard):
@@ -23,7 +23,7 @@ def partition(suite, shard):
         if isinstance(item, unittest.TestSuite):
             pending.extend(reversed(list(item)))
         else:
-            if index % SHARD_COUNT == shard:
+            if (index + index // SHARD_COUNT) % SHARD_COUNT == shard:
                 yield item
             index += 1
 

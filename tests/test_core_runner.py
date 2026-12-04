@@ -19,7 +19,7 @@ class CoreRunnerTests(unittest.TestCase):
     def test_connection_partition_keeps_each_test_once(self):
         cases = [type('Connection{}'.format(index), (unittest.TestCase,), {})() for index in range(11)]
         suite = unittest.TestSuite([unittest.TestSuite(cases[:4]), unittest.TestSuite(cases[4:])])
-        workers = [list(test_connections.partition(suite, worker)) for worker in range(5)]
+        workers = [list(test_connections.partition(suite, worker)) for worker in range(3)]
         self.assertTrue(all(workers))
         self.assertCountEqual([item for worker in workers for item in worker], cases)
 
