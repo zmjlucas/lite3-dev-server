@@ -124,6 +124,18 @@ def format_launcher_line(line, stream):
     return level_prefix('info', stream) + ' ' + line
 
 
+def write_launcher_output(text, previous=''):
+    """Keep line feeds at the left margin when SSH puts the terminal in raw mode."""
+    if '\n' in text and os.name == 'posix' and sys.stdout.isatty():
+        import termios
+        flags = termios.tcgetattr(sys.stdout.fileno())[1]
+        if not (flags & termios.OPOST and flags & termios.ONLCR):
+            text = text.replace('\n', '\r\n')
+            if previous == '\r' and text.startswith('\r\n'):
+                text = text[1:]
+    sys.stdout.write(text)
+
+
 def stream_launcher(command, env, verbose=False):
     """Show child output immediately and capture the deployed build identifier."""
     if verbose:
@@ -146,11 +158,11 @@ def stream_launcher(command, env, verbose=False):
                 if index < len(parts) - 1:
                     line = pending.rstrip('\r')
                     if emitted:
-                        sys.stdout.write('\n')
+                        write_launcher_output('\n', pending[-1:])
                     else:
                         formatted = format_launcher_line(line, sys.stdout) if line else ''
                         if formatted is not None:
-                            sys.stdout.write(formatted + '\n')
+                            write_launcher_output(formatted + '\n')
                     match = re.fullmatch(r'Deployed build: (sha256:[0-9a-f]{64})', line)
                     if match:
                         build = match.group(1)
@@ -164,11 +176,11 @@ def stream_launcher(command, env, verbose=False):
                 break
         if pending:
             if emitted:
-                sys.stdout.write('\n')
+                write_launcher_output('\n', pending[-1:])
             else:
                 formatted = format_launcher_line(pending.rstrip('\r'), sys.stdout)
                 if formatted is not None:
-                    sys.stdout.write(formatted + '\n')
+                    write_launcher_output(formatted + '\n')
             sys.stdout.flush()
         returncode = process.wait()
     except BaseException:
