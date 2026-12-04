@@ -24,13 +24,18 @@ Controller feedback angles can be different from command coordinates. Find safe 
 | `base` target | $[−180^{\circ}, 180^{\circ}]$ |
 | `shoulder`, `elbow`, `wrist` targets | $[−90^{\circ}, 90^{\circ}]$ |
 | `hand` target | $[−45^{\circ}, 45^{\circ}]$ |
-| Speed | $[0^{\circ}/\mathrm{s}, 360^{\circ}/\mathrm{s}]$ |
+| Speed | $(0^{\circ}/\mathrm{s}, 360^{\circ}/\mathrm{s})$ |
 
 An invalid target or speed rejects the whole request. A jog is checked against its resulting target, using the last target the service submitted. Reported feedback remains available even when it lies outside the command ranges.
 
+!!! warning "Speed limit compatibility"
+    Arm commands now reject speeds of 0°/s and 360°/s. In radians, use a speed greater than 0 and less than $2\pi$ rad/s. Update existing commands that use either endpoint. Zero-degree joint targets remain valid.
+
+When speed is omitted, a jog uses 1°/s. The first action uses 10°/s, and later actions use a planned speed up to 359°/s.
+
 ### Static checking
 
-`ArmTargets` fields and arm speed parameters carry `typing.Annotated` range metadata. The SDK also includes an optional mypy plugin that checks literal `Deg(...)` and `Rad(...)` values and simple literal arithmetic. Install mypy and add this to your project's `mypy.ini`:
+`ArmTargets` fields and arm speed parameters carry `typing.Annotated` range metadata. The metadata marks each endpoint as inclusive or exclusive. The SDK also includes an optional mypy plugin that checks literal `Deg(...)` and `Rad(...)` values and simple literal arithmetic. Install mypy and add this to your project's `mypy.ini`:
 
 ```ini
 [mypy]
