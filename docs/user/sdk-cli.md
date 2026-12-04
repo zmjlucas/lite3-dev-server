@@ -62,6 +62,17 @@ Use this fragment inside an `async with AsyncManagedClient(...)` block after you
 !!! caution "Read uncertain results"
     Examine `timed_out`, `unknown`, and `commanded_unverified` results. A cleanup error can also make the outcome uncertain. Examine the robot and available result data before a new action.
 
+## Arm tolerance settings
+
+Arm completion tolerance starts at `Deg(5)`. Import these functions from `lite3.sdk` to read or change the default:
+
+| Function | Use |
+| --- | --- |
+| `get_default_tolerance()` | Read the current process's default as a `Deg` or `Rad` value. |
+| `set_default_tolerance(value)` | Set a finite, nonnegative angle for new action objects and later direct client calls. |
+
+Existing action objects keep their tolerance. An explicit `tolerance=` argument takes precedence. See [Set completion tolerance](arm.md#set-completion-tolerance) for examples and the scope of the setting.
+
 ## Read state during an action
 
 Observation methods do not take a control lease. They can run while an action is active. This example reads dog and arm state:
@@ -100,6 +111,8 @@ lite3-control --url http://192.168.1.103:8080 --transport real dog forward --dur
     The last command can move the robot. Read [Before motion](dog.md#before-motion) first. Make sure a physical stop works without the service.
 
 The command prints JSON to standard output. Diagnostics go to standard error. Run `lite3-control --help` for more commands. You can also run the CLI with `python -m lite3.sdk`.
+
+For `arm action` and `arm jog`, `--tolerance` uses the unit selected by `--unit deg` or `--unit rad`. For example, `--unit deg --tolerance 2` selects a 2° tolerance. An omitted `--tolerance` uses 5° with either unit setting. See [R5 arm control](arm.md#before-hardware-motion) before sending arm commands.
 
 ## Errors and logs
 

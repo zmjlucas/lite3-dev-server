@@ -20,6 +20,12 @@ lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
 !!! caution "After a restart"
     The service clears its saved arm targets. Supply all five targets in the next arm action before a jog.
 
+### Invalid service working directory
+
+An earlier deployment could write a quoted `WorkingDirectory` path that systemd rejects. The service then reports `LoadState=bad-setting`, and its logs include `WorkingDirectory= path is not absolute`.
+
+Use a package build that includes the service-unit fix. Repeat `lite3-launcher deploy` with your existing camera and control options to generate the corrected unit. Make sure the robot is idle, then use the service restart command above. See [How to install](index.md#how-to-install) for deployment commands.
+
 ## Connection faults
 
 | Symptom | Action |

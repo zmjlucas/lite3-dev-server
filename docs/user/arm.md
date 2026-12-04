@@ -66,12 +66,40 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and acceleration in one action must use the same unit. Tolerance can use either unit and defaults to one degree. Feedback fields that end in `_deg` use degrees.
+Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and acceleration in one action must use the same unit. Tolerance can use either unit independently. Feedback fields that end in `_deg` use degrees.
 
 !!! note "Angle warnings"
     `Deg(0)` and `Deg(0.0)` do not trigger a warning. A nonzero degree value with magnitude below $\frac{\pi}{4}$, such as `Deg(0.5)`, or a radian value with magnitude above $4\pi$ triggers a `UserWarning`. Check that the unit is correct. The warning does not reject the action.
 
 After the first complete target, omitted joints keep their last submitted target. The requested duration is a minimum; speed and acceleration can make the planned duration longer.
+
+## Set completion tolerance
+
+Tolerance is the allowed difference between a requested target and its controller-reported angle during the completion check. The default is `Deg(5)`. The tolerance changes this check; commanded targets keep their specified values.
+
+Use `set_default_tolerance()` to change the default for your Python process. Use `get_default_tolerance()` to read it:
+
+```python
+from lite3.sdk import Deg, get_default_tolerance, set_default_tolerance
+
+set_default_tolerance(Deg(3))
+print(get_default_tolerance())  # Deg(value=3)
+```
+
+The value must be a finite, nonnegative `Deg(...)` or `Rad(...)`. Call `set_default_tolerance(Deg(5))` to restore the initial default.
+
+`ArmAction` and `ArmJog` store the current default when you create them. Both managed clients use that stored value. Existing action objects retain their tolerance when you change the default. `DevClient.arm_action()` and `DevClient.arm_jog()` use the current default when called with an omitted or `None` tolerance.
+
+To select a tolerance for one action, supply `tolerance=`. This value takes precedence over the global default:
+
+```python
+from lite3.sdk import ArmJog, Deg
+
+action = ArmJog("elbow", delta=Deg(1), speed=Deg(1), tolerance=Deg(1))
+```
+
+!!! note "Setting scope"
+    The setting applies to all SDK clients in the current Python process. A new process starts with `Deg(5)`. Each separately launched CLI command uses 5° unless you supply `--tolerance`. HTTP requests that omit `tolerance` use the server's 5° default.
 
 ## Move one joint
 
