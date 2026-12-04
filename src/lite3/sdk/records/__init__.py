@@ -32,6 +32,7 @@ from .dog import DogAutonomousStatus as DogAutonomousStatus
 from .dog import DogCrawlStatus as DogCrawlStatus
 from .dog import DogCapabilities as DogCapabilities
 from .dog import DogStatus as DogStatus
+from .dog import SpeakerStatus as SpeakerStatus
 from .dog import VelocityParameters as VelocityParameters
 from lite3.protocol.dog import DogActionName as DogActionName
 from lite3.protocol.dog import DogPhase as DogPhase

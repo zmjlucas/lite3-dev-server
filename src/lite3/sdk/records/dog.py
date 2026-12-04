@@ -14,6 +14,12 @@ from lite3.protocol.dog import (DogActionName, DogPhase, DogPostureName, Posture
 
 
 @dataclass(frozen=True)
+class SpeakerStatus:
+    enabled: Optional[bool]
+    age_s: Optional[float]
+
+
+@dataclass(frozen=True)
 class Velocity:
     vx: float
     vy: float

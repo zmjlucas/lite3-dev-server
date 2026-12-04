@@ -66,7 +66,7 @@ def _filter(candidate, host, port):
     """Install classic BPF on IP packets, with offsets relative to the IP header.
 
     See https://docs.kernel.org/networking/filter.html for sock_fprog ABI.
-    Jump offsets below target the final reject instruction (index 12).
+    Jump offsets below target the final reject instruction (index 13).
     """
     class BpfInstruction(ctypes.Structure):
         _fields_ = [('code', ctypes.c_ushort), ('jt', ctypes.c_ubyte),
@@ -78,16 +78,17 @@ def _filter(candidate, host, port):
     source = struct.unpack('!I', socket.inet_aton(host))[0]
     instructions = (
         (0x30, 0, 0, 9),           # ld byte IP protocol
-        (0x15, 0, 10, 17),         # UDP
+        (0x15, 0, 11, 17),         # UDP
         (0x20, 0, 0, 12),          # ld word source address
-        (0x15, 0, 8, source),
+        (0x15, 0, 9, source),
         (0x28, 0, 0, 6),           # ld half fragment flags/offset
-        (0x45, 6, 0, 0xbfff),      # reject reserved/MF/offset; permit DF
+        (0x45, 7, 0, 0xbfff),      # reject reserved/MF/offset; permit DF
         (0xb1, 0, 0, 0),           # X = 4 * IP header length
         (0x48, 0, 0, 2),           # ld half [X + UDP destination port]
-        (0x15, 0, 3, port),
+        (0x15, 0, 4, port),
         (0x40, 0, 0, 8),           # ld word [X + UDP payload code]
-        (0x15, 0, 1, 0x01090000),   # little-endian vendor 0x0901
+        (0x15, 1, 0, 0x01090000),   # little-endian vendor 0x0901
+        (0x15, 0, 1, 0x080f0511),   # little-endian vendor 0x11050f08
         (0x06, 0, 0, 0xffff),      # accept
         (0x06, 0, 0, 0),           # reject
     )

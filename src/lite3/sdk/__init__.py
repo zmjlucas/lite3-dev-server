@@ -18,7 +18,7 @@ from .api import (
     DogActionCapabilities, DogFeedback, DogPhase, DogPostureName, DogPostureStatus, DogSequenceActionStatus,
     DogSequenceStatus, Posture, DogStatus, Environment, ErrorResponse, EulerAngles, MotionOperation,
     ObservedArmState, PreflightReason, PreflightResult, PROTOCOL_HEADER,
-    PROTOCOL_VERSION, TargetTransport,
+    PROTOCOL_VERSION, SpeakerStatus, TargetTransport,
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
 from .managed import AsyncManagedClient, ManagedClient
@@ -54,7 +54,7 @@ __all__ = [
     'Environment', 'ErrorResponse', 'EulerAngles', 'LeasePolicy', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
-    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult',
+    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
     'validate_arm_jog', 'validate_dog_action',

@@ -13,8 +13,10 @@ if TYPE_CHECKING:
         AcquireResponse, ArmGatewayReconnect, ArmOperation, ArmReconnectResponse, ArmState,
         ControlStatus, DogActionStatus, ObservedArmState, UnobservedArmState,
     )
+    from lite3.protocol.speaker import SpeakerSent, SpeakerStatus
 
-    ControlResult = Union[AcquireResponse, ControlStatus, ArmState, ArmReconnectResponse, ArmOperation, DogActionStatus]
+    ControlResult = Union[AcquireResponse, ControlStatus, ArmState, ArmReconnectResponse,
+                          ArmOperation, DogActionStatus, SpeakerSent, SpeakerStatus]
 
 
 class ControlApplication:
@@ -67,6 +69,22 @@ class ControlApplication:
     def dispatch(self, action: str, body: 'Any') -> 'ControlResult':
         if not isinstance(body, dict):
             raise ControlError("invalid_request", "Expected a JSON object")
+        if action in ('speaker/status', 'speaker/set', 'speaker/query'):
+            expected = {'enabled'} if action == 'speaker/set' else set()
+            if set(body) != expected:
+                raise ControlError('invalid_request', 'Unexpected or missing request fields')
+            if action == 'speaker/status':
+                return self.control.speaker.status()
+            try:
+                if action == 'speaker/set':
+                    self.control.speaker.set_enabled(body['enabled'])
+                else:
+                    self.control.speaker.query()
+            except ValueError as error:
+                raise ControlError('invalid_request', str(error)) from None
+            except (OSError, RuntimeError) as error:
+                raise ControlError('unavailable', str(error)) from None
+            return {'sent': True}
         if action not in ("arm/state", "arm/reconnect"):
             result = self.control.dispatch(action, body)
             if "status" in result:

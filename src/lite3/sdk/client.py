@@ -54,6 +54,18 @@ class DevClient:
         """Read the service status and its typed dog and arm snapshots."""
         return from_wire(api.ControlStatus, _call(self._client.status))
 
+    def set_speaker(self, enabled: bool) -> None:
+        """Send the speaker switch command without acquiring a motion lease."""
+        _call(lambda: self._client.set_speaker(enabled))
+
+    def query_speaker(self) -> None:
+        """Request speaker feedback; this does not wait for a response."""
+        _call(self._client.query_speaker)
+
+    def speaker_status(self) -> api.SpeakerStatus:
+        """Read the last observed speaker state and its age."""
+        return from_wire(api.SpeakerStatus, _call(self._client.speaker_status))
+
     def preflight(self, operation: api.MotionOperation, *, status: Optional[api.ControlStatus] = None,
                   parameters: Optional[MotionParameters] = None) -> api.PreflightResult:
         """Evaluate readiness for the selected target using typed parameters."""

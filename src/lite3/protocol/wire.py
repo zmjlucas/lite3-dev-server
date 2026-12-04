@@ -13,6 +13,7 @@ from .common import LeaseRequest as LeaseRequest
 from .common import MotionRequest as MotionRequest
 from .common import StopRequest as StopRequest
 from .common import ResetRequest as ResetRequest
+from .speaker import SpeakerStatus as SpeakerStatus
 from .camera import CameraBackend as CameraBackend
 from .camera import CameraHealthStatus as CameraHealthStatus
 from .camera import CameraKind as CameraKind

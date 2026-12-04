@@ -35,6 +35,9 @@ _DOG_ACTION_REQUEST = _RequestShape(('lease', 'seq', 'name', 'duration'), ('spee
 _DOG_ACTION_ITEM = _RequestShape(('name', 'duration'), ('speed',))
 _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'status': _GET,
+    'speaker/status': _GET,
+    'speaker/set': _RequestShape(('enabled',)),
+    'speaker/query': _EMPTY,
     'control/acquire': _RequestShape(('owner',)),
     'control/heartbeat': _LEASE_REQUEST,
     'control/release': _LEASE_REQUEST,

@@ -9,6 +9,7 @@ from lite3.protocol import arm_validation as arm_records
 from lite3.protocol import camera_validation as camera_records
 from lite3.protocol import control_validation as control_records
 from lite3.protocol import dog_validation as dog_records
+from lite3.protocol import speaker as speaker_records
 from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
 from lite3.protocol import wire as _wire
 from lite3.protocol._fields import _Shape
@@ -16,6 +17,7 @@ from lite3.protocol.arm_validation import arm_operation as arm_operation
 from lite3.protocol.camera_validation import camera_health as camera_health, camera_sources as camera_sources
 from lite3.protocol.control_validation import error_response as error_response
 from lite3.protocol.dog_validation import dog_action_status as dog_action_status, dog_capabilities as dog_capabilities
+from lite3.protocol.speaker import speaker_sent as speaker_sent, speaker_status as speaker_status
 from lite3.protocol.requests import request_body as request_body, camera_request_body as camera_request_body, owned_request_body as owned_request_body
 from lite3.protocol.wire import AcquireResponse, ArmReconnectResponse, ArmState, ControlStatus
 
@@ -68,6 +70,7 @@ def arm_reconnect(value: object) -> ArmReconnectResponse:
 _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.ControlStatus: control_records._CONTROL_STATUS,
     api.DogStatus: dog_records._DOG_STATUS,
+    api.SpeakerStatus: speaker_records._SPEAKER_STATUS,
     api.DogFeedback: dog_records._DOG_FEEDBACK,
     api.DogActionStatus: dog_records._DOG_ACTION_FIELDS,
     api.DogSequenceActionStatus: dog_records._DOG_SEQUENCE_ACTION,

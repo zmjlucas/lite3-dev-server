@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from lite3.server.dog.transitions import (
     DogTransitions, DOG_REQUESTS, HEARTBEAT, VOICE, STATIONARY, MANUAL_PERIOD, _command,
 )
+from lite3.server.dog.speaker import SpeakerSwitch
 
 if TYPE_CHECKING:
     from typing import Any, Literal, Optional, Union
@@ -143,6 +144,9 @@ class ControlService:
         self._clock = clock
         self._dog_state = dog_state
         self._dog_state_to_close = dog_state
+        self.speaker = SpeakerSwitch(self._target, mode == 'hardware' and dog_enabled, clock)
+        if dog_state is not None:
+            dog_state.speaker = self.speaker
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._thread = None
@@ -178,6 +182,7 @@ class ControlService:
         return self._arm_gateway is not None
 
     def close(self):
+        self.speaker.close()
         with self._lock:
             if not self._closed:
                 self._closed = True
