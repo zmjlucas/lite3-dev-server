@@ -2,6 +2,9 @@
 import contextlib
 import io
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -39,7 +42,7 @@ class PackageDeploymentTests(unittest.TestCase):
         from lite3.tools.remote import install_service
 
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
+            root = Path(directory).resolve() / 'robot home % path'
             entry = root / 'lite3-dev-server' / 'lite3' / 'server' / '__main__.py'
             entry.parent.mkdir(parents=True)
             entry.write_text('', encoding='utf-8')
@@ -58,7 +61,15 @@ class PackageDeploymentTests(unittest.TestCase):
                 except RuntimeError as error:
                     self.fail('The installed package must be accepted: {}'.format(error))
             self.assertEqual(len(units), 1)
-            self.assertIn('WorkingDirectory="{}"'.format(root / 'lite3-dev-server'), units[0])
+            analyzer = shutil.which('systemd-analyze')
+            if sys.platform.startswith('linux') and analyzer:
+                unit = Path(directory) / install_service.SERVICE
+                unit.write_text(units[0], encoding='utf-8')
+                result = subprocess.run([analyzer, 'verify', str(unit)],
+                                        capture_output=True, text=True, timeout=2)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('WorkingDirectory={}\n'.format(str(root / 'lite3-dev-server').replace('%', '%%')),
+                          units[0])
             self.assertIn('"-m" "lite3.server"', units[0])
 
     def test_nested_files_with_the_same_name_keep_their_contents(self):

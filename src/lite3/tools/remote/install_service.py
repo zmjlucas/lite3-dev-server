@@ -12,7 +12,7 @@ LEGACY_SERVICE = "lite3-camera-server.service"
 
 
 def unit_quote(value, command=False):
-    """Quote one systemd value, including its specifier/command expansions."""
+    """Quote one systemd list item or command argument, including expansions."""
     value = str(value)
     if any(ord(character) < 32 or ord(character) == 127 for character in value):
         raise ValueError("Control characters are not allowed in service paths or arguments")
@@ -49,7 +49,8 @@ def install_service(home, options):
         "[Service]",
         "Type=simple",
         "User=" + str(os.getuid()),
-        "WorkingDirectory=" + unit_quote(directory),
+        # WorkingDirectory is a scalar path; quotes become literal characters.
+        "WorkingDirectory=" + str(directory).replace("%", "%%"),
         "Environment=" + unit_quote("HOME=" + str(home)),
         "ExecStart=" + " ".join(unit_quote(argument, command=True) for argument in command),
     ] + capabilities + [
