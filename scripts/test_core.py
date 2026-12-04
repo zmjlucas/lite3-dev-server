@@ -4,6 +4,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 
@@ -64,6 +65,29 @@ def main():
             print('FAIL: expected {} core tests, found {}'.format(TEST_COUNT, count), flush=True)
             return 1
         shards = [list(partition(suite, worker)) for worker in range(WORKER_COUNT)]
+        if any(not shard for shard in shards):
+            print('FAIL: a core test worker has no tests', flush=True)
+            return 1
+        if sys.platform.startswith('linux') and threading.active_count() == 1:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            children = []
+            try:
+                for shard in shards:
+                    pid = os.fork()
+                    if pid == 0:
+                        result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(shard))
+                        failed = (not result.wasSuccessful() or not result.testsRun or bool(result.skipped)
+                                  or bool(result.expectedFailures))
+                        return int(failed)
+                    children.append(pid)
+            except OSError as error:
+                print('FAIL: could not start core test worker: {}'.format(error), flush=True)
+                for pid in children:
+                    os.waitpid(pid, 0)
+                return 1
+            statuses = [os.waitpid(pid, 0)[1] for pid in children]
+            return int(any(not os.WIFEXITED(status) or os.WEXITSTATUS(status) for status in statuses))
         workers = [subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--worker',
                                      str(index), str(len(shards[index]))] +
                                     sorted({test.__class__.__module__ for test in shards[index]}),

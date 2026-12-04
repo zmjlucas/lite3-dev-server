@@ -11,7 +11,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TIME_LIMIT = 5.0
-SHARD_COUNT = 3
+SHARD_COUNT = 2
 
 
 def partition(suite, shard):
