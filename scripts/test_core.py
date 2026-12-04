@@ -1,4 +1,4 @@
-"""Run exactly 278 core tests within a five-second process budget."""
+"""Run the core tests within a five-second process budget."""
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
@@ -9,11 +9,13 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 278
+TEST_COUNT = 279
 TIME_LIMIT = 5.0
+WORKER_COUNT = 4
 FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_camera_sessions',
                           'test_camera_frames'))
-SECOND_WORKER = frozenset(('test_managed_client', 'test_continuous_managed', 'test_diagnostics'))
+SECOND_WORKER = frozenset(('test_continuous_managed',))
+THIRD_WORKER = frozenset(('test_managed_client', 'test_diagnostics'))
 
 
 def partition(suite, worker):
@@ -23,13 +25,17 @@ def partition(suite, worker):
             yield from partition(item, worker)
         else:
             module = item.__class__.__module__.rsplit('.', 1)[-1]
-            owner = 0 if module in FIRST_WORKER else 1 if module in SECOND_WORKER else 2
+            owner = (0 if module in FIRST_WORKER else 1 if module in SECOND_WORKER
+                     else 2 if module in THIRD_WORKER else 3)
             if owner == worker:
                 yield item
 
 
 def main():
-    if sys.argv[1:] in (['--worker'], ['--worker', '0'], ['--worker', '1'], ['--worker', '2']):
+    if sys.argv[1:2] == ['--worker']:
+        if len(sys.argv) > 3 or (len(sys.argv) == 3 and sys.argv[2] not in map(str, range(WORKER_COUNT))):
+            print('FAIL: invalid core test worker', flush=True)
+            return 1
         sys.path.insert(0, str(ROOT))
         sys.path.insert(0, str(ROOT / 'src'))
         suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'))
@@ -42,11 +48,13 @@ def main():
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         if result.skipped:
             print('FAIL: core tests must run without skips', flush=True)
-        return int(not result.wasSuccessful() or bool(result.skipped) or bool(result.expectedFailures))
+        return int(not result.wasSuccessful() or not result.testsRun or bool(result.skipped)
+                   or bool(result.expectedFailures))
 
     started = time.monotonic()
     with ExitStack() as stack:
-        outputs = [stack.enter_context(tempfile.TemporaryFile(mode='w+t', encoding='utf-8')) for _ in range(3)]
+        outputs = [stack.enter_context(tempfile.TemporaryFile(mode='w+t', encoding='utf-8'))
+                   for _ in range(WORKER_COUNT)]
         workers = [subprocess.Popen([sys.executable, '-B', str(Path(__file__).resolve()), '--worker', str(index)],
                                     cwd=str(ROOT), stdout=output, stderr=subprocess.STDOUT)
                    for index, output in enumerate(outputs)]
