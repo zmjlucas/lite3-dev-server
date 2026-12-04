@@ -40,6 +40,28 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
 
 Similarly, use `await robot.lie_down_if_not()` to send a lie-down command. The strict methods `stand_up()` and `lie_down()` return an error result if the dog is in the target posture. Always read the result before you send a new command.
 
+## Switch crawl height
+
+Use `toggle_crawl()` to request a switch between normal height and crawl height. The dog must be stationary and standing, with fresh, balanced feedback.
+
+```python
+from lite3.sdk import AsyncManagedClient
+
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.toggle_crawl()
+    print(result.phase, result.reason, result.cleanup_error)
+```
+
+Each call requests one switch. Check the dog's height before you call it again. The same method is available on `ManagedClient` and `DevClient`.
+
+!!! note "Check the result"
+    A successful managed call returns `commanded_unverified`. The service sent the command, and the available feedback cannot confirm the dog's height. If the result is uncertain, inspect the dog before you send another switch command.
+
+The managed client releases control after the command. To keep one lease while you inspect the dog and request further motion, use `DevClient.toggle_crawl()`. Continue the lease heartbeats and read `dog.crawl_action` until its phase changes from `running`. A `completed` phase confirms that the service sent the command; `verified` remains `False`. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for lease control.
+
+!!! warning "Validate crawl on your robot"
+    Crawl height, walking, and stopping need hardware validation. Measure the height of the complete robot, including the arm and other equipment. The effect of movement preparation and managed stop cleanup on crawl height also needs validation. Check the robot and the available clearance before it enters a low area.
+
 ## Move and turn
 
 This example sends a command to move forward for 1 second. The managed client prepares the dog and releases control after the action.
