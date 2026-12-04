@@ -8,7 +8,7 @@ from lite3.sdk import (
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
-    ArmState, ArmStatus, DogStatus,
+    ArmState, ArmStatus, DogStatus, Angle, get_default_tolerance, set_default_tolerance,
 )
 
 
@@ -188,6 +188,9 @@ def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
 
 
 def wait_arm_targets(robot: DevClient) -> Optional[ArmOperation]:
+    previous_tolerance: Angle = get_default_tolerance()
+    set_default_tolerance(Deg(5))
+    set_default_tolerance(previous_tolerance)
     accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)), duration=3.,
                                                tolerance=Deg(2.))
     operation = accepted.arm.operation

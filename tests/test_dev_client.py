@@ -178,7 +178,7 @@ class DevClientTests(unittest.TestCase):
         self.assertEqual(bodies, [
             {'lease': 'opaque-lease', 'seq': 1},
             {'lease': 'opaque-lease', 'seq': 2, 'vx': 0.1, 'vy': -0.05, 'yaw': 0.2, 'ttl': 0.3},
-            {'lease': 'opaque-lease', 'seq': 3, 'joint': 'b', 'delta': -1, 'speed': 2, 'tolerance': 1},
+            {'lease': 'opaque-lease', 'seq': 3, 'joint': 'b', 'delta': -1, 'speed': 2, 'tolerance': 5},
         ])
 
 

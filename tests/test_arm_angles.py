@@ -126,7 +126,7 @@ class ArmAngleTests(unittest.TestCase):
             self.assertEqual(result.phase, 'completed', result)
             body = self.endpoint.bodies('arm/action')[-1]
             self.assertIn('tolerance', body)
-            self.assertEqual(body['tolerance'], 1.)
+            self.assertEqual(body['tolerance'], 5.)
             result = client.run(sdk.ArmJog('hand', sdk.Rad(-.2), speed=sdk.Rad(359 * math.pi / 180),
                                            acceleration=self.angle(sdk.Rad, 1000 * math.pi), tolerance=sdk.Deg(2)), timeout=2)
             self.assertEqual(result.phase, 'completed', result)
@@ -136,6 +136,62 @@ class ArmAngleTests(unittest.TestCase):
             client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), .02, speed=sdk.Deg(359),
                               acceleration=sdk.Deg(100000), tolerance=sdk.Rad(math.pi / 90))
             self.assertAlmostEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 2.)
+
+    def test_global_tolerance_updates_direct_requests_and_rejects_invalid_settings(self):
+        original = sdk.get_default_tolerance()
+        self.addCleanup(sdk.set_default_tolerance, original)
+        endpoint = Endpoint()
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
+            with sdk.DevClient('http://127.0.0.1:8080') as client:
+                client.acquire('default-tolerance')
+                client.arm_action(sdk.ArmTargets(hand=sdk.Deg(0)), .02)
+                self.assertEqual(endpoint.calls[-1][1]['tolerance'], 5.)
+                sdk.set_default_tolerance(sdk.Rad(math.pi / 90))
+                client.arm_jog('hand', sdk.Deg(1))
+                self.assertAlmostEqual(endpoint.calls[-1][1]['tolerance'], 2.)
+                client.arm_action(sdk.ArmTargets(hand=sdk.Deg(0)), .02, tolerance=sdk.Deg(3))
+                self.assertEqual(endpoint.calls[-1][1]['tolerance'], 3.)
+                sdk.set_default_tolerance(sdk.Deg(0))
+                client.arm_jog('hand', sdk.Deg(1))
+                self.assertEqual(endpoint.calls[-1][1]['tolerance'], 0.)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', UserWarning)
+            for value, error in ((1., TypeError), (None, TypeError), (True, TypeError),
+                                 (sdk.Deg(-1), ValueError), (sdk.Rad(-1), ValueError),
+                                 (sdk.Rad(1e308), ValueError)):
+                with self.subTest(value=value):
+                    with self.assertRaises(error):
+                        sdk.set_default_tolerance(value)
+                    self.assertEqual(sdk.get_default_tolerance(), sdk.Deg(0))
+
+    def test_global_tolerance_is_captured_by_new_sync_and_async_actions(self):
+        original = sdk.get_default_tolerance()
+        self.addCleanup(sdk.set_default_tolerance, original)
+        earlier = sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(0)), .02)
+        sdk.set_default_tolerance(sdk.Deg(2))
+        with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+            result = client.run_sequence([
+                earlier,
+                sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
+                           tolerance=sdk.Deg(3)),
+            ], policy='completed_only', timeout=2)
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 5.)
+        self.assertEqual([body['tolerance'] for body in self.endpoint.bodies('arm/jog')], [2., 3.])
+
+        sdk.set_default_tolerance(sdk.Rad(math.pi / 45))
+        async def run_async():
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                return await client.run_sequence([
+                    sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(0)), .02,
+                                  speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                    sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                ], policy='completed_only', timeout=2)
+        result = asyncio.run(run_async())
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertAlmostEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 4.)
+        self.assertAlmostEqual(self.endpoint.bodies('arm/jog')[-1]['tolerance'], 4.)
 
     def test_invalid_arm_tolerance_is_rejected_before_any_request(self):
         with warnings.catch_warnings():
@@ -235,7 +291,7 @@ class ArmAngleTests(unittest.TestCase):
         self.assertEqual(endpoint.bodies('arm/jog')[-2]['tolerance'], 2.)
         self.assertEqual(async_result.phase, 'completed', async_result)
         self.assertEqual(async_result.operation.observed_position_deg.hand, 4.)
-        self.assertEqual(endpoint.bodies('arm/jog')[-1]['tolerance'], 1.)
+        self.assertEqual(endpoint.bodies('arm/jog')[-1]['tolerance'], 5.)
 
         class UnverifiedEndpoint(ControlEndpoint):
             def open(self, request, timeout):

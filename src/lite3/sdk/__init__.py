@@ -4,6 +4,7 @@ from pathlib import Path as _Path
 from lite3.provenance import BuildInfo, sdk_build_info as _sdk_build_info
 
 from ._logging import configure_logging, flush_logging
+from ._defaults import get_default_tolerance, set_default_tolerance
 from .angles import Angle, Deg, Rad
 from .limits import ValueRange
 from .api import (
@@ -55,6 +56,7 @@ __all__ = [
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
     'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
-    'check_preflight', 'configure_logging', 'flush_logging', 'validate_arm_jog', 'validate_dog_action',
+    'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
+    'validate_arm_jog', 'validate_dog_action',
     'validate_velocity',
 ]

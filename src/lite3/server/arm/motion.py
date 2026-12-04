@@ -92,7 +92,7 @@ class _Cancelled(Exception):
 
 class _Operation:
     def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
-                 acceleration=10.0, tolerance=1.0):
+                 acceleration=10.0, tolerance=5.0):
         self.requested = requested
         self.joint = joint
         self.delta = delta
@@ -240,7 +240,7 @@ class ArmMotionGateway:
                 raise
             return copy.deepcopy(operation.state)
 
-    def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0, tolerance=1.0,
+    def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0, tolerance=5.0,
                *, speed_is_explicit=False):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
@@ -260,7 +260,7 @@ class ArmMotionGateway:
         return self._start(_Operation(values, duration, lease_deadline, speed=speed,
                                       acceleration=acceleration, tolerance=tolerance))
 
-    def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=1.0):
+    def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=5.0):
         if not isinstance(joint, str) or joint not in JOINTS:
             raise ValueError('Unsupported arm joint')
         delta, speed = _number(delta, 'delta'), command_speed(_number(speed, 'speed'))

@@ -15,7 +15,7 @@ from ._public_types import DevClientError as DevClientError
 from ._public_types import DevClientTimeout as DevClientTimeout
 from ._public_types import PreflightError as PreflightError
 from ._records import from_wire, joint_to_wire, targets_to_wire, to_wire
-from .angles import Angle, Deg
+from .angles import Angle
 from .limits import ValueRange as _Ranged
 
 
@@ -158,11 +158,12 @@ class DevClient:
 
     def arm_jog(self, joint: api.ArmJoint, delta: Angle,
                 speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None, *,
-                acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
+                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None) -> api.ControlStatus:
         """Submit a relative joint motion with explicit angular units.
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
+            tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
         """
         wire_joint = joint_to_wire(joint)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
@@ -170,7 +171,7 @@ class DevClient:
 
     def arm_action(self, targets: api.ArmTargets, duration: float, *,
                    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None,
-                   acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
+                   acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None) -> api.ControlStatus:
         """Submit absolute targets. The first hardware action requires all five joints.
 
         Omitted joints retain their last submitted targets. Hardware completion
@@ -178,6 +179,7 @@ class DevClient:
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
+            tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
         """
         values = targets_to_wire(targets)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_action(

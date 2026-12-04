@@ -29,6 +29,7 @@ BUNDLE_FILES = (
     'lite3/sdk/_camera.py',
     'lite3/sdk/_client.py',
     'lite3/sdk/_conversion.py',
+    'lite3/sdk/_defaults.py',
     'lite3/sdk/_diagnostics.py',
     'lite3/sdk/_logging.py',
     'lite3/sdk/_posture.py',

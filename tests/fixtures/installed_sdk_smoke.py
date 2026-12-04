@@ -25,6 +25,13 @@ def main():
         key: expected[key] for key in sdk.BuildInfo._fields}
     assert find_spec('server') is None
     assert not {'cv2', 'numpy', 'serial', 'server', 'control'} & set(sys.modules)
+    previous_tolerance = sdk.get_default_tolerance()
+    sdk.set_default_tolerance(sdk.Deg(2))
+    action = sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)), duration=1)
+    sdk.set_default_tolerance(sdk.Deg(3))
+    assert action.tolerance == sdk.Deg(2)
+    assert sdk.ArmJog('base', sdk.Deg(1)).tolerance == sdk.Deg(3)
+    sdk.set_default_tolerance(previous_tolerance)
     deployment = Path(sys.argv[1]).resolve()
     process = subprocess.Popen(
         [sys.executable, '-E', '-S', '-B', '-u', '-m', 'lite3.server', '--source', 'none',
