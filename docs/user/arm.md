@@ -24,7 +24,7 @@ Controller feedback angles can be different from command coordinates. Find safe 
 | `base` target | $[−180^{\circ}, 180^{\circ}]$ |
 | `shoulder`, `elbow`, `wrist` targets | $[−90^{\circ}, 90^{\circ}]$ |
 | `hand` target | $[−45^{\circ}, 45^{\circ}]$ |
-| Speed | $[0^{\circ}/\mathrm{s}, 360^{\circ}/\mathrm{s}]$ |
+| Speed | $(0^{\circ}/\mathrm{s}, 360^{\circ}/\mathrm{s})$ |
 
 An invalid target or speed rejects the whole request. A jog is checked against its resulting target, using the last target the service submitted. Reported feedback remains available even when it lies outside the command ranges.
 
