@@ -1,4 +1,4 @@
-"""Run exactly 275 core tests within a five-second process budget."""
+"""Run exactly 278 core tests within a five-second process budget."""
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
@@ -9,11 +9,11 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 275
+TEST_COUNT = 278
 TIME_LIMIT = 5.0
-FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_camera_sessions'))
-SECOND_WORKER = frozenset(('test_managed_client', 'test_camera_frames',
-                           'test_continuous_managed', 'test_diagnostics'))
+FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_camera_sessions',
+                          'test_camera_frames'))
+SECOND_WORKER = frozenset(('test_managed_client', 'test_continuous_managed', 'test_diagnostics'))
 
 
 def partition(suite, worker):

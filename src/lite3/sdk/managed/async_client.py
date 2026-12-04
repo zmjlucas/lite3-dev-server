@@ -6,7 +6,7 @@ from .. import api
 from . import _async_managed as _async
 from .._conversion import _action_result, _await, _sequence_result
 from ._public_observations import _Observations
-from .._public_types import (ActionResult, CameraFrame, LeasePolicy, ManagedAction,
+from .._public_types import (ActionResult, CameraFrame, LeasePolicy, ManagedAction, SequenceAction,
                              SequencePolicy, SequenceResult, _wire_action)
 from .._records import from_wire
 
@@ -24,7 +24,7 @@ class AsyncManagedClient(_Observations):
     async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         return _action_result(await _await(self._managed.run(_wire_action(action), timeout=timeout)))
 
-    async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
+    async def run_sequence(self, actions: Sequence[SequenceAction], *, policy: SequencePolicy,
                            timeout: float = 60.0) -> SequenceResult:
         steps = tuple(_wire_action(action) for action in actions)
         return _sequence_result(await _await(self._managed.run_sequence(steps, policy=policy, timeout=timeout)))

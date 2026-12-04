@@ -26,7 +26,7 @@ from ._public_types import (
     ActionResult, ArmAction, ArmJog, CameraClientError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
-    ManagedPhase, MotionParameters, PreflightError, SequencePolicy, SequenceResult, StandStill,
+    ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequencePolicy, SequenceResult, StandStill,
     SetAdaptiveElasticity, SetAutonomous, SetHolding,
 )
 
@@ -55,7 +55,7 @@ __all__ = [
     'Environment', 'ErrorResponse', 'EulerAngles', 'LeasePolicy', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
-    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
+    'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
     'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',

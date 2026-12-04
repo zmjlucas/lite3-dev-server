@@ -3,6 +3,7 @@ import asyncio
 from contextvars import copy_context
 from functools import partial
 import sys
+import threading
 import time
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
@@ -60,6 +61,7 @@ class AsyncManagedClient(ManagedObservations):
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending: Optional['asyncio.Future[SequenceResult]'] = None
         self._holding_pending: Optional['asyncio.Future[ActionResult]'] = None
+        self._holding_cancel: Optional[threading.Event] = None
         self._camera_pending: Set['asyncio.Future[CameraFrame]'] = set()
         self._observation_pending: Set['asyncio.Future[Any]'] = set()
         self._closed = False
@@ -109,9 +111,11 @@ class AsyncManagedClient(ManagedObservations):
         if self._closed or self._pending is not None or self._holding_pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
         deadline = time.monotonic() + timeout
+        cancelled = threading.Event()
         pending = loop.run_in_executor(None, partial(self._managed._set_holding, False, timeout=timeout,
-                                                     _deadline=deadline))
+                                                     _deadline=deadline, _cancelled=cancelled))
         self._holding_pending = pending
+        self._holding_cancel = cancelled
         try:
             try:
                 return await asyncio.shield(pending)
@@ -120,6 +124,7 @@ class AsyncManagedClient(ManagedObservations):
                 raise
         finally:
             self._holding_pending = None
+            self._holding_cancel = None
 
     async def get_camera_frame(self, kind: Optional[CameraKind] = None, *, source_id: Optional[str] = None,
                                timeout: float = 10.0) -> CameraFrame:
@@ -188,6 +193,9 @@ class AsyncManagedClient(ManagedObservations):
 
     def cancel(self) -> None:
         """Thread-safe request for the active run to return a cancelled outcome."""
+        holding_cancel = self._holding_cancel
+        if holding_cancel is not None:
+            holding_cancel.set()
         self._managed.cancel()
 
     async def aclose(self) -> None:

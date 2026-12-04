@@ -15,7 +15,7 @@ from typing import Callable, Literal, Optional, Sequence, Type, TypeVar
 from ._async_utils import drain
 from .._camera import CameraClient
 from .. import _records
-from .._client import DevClient
+from .._client import DevClient, DevClientError
 from ._managed_camera import ManagedCamera
 from ._managed_execution import _Execution as _Execution
 from ._managed_holding import _Holding
@@ -73,6 +73,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._condition = threading.Condition()
         self._active: Optional[_Execution] = None
         self._holding: Optional[_Holding] = None
+        self._holding_release_cancel: Optional[threading.Event] = None
         self._camera_active = 0
         self._observations_active = 0
         self._closed = False
@@ -124,22 +125,41 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         return self.run(_ToggleCrawl(), timeout=timeout)
 
     def _set_holding(self, flag: bool, *, timeout: float = 30.0,
-                     _deadline: Optional[float] = None) -> ActionResult:
+                     _deadline: Optional[float] = None,
+                     _cancelled: Optional[threading.Event] = None) -> ActionResult:
         """Keep the dog standing between actions until holding is disabled."""
         if type(flag) is not bool:
             raise ValueError('flag must be a boolean')
         if flag:
             return self.run(_EnableHolding(), timeout=timeout)
         deadline = time.monotonic() + timeout if _deadline is None else _deadline
+        cancelled = _cancelled if _cancelled is not None else threading.Event()
         with self._condition:
             if self._closed or self._active is not None:
                 raise RuntimeError('Managed client is closed or already executing')
-            if time.monotonic() >= deadline:
-                return ActionResult('timed_out', reason='Managed execution deadline elapsed')
-            result = self._release_holding(deadline=deadline)
-            if time.monotonic() >= deadline:
-                return replace(result, phase='timed_out', reason='Managed execution deadline elapsed')
-            return result
+            self._holding_release_cancel = cancelled
+            try:
+                if cancelled.is_set():
+                    return ActionResult('cancelled', reason='Managed execution was cancelled')
+                if time.monotonic() >= deadline:
+                    return ActionResult('timed_out', reason='Managed execution deadline elapsed')
+                try:
+                    result = self._release_holding(deadline=deadline)
+                except DevClientError as error:
+                    if cancelled.is_set():
+                        return ActionResult('cancelled', reason='Managed execution was cancelled',
+                                            cleanup_error=str(error))
+                    if time.monotonic() >= deadline:
+                        return ActionResult('timed_out', reason='Managed execution deadline elapsed',
+                                            cleanup_error=str(error))
+                    raise
+                if cancelled.is_set():
+                    return replace(result, phase='cancelled', reason='Managed execution was cancelled')
+                if time.monotonic() >= deadline:
+                    return replace(result, phase='timed_out', reason='Managed execution deadline elapsed')
+                return result
+            finally:
+                self._holding_release_cancel = None
 
     def _release_holding(self, *, deadline: Optional[float] = None) -> ActionResult:
         holding, self._holding = self._holding, None
@@ -189,6 +209,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
 
     def cancel(self) -> None:
         """Request cancellation of the current call; cleanup uses only its lease."""
+        holding_release = self._holding_release_cancel
+        if holding_release is not None:
+            holding_release.set()
+            return
         with self._condition:
             if self._active is not None:
                 self._active.cancel()

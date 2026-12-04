@@ -95,8 +95,8 @@ class ArmAction:
         _wire_action(self)
 
 
-ManagedAction = Union[DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding,
-                      ArmJog, ArmAction]
+SequenceAction = Union[DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, ArmJog, ArmAction]
+ManagedAction = Union[SequenceAction, SetHolding]
 MotionParameters = Union[DogAction, ArmJog, ArmAction, api.VelocityParameters]
 
 

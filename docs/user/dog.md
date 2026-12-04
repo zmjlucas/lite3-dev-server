@@ -58,7 +58,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
 
 The client renews the lease while holding is enabled. It releases the lease when you disable holding or close the client. Some failed actions also release the lease. If an action leaves the dog lying down while holding remains active, the client prepares it to stand again. Use `SetHolding` with `run`; it cannot be a step in `run_sequence`.
 
-If a release reaches its deadline before it starts, holding stays active. Check a `timed_out` result and the control status before you continue. Closing the client releases any lease it still holds.
+If a release is cancelled or reaches its deadline before it starts, holding stays active. Check the result and control status before you continue. Closing the client releases any lease it still holds.
 
 !!! note "Check the robot"
     Holding controls the service's standing command and lease. Check the robot and its surroundings while it is active.

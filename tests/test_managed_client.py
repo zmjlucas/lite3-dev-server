@@ -179,6 +179,38 @@ class ManagedClientTests(unittest.TestCase):
         self.assertTrue(workers, 'test must exercise at least one background heartbeat')
         self.assertTrue(all(not worker.is_alive() for worker in workers))
 
+    def test_cancel_holding_release_waits_for_inflight_cleanup(self):
+        client = self.client()
+        self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+        started, allow_release = threading.Event(), threading.Event()
+        original = self.endpoint.open
+
+        def delayed_release(request, timeout):
+            if request.full_url.endswith('/api/control/release'):
+                started.set()
+                allow_release.wait(1)
+            return original(request, timeout)
+
+        self.endpoint.open = delayed_release
+        results = []
+        worker = threading.Thread(target=lambda: results.append(client.run(sdk.SetHolding(False))))
+        timer = threading.Timer(.3, allow_release.set)
+        worker.start()
+        timer.start()
+        try:
+            self.assertTrue(started.wait(1))
+            client.cancel()
+            allow_release.set()
+            worker.join(1)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(results[0].phase, 'cancelled', results[0])
+            self.assertIsNone(self.endpoint.lease)
+        finally:
+            allow_release.set()
+            worker.join(1)
+            timer.cancel()
+            timer.join()
+
     def start_run(self, client):
         outcome = []
 

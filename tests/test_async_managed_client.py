@@ -153,6 +153,50 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             await self.client.aclose()
             executor.shutdown(wait=True)
 
+    async def test_cancelled_queued_holding_release_keeps_the_lease(self):
+        self.assertEqual((await self.client.run(sdk.SetHolding(True))).phase, 'completed')
+        loop = asyncio.get_running_loop()
+        occupied, allow_executor = threading.Event(), threading.Event()
+        executor = ThreadPoolExecutor(max_workers=1)
+
+        def occupy_executor():
+            occupied.set()
+            allow_executor.wait(2)
+
+        loop.set_default_executor(executor)
+        occupied_future = loop.run_in_executor(None, occupy_executor)
+        try:
+            await self.wait_event(occupied)
+            pending = asyncio.create_task(self.client.run(sdk.SetHolding(False)))
+            await asyncio.sleep(0)
+            self.client.cancel()
+            allow_executor.set()
+            result = await pending
+            self.assertEqual(result.phase, 'cancelled', result)
+            self.assertIsNotNone(self.endpoint.lease)
+            self.assertEqual(self.endpoint.bodies('control/release'), [])
+            self.assertEqual((await self.client.run(sdk.SetHolding(False))).phase, 'completed')
+        finally:
+            allow_executor.set()
+            await occupied_future
+            await self.client.aclose()
+            executor.shutdown(wait=True)
+
+    async def test_holding_release_timeout_reports_cleanup_error(self):
+        self.assertEqual((await self.client.run(sdk.SetHolding(True))).phase, 'completed')
+        original = self.endpoint.open
+
+        def timeout_release(request, timeout):
+            if request.full_url.endswith('/api/control/release'):
+                time.sleep(.03)
+                raise URLError('release timed out')
+            return original(request, timeout)
+
+        self.endpoint.open = timeout_release
+        result = await self.client.run(sdk.SetHolding(False), timeout=.01)
+        self.assertEqual(result.phase, 'timed_out', result)
+        self.assertIn('release timed out', result.cleanup_error)
+
     async def test_task_cancel_waits_for_cleanup_and_client_can_be_reused(self):
         self.endpoint.complete = False
         pending = self.start()
