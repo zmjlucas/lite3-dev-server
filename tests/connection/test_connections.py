@@ -163,6 +163,7 @@ class ConnectionTests(unittest.TestCase):
                     with self.assertRaises(DevClientError):
                         pending.result(timeout=.5)
                 self.network.resume.set()
+                slow.timeout = 1.0
                 self.assertFalse(slow.status().lease_active)
 
     def test_occupied_port_fails_without_stopping_another_tunnel(self):
