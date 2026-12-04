@@ -227,7 +227,7 @@ python -B scripts/check_distribution.py
 node tests/dev_client_test.js  # Node 22+ for browser client contract checks
 ```
 
-The distribution check runs SDK typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, both console commands, deployment requests, browser assets and HTTP control against the packaged deployment bundle. CI runs these checks on Linux, macOS and Windows. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
+The distribution check runs SDK typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, the console commands, deployment requests, browser assets and HTTP control against the packaged deployment bundle. Run this check locally before a release. CI runs the core checks on Linux. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
 
 ## Camera limitations
 

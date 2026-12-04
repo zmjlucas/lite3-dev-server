@@ -28,7 +28,7 @@ from lite3.sdk.records.arm import ArmTargets
 ```
 
 !!! note "Updating an existing program"
-    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. See [Static checking](arm.md#static-checking).
+    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK and service together for control protocol 5. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
 
 ## Connect a Python client
 

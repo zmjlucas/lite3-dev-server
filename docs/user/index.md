@@ -22,7 +22,7 @@ The client computer and robot host must have Python 3.8 or later. The client als
     ```bash
     python3 -m venv .venv
     source .venv/bin/activate
-    python -m pip install --upgrade --force-reinstall 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
+    python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
     Install the service with `lite3-deploy`:
@@ -31,7 +31,7 @@ The client computer and robot host must have Python 3.8 or later. The client als
     lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1 --branch main
     ```
 
-    This command downloads the selected branch, installs the service, and starts it again. Use `--branch BRANCH` to select another branch, or `--direct` for a direct SSH connection..
+    This command downloads the selected branch, installs the service, and starts it again. Use `--branch BRANCH` to select another branch, or `--direct` for a direct SSH connection.
 
 === "Windows"
 
@@ -40,7 +40,7 @@ The client computer and robot host must have Python 3.8 or later. The client als
     ```powershell
     py -3 -m venv .venv
     .\.venv\Scripts\Activate.ps1
-    python -m pip install --upgrade --force-reinstall 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
+    python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
     Use the launcher to install the service from the installed package. Start it again after deployment:
@@ -51,6 +51,9 @@ The client computer and robot host must have Python 3.8 or later. The client als
     ```
 
 For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
+
+!!! note "Update a development build"
+    To replace an installed development build that has the same version, add `--force-reinstall` to the pip command. A release with a higher version can use the normal upgrade command.
 
 ## Set up an SSH tunnel
 
