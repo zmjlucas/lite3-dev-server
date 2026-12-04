@@ -419,10 +419,13 @@ def wait_for_existing_server(process, url, timeout):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        connection = HTTPConnection("127.0.0.1", port, timeout=remaining)
+        # Windows can retry a refused loopback connection until its timeout.
+        # Leave time for another probe while SSH opens the forwarding listener.
+        connection = HTTPConnection("127.0.0.1", port, timeout=min(0.25, remaining))
         timer = None
         try:
             connection.connect()
+            connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
             timer = threading.Timer(max(0, deadline - time.monotonic()), interrupt_probe, [connection.sock])
             timer.daemon = True
             timer.start()

@@ -1,0 +1,2 @@
+# Only the connection CI installs this SSH endpoint dependency.
+asyncssh==2.24.2
