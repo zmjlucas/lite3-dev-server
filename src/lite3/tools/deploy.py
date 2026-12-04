@@ -1,4 +1,4 @@
-"""Deploy the current upstream Lite3 development server over SSH."""
+"""Deploy the Lite3 development server over SSH."""
 import argparse
 import codecs
 import json
@@ -199,7 +199,7 @@ def deploy(args):
     ssh_route = ['-o', 'ConnectTimeout=30'] + (['-J', args.jump] if args.jump else [])
     ssh = shutil.which('ssh')
     scp = shutil.which('scp')
-    git = shutil.which('git')
+    git = None if args.offline else shutil.which('git')
     helper = REMOTE_HELPER.read_text(encoding='utf-8')
     code = 1
     temporary_root = '/tmp' if os.name != 'nt' and Path('/tmp').is_dir() else None
@@ -210,8 +210,9 @@ def deploy(args):
         try:
             if not ssh or not scp:
                 raise FileNotFoundError('Install OpenSSH: both ssh and scp are required.')
-            if not git:
-                raise FileNotFoundError('Install Git to fetch the deployment source.')
+            if not args.offline and not git:
+                raise FileNotFoundError('Install Git to fetch the deployment source, or add --offline '
+                                        'to deploy the installed package.')
             wrappers = work / 'bin'
             wrappers.mkdir()
             for name in ('ssh', 'scp'):
@@ -226,21 +227,35 @@ def deploy(args):
                        LITE3_DEPLOY_TRACER=str(tracer),
                        LITE3_DEPLOY_VERBOSE='1' if args.verbose else '0')
 
-            source = work / 'source'
-            LOG.info('Cloning %s%s...', repository, color_text('@' + args.branch, '36', sys.stdout))
-            clone = [git, 'clone', '--quiet', '--depth', '1', '--branch', args.branch,
-                     '--', repository, str(source)]
-            log_command(clone, args.verbose)
-            subprocess.run(clone, env=env, check=True)
-            rev_parse = [git, '-C', str(source), 'rev-parse', 'HEAD']
-            log_command(rev_parse, args.verbose)
-            revision = subprocess.check_output(rev_parse, text=True, env=env).strip()
-            LOG.info('Upstream revision: %s', revision[:6])
-            source_path = str(source / 'src')
+            if args.offline:
+                launcher_path = Path(__file__).resolve().parent / 'launcher.py'
+                source_path = str(launcher_path.parents[2])
+                LOG.info('Using the installed package at %s.', launcher_path.parents[1])
+                if args.branch is not None:
+                    LOG.warning('The --branch option is ignored with --offline; '
+                                'the installed package is deployed.')
+            else:
+                branch = args.branch if args.branch is not None else 'main'
+                source = work / 'source'
+                LOG.info('Cloning %s%s...', repository, color_text('@' + branch, '36', sys.stdout))
+                clone = [git, 'clone', '--quiet', '--depth', '1', '--branch', branch,
+                         '--', repository, str(source)]
+                log_command(clone, args.verbose)
+                try:
+                    subprocess.run(clone, env=env, check=True)
+                except subprocess.CalledProcessError:
+                    LOG.warning('If the repository is unreachable, add --offline to deploy '
+                                'the installed package.')
+                    raise
+                rev_parse = [git, '-C', str(source), 'rev-parse', 'HEAD']
+                log_command(rev_parse, args.verbose)
+                revision = subprocess.check_output(rev_parse, text=True, env=env).strip()
+                LOG.info('Upstream revision: %s', revision[:6])
+                source_path = str(source / 'src')
+                launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
+                if not launcher_path.is_file():
+                    launcher_path = source / 'src' / 'launcher.py'
             env['PYTHONPATH'] = source_path + os.pathsep + env.get('PYTHONPATH', '')
-            launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
-            if not launcher_path.is_file():
-                launcher_path = source / 'src' / 'launcher.py'
             launcher = [sys.executable, '-B', str(launcher_path)]
             upload = (launcher + ['deploy', args.target] + launcher_route +
                       ['--backend', 'realsense', '--wide-angle-host', '192.168.1.120',
@@ -344,7 +359,9 @@ def main(argv=None):
         'SSH and sudo can ask for passwords.'))
     parser.add_argument('--target', default='ysc@192.168.1.103', help='perception host SSH target')
     parser.add_argument('--jump', default='ysc@192.168.2.1', help='SSH jump host')
-    parser.add_argument('--branch', default='main', help='upstream Git branch to deploy (default: main)')
+    parser.add_argument('--branch', help='upstream Git branch to deploy (default: main)')
+    parser.add_argument('--offline', action='store_true',
+                        help='deploy files from the installed package; ignore --branch')
     parser.add_argument('--direct', dest='jump', action='store_const', const=None,
                         help='connect without a jump host')
     parser.add_argument('--verbose', action='store_true', help='show executed commands')

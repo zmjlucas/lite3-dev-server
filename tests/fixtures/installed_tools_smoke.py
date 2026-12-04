@@ -18,7 +18,7 @@ def main():
 
     result = subprocess.run([str(deployer), '--help'], check=True, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-    assert '--target' in result.stdout and '--branch' in result.stdout, result.stdout
+    assert '--target' in result.stdout and '--branch' in result.stdout and '--offline' in result.stdout, result.stdout
     if os.name != 'nt':
         with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-cli-') as directory:
             root = Path(directory)
@@ -32,6 +32,10 @@ def main():
             git = root / 'git'
             git.write_text(
                 '#!/bin/sh\n'
+                'if [ "${FAIL_GIT-}" = 1 ]; then\n'
+                '  echo called > "$FAKE_GIT_LOG"\n'
+                '  exit 1\n'
+                'fi\n'
                 'if [ "$1" = clone ]; then\n'
                 '  for destination do :; done\n'
                 '  mkdir -p "$destination/src/lite3/tools"\n'
@@ -67,6 +71,21 @@ def main():
             assert restart[-2:] == ['--expect-build', 'sha256:' + 'a' * 64], restart
             assert 'python3 - idle' in ssh_log.read_text()
             assert 'python3 - backup' in ssh_log.read_text()
+
+            # Run the installed launcher and its complete bundle with Git unavailable.
+            from lite3.bundle import server_build_info
+            from lite3.tools.launcher import BUNDLE_ROOT
+            git_log = root / 'git.log'
+            result = subprocess.run([str(deployer), '--target', 'robot@example.test', '--direct',
+                                     '--offline', '--verbose'],
+                                    env=dict(env, FAIL_GIT='1', FAKE_GIT_LOG=str(git_log)), check=True,
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+            build = server_build_info(BUNDLE_ROOT).build_id
+            assert build.startswith('sha256:'), build
+            assert 'Deployed build: ' + build in result.stdout, result.stdout
+            assert 'Deployment succeeded.' in result.stdout, result.stdout
+            assert 'launcher.py deploy' in result.stderr, result.stderr
+            assert not git_log.exists(), 'Offline deployment must not call Git'
 
             result = subprocess.run([str(launcher), 'deploy', 'robot@example.test', '--direct', '--backend', 'none'],
                                     env=env, check=True, text=True, stdout=subprocess.PIPE,

@@ -32,13 +32,21 @@ The observation console shows camera frames, dog feedback and R5 arm status. Cam
 
 The launcher captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
 
-After installing the Python package, use `lite3-deploy` to fetch the upstream branch, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, Git, `ssh` and `scp`. The perception host needs Python 3.8 or later and Bash. The command needs access to the upstream repository and the robot.
+After installing the Python package, use `lite3-deploy` to fetch the upstream branch, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, `ssh` and `scp`. The perception host needs Python 3.8 or later and Bash. The default command also needs Git and access to the upstream repository. All deployments need access to the robot.
 
 ```bash
 lite3-deploy
 ```
 
 The branch defaults to `main`; use `--branch BRANCH` to select another upstream branch. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
+
+If the robot's Wi-Fi cannot reach the upstream repository, install the package before connecting to that Wi-Fi. Then deploy the installed package:
+
+```bash
+lite3-deploy --offline --direct
+```
+
+This option does not need Git or an internet connection. It still needs SSH and SCP access to the robot. If you also supply `--branch`, the command ignores that option and deploys the installed package.
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands on standard error with a `[command]` prefix. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
