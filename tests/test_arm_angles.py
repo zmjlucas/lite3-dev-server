@@ -84,6 +84,21 @@ class ArmAngleTests(unittest.TestCase):
             client.arm_action(sdk.ArmTargets(base=too_large), 1)
         self.assertEqual(self.endpoint.calls, [])
 
+    def test_direct_rejects_speed_endpoints_without_sending_requests(self):
+        client = sdk.DevClient('http://127.0.0.1:8080')
+        client.acquire('speed-test')
+        self.endpoint.calls.clear()
+        writes = len(self.transport.targets)
+        for factory, maximum in ((sdk.Deg, 360), (sdk.Rad, 2 * math.pi)):
+            for speed in (0, maximum):
+                with self.subTest(unit=factory.__name__, speed=speed):
+                    with self.assertRaises(sdk.DevClientError):
+                        client.arm_action(sdk.ArmTargets(base=factory(0)), 1, speed=factory(speed))
+                    with self.assertRaises(sdk.DevClientError):
+                        client.arm_jog('base', factory(0), speed=factory(speed))
+        self.assertEqual(self.endpoint.calls, [])
+        self.assertEqual(len(self.transport.targets), writes)
+
     def test_direct_converts_angles_and_derivatives_before_transport(self):
         endpoint = Endpoint()
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
@@ -106,19 +121,19 @@ class ArmAngleTests(unittest.TestCase):
     def test_arm_tolerance_is_independently_typed_and_sent_in_degrees(self):
         with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
             result = client.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Rad(math.pi / 4)), .02,
-                                              speed=sdk.Rad(2 * math.pi),
+                                              speed=sdk.Rad(359 * math.pi / 180),
                                               acceleration=self.angle(sdk.Rad, 1000 * math.pi)), timeout=2)
             self.assertEqual(result.phase, 'completed', result)
             body = self.endpoint.bodies('arm/action')[-1]
             self.assertIn('tolerance', body)
             self.assertEqual(body['tolerance'], 1.)
-            result = client.run(sdk.ArmJog('hand', sdk.Rad(-.2), speed=sdk.Rad(2 * math.pi),
+            result = client.run(sdk.ArmJog('hand', sdk.Rad(-.2), speed=sdk.Rad(359 * math.pi / 180),
                                            acceleration=self.angle(sdk.Rad, 1000 * math.pi), tolerance=sdk.Deg(2)), timeout=2)
             self.assertEqual(result.phase, 'completed', result)
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['tolerance'], 2.)
         with sdk.DevClient('http://127.0.0.1:8080') as client:
             client.acquire('tolerance-test')
-            client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), .02, speed=sdk.Deg(360),
+            client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), .02, speed=sdk.Deg(359),
                               acceleration=sdk.Deg(100000), tolerance=sdk.Rad(math.pi / 90))
             self.assertAlmostEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 2.)
 
@@ -150,9 +165,9 @@ class ArmAngleTests(unittest.TestCase):
                 client.run_sequence([sdk.ArmJog('elbow', sdk.Deg(5)), object()], policy='completed_only')
             self.assertEqual(self.endpoint.calls, [])
             steps = [sdk.ArmAction(sdk.ArmTargets(base=sdk.Rad(math.pi / 6)), .02,
-                                   speed=sdk.Rad(2 * math.pi), acceleration=self.angle(sdk.Rad, 1000 * math.pi)),
-                     sdk.ArmJog('elbow', sdk.Deg(5), speed=sdk.Deg(360), acceleration=sdk.Deg(100000)),
-                     sdk.ArmJog('elbow', sdk.Rad(math.pi / 6), speed=sdk.Rad(2 * math.pi),
+                                   speed=sdk.Rad(359 * math.pi / 180), acceleration=self.angle(sdk.Rad, 1000 * math.pi)),
+                     sdk.ArmJog('elbow', sdk.Deg(5), speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                     sdk.ArmJog('elbow', sdk.Rad(math.pi / 6), speed=sdk.Rad(359 * math.pi / 180),
                                 acceleration=self.angle(sdk.Rad, 1000 * math.pi))]
             result = client.run_sequence(steps, policy='completed_only', timeout=3)
             self.assertEqual(result.phase, 'completed', result)
@@ -160,11 +175,11 @@ class ArmAngleTests(unittest.TestCase):
         async def run_async():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = await client.run(sdk.ArmJog('elbow', sdk.Rad(math.pi / 4),
-                    speed=sdk.Rad(2 * math.pi), acceleration=self.angle(sdk.Rad, 1000 * math.pi)), timeout=3)
+                    speed=sdk.Rad(359 * math.pi / 180), acceleration=self.angle(sdk.Rad, 1000 * math.pi)), timeout=3)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertAlmostEqual(result.operation.observed_position_deg.elbow, 80)
         asyncio.run(run_async())
-        self.assertAlmostEqual(self.endpoint.bodies('arm/jog')[-1]['speed'], 360.0)
+        self.assertAlmostEqual(self.endpoint.bodies('arm/jog')[-1]['speed'], 359.0)
 
     def test_managed_radians_match_synthetic_hardware_acknowledgements(self):
         transport = FakeTransport()
@@ -206,12 +221,12 @@ class ArmAngleTests(unittest.TestCase):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = client.run_sequence([
                     sdk.ArmAction(targets, .02),
-                    sdk.ArmJog('hand', sdk.Deg(-5), speed=sdk.Deg(360), acceleration=sdk.Deg(100000),
+                    sdk.ArmJog('hand', sdk.Deg(-5), speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
                                tolerance=sdk.Deg(2)),
                 ], policy='completed_only', timeout=4)
             async def run_async():
                 async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
-                    return await client.run(sdk.ArmJog('hand', sdk.Deg(-1), speed=sdk.Deg(360),
+                    return await client.run(sdk.ArmJog('hand', sdk.Deg(-1), speed=sdk.Deg(359),
                                                        acceleration=sdk.Deg(100000)), timeout=3)
             async_result = asyncio.run(run_async())
         self.assertEqual(result.phase, 'completed', result)

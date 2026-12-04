@@ -110,7 +110,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         initial = gateway.action(pose(0), .01, time.monotonic() + 2)
         self.assertEqual(finish(gateway, initial)['phase'], 'completed')
         operation = gateway.action({'h': -45}, .01, time.monotonic() + 2,
-                                   speed=360, acceleration=1000000)
+                                   speed=359, acceleration=1000000)
         result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'completed')
         self.assertEqual(result['observed_position_deg']['e'], 2.285156)

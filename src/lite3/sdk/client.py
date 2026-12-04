@@ -122,19 +122,19 @@ class DevClient:
         return from_wire(api.ControlStatus, _call(lambda: self._client.reset(revision)))
 
     def arm_jog(self, joint: api.ArmJoint, delta: Angle,
-                speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None, *,
+                speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None, *,
                 acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
         """Submit a relative joint motion with explicit angular units.
 
         Args:
-            speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+            speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
         """
         wire_joint = joint_to_wire(joint)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
             wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance)))
 
     def arm_action(self, targets: api.ArmTargets, duration: float, *,
-                   speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None,
+                   speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None,
                    acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> api.ControlStatus:
         """Submit absolute targets. The first hardware action requires all five joints.
 
@@ -142,7 +142,7 @@ class DevClient:
         uses controller feedback and the chosen tolerance.
 
         Args:
-            speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+            speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
         """
         values = targets_to_wire(targets)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_action(

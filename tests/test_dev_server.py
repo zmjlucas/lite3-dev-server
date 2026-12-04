@@ -16,6 +16,7 @@ from lite3.provenance import UNKNOWN_BUILD
 from lite3.server.arm.worker import observed_state
 from fixtures.http_connection import MemoryConnection
 from tests.test_control import TestClock
+from tests.test_r5_full_control import FakeTransport, finish
 
 
 class DevHttpTests(unittest.TestCase):
@@ -122,6 +123,34 @@ class DevHttpTests(unittest.TestCase):
         self.assertEqual(cached['position_deg'], values)
         self.assertTrue(cached['fresh'])
         self.assertFalse(app.snapshot()['lease_active'])
+
+    def test_arm_speed_endpoints_are_rejected_over_http_before_writes(self):
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        service = control.ControlService(arm_gateway=gateway, dog_enabled=False)
+        self.addCleanup(service.close)
+        app = ControlApplication(service, gateway)
+        status, acquired = self.post('control/acquire', b'{"owner":"speed-test"}', application=app)
+        self.assertEqual(status, 200)
+        lease = acquired['lease']
+        for speed in (0, 360):
+            for action, values in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0), 'duration': .01}),
+                                   ('arm/jog', {'joint': 'b', 'delta': 0})):
+                with self.subTest(speed=speed, action=action):
+                    body = json.dumps(dict(values, speed=speed, lease=lease, seq=1)).encode()
+                    status, response = self.post(action, body, application=app)
+                    self.assertEqual(status, 400)
+                    self.assertEqual(response['code'], 'invalid_request')
+                    self.assertEqual(transport.targets, [])
+        body = json.dumps({'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0),
+                           'duration': .01}).encode()
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
+            status, response = self.post('arm/action', body, application=app)
+            self.assertEqual(status, 200)
+            operation = response['arm']['hardware_operation']
+            self.assertEqual(finish(gateway, operation)['phase'], 'completed')
+        self.assertTrue(transport.targets)
+        self.assertTrue(all(0 < speed < 360 for _, speed, _ in transport.targets))
 
 
 if __name__ == '__main__':

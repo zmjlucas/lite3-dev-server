@@ -35,13 +35,14 @@ def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: floa
 
 
 def validate_arm_jog(joint: api.ArmJoint, delta: float,
-                     speed: Annotated[float, _Ranged(0.0, 360.0)] = DEFAULT_JOG_SPEED, *,
+                     speed: Annotated[float, _Ranged(0.0, 360.0, lo_inclusive=False,
+                                                     hi_inclusive=False)] = DEFAULT_JOG_SPEED, *,
                      capabilities: Optional[api.ArmCapabilities] = None,
                      position_deg: Optional[api.ArmPosition] = None) -> None:
     """Validate a fully named joint and numeric degree-based jog limits.
 
     Args:
-        speed: 0 to 360 degrees per second, inclusive.
+        speed: Greater than 0 and less than 360 degrees per second.
     """
     if capabilities is not None and not isinstance(capabilities, api.ArmCapabilities):
         raise TypeError('capabilities must be an ArmCapabilities dataclass')

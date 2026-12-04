@@ -7,7 +7,7 @@ import threading
 import time
 
 from lite3.server.arm.gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S
-from lite3.server.arm.worker import MAX_SPEED_DEG_S, command_speed, command_target, finite_number, validate_device
+from lite3.server.arm.worker import command_speed, command_target, finite_number, validate_device
 
 
 JOINTS = frozenset('bsewh')
@@ -15,6 +15,7 @@ UPDATE_INTERVAL = 0.05
 VERIFY_INTERVAL = 0.1
 VERIFY_TIMEOUT = 30.0
 INITIAL_CONTROLLER_SPEED = 10.0
+MAX_PLANNED_SPEED_DEG_S = 359.0
 PEAK_PROFILE_SPEED = 1.875
 PEAK_PROFILE_ACCELERATION = 10.0 / math.sqrt(3.0)
 MAX_FLOAT_LOG = math.log(sys.float_info.max)
@@ -59,12 +60,12 @@ def _motion_profile(start, goal, duration, speed, acceleration):
         (math.log(PEAK_PROFILE_ACCELERATION) + distance_log - math.log(acceleration)) / 2.0,
         'planned duration')
     duration = max(duration, acceleration_duration)
-    planning_speed = speed if speed is not None and speed > 0 else MAX_SPEED_DEG_S
+    planning_speed = speed if speed is not None else MAX_PLANNED_SPEED_DEG_S
     speed_duration = _finite_exp(
         math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(planning_speed), 'planned duration')
     duration = max(duration, speed_duration)
     if speed is None:
-        speed = min(MAX_SPEED_DEG_S, _finite_exp(
+        speed = min(MAX_PLANNED_SPEED_DEG_S, _finite_exp(
             math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(duration), 'speed'))
         if speed == 0:
             speed = 1.0
@@ -269,7 +270,7 @@ class ArmMotionGateway:
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
-        duration = abs(delta) / (speed if speed > 0 else MAX_SPEED_DEG_S)
+        duration = abs(delta) / speed
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
         return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance))

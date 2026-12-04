@@ -71,9 +71,10 @@ def _check(context: _Context, ranges: Mapping[str, ValueRange], raw: bool = Fals
             continue
         for expression in expressions:
             value = _literal(expression) if raw else _degrees_literal(expression)
-            if value is not None and not bounds.lo <= value <= bounds.hi:
-                context.api.fail('{} is outside the permitted range [{}, {}] in degrees'.format(
-                    name, bounds.lo, bounds.hi), expression)
+            if value is not None and not bounds.contains(value):
+                units = 'degrees per second' if name == 'speed' else 'degrees'
+                context.api.fail('{} is outside the permitted range {} in {}'.format(
+                    name, bounds, units), expression)
     return context.default_return_type
 
 

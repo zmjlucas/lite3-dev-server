@@ -58,12 +58,12 @@ class ArmJog:
     """Relative motion for a fully named joint with explicit angular units.
 
     Args:
-        speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+        speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
     """
 
     joint: api.ArmJoint
     delta: Angle
-    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None
+    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None
     acceleration: Optional[Angle] = None
     tolerance: Angle = Deg(1)
 
@@ -76,12 +76,12 @@ class ArmAction:
     """Absolute joint targets; omitted targets retain their last commanded value.
 
     Args:
-        speed: 0 to 360 degrees per second, inclusive. Use ``Deg`` or ``Rad``.
+        speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
     """
 
     targets: api.ArmTargets
     duration: float
-    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0)]] = None
+    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None
     acceleration: Optional[Angle] = None
     tolerance: Angle = Deg(1)
 

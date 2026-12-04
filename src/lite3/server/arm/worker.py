@@ -51,8 +51,8 @@ def command_target(axis, value):
 
 def command_speed(value):
     value = finite_number(value)
-    if not 0 <= value <= MAX_SPEED_DEG_S:
-        raise ValueError("Arm speed must be between 0 and 360 degrees per second.")
+    if not 0 < value < MAX_SPEED_DEG_S:
+        raise ValueError("Arm speed must be greater than 0 and less than 360 degrees per second.")
     return value
 
 

@@ -42,10 +42,10 @@ class PublicDataclassTests(unittest.TestCase):
             self.assertTrue(is_dataclass(acquired))
             self.assertIsNone(acquired.status.arm.position_deg)
             status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)), .02,
-                                       speed=sdk.Deg(360), acceleration=sdk.Deg(100000))
+                                       speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
             self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
             client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
-            status = client.arm_jog('elbow', sdk.Deg(2), speed=sdk.Deg(360), acceleration=sdk.Deg(100000))
+            status = client.arm_jog('elbow', sdk.Deg(2), speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
             client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
             observed = client.arm_state()
@@ -68,7 +68,7 @@ class PublicDataclassTests(unittest.TestCase):
         async def exercise():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)), .02,
-                                                        speed=sdk.Deg(360), acceleration=sdk.Deg(100000)), timeout=2)
+                                                        speed=sdk.Deg(359), acceleration=sdk.Deg(100000)), timeout=2)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertTrue(is_dataclass(result.status))
                 self.assertEqual(result.operation.target_position_deg.shoulder, 5)
