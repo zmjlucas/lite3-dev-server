@@ -18,10 +18,10 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Core checks run once per event. Connection checks run on each client platform.
+# Deployment and connection checks run on each client platform.
 jobs:
   connections:
-    name: Connections (${{ matrix.os }})
+    name: Deployment and connections (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -41,27 +41,23 @@ jobs:
         run: >-
           python -m pip install --disable-pip-version-check --only-binary=:all:
           -r tests/connection/requirements.txt
-      - name: Check connections within 5 seconds
+      - name: Check deployment
+        env:
+          PYTHONPATH: src
+        run: python -B -m unittest discover -s tests -p "test_*deploy*.py" -v
+      - name: Check the deployment bundle
+        env:
+          PYTHONPATH: src
+        run: python -B -m unittest discover -s tests -p "test_dog_crawl.py" -k deployment_bundle_can_import -v
+      - name: Check connections
         run: python -B scripts/test_connections.py
 
-  checks:
-    name: Core checks
-    if: >-
-      !(github.event_name == 'push' && github.ref == 'refs/heads/main') &&
-      !(github.event_name == 'workflow_dispatch' && inputs.deploy_docs)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 1
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/core-checks
-
   documentation:
-    name: Core checks and documentation
+    name: Documentation
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && inputs.deploy_docs)
+    needs: [connections]
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     permissions:
@@ -75,9 +71,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/core-checks
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          documentation: 'true'
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-docs.txt
+      - name: Install documentation tools
+        run: python -m pip install --disable-pip-version-check -r requirements-docs.txt
       - name: Build documentation
         run: |
           zensical build --clean --strict

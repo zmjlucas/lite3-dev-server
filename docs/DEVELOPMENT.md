@@ -217,7 +217,7 @@ py -3 -B tests/console_browser_smoke.py
 py -3 -B tests/console_browser_smoke.py --browser 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 ```
 
-CI runs the core checks on Linux. Run the browser smoke test separately with an installed browser. Platform-specific checks can also be run on macOS and Windows.
+CI checks deployment, network connections, and multiple clients on Linux, macOS, and Windows. Run the core checks locally. Run the browser smoke test with an installed browser.
 
 For SDK release checks, use a development virtual environment (Python 3.11 recommended):
 
@@ -227,7 +227,7 @@ python -B scripts/check_distribution.py
 node tests/dev_client_test.js  # Node 22+ for browser client contract checks
 ```
 
-The distribution check runs SDK typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, the console commands, deployment requests, browser assets and HTTP control against the packaged deployment bundle. Run this check locally before a release. CI runs the core checks on Linux. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
+The distribution check runs SDK typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, the console commands, deployment requests, browser assets and HTTP control against the packaged deployment bundle. Run this check locally before a release. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
 
 ## Camera limitations
 
