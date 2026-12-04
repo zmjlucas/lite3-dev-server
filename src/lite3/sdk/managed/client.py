@@ -24,6 +24,10 @@ class ManagedClient(_Observations):
     def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         return _action_result(_call(lambda: self._managed.run(_wire_action(action), timeout=timeout)))
 
+    def set_holding(self, flag: bool) -> ActionResult:
+        """Keep the dog standing between actions while the client is open."""
+        return _action_result(_call(lambda: self._managed.set_holding(flag)))
+
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy, timeout: float = 60.0) -> SequenceResult:
         steps = tuple(_wire_action(action) for action in actions)
         return _sequence_result(_call(lambda: self._managed.run_sequence(steps, policy=policy, timeout=timeout)))

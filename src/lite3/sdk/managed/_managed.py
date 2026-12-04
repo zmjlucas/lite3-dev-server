@@ -14,17 +14,19 @@ from typing import Callable, Literal, Optional, Sequence, Type, TypeVar
 
 from ._async_utils import drain
 from .._camera import CameraClient
+from .. import _records
 from .._client import DevClient
 from ._managed_camera import ManagedCamera
 from ._managed_execution import _Execution as _Execution
+from ._managed_holding import _Holding
 from ._managed_lease import _Lease as _Lease
 from ._managed_step import _Step as _Step
 from ._managed_types import (
     ActionResult as ActionResult, ArmAction as ArmAction, ArmJog as ArmJog,
-    DogAction as DogAction, DogPosture as DogPosture, LeasePolicy as LeasePolicy,
+    DogAction as DogAction, DogPosture as DogPosture, StandStill as StandStill, LeasePolicy as LeasePolicy,
     ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
     SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
-    _Abort as _Abort, _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
+    _Abort as _Abort, _EnableHolding as _EnableHolding, _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
     _SetAutonomous as _SetAutonomous, _ToggleCrawl as _ToggleCrawl, _TERMINAL as _TERMINAL,
     _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
     _number as _number, _validate as _validate,
@@ -67,6 +69,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._lease_policy = lease_policy
         self._condition = threading.Condition()
         self._active: Optional[_Execution] = None
+        self._holding: Optional[_Holding] = None
         self._camera_active = 0
         self._observations_active = 0
         self._closed = False
@@ -126,6 +129,27 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         """Send one crawl/normal toggle from stationary standing feedback."""
         return self.run(_ToggleCrawl(), timeout=timeout)
 
+    def set_holding(self, flag: bool) -> ActionResult:
+        """Keep the dog standing between actions until holding is disabled."""
+        if type(flag) is not bool:
+            raise ValueError('flag must be a boolean')
+        if flag:
+            return self.run(_EnableHolding())
+        with self._condition:
+            if self._closed or self._active is not None:
+                raise RuntimeError('Managed client is closed or already executing')
+            return self._release_holding()
+
+    def _release_holding(self) -> ActionResult:
+        holding, self._holding = self._holding, None
+        if holding is None:
+            return ActionResult('completed')
+        holding.lease.request_stop()
+        holding.lease.join()
+        status = self._client._request('control/release', _records.control_status,
+                                       {'lease': holding.lease.token}, timeout=self._request_timeout)
+        return ActionResult('completed', status=status)
+
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                      timeout: float = 60.0) -> SequenceResult:
         """Validate every step first; advance only after confirmed completed results."""
@@ -173,6 +197,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 self._active.cancel()
             while self._active is not None or self._camera_active or self._observations_active:
                 self._condition.wait()
+            self._release_holding()
 
     def __enter__(self) -> 'ManagedClient':
         with self._condition:

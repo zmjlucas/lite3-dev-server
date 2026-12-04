@@ -8,8 +8,8 @@ from .. import _records
 from .._client import DevClientError
 from ._managed_lease import _Lease
 from ._managed_types import (
-    ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase,
-    _Abort, _HeartbeatFailure, _POSTURE_PATHS, _SetAutonomous, _ToggleCrawl,
+    ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase, StandStill,
+    _Abort, _EnableHolding, _HeartbeatFailure, _POSTURE_PATHS, _SetAutonomous, _ToggleCrawl,
     _TERMINAL, _arm_parameters, _capabilities,
 )
 from lite3.protocol.wire import ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus
@@ -59,6 +59,22 @@ class _StepRunner:
 
     def _acquire(self, step: _Step, execution: _Execution, interrupt_release: bool = False,
                  release_on_failure: bool = True) -> None:
+        if execution.holding is not None:
+            holding = execution.holding.lease
+            step.status = execution.request('status', _records.control_status)
+            _capabilities((step.action,), step.status)
+            holding.request_stop()
+            holding.join()
+            execution.token = holding.token
+            if holding.error is not None:
+                raise _HeartbeatFailure(holding.error)
+            if not step.status['lease_active']:
+                raise _Abort('fault', 'Holding lost its control lease')
+            execution.lease = _Lease(self._client, holding.token, execution, self._heartbeat_interval,
+                                     self._request_timeout, interrupt_release, release_on_failure)
+            execution.lease.sequence = holding.sequence
+            execution.lease.start()
+            return
         while True:
             step.status = execution.request('status', _records.control_status)
             execution.check()
@@ -119,15 +135,33 @@ class _StepRunner:
 
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
-        if isinstance(action, _ToggleCrawl):
+        if isinstance(action, _EnableHolding):
+            self._prepare_dog(step, execution)
+            return step.result('completed')
+        elif isinstance(action, StandStill):
+            self._prepare_dog(step, execution)
+            until = execution.monotonic() + action.duration
+            while True:
+                step.check(execution)
+                assert step.status is not None
+                dog = step.status['dog']
+                if (not step.status['lease_active'] or dog['phase'] != 'ready'
+                        or not dog['feedback']['fresh'] or not dog['feedback']['standing']):
+                    raise _Abort('fault', 'Dog lost standing readiness or ownership')
+                remaining = until - execution.monotonic()
+                if remaining <= 0:
+                    return step.result('completed')
+                execution.pause(min(self._poll_interval, remaining))
+                step.status = execution.request('status', _records.control_status)
+        elif isinstance(action, _ToggleCrawl):
             assert step.status is not None
-            previous = step.status['dog'].get('crawl_action')
+            previous_crawl = step.status['dog'].get('crawl_action')
             step.status = self._motion(step, execution, 'dog/toggle-crawl')
-            accepted = step.status['dog'].get('crawl_action')
-            if (accepted is None or not accepted['id'] or
-                    (previous is not None and accepted['id'] == previous['id'])):
+            accepted_crawl = step.status['dog'].get('crawl_action')
+            if (accepted_crawl is None or not accepted_crawl['id'] or
+                    (previous_crawl is not None and accepted_crawl['id'] == previous_crawl['id'])):
                 raise _Abort('unknown', 'Crawl submission did not acknowledge a new operation')
-            step.action_id = accepted['id']
+            step.action_id = accepted_crawl['id']
         elif isinstance(action, _SetAutonomous):
             assert step.status is not None
             previous_mode = step.status['dog'].get('autonomous_action')

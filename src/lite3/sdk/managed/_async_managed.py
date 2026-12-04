@@ -8,7 +8,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
 from ._managed import (ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient,
-                      SequencePolicy, SequenceResult, _SetAutonomous, _ToggleCrawl)
+                      SequencePolicy, SequenceResult, _EnableHolding, _SetAutonomous, _ToggleCrawl)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
@@ -59,6 +59,7 @@ class AsyncManagedClient(ManagedObservations):
         self._observer = self._managed._observer
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending: Optional['asyncio.Future[SequenceResult]'] = None
+        self._holding_pending: Optional['asyncio.Future[ActionResult]'] = None
         self._camera_pending: Set['asyncio.Future[CameraFrame]'] = set()
         self._observation_pending: Set['asyncio.Future[Any]'] = set()
         self._closed = False
@@ -94,6 +95,26 @@ class AsyncManagedClient(ManagedObservations):
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
+
+    async def set_holding(self, flag: bool) -> ActionResult:
+        """Keep the dog standing between actions while the client is open."""
+        if type(flag) is not bool:
+            raise ValueError('flag must be a boolean')
+        if flag:
+            return await self.run(_EnableHolding())
+        loop = self._event_loop()
+        if self._closed or self._pending is not None or self._holding_pending is not None:
+            raise RuntimeError('Async managed client is closed or already executing')
+        pending = loop.run_in_executor(None, self._managed.set_holding, False)
+        self._holding_pending = pending
+        try:
+            try:
+                return await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                await _drain(pending)
+                raise
+        finally:
+            self._holding_pending = None
 
     async def get_camera_frame(self, kind: Optional[CameraKind] = None, *, source_id: Optional[str] = None,
                                timeout: float = 10.0) -> CameraFrame:
@@ -135,7 +156,7 @@ class AsyncManagedClient(ManagedObservations):
                            timeout: float = 60.0) -> SequenceResult:
         """Await steps in order, advancing only after completed results."""
         loop = self._event_loop()
-        if self._closed or self._pending is not None:
+        if self._closed or self._pending is not None or self._holding_pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
         execution = self._managed._reserve(actions, policy, timeout)
         try:
@@ -166,15 +187,24 @@ class AsyncManagedClient(ManagedObservations):
 
     async def aclose(self) -> None:
         """Reject new calls, cancel active work and await its scoped cleanup."""
-        self._event_loop()
+        loop = self._event_loop()
         self._closed = True
+        holding_pending = self._holding_pending
+        cancelled = await _drain(holding_pending) if holding_pending is not None else False
         self.cancel()
         pending = self._pending
-        cancelled = await _drain(pending) if pending is not None else False
+        if pending is not None:
+            cancelled = await _drain(pending) or cancelled
         for camera in tuple(self._camera_pending):
             cancelled = await _drain(camera) or cancelled
         for observation in tuple(self._observation_pending):
             cancelled = await _drain(observation) or cancelled
+        if self._managed._holding is None:
+            self._managed.close()
+        else:
+            cleanup = loop.run_in_executor(None, self._managed.close)
+            cancelled = await _drain(cleanup) or cancelled
+            cleanup.result()
         if cancelled:
             raise asyncio.CancelledError()
 

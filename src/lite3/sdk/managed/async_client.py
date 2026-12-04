@@ -24,6 +24,10 @@ class AsyncManagedClient(_Observations):
     async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         return _action_result(await _await(self._managed.run(_wire_action(action), timeout=timeout)))
 
+    async def set_holding(self, flag: bool) -> ActionResult:
+        """Keep the dog standing between actions while the client is open."""
+        return _action_result(await _await(self._managed.set_holding(flag)))
+
     async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                            timeout: float = 60.0) -> SequenceResult:
         steps = tuple(_wire_action(action) for action in actions)

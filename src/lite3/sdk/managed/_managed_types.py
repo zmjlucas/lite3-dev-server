@@ -44,6 +44,21 @@ class DogAction:
 
 
 @dataclass(frozen=True)
+class StandStill:
+    """Keep the dog standing in place for a duration in seconds."""
+
+    duration: float
+
+    def __post_init__(self) -> None:
+        _number(self.duration, 'duration')
+
+
+@dataclass(frozen=True)
+class _EnableHolding:
+    """Prepare a standing dog and retain its lease."""
+
+
+@dataclass(frozen=True)
 class _SetAutonomous:
     enabled: bool
 
@@ -88,7 +103,7 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, DogPosture, _SetAutonomous, _ToggleCrawl, ArmJog, ArmAction]
+ManagedAction = Union[DogAction, StandStill, DogPosture, _EnableHolding, _SetAutonomous, _ToggleCrawl, ArmJog, ArmAction]
 
 
 @dataclass(frozen=True)
@@ -138,6 +153,10 @@ def _number(value: float, name: str, maximum: Optional[float] = None) -> None:
 def _validate(action: ManagedAction) -> None:
     if isinstance(action, DogAction):
         validate_dog_action(action.name, action.speed, action.duration)
+    elif isinstance(action, StandStill):
+        _number(action.duration, 'duration')
+    elif isinstance(action, _EnableHolding):
+        pass
     elif isinstance(action, _SetAutonomous):
         if type(action.enabled) is not bool:
             raise ValueError('enabled must be a boolean')
@@ -153,7 +172,7 @@ def _validate(action: ManagedAction) -> None:
             raise ValueError('Arm action targets must be a mapping')
         _validate_parameters('arm/action', _arm_parameters(action))
     else:
-        raise ValueError('Expected a DogAction, DogPosture, ArmJog or ArmAction')
+        raise ValueError('Expected a managed action')
 
 
 def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
@@ -177,9 +196,11 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     _available(state)
     initialized = state['arm'].get('targets_initialized') is not False
     for action in actions:
-        if isinstance(action, (DogAction, DogPosture, _SetAutonomous, _ToggleCrawl)):
+        if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, _SetAutonomous, _ToggleCrawl)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
+            if isinstance(action, (StandStill, _EnableHolding)):
+                continue
             if isinstance(action, DogPosture):
                 if 'posture_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support posture operations')

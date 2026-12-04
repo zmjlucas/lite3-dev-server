@@ -63,6 +63,68 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.action_id, 'action-1')
         self.assertEqual(result.status.dog.phase, 'disarmed')
 
+    async def test_cancelled_queued_action_releases_existing_holding(self):
+        self.assertEqual((await self.client.set_holding(True)).phase, 'completed')
+        loop = asyncio.get_running_loop()
+        occupied = threading.Event()
+        allow_executor = threading.Event()
+        executor = ThreadPoolExecutor(max_workers=1)
+
+        def occupy_executor():
+            occupied.set()
+            allow_executor.wait(2)
+
+        loop.set_default_executor(executor)
+        occupied_future = loop.run_in_executor(None, occupy_executor)
+        try:
+            await self.wait_event(occupied)
+            pending = asyncio.create_task(self.client.run(sdk.StandStill(.1)))
+            await asyncio.sleep(0)
+            pending.cancel()
+            allow_executor.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await pending
+            self.assertIsNone(self.endpoint.lease)
+            self.assertEqual(self.endpoint.bodies('control/release'), [{'lease': 'lease-1'}])
+        finally:
+            allow_executor.set()
+            await occupied_future
+            await self.client.aclose()
+            executor.shutdown(wait=True)
+
+    async def test_closing_during_holding_disable_does_not_block_the_event_loop(self):
+        self.assertEqual((await self.client.set_holding(True)).phase, 'completed')
+        original = self.endpoint.open
+        release_started = threading.Event()
+        allow_release = threading.Event()
+
+        def delayed_release(request, timeout):
+            if request.full_url.endswith('/api/control/release'):
+                release_started.set()
+                allow_release.wait(1)
+            return original(request, timeout)
+
+        self.endpoint.open = delayed_release
+        disabling = asyncio.create_task(self.client.set_holding(False))
+        timer = threading.Timer(.15, allow_release.set)
+        try:
+            await self.wait_event(release_started)
+            timer.start()
+            with self.assertRaises(RuntimeError):
+                await self.client.run(sdk.StandStill(.01))
+            closing = asyncio.create_task(self.client.aclose())
+            started = asyncio.get_running_loop().time()
+            await asyncio.sleep(.005)
+            self.assertLess(asyncio.get_running_loop().time() - started, .1)
+            self.assertFalse(closing.done())
+        finally:
+            allow_release.set()
+            await disabling
+            await self.client.aclose()
+            if timer.ident is not None:
+                timer.cancel()
+                timer.join()
+
     async def test_task_cancel_waits_for_cleanup_and_client_can_be_reused(self):
         self.endpoint.complete = False
         pending = self.start()
