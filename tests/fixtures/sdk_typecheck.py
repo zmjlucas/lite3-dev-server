@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
-    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
+    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
@@ -144,14 +144,15 @@ def direct_postures(robot: DevClient) -> Tuple[ControlStatus, ControlStatus, Con
 
 
 def managed_postures(robot: ManagedClient) -> Tuple[ActionResult, ActionResult, ActionResult, ActionResult]:
-    return robot.stand_up(), robot.stand_up_if_not(), robot.lie_down(), robot.lie_down_if_not()
+    return (robot.run(DogPosture('standUp')), robot.run(DogPosture('standUpIfNot')),
+            robot.run(DogPosture('lieDown')), robot.run(DogPosture('lieDownIfNot')))
 
 
 async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
-    await robot.stand_up()
-    await robot.stand_up_if_not()
-    await robot.lie_down()
-    await robot.lie_down_if_not()
+    await robot.run(DogPosture('standUp'))
+    await robot.run(DogPosture('standUpIfNot'))
+    await robot.run(DogPosture('lieDown'))
+    await robot.run(DogPosture('lieDownIfNot'))
     return await robot.run_sequence([DogPosture('standUpIfNot'), DogPosture('lieDown')],
                                     policy='completed_only')
 
@@ -272,7 +273,19 @@ async def async_numeric_speed_actions(robot: AsyncManagedClient, speed: float) -
 
 
 async def set_autonomous_mode(robot: AsyncManagedClient, enabled: bool) -> ActionResult:
-    return await robot.set_autonomous(enabled)
+    return await robot.run(SetAutonomous(enabled))
+
+
+def configure_managed(robot: ManagedClient, enabled: bool) -> None:
+    robot.run(SetHolding(enabled))
+    robot.run(SetAutonomous(enabled))
+    robot.run(SetAdaptiveElasticity(enabled))
+
+
+async def configure_async_managed(robot: AsyncManagedClient, enabled: bool) -> None:
+    await robot.run(SetHolding(enabled))
+    await robot.run(SetAutonomous(enabled))
+    await robot.run(SetAdaptiveElasticity(enabled))
 
 
 async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedClient) -> None:

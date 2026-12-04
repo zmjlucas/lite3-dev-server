@@ -7,7 +7,7 @@ from scripts import test_core
 class CoreRunnerTests(unittest.TestCase):
     def test_worker_partition_keeps_each_test_once(self):
         first_type = type('First', (unittest.TestCase,), {'__module__': 'test_arm_angles'})
-        second_type = type('Second', (unittest.TestCase,), {'__module__': 'test_camera_sessions'})
+        second_type = type('Second', (unittest.TestCase,), {'__module__': 'test_camera_frames'})
         third_type = type('Third', (unittest.TestCase,), {'__module__': 'test_control'})
         first, second, third = first_type(), second_type(), third_type()
         suite = unittest.TestSuite([unittest.TestSuite([first]), unittest.TestSuite([second, third])])

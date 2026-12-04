@@ -166,8 +166,8 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_holding_keeps_one_lease_across_actions_until_disabled(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02) as client:
-            self.assertEqual(client.set_holding(True).phase, 'completed')
-            self.assertEqual(client.set_holding(True).phase, 'completed')
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             time.sleep(.19)  # The service clock advances more than two seconds here.
             self.assertTrue(self.control.status()['lease_active'])
             self.assertEqual(client.run(DogAction('forward', duration=.05), timeout=3).phase, 'completed')
@@ -185,8 +185,8 @@ class ContinuousManagedTests(unittest.TestCase):
                     if code in (0x0140, 0x0145, 0x0141)]
             self.assertTrue(axes)
             self.assertTrue(all(value == 0 for _, value in axes))
-            self.assertEqual(client.set_holding(False).phase, 'completed')
-            self.assertEqual(client.set_holding(False).phase, 'completed')
+            self.assertEqual(client.run(sdk.SetHolding(False)).phase, 'completed')
+            self.assertEqual(client.run(sdk.SetHolding(False)).phase, 'completed')
             self.assertFalse(self.control.status()['lease_active'])
             self.assertEqual(len(self.endpoint.bodies('control/release')), 1)
 
@@ -194,7 +194,7 @@ class ContinuousManagedTests(unittest.TestCase):
         async def exercise():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                               heartbeat_interval=.02) as client:
-                self.assertEqual((await client.set_holding(True)).phase, 'completed')
+                self.assertEqual((await client.run(sdk.SetHolding(True))).phase, 'completed')
                 self.assertEqual((await client.run(sdk.StandStill(.03), timeout=3)).phase, 'completed')
                 self.assertEqual((await client.run(DogAction('backward', duration=.05), timeout=3)).phase,
                                  'completed')
@@ -213,8 +213,8 @@ class ContinuousManagedTests(unittest.TestCase):
         self.sink.after_send = change_posture
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02) as client:
-            self.assertEqual(client.set_holding(True).phase, 'completed')
-            result = client.lie_down(timeout=3)
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+            result = client.run(sdk.DogPosture('lieDown'), timeout=3)
             self.assertEqual(result.phase, 'completed', result)
             self.assertTrue(self.control.status()['lease_active'])
             self.assertEqual(self.control.status()['dog']['feedback']['posture'], 'standing')
@@ -226,7 +226,7 @@ class ContinuousManagedTests(unittest.TestCase):
         client = ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                heartbeat_interval=.02)
         self.addCleanup(client.close)
-        self.assertEqual(client.set_holding(True).phase, 'completed')
+        self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
         results = []
         worker = threading.Thread(target=lambda: results.append(
             client.run(DogAction('forward', duration=5), timeout=3)))
@@ -241,19 +241,19 @@ class ContinuousManagedTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(results[0].phase, 'cancelled', results[0])
         self.assertFalse(self.control.status()['lease_active'])
-        self.assertEqual(client.set_holding(False).phase, 'completed')
+        self.assertEqual(client.run(sdk.SetHolding(False)).phase, 'completed')
 
     def test_holding_requires_a_boolean_flag(self):
         with ManagedClient('http://127.0.0.1:8080') as client:
             for flag in (None, 0, 1, 'true'):
                 with self.subTest(flag=flag), self.assertRaises(ValueError):
-                    client.set_holding(flag)
+                    client.run(sdk.SetHolding(flag))
         self.assertEqual(self.endpoint.bodies('control/acquire'), [])
 
     def test_lost_holding_lease_is_not_reacquired_during_an_action(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02) as client:
-            self.assertEqual(client.set_holding(True).phase, 'completed')
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.control.dispatch('dog/stop', {})
             result = client.run(DogAction('forward', duration=.05), timeout=3)
             self.assertIn(result.phase, ('fault', 'unknown'))
@@ -278,20 +278,65 @@ class ContinuousManagedTests(unittest.TestCase):
 
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02) as client:
-            self.assertEqual(client.set_holding(True).phase, 'completed')
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.endpoint.open = fail_restoration
             result = client.run_sequence([DogAction('forward', duration=.05), sdk.DogPosture('lieDown')],
                                          policy='completed_only', timeout=3)
         self.assertEqual(result.phase, 'unknown', result)
         self.assertEqual([item.phase for item in result.results], ['completed', 'completed'])
 
+    def test_autonomous_mode_is_an_unverified_single_action_and_stops_a_sequence(self):
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            result = client.run(sdk.SetAutonomous(True), timeout=3)
+            self.assertEqual(result.phase, 'commanded_unverified', result)
+            self.assertTrue(result.status.dog.autonomous_action.enabled)
+            sequence = client.run_sequence([sdk.SetAutonomous(False), sdk.DogPosture('lieDown')],
+                                           policy='completed_only', timeout=3)
+        self.assertEqual(sequence.phase, 'commanded_unverified', sequence)
+        self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])
+        self.assertFalse(sequence.results[0].status.dog.autonomous_action.enabled)
+        self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
+        self.assertFalse(self.control.status()['lease_active'])
+
+    def test_holding_cannot_be_a_sequence_step(self):
+        with ManagedClient('http://127.0.0.1:8080') as client:
+            with self.assertRaisesRegex(ValueError, 'SetHolding.*run'):
+                client.run_sequence([sdk.SetHolding(True), sdk.DogAction('forward')],
+                                    policy='completed_only')
+        self.assertEqual(self.endpoint.bodies('control/acquire'), [])
+
+    def test_posture_actions_run_on_both_managed_clients(self):
+        def change_posture(code, value):
+            if code == 0x21010202:
+                self.basic = 1 if self.basic == 6 else 6
+
+        self.sink.after_send = change_posture
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005, heartbeat_interval=.02) as client:
+            for name in ('standUpIfNot', 'lieDownIfNot'):
+                result = client.run(sdk.DogPosture(name), timeout=3)
+                self.assertEqual(result.phase, 'completed', result)
+                self.assertEqual(result.status.dog.posture_action.name, name)
+
+        async def strict_postures():
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                                              heartbeat_interval=.02) as client:
+                for name in ('standUp', 'lieDown'):
+                    result = await client.run(sdk.DogPosture(name), timeout=3)
+                    self.assertEqual(result.phase, 'completed', result)
+                    self.assertEqual(result.status.dog.posture_action.name, name)
+
+        asyncio.run(strict_postures())
+        for route in ('stand-up-if-not', 'lie-down-if-not', 'stand-up', 'lie-down'):
+            self.assertEqual(len(self.endpoint.bodies('dog/' + route)), 1)
+
     def test_holding_keeps_a_requested_manual_mode(self):
         async def exercise():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                               heartbeat_interval=.02) as client:
-                self.assertEqual((await client.set_holding(True)).phase, 'completed')
+                self.assertEqual((await client.run(sdk.SetHolding(True))).phase, 'completed')
                 self.sink.packets.clear()
-                result = await client.set_autonomous(False, timeout=3)
+                result = await client.run(sdk.SetAutonomous(False), timeout=3)
                 self.assertEqual(result.phase, 'commanded_unverified', result)
                 self.assertTrue(self.control.status()['lease_active'])
                 self.assertTrue(self.control._dog.manual_output)
@@ -320,8 +365,8 @@ class ContinuousManagedTests(unittest.TestCase):
             with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                 with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                    heartbeat_interval=.02) as client:
-                    self.assertEqual(client.set_holding(True).phase, 'completed')
-                    result = client.toggle_adaptive_elasticity(True)
+                    self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+                    result = client.run(sdk.SetAdaptiveElasticity(True))
                     self.assertEqual(result.phase, 'commanded_unverified', result)
                     self.assertTrue(result.operation.enabled)
                     self.assertTrue(control.status()['lease_active'])

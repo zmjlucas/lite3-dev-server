@@ -51,6 +51,7 @@ BUNDLE_FILES = (
     'lite3/sdk/managed/_managed.py',
     'lite3/sdk/managed/_managed_camera.py',
     'lite3/sdk/managed/_managed_execution.py',
+    'lite3/sdk/managed/_managed_holding.py',
     'lite3/sdk/managed/_managed_lease.py',
     'lite3/sdk/managed/_managed_sequence.py',
     'lite3/sdk/managed/_managed_step.py',

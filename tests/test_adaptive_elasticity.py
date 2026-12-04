@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from lite3.provenance import UNKNOWN_BUILD
 from lite3.sdk import AsyncManagedClient, DevClient, ManagedClient
+import lite3.sdk as sdk
 from lite3.server.arm.gateway import ArmGatewayError
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.arm import worker
@@ -75,11 +76,11 @@ class AdaptiveElasticityTests(unittest.TestCase):
     def test_managed_clients_apply_both_vendor_modes_before_initial_targets(self):
         with patch('lite3.sdk._client.build_opener', return_value=self):
             with ManagedClient('http://127.0.0.1:8080') as robot:
-                enabled = robot.toggle_adaptive_elasticity(True)
+                enabled = robot.run(sdk.SetAdaptiveElasticity(True))
 
             async def disable():
                 async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
-                    return await robot.toggle_adaptive_elasticity(False)
+                    return await robot.run(sdk.SetAdaptiveElasticity(False))
 
             disabled = asyncio.run(disable())
 
@@ -101,6 +102,15 @@ class AdaptiveElasticityTests(unittest.TestCase):
                 operation = robot.wait_arm_operation(status.arm.elasticity_operation.operation_id, timeout=1)
                 self.assertEqual(operation.phase, 'commanded_unverified')
                 self.assertTrue(operation.enabled)
+
+    def test_unverified_mode_stops_a_completed_only_sequence(self):
+        with patch('lite3.sdk._client.build_opener', return_value=self):
+            with ManagedClient('http://127.0.0.1:8080') as robot:
+                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)],
+                                            policy='completed_only')
+        self.assertEqual(result.phase, 'commanded_unverified', result)
+        self.assertEqual([step.phase for step in result.results], ['commanded_unverified'])
+        self.assertEqual([write['mode'] for write in self.transport.port.writes], [1])
 
     def test_service_requires_a_lease_and_boolean(self):
         with self.assertRaises(ControlError):

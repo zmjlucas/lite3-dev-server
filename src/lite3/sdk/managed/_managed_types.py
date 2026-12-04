@@ -59,7 +59,16 @@ class _EnableHolding:
 
 
 @dataclass(frozen=True)
-class _SetAutonomous:
+class SetHolding:
+    """Enable or release the client's standing hold across actions."""
+
+    enabled: bool
+
+
+@dataclass(frozen=True)
+class SetAutonomous:
+    """Select autonomous or manual dog control."""
+
     enabled: bool
 
 
@@ -69,7 +78,9 @@ class _ToggleCrawl:
 
 
 @dataclass(frozen=True)
-class _AdaptiveElasticity:
+class SetAdaptiveElasticity:
+    """Select the arm's adaptive elasticity mode."""
+
     enabled: bool
 
 
@@ -108,8 +119,8 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, StandStill, DogPosture, _EnableHolding, _SetAutonomous, _ToggleCrawl,
-                      _AdaptiveElasticity, ArmJog, ArmAction]
+ManagedAction = Union[DogAction, StandStill, DogPosture, SetHolding, _EnableHolding, SetAutonomous, _ToggleCrawl,
+                      SetAdaptiveElasticity, ArmJog, ArmAction]
 
 
 @dataclass(frozen=True)
@@ -163,7 +174,9 @@ def _validate(action: ManagedAction) -> None:
         _number(action.duration, 'duration')
     elif isinstance(action, _EnableHolding):
         pass
-    elif isinstance(action, (_SetAutonomous, _AdaptiveElasticity)):
+    elif isinstance(action, SetHolding):
+        raise ValueError('SetHolding is available only through run')
+    elif isinstance(action, (SetAutonomous, SetAdaptiveElasticity)):
         if type(action.enabled) is not bool:
             raise ValueError('enabled must be a boolean')
     elif isinstance(action, _ToggleCrawl):
@@ -202,7 +215,8 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     _available(state)
     initialized = state['arm'].get('targets_initialized') is not False
     for action in actions:
-        if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, _SetAutonomous, _ToggleCrawl)):
+        assert not isinstance(action, SetHolding)  # Holding is handled before execution.
+        if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, SetAutonomous, _ToggleCrawl)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
             if isinstance(action, (StandStill, _EnableHolding)):
@@ -211,7 +225,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                 if 'posture_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support posture operations')
                 continue
-            if isinstance(action, _SetAutonomous):
+            if isinstance(action, SetAutonomous):
                 if 'autonomous_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support autonomous mode switching')
                 continue
@@ -231,7 +245,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
             arm = state['arm']
             if not arm['motion_enabled']:
                 raise _Abort('fault', arm['reason'] or 'Arm motion is disabled on this target')
-            if isinstance(action, _AdaptiveElasticity):
+            if isinstance(action, SetAdaptiveElasticity):
                 if 'elasticity_operation' not in arm:
                     raise _Abort('fault', 'Target does not support adaptive elasticity')
                 continue

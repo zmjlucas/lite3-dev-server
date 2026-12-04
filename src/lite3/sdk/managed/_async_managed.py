@@ -7,9 +7,8 @@ import time
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
-from ._managed import (ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient,
-                      SequencePolicy, SequenceResult, _AdaptiveElasticity, _EnableHolding,
-                      _SetAutonomous, _ToggleCrawl)
+from ._managed import (ActionResult, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy,
+                       SequenceResult, SetHolding, _EnableHolding, _number, _ToggleCrawl)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
@@ -90,6 +89,9 @@ class AsyncManagedClient(ManagedObservations):
 
     async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Await one action and its cleanup; timeout includes queueing and preparation."""
+        if isinstance(action, SetHolding):
+            _number(timeout, 'timeout')
+            return await self._set_holding(action.enabled, timeout=timeout)
         result = await self.run_sequence((action,), policy='completed_only', timeout=timeout)
         if result._single_result is not None:
             return result._single_result
@@ -97,16 +99,18 @@ class AsyncManagedClient(ManagedObservations):
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
 
-    async def set_holding(self, flag: bool) -> ActionResult:
+    async def _set_holding(self, flag: bool, *, timeout: float) -> ActionResult:
         """Keep the dog standing between actions while the client is open."""
         if type(flag) is not bool:
             raise ValueError('flag must be a boolean')
         if flag:
-            return await self.run(_EnableHolding())
+            return await self.run(_EnableHolding(), timeout=timeout)
         loop = self._event_loop()
         if self._closed or self._pending is not None or self._holding_pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
-        pending = loop.run_in_executor(None, self._managed.set_holding, False)
+        deadline = time.monotonic() + timeout
+        pending = loop.run_in_executor(None, partial(self._managed._set_holding, False, timeout=timeout,
+                                                     _deadline=deadline))
         self._holding_pending = pending
         try:
             try:
@@ -209,29 +213,9 @@ class AsyncManagedClient(ManagedObservations):
         if cancelled:
             raise asyncio.CancelledError()
 
-    async def set_autonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
-        """Select autonomous or manual mode without starting motion."""
-        return await self.run(_SetAutonomous(enabled), timeout=timeout)
-
     async def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
         """Send one crawl/normal toggle from stationary standing feedback."""
         return await self.run(_ToggleCrawl(), timeout=timeout)
-
-    async def toggle_adaptive_elasticity(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
-        """Send one R5 mode selection and report unverified dispatch."""
-        return await self.run(_AdaptiveElasticity(enabled), timeout=timeout)
-
-    async def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('standUp'), timeout=timeout)
-
-    async def stand_up_if_not(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('standUpIfNot'), timeout=timeout)
-
-    async def lie_down(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('lieDown'), timeout=timeout)
-
-    async def lie_down_if_not(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('lieDownIfNot'), timeout=timeout)
 
     async def __aenter__(self) -> 'AsyncManagedClient':
         self._event_loop()

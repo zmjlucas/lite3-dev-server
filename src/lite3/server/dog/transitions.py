@@ -14,7 +14,7 @@ from lite3.server.dog.crawl import CrawlToggle
 if TYPE_CHECKING:
     from typing import Dict, Optional, Tuple
     from lite3.protocol.wire import (
-        DogAutonomousStatus, DogFeedback, DogPhase, DogPostureName, DogPostureStatus,
+        DogAutonomousStatus, DogCrawlStatus, DogFeedback, DogPhase, DogPostureName, DogPostureStatus,
         DogStatus, VelocityAxis, VelocityLimit,
     )
 
@@ -154,7 +154,8 @@ class DogTransitions:
                                if self._posture_action else None),
             'autonomous_action': (cast('DogAutonomousStatus', dict(self._autonomous_action))
                                   if self._autonomous_action else None),
-            'crawl_action': dict(self._crawl.action) if self._crawl.action else None,
+            'crawl_action': (cast('DogCrawlStatus', dict(self._crawl.action))
+                             if self._crawl.action else None),
             'crawl_supported': True,
             'actions_enabled': (actions_allowed and self._phase == 'ready' and feedback['standing']),
             'motion_enabled': motion_allowed,
@@ -191,8 +192,10 @@ class DogTransitions:
         posture = self._checked_posture(feedback, destination)
         if posture == destination and not conditional:
             hint = 'stand_up_if_not' if destination == 'standing' else 'lie_down_if_not'
+            managed = 'standUpIfNot' if destination == 'standing' else 'lieDownIfNot'
             label = 'standing' if destination == 'standing' else 'lying down'
-            raise self._context.error_type('conflict', 'Dog is already {}. Call {}() explicitly.'.format(label, hint))
+            raise self._context.error_type(
+                'conflict', "Dog is already {}. Call {}() or run DogPosture('{}').".format(label, hint, managed))
         if self._phase not in ('disarmed', 'ready') or self._context.stop_remaining or self._actions.running:
             raise self._context.error_type('conflict', 'Stop current motion before changing posture')
         self._context.accept(sequence, invalidate=True)

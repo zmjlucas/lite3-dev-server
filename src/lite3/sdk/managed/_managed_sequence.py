@@ -10,7 +10,7 @@ from ._managed_holding import _Holding
 from ._managed_step import _Step, _StepRunner
 from ._managed_types import (
     ActionResult, DogAction, ManagedAction, ManagedPhase, SequenceResult,
-    _Abort, _HeartbeatFailure, _SetAutonomous, _ToggleCrawl, _capabilities,
+    _Abort, _HeartbeatFailure, SetAutonomous, _ToggleCrawl, _capabilities,
 )
 from lite3.protocol.wire import ControlStatus, DogSequenceStatus
 
@@ -238,8 +238,8 @@ class _SequenceRunner:
                         execution.pause(self._poll_interval)
                         step.check(execution)
                         result = self._steps._read(step, execution)
-                    if (execution.retain_lease and len(actions) == 1
-                            and isinstance(action, (_SetAutonomous, _ToggleCrawl))
+                    if ((isinstance(action, SetAutonomous) or
+                         (execution.retain_lease and len(actions) == 1 and isinstance(action, _ToggleCrawl)))
                             and result.phase == 'completed'):
                         reason = ('Crawl toggle sent; body height is not observable'
                                   if isinstance(action, _ToggleCrawl)

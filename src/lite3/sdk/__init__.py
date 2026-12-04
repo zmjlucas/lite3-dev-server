@@ -27,6 +27,7 @@ from ._public_types import (
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
     ManagedPhase, MotionParameters, PreflightError, SequencePolicy, SequenceResult, StandStill,
+    SetAdaptiveElasticity, SetAutonomous, SetHolding,
 )
 
 from .client import DevClient
@@ -55,6 +56,7 @@ __all__ = [
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
     'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
+    'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
     'validate_arm_jog', 'validate_dog_action',

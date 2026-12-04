@@ -4,6 +4,9 @@ from .._public_types import ArmAction as ArmAction
 from .._public_types import ArmJog as ArmJog
 from .._public_types import DogAction as DogAction
 from .._public_types import DogPosture as DogPosture
+from .._public_types import SetAdaptiveElasticity as SetAdaptiveElasticity
+from .._public_types import SetAutonomous as SetAutonomous
+from .._public_types import SetHolding as SetHolding
 from .._public_types import LeasePolicy as LeasePolicy
 from .._public_types import ManagedAction as ManagedAction
 from .._public_types import ManagedPhase as ManagedPhase
