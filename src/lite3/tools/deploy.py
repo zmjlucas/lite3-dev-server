@@ -126,6 +126,13 @@ def format_launcher_line(line, stream):
 
 def write_launcher_output(text, previous=''):
     """Keep line feeds at the left margin when SSH puts the terminal in raw mode."""
+    if text == '\n' and previous == '\r' and os.name == 'nt' and hasattr(sys.stdout, 'buffer'):
+        # The text stream would add a second carriage return on Windows.
+        sys.stdout.flush()
+        encoder = codecs.getincrementalencoder(sys.stdout.encoding or 'utf-8')(sys.stdout.errors or 'strict')
+        encoder.encode('')  # The text stream already wrote any byte order mark.
+        sys.stdout.buffer.write(encoder.encode('\n'))
+        return
     if '\n' in text and os.name == 'posix' and sys.stdout.isatty():
         import termios
         flags = termios.tcgetattr(sys.stdout.fileno())[1]
