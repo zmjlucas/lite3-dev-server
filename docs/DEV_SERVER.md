@@ -42,9 +42,10 @@ The branch defaults to `main`; use `--branch BRANCH` to select another upstream 
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands on standard error with a `[command]` prefix. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
-Deploy from the checkout:
+To deploy code from a checkout, install the package from that checkout first. The launcher uploads files from the installed package:
 
 ```bash
+python -m pip install --upgrade .
 lite3-launcher deploy ysc@192.168.1.103 \
   --backend v4l2 --device /dev/v4l/by-id/CONFIRMED_RGB_CAMERA \
   --env dist
@@ -133,7 +134,8 @@ The R5 helper sends `{"T":105}` and validates `T=1051` replies. It converts cont
 | Action turn `speed` | 0–0.3 rad/s | Positive speed for left/right turns |
 | Action `duration` | >0, ≤10 s | Monotonic lifetime from the first movement output |
 | Arm joints | finite values | Absolute targets or relative jogs on `base`, `shoulder`, `elbow`, `wrist`, `hand` |
-| Arm `speed`, `duration` | finite and >0 | Requested jog speed and target duration |
+| Arm `speed` | 0–360°/s inclusive | Requested action or jog speed |
+| Arm `duration` | finite and >0 | Requested target duration |
 
 Limits reject out-of-range inputs, boolean values, NaN/infinity, unknown fields/actions, stale sequences and wrong/expired leases. Raw lateral/yaw values retain the native sign convention. Timed `forward` and `backward` use signed autonomous `vx` commands. The other two axes are zero during translation. Turns use autonomous velocity: `turn_left` maps to negative native `yaw`, and `turn_right` maps to positive native `yaw`. The yaw mapping follows the sign conversion in the pinned upstream [Lite3_ROS Jetson2Motion.cpp](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/src/Jetson2Motion.cpp#L383-L386).
 
@@ -145,7 +147,7 @@ All timed movement uses low gait and autonomous mode. After an explicit switch t
 
 `dog.capabilities.actions` publishes each supported action’s native `axis`, `sign`, `max_speed` and `speed_unit`; `dog.capabilities.max_duration` publishes the duration bound in seconds. `dog.capabilities.max_sequence_actions` gives the maximum number of actions accepted in one continuous batch. `dog.limits` describes the autonomous velocity bounds. Capability metadata describes supported parameters, while `actions_enabled` describes current readiness.
 
-While an action runs, the server continues checking fresh suitable feedback and accepts `motion_state` 0 or 1. Missing, stale or unsuitable feedback stops the action. `dog.raw_velocity_ready` indicates whether fresh suitable feedback and the current autonomous mode permit a new raw velocity request. The duration begins with the first movement output. A zero-speed action starts its duration after the zero-velocity writes. Timed actions use a 20 Hz autonomous writer. A second action or raw velocity request cannot replace an active action. Keep sending lease heartbeats until the action ends; lease expiry takes precedence over the requested duration. The browser and low-level `DevClient` require explicit acquisition, preparation and heartbeats. Both managed clients handle those steps automatically.
+While an action runs, the server continues checking fresh suitable feedback and accepts `motion_state` 0 or 1. Missing, stale or unsuitable feedback stops the action. `dog.raw_velocity_ready` indicates whether fresh suitable feedback and the current autonomous mode permit a new raw velocity request. The duration begins with the first movement output. A zero-speed action starts its duration after the zero-velocity writes. Timed actions use a 20 Hz autonomous writer. A second action or raw velocity request cannot replace an active action. Keep sending lease heartbeats until the action ends; lease expiry takes precedence over the requested duration. The low-level `DevClient` and programmatic browser client require explicit acquisition, preparation and heartbeats. Both managed clients handle those steps automatically.
 
 `dog.action` is null before the first action. Thereafter it contains `id`, `name`, `speed`, `duration`, `phase`, `reason` and `remaining_s`. Translation speed is in m/s; turn speed is in rad/s. The phase is `running`, `completed`, `cancelled` or `fault`. A standalone `dog/action` completion runs the bounded stop sequence and revokes ownership. Inspect the terminal phase and reason before proceeding. Reported completion describes the server’s timed command lifecycle; physical stopping remains unverified.
 
@@ -181,11 +183,17 @@ Posture requests return status immediately. `dog.posture_action` contains `id`, 
 Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with the conditional-method hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing `stand()` method and `/api/dog/stand` now have strict semantics and reject an already standing dog. Updated client aliases use the new `/api/dog/stand-up` route, so an older server rejects the request without entering its legacy voice-start path. Upgrade the server before using these clients. Replace repeated preparation calls with explicit `stand_up_if_not()` calls.
 
 ```python
-async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-    result = await robot.stand_up_if_not(timeout=15)
-    if result.phase != 'completed':
-        raise RuntimeError(result.reason)
-    result = await robot.lie_down(timeout=15)
+import asyncio
+from lite3.sdk import AsyncManagedClient
+
+async def main():
+    async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
+        result = await robot.stand_up_if_not(timeout=15)
+        if result.phase != 'completed':
+            raise RuntimeError(result.reason)
+        result = await robot.lie_down(timeout=15)
+
+asyncio.run(main())
 ```
 
 For sequences, use `DogPosture('standUp')`, `DogPosture('standUpIfNot')`, `DogPosture('lieDown')` or `DogPosture('lieDownIfNot')` alongside `DogAction` and `ArmJog`. Multi-step managed sequences retain one lease. At a boundary from a dog action to an arm or posture step, the client waits for zero-velocity writes and fresh stationary feedback sampled afterward. A later dog action prepares again if the posture step left the dog unprepared.
@@ -352,7 +360,7 @@ Install the SDK from the repository root on your development machine. It needs P
 python -m pip install --upgrade .
 ```
 
-The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`. Use the installed `lite3.sdk` package for Python callers.
+The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`. Use the installed `lite3.sdk` package for Python callers. Robot deployment uses a standalone `lite3` package bundle.
 
 Use client methods and high-level values such as `DogAction`, `ArmJog`, `ArmAction` and `ArmTargets`; the clients manage their own leases and motion sequence numbers. An omitted jog speed resolves to 1 degree per second in `DevClient`, managed clients and `validate_arm_jog`.
 
@@ -442,12 +450,18 @@ Successful dog runs and completed multi-step sequences include the final stop in
 Both `AsyncManagedClient` and `ManagedClient` provide awaitable observation methods. They require no control lease and can be used while an action is running:
 
 ```python
-async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-    dog = await robot.get_dog_status()          # includes feedback and action
-    arm_status = await robot.get_arm_status()   # metadata and cached feedback
-    arm_state = await robot.get_arm_state()      # requests an arm sample
-    print(dog.feedback, arm_status.cached_feedback)
-    print(arm_state.observed, arm_state.position_deg)
+import asyncio
+from lite3.sdk import AsyncManagedClient
+
+async def main():
+    async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
+        dog = await robot.get_dog_status()          # includes feedback and action
+        arm_status = await robot.get_arm_status()   # metadata and cached feedback
+        arm_state = await robot.get_arm_state()     # requests an arm sample
+        print(dog.feedback, arm_status.cached_feedback)
+        print(arm_state.observed, arm_state.position_deg)
+
+asyncio.run(main())
 ```
 
 `get_status()` returns the complete `ControlStatus`; `get_dog_status()` and `get_arm_status()` return its dog and arm sections from their own current snapshot. Observed dog feedback can include body-frame and world-frame velocity. `get_arm_state()` requests a fresh hardware sample when an arm gateway is available; inspect `observed` before treating positions as hardware feedback. Cached feedback includes freshness metadata when available. Angular positions ending in `_deg` are in degrees.

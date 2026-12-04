@@ -4,7 +4,7 @@ Share cameras and bounded robot communications through one development service. 
 
 Native deployment defaults to `dist` with hardware control for both the Lite3 and R5. R5 feedback includes five joint angles; physical stopping remains unverified. [Dev Server guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md) · [R5 hardware control](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md)
 
-Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later. Python 3.8 also installs `typing_extensions` for range annotations. `lite3_dev_server.__version__` and `BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
+Install or upgrade the Python SDK from this checkout with `python -m pip install --upgrade .`. It supports Python 3.8 and later. Python 3.8 also installs `typing_extensions` for range annotations. `lite3.sdk.__version__` and `lite3.sdk.BUILD_INFO` identify the installed release and its source. [Release and running-build checks](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity)
 
 Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
@@ -12,7 +12,7 @@ Use `AsyncManagedClient` as the default Python interface for robot actions. It h
 
 ```python
 import asyncio
-from lite3_dev_server import AsyncManagedClient, DogAction
+from lite3.sdk import AsyncManagedClient, DogAction
 
 async def main():
     async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
@@ -29,9 +29,9 @@ Managed sequences require `policy='completed_only'` and stop on any other outcom
 
 Select `DevClient(url, target="hardware")` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
 
-Installation provides `lite3-control` (or `python -m lite3_dev_server`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion requires an explicit `--transport real` and the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
+Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion requires an explicit `--transport real` and the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
-The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with speed and duration. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
+The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
 Use `stand_up()` and `lie_down()` for strict posture changes, or explicitly call `stand_up_if_not()` and `lie_down_if_not()` to accept an already correct posture. These methods are available on direct, managed and async managed clients. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. The legacy `stand()` method is a strict alias. Managed timed actions prepare through `stand_up_if_not()` when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
 
@@ -45,7 +45,7 @@ Use `DevClient.dog_action_status(action_id)` to read an active or retained actio
 
 The launcher and tests use the Python standard library. The distribution includes `lite3-launcher`. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
 
-The RealSense/V4L2 viewer has a **Source** dropdown for the Lite3's D435i RGB camera and arm-mounted **SXW USB Camera**. It discovers their usable `/dev/videoN` capture nodes and labels each camera. Add `--wide-angle-host IPV4` to enable the motion host's vendor RTSP stream as a third source. A console source choice applies only to that page. The shared stream selection stays unchanged. See [camera selection](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources) and [wide-angle setup](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#enable-the-lite3-wide-angle-camera).
+The RealSense/V4L2 viewer has a **Source** dropdown for the Lite3's D435i RGB camera and arm-mounted **SXW USB Camera**. It discovers their usable `/dev/videoN` capture nodes and labels each camera. The motion host's wide-angle camera is also available by default; use `--wide-angle-host IPV4` to select another host. A console source choice applies only to that page. The shared stream selection stays unchanged. See [camera selection](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources) and [wide-angle setup](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#lite3-wide-angle-camera).
 
 ## Quick start
 
@@ -54,7 +54,8 @@ Connect the computer to the robot network. Install the tools from this checkout,
 ```bash
 python -m pip install '.[tools]'
 lite3-launcher deploy ysc@192.168.1.103 --direct
-lite3-launcher view ysc@192.168.1.103 --existing-only --console
+lite3-launcher service restart ysc@192.168.1.103 --direct
+lite3-launcher view ysc@192.168.1.103 --direct --existing-only --console
 ```
 
 The console is also available at `http://192.168.1.103:8080/` when the service is reachable directly.
@@ -67,7 +68,7 @@ The wheel includes the server modules, remote scripts and browser assets. The `t
 | `python -m pip install '.[camera]'` | NumPy and OpenCV for V4L2 capture |
 | `python -m pip install '.[realsense]'` | NumPy, OpenCV and pyrealsense2 for RealSense capture |
 
-Select hardware packages on the capture or serial host. They must support that host's architecture, Python version and vendor SDK. Device-specific vendor installation can still be required. OpenSSH, systemd, camera drivers and the wide-angle camera's FFmpeg executable are system dependencies. The standalone deployment bundle retains support for Python 3.6 devices; installing the Python distribution requires Python 3.8 or later.
+Select hardware packages on the capture or serial host. They must support that host's architecture, Python version and vendor SDK. Device-specific vendor installation can still be required. OpenSSH, systemd and camera drivers are system dependencies. The wide-angle camera requires OpenCV with its FFmpeg backend and RTSP timeout support. The deployment bundle requires Python 3.8 or later. The standalone R5 SSH worker supports Python 3.6 or later.
 
 Use these default robot connection values in code and examples:
 
@@ -87,25 +88,28 @@ The client runs natively on Windows 10/11 and macOS. The perception host still r
 ```bash
 git clone https://github.com/zmjlucas/lite3-dev-server.git
 cd lite3-dev-server
-python3 src/launcher.py --help
+python3 -m pip install .
+lite3-launcher --help
 ```
 
-You can also run the Python entry points in `src/` directly without installation. See the [camera guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md) for all procedures.
+The installed `lite3-launcher` command provides SSH deployment, service management and viewing. Python applications use the `lite3.sdk` HTTP SDK. See the [camera guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md) for all procedures.
 
-`lite3-launcher` and `src/launcher.py` provide the same SSH deployment and viewing CLI. Python applications use the `lite3_dev_server` HTTP SDK.
+If the launcher command is not on PATH, use `python3 -m lite3.tools.launcher` on macOS/Linux or `py -3 -m lite3.tools.launcher` on Windows, followed by the same arguments. Use the Python interpreter that installed the package.
 
-On Windows, use PowerShell and replace `python3` in the examples with `py -3` (or `python` if that is your Python 3 command):
+On Windows, use PowerShell:
 
 ```powershell
 git clone https://github.com/zmjlucas/lite3-dev-server.git
 cd lite3-dev-server
-py -3 src/launcher.py --help
+py -3 -m pip install .
+lite3-launcher --help
 Get-Command ssh, scp
-py -3 src/launcher.py doctor ysc@192.168.1.103
-py -3 src/launcher.py view ysc@192.168.1.103
+lite3-launcher doctor ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103
 # For RealSense or V4L2, deploy before starting that backend:
-py -3 src/launcher.py deploy ysc@192.168.1.103
-py -3 src/launcher.py view ysc@192.168.1.103 --backend realsense
+lite3-launcher deploy ysc@192.168.1.103
+lite3-launcher service restart ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103 --backend realsense
 ```
 
 If `ssh` or `scp` is missing, install **OpenSSH Client** through Windows Optional Features, then reopen PowerShell. See [Microsoft's OpenSSH installation guide](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse). The local computer needs only the client component.
@@ -116,19 +120,19 @@ Connect to the default perception host at `ysc@192.168.1.103`. Before the first 
 
 ```bash
 # Check the host, dependencies, camera services, and ROS environment.
-python3 src/launcher.py doctor ysc@192.168.1.103
+lite3-launcher doctor ysc@192.168.1.103
 
 # Use an existing ROS image topic and a compatible web_video_server.
-python3 src/launcher.py view ysc@192.168.1.103
+lite3-launcher view ysc@192.168.1.103
 ```
 
 | Mode | Requirements on the perception host | Command |
 | --- | --- | --- |
-| ROS (default) | An active image topic, the matching ROS environment, and `web_video_server` | `view ysc@192.168.1.103` |
-| RealSense | A camera that is not in use, compatible `pyrealsense2`, `numpy`, and `cv2` | Run `deploy ysc@192.168.1.103`. Then run `view ysc@192.168.1.103 --backend realsense`. |
-| V4L2 RGB | Linux, OpenCV with V4L2 support, and a confirmed RGB device node that is not in use | Run `deploy ysc@192.168.1.103 --backend v4l2 --device /dev/videoN`. Then run `view ysc@192.168.1.103 --backend v4l2 --device /dev/videoN`. |
+| ROS (default) | An active image topic, the matching ROS environment, and `web_video_server` | `lite3-launcher view ysc@192.168.1.103` |
+| RealSense | A camera that is not in use, compatible `pyrealsense2`, `numpy`, and `cv2` | Run `lite3-launcher deploy ysc@192.168.1.103`. Restart the service, then run `lite3-launcher view ysc@192.168.1.103 --backend realsense`. |
+| V4L2 RGB | Linux, OpenCV with V4L2 support, and a confirmed RGB device node that is not in use | Run `lite3-launcher deploy ysc@192.168.1.103 --backend v4l2 --device /dev/video4`. Restart the service, then run `lite3-launcher view ysc@192.168.1.103 --backend v4l2 --device /dev/video4`. |
 
-Camera dependencies must match the device architecture, Python version, and vendor SDK. The package extras above select optional Python dependencies; deployment uses the packages already installed on the device. The server uses Python 3.6-compatible syntax. The full test suite requires Python 3.8 or later.
+Restart the boot service with `lite3-launcher service restart ysc@192.168.1.103`. If a detached server owns the port, stop it before the restart; see [Detached and foreground servers](CAMERA_STREAM.md#detached-and-foreground-servers). Replace `/dev/video4` with the host's confirmed RGB device node. Camera dependencies must match the device architecture, Python version, and vendor SDK. The package extras above select optional Python dependencies; deployment uses the packages already installed on the device. The server and test suite require Python 3.8 or later.
 
 On macOS, `doctor`, `deploy`, `service`, and `view` read local routes and Wi-Fi interfaces to select a path to `192.168.1.*` targets. If the target route uses robot Wi-Fi, the launcher connects directly. If the target route uses another interface or gateway, the launcher checks for a direct Wi-Fi link to `192.168.2.1`. If that link is available, the launcher uses `192.168.2.1` as an SSH jump host. When the phone and robot subnets overlap, the launcher uses robot Wi-Fi. The same commands work with robot Wi-Fi alone or with a phone USB hotspot, without changes to system routes.
 
@@ -141,16 +145,16 @@ The service starts at every boot without an SSH login, using the deployment acco
 Inspect and activate the deployed service from the same launcher:
 
 ```bash
-python3 src/launcher.py service status ysc@192.168.1.103
-python3 src/launcher.py service logs ysc@192.168.1.103 --lines 100
-python3 src/launcher.py service restart ysc@192.168.1.103
+lite3-launcher service status ysc@192.168.1.103
+lite3-launcher service logs ysc@192.168.1.103 --lines 100
+lite3-launcher service restart ysc@192.168.1.103
 # Optional: require the build identifier printed by deploy.
-python3 src/launcher.py service restart ysc@192.168.1.103 --expect-build sha256:YOUR_DEPLOYED_DIGEST
+lite3-launcher service restart ysc@192.168.1.103 --expect-build sha256:YOUR_DEPLOYED_DIGEST
 ```
 
 These commands support `--jump` and `--direct`, with the usual SSH/sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and HTTP readiness, including `--backend none` deployments. It reports active legacy services and conflicting listeners for the operator to resolve. Deployment preserves the running process; restart interrupts its viewers and control sessions.
 
-On Windows with robot Wi-Fi and a phone USB hotspot connected together, select the robot gateway explicitly if the direct route goes through the phone: `py -3 src/launcher.py view ysc@192.168.1.103 --jump ysc@192.168.2.1`. Use the same `--jump` option for `doctor`, `deploy`, and `service`. Windows automatic route detection is not implemented.
+On Windows with robot Wi-Fi and a phone USB hotspot connected together, select the robot gateway explicitly if the direct route goes through the phone: `lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1`. Use the same `--jump` option for `doctor`, `deploy`, and `service`. Windows automatic route detection is not implemented.
 
 The native RealSense/V4L2 server trusts the local network and listens on `0.0.0.0:8080` by default. Open `http://192.168.1.103:8080/` directly from any reachable LAN device, or use `view` for an SSH tunnel at `http://127.0.0.1:18080/`. All camera and control endpoints are available to clients on the trusted LAN. The local tunnel still binds to `127.0.0.1`.
 
@@ -159,8 +163,8 @@ Multiple clients can run `view` against the same native server and remote port. 
 To connect to an existing service, including one managed by systemd, use `--existing-only`:
 
 ```bash
-python3 src/launcher.py view ysc@192.168.1.103 --existing-only --console
-python3 src/launcher.py view ysc@192.168.1.103 --existing-only --url-only \
+lite3-launcher view ysc@192.168.1.103 --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
   --jump ysc@192.168.2.1 --local-port 18081 --remote-port 8080
 ```
 
@@ -210,7 +214,7 @@ On Windows (PowerShell):
 py -3 -B scripts/check.py
 py -3 -B tests/console_browser_smoke.py
 # Optional explicit browser path:
-py -3 -B tests/console_browser_smoke.py --browser 'C:\BpfProgram Files\Google\Chrome\Application\chrome.exe'
+py -3 -B tests/console_browser_smoke.py --browser 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 ```
 
 CI runs the core checks on Linux. Run the browser smoke test separately with an installed browser. Platform-specific checks can also be run on macOS and Windows.
@@ -234,32 +238,24 @@ The distribution check runs SDK typing checks, builds a source distribution and 
 ## Repository layout
 
 ```text
-src/server.py    Server configuration, startup and shutdown
-src/http_server.py  HTTP parsing, response/error mapping, streaming and static assets
-src/application.py  Control and arm observation orchestration
-src/camera.py    Frame lifecycle, capture backends and camera controller
-src/camera_sources.py  Camera discovery and labels
-src/control.py   Control ownership, watchdog and UDP writer
-src/dog_transitions.py  Dog posture, gait and motion transitions
-src/dog_actions.py  Dog action parameters and retained results
-src/dog_state.py  Dog feedback and guarded posture writes
-src/arm_gateway.py  Local/SSH serial transport
-src/arm_motion.py   R5 hardware operations
-src/launcher.py  SSH deployment, diagnosis and viewing CLI
-src/lite3_dev_server/  Installable HTTP SDK, types and response validation
-src/remote/      Remote diagnostic and startup helpers
-src/web/         Observation console and browser HTTP client
-docs/            Development API and camera usage guides
-tests/           Unit tests and the optional Chrome test
-.github/         CI, dependency updates, and contribution templates
+src/lite3/sdk/              Installable HTTP SDK, types and validation
+src/lite3/protocol/         Shared wire contracts and request validation
+src/lite3/server/           Server startup, control, devices and HTTP service
+src/lite3/server/http/web/  Observation console and browser HTTP client
+src/lite3/tools/            SSH deployment, diagnosis and viewing tools
+src/lite3/tools/remote/     Remote diagnostic and startup helpers
+src/lite3/bundle.py         Deployment bundle manifest and build identity
+docs/                       Development API and camera usage guides
+tests/                      Unit tests and the optional Chrome test
+.github/                    CI, dependency updates, and contribution templates
 ```
 
-Reserve `scripts/` for repository maintenance scripts. Runtime helpers belong in `src/remote/`. Offline camera inputs and browser fixtures belong in `tests/fixtures/` and are not deployed.
+Reserve `scripts/` for repository maintenance scripts. Runtime helpers belong in `src/lite3/tools/remote/`. Test fixtures belong in `tests/fixtures/` and are not deployed.
 
 HTTP requests reach `ControlApplication`, which coordinates `ControlService` and arm gateways. `DogTransitions` owns dog motion state and uses a private control context for shared authorization, scheduling, stop handling and guarded writes. `ControlService` owns the shared dog-and-arm lease, control lock and independently scheduled UDP writer. Guarded sends can re-enter expiry and invalidate a pending generation, so transitions check each packet before writing. Posture and mode writes acquire the control lock before the feedback lock.
 
-Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `build_info.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. Device modules keep Python 3.6 syntax and avoid runtime imports of the Python 3.8 SDK.
+Serial reads reconcile capabilities with the current control state after I/O; the independently scheduled watchdog continues to own command expiry. `lite3.bundle.BUNDLE_FILES` lists the deployed modules and assets shared by `launcher.SERVER_BUNDLE` and startup build identification, with the server entry point uploaded last. The standalone arm worker keeps Python 3.6 syntax.
 
-Setuptools maps the runtime modules in `src/` to the installed `lite3_dev_server_tools` package. The SDK remains in `lite3_dev_server`. Both packages use the same distribution; runtime files have one source tree for installation and deployment.
+Setuptools installs the `lite3` package from `src/`. The SDK, server, shared protocol and deployment tools use the same source tree for installation and deployment.
 
 The project uses the MIT license. See [LICENSE](https://github.com/zmjlucas/lite3-dev-server/blob/main/LICENSE).
