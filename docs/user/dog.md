@@ -7,7 +7,7 @@ Put the robot in a clear area. Keep people and objects away from its movement pa
 !!! warning "Physical stop"
     The service can send stop commands. However, its results do not show that the robot stops. Make sure you can stop the robot independently before you send motion commands.
 
-The service must receive stationary, balanced feedback for posture changes and timed actions. The feedback must be less than 0.5 seconds old. The robot must send its state to the service host on the configured UDP port. The default port is `43897`. See [Read dog state](#read-dog-state) before you start.
+The service must receive stationary, balanced feedback for posture changes and timed actions. The feedback must be no more than 0.5 seconds old. The robot must send its state to the service host on the configured UDP port. The default port is `43897`. See [Read dog state](#read-dog-state) before you start.
 
 ## Read dog state
 
@@ -52,36 +52,33 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, set `speed` in radians per second, for example `DogAction("turn_left", speed=0.2, duration=1.0)`. The duration must be in range of $(0, 10]$ seconds. Turn speed must be in range of $(0, 0.3]$ rad/s.
+Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, set `speed` in radians per second, for example `DogAction("turn_left", speed=0.2, duration=1.0)`. The duration must be greater than zero and at most 10 seconds. Turn speed is from 0 to 0.3 rad/s, inclusive.
 
 ## Speed and mode
 
-Forward and backward actions use the selected speed level. The nominal maximum speeds are `0.5`, `1.3`, and `2.5` m/s for `low`, `medium`, and `high`. Hardware tests are necessary to establish actual motion and stopping distance.
+Set a numeric `speed` on each action. Forward and backward speeds are from 0 to 1 m/s, inclusive, and default to 0.1 m/s. Turn speeds are from 0 to 0.3 rad/s, inclusive, and default to 0.2 rad/s. A speed of zero holds zero velocity for the action duration.
 
-```python
-from lite3.sdk import AsyncManagedClient
+!!! warning "Validate motion on your robot"
+    Actual speed, backward motion, firmware behavior, and stopping distance require hardware validation. Start with a suitable low speed and a clear work area.
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-    result = await robot.set_speed("low")
-    print(result.phase, result.reason)
-    print("Selected level:", await robot.get_speed())
-```
+!!! note "Update existing programs"
+    Replace `SetSpeed`, `set_speed()`, and `get_speed()` with a numeric speed on each forward or backward `DogAction`. Update the SDK and service together. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
 
-Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `False` for manual mode. The dog must be idle and have current, stationary feedback.
+Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `False` for manual mode. The dog must be idle and have current, stationary feedback. A subsequent action can select its own mode.
 
 !!! note "`commanded_unverified`"
-    Generally, when a command returns `commanded_unverified`, it means that the command has been sent. However, there are no available feedback for verifying whether the action succeeded or not. For `robot.set_autonomous`, it will return `commanded_unverified` instead of `completed`.
+    `set_autonomous()` returns `commanded_unverified` after it sends the mode command. The available feedback cannot confirm the selected mode.
 
 ## Action sequences
 
 A sequence holds one control lease for its steps. The `completed_only` policy stops the sequence if a step has a different result.
 
 ```python
-from lite3.sdk import AsyncManagedClient, DogAction, SetSpeed
+from lite3.sdk import AsyncManagedClient, DogAction
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.run_sequence(
-        [SetSpeed("low"), DogAction("forward", duration=1.0),
+        [DogAction("forward", speed=0.1, duration=1.0),
             DogAction("turn_left", speed=0.2, duration=0.5)],
         policy="completed_only",
     )
