@@ -124,6 +124,22 @@ Hardware R5 motion uses the same shared control lease as the dog in normal `hard
 
 The R5 helper sends `{"T":105}` and validates `T=1051` replies. It converts controller feedback from radians to degrees. SDK `position_deg` records expose `base`, `shoulder`, `elbow`, `wrist` and `hand`.
 
+## Speaker switch
+
+The speaker switch sends the vendor's `0x2101030D` command to the configured motion host. It supports on, off, and a state query. These operations require hardware control mode but do not take the motion lease. The server keeps speaker-send errors separate from dog and arm motion. A successful send confirms only that the local UDP socket accepted the datagram.
+
+```python
+from lite3.sdk import DevClient
+
+robot = DevClient('http://192.168.1.103:8080')
+robot.set_speaker(True)
+robot.query_speaker()
+status = robot.speaker_status()
+print(status.enabled, status.age_s)
+```
+
+The query returns after the datagram is sent. Read `speaker_status()` later for the latest valid `0x11050F08` reply. `enabled` and `age_s` are `None` until a reply is observed. A successful switch or query send clears the previous observation. The reported age includes time that a reply may have spent in the receive queue. Replies use the existing dog feedback receiver, including passive capture when configured. The robot's feedback destination must reach that receiver. The protocol has no query identifier, so a received state is an observation and cannot prove that a particular request changed the switch. The switch and response format require hardware validation on this robot. This interface does not send audio files or synthesize speech.
+
 ## Control lifecycle and limits
 
 1. Acquire the sole control lease. It expires after two seconds without heartbeat.
@@ -216,6 +232,8 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 
 | POST path | JSON body |
 | --- | --- |
+| `/api/speaker/set` | `{"enabled":true}` or `{"enabled":false}`; returns `{"sent":true}` |
+| `/api/speaker/query` | `{}`; requests a speaker state upload and returns `{"sent":true}` |
 | `/api/control/acquire` | `{"owner":"my-script"}`; response includes the private `lease` |
 | `/api/control/heartbeat` | `{"lease":"..."}` |
 | `/api/control/release` | `{"lease":"..."}` |
@@ -240,6 +258,8 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 | `/api/arm/operation` | `{"id":"<operation_id>"}`; read the current/latest matching hardware operation without a lease. Unknown or superseded IDs return 404. |
 | `/api/arm/stop` | `{}` for an observer stop, or `{"lease":"..."}` for the current owner. Requests cancellation, revokes the shared lease and returns control status. |
 
+`GET /api/speaker/status` returns `{"enabled":null,"age_s":null}` until a speaker reply is observed. An observed reply contains a boolean and its age in seconds.
+
 Success is HTTP 200; validation 400, origin 403, missing action 404, ownership conflicts 409, too-large body 413, safety latch/capability block 423, transport/unavailable 503. Error bodies contain `error`. POST requests are never automatically retried. A transport failure can mean an operation was accepted but the response was lost; reacquire only after inspecting status and taking appropriate stop action.
 
 Control-service errors also carry an optional stable `code`: `invalid_request`, `not_found`, `conflict`, `locked` or `unavailable`. The HTTP adapter maps these to 400, 404, 409, 423 and 503. Other errors can contain only the `error` string. SDK callers can inspect `DevClientError.status`, `DevClientError.code` and the error message. A code is retained only when the protocol header and complete error envelope validate; missing, empty or untrusted codes yield `None`. Existing HTTP status and message fallback behavior is preserved.
@@ -258,7 +278,7 @@ SDK 0.6.0 requires protocol 3, explicit `Deg(...)` or `Rad(...)` motion values, 
 
 The current arm tolerance defaults to `Deg(5)` and can use a different angle wrapper from the motion values. Use `set_default_tolerance()` and `get_default_tolerance()` to change or read the SDK default in the current Python process. HTTP bodies use numeric degrees. See [Set completion tolerance](user/arm.md#set-completion-tolerance).
 
-The Python SDK validates required response fields, nested objects, discriminators and finite numeric values before returning dataclasses. Additional fields require an updated SDK data model. Unknown values of existing enums and missing or incorrectly typed required fields raise `DevClientError`; these changes require an updated contract. Action-ID lookups preserve ownership on validation failure. Validation failures from other requests clear ownership for the originating session, while a newer session remains intact. Keep wire-incompatible changes behind a new protocol version and update the SDK, browser client and contract tests together.
+The Python SDK validates required response fields, nested objects, discriminators and finite numeric values before returning dataclasses. Additional fields require an updated SDK data model. Unknown values of existing enums and missing or incorrectly typed required fields raise `DevClientError`; these changes require an updated contract. Action-ID lookups and speaker requests preserve ownership on validation failure. Validation failures from other requests clear ownership for the originating session, while a newer session remains intact. Keep wire-incompatible changes behind a new protocol version and update the SDK, browser client and contract tests together.
 
 The passive arm fields remain optional in protocol 3. The SDK validates them when present and exports `ArmCommissioning`,
 `ArmCachedFeedback` and `ArmObservationStatus`; new hardware operations also expose `ArmHardwareOperation`. Optional attributes are `None` when earlier servers omit them.

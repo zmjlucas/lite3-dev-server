@@ -26,7 +26,7 @@ from lite3.protocol.wire import (
     ArmOperation, ArmOperationRequest,
     ControlStatus, DogActionName, DogActionStatus, DogActionStatusRequest, LeaseRequest,
     MotionOperation, PreflightResult, PROTOCOL_HEADER, PROTOCOL_VERSION, ResetRequest,
-    StopRequest, TargetTransport,
+    SpeakerStatus, StopRequest, TargetTransport,
 )
 from ._preflight import check_preflight
 from ._validation import _validate_parameters, validate_dog_action
@@ -322,6 +322,20 @@ class DevClient:
         result = self._request('status', _records.control_status, epoch=epoch)
         self._observe_status(result, epoch, lease)
         return result
+
+    def set_speaker(self, enabled: bool) -> None:
+        """Send an on/off command; physical state remains unverified."""
+        if type(enabled) is not bool:
+            raise ValueError('enabled must be a boolean')
+        self._request('speaker/set', _records.speaker_sent, {'enabled': enabled}, forget_on_error=False)
+
+    def query_speaker(self) -> None:
+        """Request a state upload; read it later with speaker_status()."""
+        self._request('speaker/query', _records.speaker_sent, {}, forget_on_error=False)
+
+    def speaker_status(self) -> SpeakerStatus:
+        """Read the last observed speaker reply and its age."""
+        return self._request('speaker/status', _records.speaker_status, forget_on_error=False)
 
     def preflight(self, operation: MotionOperation, *, status: Optional[ControlStatus] = None,
                   parameters: Optional[Mapping[str, object]] = None) -> PreflightResult:

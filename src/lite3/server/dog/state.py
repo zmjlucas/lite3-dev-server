@@ -14,6 +14,8 @@ import struct
 import threading
 import time
 
+from lite3.server.dog.speaker import SPEAKER_RESPONSE
+
 STATE_CODE = 0x0901
 STATE_SIZE = 208
 MAX_AGE = 0.5
@@ -117,6 +119,7 @@ class DogStateReceiver:
         self._received_at = None
         self._initial_empty_at = None
         self._reason = 'Dog state receiver has not started'
+        self.speaker = None
 
     def start(self):
         with self._lifecycle_lock:
@@ -257,10 +260,16 @@ class DogStateReceiver:
             self._received_at = None
             self._reason = reason
 
-    def _accept_datagram(self, packet, source, received_at=None):
+    def _accept_datagram(self, packet, source, received_at=None, *, speaker_only=False):
         if received_at is None:
             received_at = self._clock()
         if source[0] != self._host:
+            return
+        if len(packet) >= 4 and struct.unpack_from('<I', packet)[0] == SPEAKER_RESPONSE:
+            if self.speaker is not None:
+                self.speaker.accept(packet, received_at)
+            return
+        if speaker_only:
             return
         # Other vendor channels carry joint/IMU data and cannot refresh posture.
         if len(packet) >= 4 and struct.unpack_from('<I', packet)[0] != STATE_CODE:
@@ -277,13 +286,15 @@ class DogStateReceiver:
             self._received_at = received_at
             self._reason = None
 
-    def _drain_queue(self, candidate, received_at):
+    def _drain_queue(self, candidate, received_at, speaker_received_at=None):
         """Share one freshness bound across a backlog until the queue is empty.
 
-        A None bound discards the backlog. Once a bound expires, all remaining
-        queued packets are discarded. The returned time precedes the empty
-        read and is a lower bound for the next packet's arrival.
+        A None bound discards posture packets. Once a bound expires, remaining
+        posture packets are discarded. Speaker replies retain the conservative
+        queue bound when one is known. The returned time precedes the empty read.
         """
+        if speaker_received_at is None:
+            speaker_received_at = received_at
         candidate.settimeout(0.0)
         try:
             while not self._stop.is_set():
@@ -302,6 +313,8 @@ class DogStateReceiver:
                         raise
                     if received_at is not None:
                         self._accept_datagram(packet, source, received_at=received_at)
+                    elif speaker_received_at is not None:
+                        self._accept_datagram(packet, source, received_at=speaker_received_at, speaker_only=True)
                 # A flooded socket stays untrusted and yields between bounded batches.
                 self._stop.wait(0.001)
             return None
@@ -361,10 +374,11 @@ class DogStateReceiver:
             received_at = empty_at
             if self._clock() - empty_at > MAX_AGE:
                 self._invalidate('Dog state receiver stalled; waiting for fresh feedback')
+                self._accept_datagram(packet, source, received_at=empty_at, speaker_only=True)
                 received_at = None
             else:
                 # Only a previously empty queue bounds the packet's arrival.
                 self._accept_datagram(packet, source, received_at=received_at)
-            empty_at = self._drain_queue(candidate, received_at)
+            empty_at = self._drain_queue(candidate, received_at, speaker_received_at=empty_at)
             if empty_at is None:
                 break
