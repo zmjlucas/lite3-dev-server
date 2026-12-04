@@ -26,8 +26,10 @@ from ._managed_types import (
     DogAction as DogAction, DogPosture as DogPosture, StandStill as StandStill, LeasePolicy as LeasePolicy,
     ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
     SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
-    _Abort as _Abort, _EnableHolding as _EnableHolding, _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
-    _SetAutonomous as _SetAutonomous, _ToggleCrawl as _ToggleCrawl, _TERMINAL as _TERMINAL,
+    _Abort as _Abort, _AdaptiveElasticity as _AdaptiveElasticity, _EnableHolding as _EnableHolding,
+    _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
+    _SetAutonomous as _SetAutonomous, _ToggleCrawl as _ToggleCrawl,
+    _TERMINAL as _TERMINAL,
     _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
     _number as _number, _validate as _validate,
 )
@@ -149,6 +151,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         status = self._client._request('control/release', _records.control_status,
                                        {'lease': holding.lease.token}, timeout=self._request_timeout)
         return ActionResult('completed', status=status)
+
+    def toggle_adaptive_elasticity(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
+        """Send one R5 mode selection and report unverified dispatch."""
+        return self.run(_AdaptiveElasticity(enabled), timeout=timeout)
 
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                      timeout: float = 60.0) -> SequenceResult:

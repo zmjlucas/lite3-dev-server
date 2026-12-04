@@ -80,7 +80,18 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     stop_verified: Literal[False]
 
 
-ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation]
+class ArmElasticityOperation(TypedDict):
+    operation_id: str
+    kind: Literal['adaptive_elasticity']
+    enabled: bool
+    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified']
+    reason: Optional[str]
+    writes: int
+    hold_status: Literal['not_needed', 'unavailable']
+    stop_verified: Literal[False]
+
+
+ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation, ArmElasticityOperation]
 
 
 class _OptionalArmLimits(TypedDict, total=False):
@@ -106,6 +117,7 @@ class _OptionalArmStatus(TypedDict, total=False):
     capabilities: ArmCapabilities
     hardware_capabilities: ArmCapabilities
     hardware_operation: Optional[ArmHardwareOperation]
+    elasticity_operation: Optional[ArmElasticityOperation]
     targets_initialized: bool
     gripper_initialized: bool
 

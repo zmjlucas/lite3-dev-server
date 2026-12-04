@@ -308,8 +308,9 @@ class DevClient:
                 dog_action = result['dog']['action']
                 if dog_action is not None:
                     self._dog_action_id = dog_action['id']
-            if action in ('arm/action', 'arm/jog'):
-                operation = result['arm'].get('operation')
+            if action in ('arm/action', 'arm/jog', 'arm/adaptive-elasticity'):
+                operation: Optional[ArmOperation] = (result['arm'].get('elasticity_operation')
+                    if action == 'arm/adaptive-elasticity' else result['arm'].get('operation'))
                 if operation is not None:
                     self._arm_operation_id = operation['operation_id']
             self._observe_status(result, epoch, lease)
@@ -440,6 +441,10 @@ class DevClient:
     def toggle_crawl(self) -> ControlStatus:
         """Send one crawl/normal toggle; inspect crawl_action for dispatch evidence."""
         return self._owned('dog/toggle-crawl', motion=True)
+
+    def toggle_adaptive_elasticity(self, enabled: bool) -> ControlStatus:
+        """Request a vendor elasticity mode under the current lease."""
+        return self._owned('arm/adaptive-elasticity', {'enabled': enabled}, motion=True)
 
     def velocity(self, vx: float = 0.0, vy: float = 0.0, yaw: float = 0.0,
                  ttl: float = 0.3) -> ControlStatus:

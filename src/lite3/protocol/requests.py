@@ -57,6 +57,7 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'dog/stop': _STOP_REQUEST,
     'arm/jog': _RequestShape(('lease', 'seq', 'joint', 'delta', 'speed'), ('acceleration', 'tolerance')),
     'arm/action': _RequestShape(('lease', 'seq', 'targets', 'duration'), ('speed', 'acceleration', 'tolerance')),
+    'arm/adaptive-elasticity': _RequestShape(('lease', 'seq', 'enabled')),
     'arm/operation': _IDENTIFIER_REQUEST,
     'arm/state': _EMPTY,
     'arm/observe': _EMPTY,

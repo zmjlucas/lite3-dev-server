@@ -69,6 +69,11 @@ class _ToggleCrawl:
 
 
 @dataclass(frozen=True)
+class _AdaptiveElasticity:
+    enabled: bool
+
+
+@dataclass(frozen=True)
 class DogPosture:
     """Strict or conditional posture operation, also usable in run_sequence."""
 
@@ -103,7 +108,8 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, StandStill, DogPosture, _EnableHolding, _SetAutonomous, _ToggleCrawl, ArmJog, ArmAction]
+ManagedAction = Union[DogAction, StandStill, DogPosture, _EnableHolding, _SetAutonomous, _ToggleCrawl,
+                      _AdaptiveElasticity, ArmJog, ArmAction]
 
 
 @dataclass(frozen=True)
@@ -157,7 +163,7 @@ def _validate(action: ManagedAction) -> None:
         _number(action.duration, 'duration')
     elif isinstance(action, _EnableHolding):
         pass
-    elif isinstance(action, _SetAutonomous):
+    elif isinstance(action, (_SetAutonomous, _AdaptiveElasticity)):
         if type(action.enabled) is not bool:
             raise ValueError('enabled must be a boolean')
     elif isinstance(action, _ToggleCrawl):
@@ -225,6 +231,10 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
             arm = state['arm']
             if not arm['motion_enabled']:
                 raise _Abort('fault', arm['reason'] or 'Arm motion is disabled on this target')
+            if isinstance(action, _AdaptiveElasticity):
+                if 'elasticity_operation' not in arm:
+                    raise _Abort('fault', 'Target does not support adaptive elasticity')
+                continue
             if isinstance(action, ArmAction):
                 caps = arm.get('capabilities')
                 if caps is None or 'max_delta_deg' in caps:

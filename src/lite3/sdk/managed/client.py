@@ -55,6 +55,10 @@ class ManagedClient(_Observations):
         """Send one crawl/normal toggle and report unverified dispatch."""
         return _action_result(_call(lambda: self._managed.toggle_crawl(timeout=timeout)))
 
+    def toggle_adaptive_elasticity(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
+        """Request the R5 elasticity mode and return its unverified outcome."""
+        return _action_result(_call(lambda: self._managed.toggle_adaptive_elasticity(enabled, timeout=timeout)))
+
     def cancel(self) -> None:
         self._managed.cancel()
 

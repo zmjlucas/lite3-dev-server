@@ -9,7 +9,7 @@ from .angles import Angle, Deg, Rad
 from .limits import ValueRange
 from .api import (
     AcquireResponse, ArmCachedFeedback, ArmCapabilities, ArmJointValues, ArmPosition, ArmTargets,
-    ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
+    ArmCommissioning, ArmDiagnosticOperation, ArmElasticityOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
     ArmJoint, ArmObservationStatus, ArmOperation,
     ArmReconnectResponse, ArmSample, ArmState, ArmStatus, CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind,
@@ -41,7 +41,7 @@ __all__ = [
     'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad',
     'ValueRange',
     'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmCachedFeedback',
-    'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmFeedbackJoint',
+    'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmElasticityOperation', 'ArmFeedbackJoint',
     'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJoint', 'ArmObservationStatus',
     'ArmOperation', 'ArmReconnectResponse', 'ArmSample', 'ArmState',
     'ArmStatus', 'AsyncManagedClient', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',

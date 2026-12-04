@@ -14,7 +14,9 @@ from lite3.server.dog.state import DogStateReceiver
 from tests.test_control import DatagramSink
 from tests.test_dog_state import state_packet
 from tests.test_dev_client import HttpResponse, protocol_headers
+from tests.test_adaptive_elasticity import ElasticTransport
 from lite3.sdk import DogAction, ManagedClient
+from lite3.server.arm.motion import ArmMotionGateway
 import lite3.sdk as sdk
 
 
@@ -297,6 +299,35 @@ class ContinuousManagedTests(unittest.TestCase):
                 self.assertEqual(modes[-1], 0x21010C02)
 
         asyncio.run(exercise())
+
+    def test_adaptive_elasticity_keeps_the_holding_lease(self):
+        clock = lambda: time.monotonic() * 12
+        receiver = DogStateReceiver('127.0.0.1', clock=clock)
+        snapshot = receiver.snapshot
+
+        def fresh_feedback():
+            receiver._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            return snapshot()
+
+        transport = ElasticTransport()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        with patch.object(receiver, 'snapshot', side_effect=fresh_feedback), patch.object(receiver, 'start'):
+            control = ControlService(environment='dev', dog_host='127.0.0.1', dog_state=receiver,
+                                     arm_gateway=gateway, clock=clock)
+            self.addCleanup(control.close)
+            control.start()
+            endpoint = ControlEndpoint(control)
+            with patch('lite3.sdk._client.build_opener', return_value=endpoint):
+                with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                                   heartbeat_interval=.02) as client:
+                    self.assertEqual(client.set_holding(True).phase, 'completed')
+                    result = client.toggle_adaptive_elasticity(True)
+                    self.assertEqual(result.phase, 'commanded_unverified', result)
+                    self.assertTrue(result.operation.enabled)
+                    self.assertTrue(control.status()['lease_active'])
+                    self.assertEqual(len(endpoint.bodies('control/acquire')), 1)
+                    self.assertEqual(endpoint.bodies('control/release'), [])
+        self.assertEqual(transport.port.writes[0]['mode'], 1)
 
     def test_sync_crawl_reports_unverified_dispatch(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
