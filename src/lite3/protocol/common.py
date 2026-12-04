@@ -34,7 +34,8 @@ TargetTransport = Literal['hardware']
 
 
 MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
-                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
+                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/toggle-crawl',
+                          'dog/velocity', 'dog/action', 'arm/jog', 'arm/action', 'arm/adaptive-elasticity']
 
 
 class AcquireRequest(TypedDict):

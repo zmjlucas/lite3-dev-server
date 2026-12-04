@@ -33,13 +33,13 @@ Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-con
 
 The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
-Use `stand_up()` and `lie_down()` for strict posture changes, or explicitly call `stand_up_if_not()` and `lie_down_if_not()` to accept an already correct posture. These methods are available on direct, managed and async managed clients. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. The legacy `stand()` method is a strict alias. Managed timed actions prepare through `stand_up_if_not()` when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
+Use `robot.run(DogPosture('standUp'))` and `robot.run(DogPosture('lieDown'))` for strict managed posture changes. Use `standUpIfNot` or `lieDownIfNot` to accept an already correct posture. `DevClient` retains its direct posture methods. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. Managed timed actions prepare through the conditional stand-up operation when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
 
-Use `await robot.set_autonomous(True)` or `await robot.set_autonomous(False)` to send an explicit mode switch while the dog is idle. Hardware returns `commanded_unverified` because its physical mode is not observable from the available feedback. Later actions can select the mode they need. [Mode switching](DEV_SERVER.md#managed-actions-and-sequences)
+Use `await robot.run(SetAutonomous(True))` or `await robot.run(SetAutonomous(False))` to send an explicit mode switch while the dog is idle. Hardware returns `commanded_unverified` because its physical mode is not observable from the available feedback. Later actions can select the mode they need. [Mode switching](DEV_SERVER.md#managed-actions-and-sequences)
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-`arm_action(targets, duration)` accepts absolute joint targets. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#arm-actions-and-waiting).
+`arm_action(targets, duration)` accepts absolute joint targets. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. The default is `Deg(5)`; the [tolerance guide](user/arm.md#set-completion-tolerance) describes the global SDK functions and explicit overrides. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#arm-actions-and-waiting).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 
@@ -217,7 +217,7 @@ py -3 -B tests/console_browser_smoke.py
 py -3 -B tests/console_browser_smoke.py --browser 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 ```
 
-CI runs the core checks on Linux. Run the browser smoke test separately with an installed browser. Platform-specific checks can also be run on macOS and Windows.
+CI checks deployment, network connections, and multiple clients on Linux, macOS, and Windows. Run the core checks locally. Run the browser smoke test with an installed browser.
 
 For SDK release checks, use a development virtual environment (Python 3.11 recommended):
 
@@ -227,7 +227,7 @@ python -B scripts/check_distribution.py
 node tests/dev_client_test.js  # Node 22+ for browser client contract checks
 ```
 
-The distribution check runs SDK typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, the console commands, deployment requests, browser assets and HTTP control against the packaged deployment bundle. Run this check locally before a release. CI runs the core checks on Linux. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
+The distribution check runs SDK typing checks, builds a source distribution and its wheel, and installs the tools into a clean temporary environment. It checks an external typed consumer, the console commands, deployment requests, browser assets and HTTP control against the packaged deployment bundle. Run this check locally before a release. Python 3.8 also needs `typing_extensions`; hardware extras are opt-in.
 
 ## Camera limitations
 

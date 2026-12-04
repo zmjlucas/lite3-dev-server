@@ -30,6 +30,9 @@ from lite3.sdk.records.arm import ArmTargets
 !!! note "Updating an existing program"
     Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK and service together for control protocol 5. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
 
+!!! note "Managed action migration"
+    Managed posture, autonomous mode, adaptive elasticity, and standing hold commands now use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. `DevClient` keeps its direct methods. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
+
 ## Connect a Python client
 
 ```python
@@ -59,8 +62,21 @@ if result.phase != "completed":
 
 Use this fragment inside an `async with AsyncManagedClient(...)` block after you define `action`. Complete examples are in [Move and turn](dog.md#move-and-turn) and [Set absolute targets](arm.md#set-absolute-targets).
 
+`DogPosture`, `SetAutonomous`, and `SetAdaptiveElasticity` can also be sequence steps. The sequence stops when a step returns `commanded_unverified`. Use `SetHolding` with `run` to control the lease across actions. See [Keep the dog standing](dog.md#keep-the-dog-standing).
+
 !!! caution "Read uncertain results"
     Examine `timed_out`, `unknown`, and `commanded_unverified` results. A cleanup error can also make the outcome uncertain. Examine the robot and available result data before a new action.
+
+## Arm tolerance settings
+
+Arm completion tolerance starts at `Deg(5)`. Import these functions from `lite3.sdk` to read or change the default:
+
+| Function | Use |
+| --- | --- |
+| `get_default_tolerance()` | Read the current process's default as a `Deg` or `Rad` value. |
+| `set_default_tolerance(value)` | Set a finite, nonnegative angle for new action objects and later direct client calls. |
+
+Existing action objects keep their tolerance. An explicit `tolerance=` argument takes precedence. See [Set completion tolerance](arm.md#set-completion-tolerance) for examples and the scope of the setting.
 
 ## Read state during an action
 
@@ -100,6 +116,8 @@ lite3-control --url http://192.168.1.103:8080 --transport real dog forward --dur
     The last command can move the robot. Read [Before motion](dog.md#before-motion) first. Make sure a physical stop works without the service.
 
 The command prints JSON to standard output. Diagnostics go to standard error. Run `lite3-control --help` for more commands. You can also run the CLI with `python -m lite3.sdk`.
+
+For `arm action` and `arm jog`, `--tolerance` uses the unit selected by `--unit deg` or `--unit rad`. For example, `--unit deg --tolerance 2` selects a 2° tolerance. An omitted `--tolerance` uses 5° with either unit setting. See [R5 arm control](arm.md#before-hardware-motion) before sending arm commands.
 
 ## Errors and logs
 

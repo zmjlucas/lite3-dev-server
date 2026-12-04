@@ -104,6 +104,13 @@ class DogAutonomousStatus(TypedDict):
     reason: Optional[str]
 
 
+class DogCrawlStatus(TypedDict):
+    id: str
+    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    reason: Optional[str]
+    verified: Literal[False]
+
+
 class _OptionalDogCapabilities(TypedDict, total=False):
     max_sequence_actions: int
 
@@ -118,6 +125,8 @@ class _OptionalDogStatus(TypedDict, total=False):
     capabilities: DogCapabilities
     posture_action: Optional[DogPostureStatus]
     autonomous_action: Optional[DogAutonomousStatus]
+    crawl_action: Optional[DogCrawlStatus]
+    crawl_supported: bool
     sequence: Optional[DogSequenceStatus]
     stop_revision: Optional[str]
 

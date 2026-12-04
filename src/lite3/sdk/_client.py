@@ -26,7 +26,7 @@ from lite3.protocol.wire import (
     ArmOperation, ArmOperationRequest,
     ControlStatus, DogActionName, DogActionStatus, DogActionStatusRequest, LeaseRequest,
     MotionOperation, PreflightResult, PROTOCOL_HEADER, PROTOCOL_VERSION, ResetRequest,
-    StopRequest, TargetTransport,
+    SpeakerStatus, StopRequest, TargetTransport,
 )
 from ._preflight import check_preflight
 from ._validation import _validate_parameters, validate_dog_action
@@ -273,7 +273,7 @@ class DevClient:
             if epoch != self._epoch or self._lease is None:
                 raise DevClientError('Control operation was superseded by a session change')
             lease = self._lease
-        if motion and (self._target is not None or action == 'dog/action'):
+        if motion and (self._target is not None or action in ('dog/action', 'dog/toggle-crawl')):
             status = self._request('status', _records.control_status, epoch=epoch)
             if self._target is None:
                 try:
@@ -308,8 +308,9 @@ class DevClient:
                 dog_action = result['dog']['action']
                 if dog_action is not None:
                     self._dog_action_id = dog_action['id']
-            if action in ('arm/action', 'arm/jog'):
-                operation = result['arm'].get('operation')
+            if action in ('arm/action', 'arm/jog', 'arm/adaptive-elasticity'):
+                operation: Optional[ArmOperation] = (result['arm'].get('elasticity_operation')
+                    if action == 'arm/adaptive-elasticity' else result['arm'].get('operation'))
                 if operation is not None:
                     self._arm_operation_id = operation['operation_id']
             self._observe_status(result, epoch, lease)
@@ -322,6 +323,20 @@ class DevClient:
         result = self._request('status', _records.control_status, epoch=epoch)
         self._observe_status(result, epoch, lease)
         return result
+
+    def set_speaker(self, enabled: bool) -> None:
+        """Send an on/off command; physical state remains unverified."""
+        if type(enabled) is not bool:
+            raise ValueError('enabled must be a boolean')
+        self._request('speaker/set', _records.speaker_sent, {'enabled': enabled}, forget_on_error=False)
+
+    def query_speaker(self) -> None:
+        """Request a state upload; read it later with speaker_status()."""
+        self._request('speaker/query', _records.speaker_sent, {}, forget_on_error=False)
+
+    def speaker_status(self) -> SpeakerStatus:
+        """Read the last observed speaker reply and its age."""
+        return self._request('speaker/status', _records.speaker_status, forget_on_error=False)
 
     def preflight(self, operation: MotionOperation, *, status: Optional[ControlStatus] = None,
                   parameters: Optional[Mapping[str, object]] = None) -> PreflightResult:
@@ -422,6 +437,14 @@ class DevClient:
     def lie_down_if_not(self) -> ControlStatus:
         """Request lying down only when fresh feedback confirms standing."""
         return self._owned('dog/lie-down-if-not', motion=True)
+
+    def toggle_crawl(self) -> ControlStatus:
+        """Send one crawl/normal toggle; inspect crawl_action for dispatch evidence."""
+        return self._owned('dog/toggle-crawl', motion=True)
+
+    def toggle_adaptive_elasticity(self, enabled: bool) -> ControlStatus:
+        """Request a vendor elasticity mode under the current lease."""
+        return self._owned('arm/adaptive-elasticity', {'enabled': enabled}, motion=True)
 
     def velocity(self, vx: float = 0.0, vy: float = 0.0, yaw: float = 0.0,
                  ttl: float = 0.3) -> ControlStatus:

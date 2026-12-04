@@ -14,6 +14,7 @@ nav = [
     { "Lite3 dog control" = "dog.md" },
     { "R5 arm control" = "arm.md" },
     { "Cameras" = "cameras.md" },
+    { "Speakers" = "speakers.md" },
     { "Browser console" = "browser-console.md" },
     { "Python SDK and command-line reference" = "sdk-cli.md" },
     { "Encountering problems" = "troubleshooting.md" },

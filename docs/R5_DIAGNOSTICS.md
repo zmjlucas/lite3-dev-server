@@ -2,13 +2,31 @@
 
 The default `dist` server in `hardware` mode exposes R5 control alongside the dog. The R5 connects by USB serial to the server host, or through the optional `--arm-host` SSH worker. Both devices share the control lease, heartbeat, stop and emergency-stop lifecycle. A dog action ending, a velocity TTL expiring, a stop, a release or a lease expiry revokes that lease and cancels further arm target submissions.
 
-R5 uses full five-joint `T=122` target messages. A `T=105` query returns joint feedback in radians; the serial worker converts the controller's `t` field to the SDK gripper field `hand` and returns all five angles in degrees. Feedback angles can differ from command coordinates. The first hardware `arm/action` requires all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Restarting, reconnecting, or a transport error clears the remembered targets, requiring another complete action.
+R5 uses full five-joint `T=122` target messages. A `T=105` query returns joint feedback in radians; the serial worker converts the controller's `t` field to the SDK gripper field `hand` and returns all five angles in degrees. Feedback angles can differ from command coordinates. The first hardware `arm/action` requires all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Restarting, reconnecting, a transport error, or an adaptive elasticity mode command clears the remembered targets, requiring another complete action.
 
 Absolute targets and resulting jog targets must be within the inclusive limits: base −180° to 180°, shoulder/elbow/wrist −90° to 90°, and hand −45° to 45°. Speed must be greater than 0°/s and less than 360°/s, or greater than 0 and less than 2π rad/s. Acceleration must be positive and finite. Commands that previously used 0°/s or 360°/s must use a value inside the new range. Zero-degree joint targets remain valid. The initial command uses controller speed 10°/s and acceleration 10°/s² by default. The initial action's duration is a local waiting interval; the controller receives the full initial target once. Use an independent physical stop procedure.
 
 For later actions and jogs, the server streams coordinated joint targets at up to 20 updates per second using a smooth start and finish. The trajectory begins at the last submitted targets, which may differ from the physical arm's current pose. The requested duration is a minimum: the server extends its planned duration as needed for the continuous reference trajectory's speed and acceleration. When an action omits speed, the server derives the controller speed from the trajectory and caps it at 359°/s. The serial commands sample the trajectory. The operation keeps the submitted `duration` and reports `planned_duration` separately once planning begins. A lease must remain active throughout the planned interval. Serial timing, firmware tracking, and actual physical motion require hardware verification.
 
 The former `--arm-motion-profile` option has been removed. When updating an existing deployment, regenerate its service configuration and remove this option from any local systemd overrides before restarting.
+
+## Adaptive elasticity
+
+Use `SetAdaptiveElasticity(enabled)` to request the R5 manual's adaptive elasticity mode through a managed client. The Boolean argument selects the requested state. The command can run before the first five-joint action. The managed clients acquire and release control for this request:
+
+```python
+from lite3.sdk import AsyncManagedClient, SetAdaptiveElasticity
+
+async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
+    result = await robot.run(SetAdaptiveElasticity(True))
+    print(result.phase, result.reason)
+```
+
+Use `False` to disable the mode. `ManagedClient.run()` provides the synchronous interface. With `DevClient`, acquire a control lease first, call `toggle_adaptive_elasticity(enabled)`, and poll `status.arm.elasticity_operation.operation_id` with `wait_arm_operation()`. The command sends the vendor's `T=112` example values: enabling uses `b=60`, `s=100`, `e=35`, `w=35`, `h=35`; disabling sends `1000` for all five values. The vendor does not specify their units, scaling, safe operating range, or behavior for each motor.
+
+The result `commanded_unverified` means the serial worker wrote the command. The controller's mode and physical effect remain unverified. A mode change can change holding torque and may cause the arm to move or drop. The controller can move the arm during power-on before the service sends this command; startup activation and persistence are unknown. Do not use the mode as a verified collision, stall, or thermal protection. The shoulder uses a stepper motor, while the other joints use servos.
+
+A mode command clears the service's saved joint targets after transmission. Supply all five targets again before a jog or partial action. Joints can move while elasticity is active, and their physical positions can differ from saved targets at any time. Check the arm before every action. A stopped or failed request can leave the command's effect uncertain.
 
 ## Python SDK
 
@@ -33,7 +51,7 @@ with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
     print(robot.wait_arm_operation(operation.operation_id, timeout=10))
 ```
 
-The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units and target examples](DEV_SERVER.md#arm-actions-and-waiting). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. The observation console displays arm status. Use the command-line interface for arm operations:
+The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(5)`. Use `set_default_tolerance()` and `get_default_tolerance()` to configure the current Python process; see [Set completion tolerance](user/arm.md#set-completion-tolerance). The SDK warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units and target examples](DEV_SERVER.md#arm-actions-and-waiting). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. The observation console displays arm status. Use the command-line interface for arm operations:
 
 ```bash
 lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
@@ -45,7 +63,7 @@ These commands move the arm. Check the robot and work area before you run them. 
 
 ## Operation lifecycle
 
-Hardware operations return an ID immediately and then pass through `preflight` and `moving`. `planned_duration` is `null` during preflight and is measured in seconds when available. After the last target write, the server queries feedback until two consecutive fresh samples, at least 0.1 seconds apart, place each requested joint within `tolerance_deg` of its target. It then reports `completed`. A query taking more than 0.25 seconds is stale and resets the consecutive-sample check. An `ArmAction` checks its explicitly supplied joints; an `ArmJog` checks its selected joint. The operation includes `observed_position_deg`, `commanded_position_deg`, `tolerance_deg`, and `writes`.
+Hardware target operations return an ID immediately and then pass through `preflight` and `moving`. `planned_duration` is `null` during preflight and is measured in seconds when available. After the last target write, the server queries feedback until two consecutive fresh samples, at least 0.1 seconds apart, place each requested joint within `tolerance_deg` of its target. It then reports `completed`. A query taking more than 0.25 seconds is stale and resets the consecutive-sample check. An `ArmAction` checks its explicitly supplied joints; an `ArmJog` checks its selected joint. The operation includes `observed_position_deg`, `commanded_position_deg`, `tolerance_deg`, and `writes`.
 
 The verification window lasts up to 30 seconds after the final target write, subject to the client's earlier deadline and the control lease. If feedback remains stale or outside tolerance, the result is `commanded_unverified`; malformed feedback or a transport failure produces `fault`. Feedback reflects the controller's reported position. Its source and physical stopping still require independent verification, and `stop_verified` remains `false`.
 

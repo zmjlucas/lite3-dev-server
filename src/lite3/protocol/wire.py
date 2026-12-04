@@ -13,6 +13,7 @@ from .common import LeaseRequest as LeaseRequest
 from .common import MotionRequest as MotionRequest
 from .common import StopRequest as StopRequest
 from .common import ResetRequest as ResetRequest
+from .speaker import SpeakerStatus as SpeakerStatus
 from .camera import CameraBackend as CameraBackend
 from .camera import CameraHealthStatus as CameraHealthStatus
 from .camera import CameraKind as CameraKind
@@ -33,6 +34,7 @@ from .dog import DogSequenceStatus as DogSequenceStatus
 from .dog import DogActionCapability as DogActionCapability
 from .dog import DogPostureStatus as DogPostureStatus
 from .dog import DogAutonomousStatus as DogAutonomousStatus
+from .dog import DogCrawlStatus as DogCrawlStatus
 from .dog import DogCapabilities as DogCapabilities
 from .dog import DogStatus as DogStatus
 from .dog import VelocityRequest as VelocityRequest
@@ -46,6 +48,7 @@ from .arm import ArmCommissioning as ArmCommissioning
 from .arm import ArmObservationStatus as ArmObservationStatus
 from .arm import ArmDiagnosticOperation as ArmDiagnosticOperation
 from .arm import ArmHardwareOperation as ArmHardwareOperation
+from .arm import ArmElasticityOperation as ArmElasticityOperation
 from .arm import ArmOperation as ArmOperation
 from .arm import ArmCapabilities as ArmCapabilities
 from .arm import ArmStatus as ArmStatus

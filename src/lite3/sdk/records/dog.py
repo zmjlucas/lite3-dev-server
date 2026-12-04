@@ -14,6 +14,12 @@ from lite3.protocol.dog import (DogActionName, DogPhase, DogPostureName, Posture
 
 
 @dataclass(frozen=True)
+class SpeakerStatus:
+    enabled: Optional[bool]
+    age_s: Optional[float]
+
+
+@dataclass(frozen=True)
 class Velocity:
     vx: float
     vy: float
@@ -122,6 +128,16 @@ class DogAutonomousStatus:
 
 
 @dataclass(frozen=True)
+class DogCrawlStatus:
+    """Toggle dispatch evidence; body height remains unverified."""
+
+    id: str
+    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    reason: Optional[str]
+    verified: Literal[False]
+
+
+@dataclass(frozen=True)
 class DogCapabilities:
     actions: DogActionCapabilities
     max_duration: float
@@ -146,6 +162,8 @@ class DogStatus:
     autonomous_action: Optional[DogAutonomousStatus] = None
     sequence: Optional[DogSequenceStatus] = None
     stop_revision: Optional[str] = None
+    crawl_action: Optional[DogCrawlStatus] = None
+    crawl_supported: Optional[bool] = None
 
 
 @dataclass(frozen=True)

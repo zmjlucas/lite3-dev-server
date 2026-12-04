@@ -123,7 +123,20 @@ class ArmHardwareOperation:
     planned_duration: Optional[float] = None
 
 
-ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation]
+@dataclass(frozen=True)
+class ArmElasticityOperation:
+    """One mode command; its physical effect is unverified."""
+    operation_id: str
+    kind: Literal['adaptive_elasticity']
+    enabled: bool
+    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified']
+    reason: Optional[str]
+    writes: int
+    hold_status: Literal['not_needed', 'unavailable']
+    stop_verified: Literal[False]
+
+
+ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation, ArmElasticityOperation]
 
 
 @dataclass(frozen=True)
@@ -151,6 +164,7 @@ class ArmStatus:
     capabilities: Optional[ArmCapabilities] = None
     hardware_capabilities: Optional[ArmCapabilities] = None
     hardware_operation: Optional[ArmHardwareOperation] = None
+    elasticity_operation: Optional[ArmElasticityOperation] = None
     targets_initialized: Optional[bool] = None
     gripper_initialized: Optional[bool] = None
 

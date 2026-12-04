@@ -13,11 +13,11 @@ Figure: System overview[^docs/index/#system-model]. [View full size](assets/imag
 
 ## How to install
 
-The client computer and robot host must have Python 3.8 or later. The client also needs Git and OpenSSH. The robot host needs Bash and the dependencies for its devices. Connect the computer to the robot's Wi-Fi before deployment.
+The client computer and robot host must have Python 3.8 or later. The client also needs OpenSSH. The robot host needs Bash and the dependencies for its devices. The GitHub installation commands below also need Git and internet access.
 
 === "macOS / Linux"
 
-    Make a virtual environment and install the package:
+    Connect to the internet, then make a virtual environment and install the package:
 
     ```bash
     python3 -m venv .venv
@@ -25,7 +25,7 @@ The client computer and robot host must have Python 3.8 or later. The client als
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Install the service with `lite3-deploy`:
+    Connect to the robot's Wi-Fi. If GitHub is still available, install the service with `lite3-deploy`:
 
     ```bash
     lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1 --branch main
@@ -33,9 +33,20 @@ The client computer and robot host must have Python 3.8 or later. The client als
 
     This command downloads the selected branch, installs the service, and starts it again. Use `--branch BRANCH` to select another branch, or `--direct` for a direct SSH connection.
 
+    !!! note "Deploy without internet access"
+        If the robot's Wi-Fi cannot reach GitHub, deploy the package you installed before switching networks:
+
+        ```bash
+        lite3-deploy --offline --direct
+        ```
+
+        This command uses the installed package and connects directly to the robot over SSH. Git and internet access are not needed for this deployment. The client still needs `ssh` and `scp`. For a connection through a jump host, replace `--direct` with `--jump ysc@192.168.2.1`.
+
+        The `--offline` option uses the installed version and ignores `--branch`. Install the version you want before you switch networks.
+
 === "Windows"
 
-    Install the [OpenSSH Client](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse) if `ssh` or `scp` is unavailable. Then make a virtual environment and install the package:
+    Install the [OpenSSH Client](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse) if `ssh` or `scp` is unavailable. Connect to the internet, then make a virtual environment and install the package:
 
     ```powershell
     py -3 -m venv .venv
@@ -43,12 +54,14 @@ The client computer and robot host must have Python 3.8 or later. The client als
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Use the launcher to install the service from the installed package. Start it again after deployment:
+    Connect to the robot's Wi-Fi. Use the launcher to install the service from the installed package. Start it again after deployment:
 
     ```powershell
     lite3-launcher deploy ysc@192.168.1.103 --backend realsense --jump ysc@192.168.2.1
     lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
     ```
+
+    For a direct SSH connection, replace `--jump ysc@192.168.2.1` with `--direct` in both commands.
 
 For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
 

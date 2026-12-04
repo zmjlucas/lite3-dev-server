@@ -1,6 +1,7 @@
 """Own reservation, deadlines, lease lifetime and outcomes for one managed run."""
 from __future__ import annotations
 
+from dataclasses import replace
 import threading
 from typing import TYPE_CHECKING, Callable, List, Mapping, Optional, Tuple, TypeVar
 
@@ -11,12 +12,13 @@ from ._managed_lease import _Lease
 from ._managed_sequence import _SequenceRunner
 from ._managed_step import _StepRunner
 from ._managed_types import (
-    ActionResult, ManagedAction, SequenceResult, _Abort, _capabilities,
+    ActionResult, ManagedAction, SequenceResult, StandStill, _Abort, _capabilities, _EnableHolding,
 )
 from lite3.protocol.wire import ControlStatus
 
 if TYPE_CHECKING:
     from ._managed import ManagedClient
+    from ._managed_holding import _Holding
 
 _Response = TypeVar('_Response')
 
@@ -33,12 +35,26 @@ class _Execution:
         self.cancelled = threading.Event()
         self.token: Optional[str] = None
         self.lease: Optional['_Lease'] = None
+        self.holding: Optional['_Holding'] = owner._holding
+        self.retain_lease = self.holding is not None or isinstance(actions[0], _EnableHolding)
         self._steps = _StepRunner(self)
         self._sequences = _SequenceRunner(self, self._steps)
 
     def run(self) -> SequenceResult:
         try:
-            return self._execute()
+            result = self._execute()
+            if self.holding is not None and result.phase not in ('completed', 'commanded_unverified'):
+                with self._owner._condition:
+                    if self._owner._holding is self.holding:
+                        try:
+                            self._owner._release_holding()
+                        except DevClientError as error:
+                            if error.status != 409:
+                                single = result._single_result
+                                if single is not None:
+                                    single = replace(single, cleanup_error=str(error))
+                                result = replace(result, cleanup_error=str(error), _single_result=single)
+            return result
         finally:
             self.abandon()
 
@@ -106,7 +122,7 @@ class _Execution:
             state = self.request('status', _records.control_status)
             self.check()
             _capabilities(steps, state)
-            if len(steps) > 1:
+            if len(steps) > 1 or isinstance(steps[0], StandStill) or self.retain_lease:
                 return self._sequences._execute_shared(steps, self, state)
             for action in steps:
                 self.check()

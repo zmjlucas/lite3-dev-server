@@ -14,18 +14,23 @@ from typing import Callable, Literal, Optional, Sequence, Type, TypeVar
 
 from ._async_utils import drain
 from .._camera import CameraClient
-from .._client import DevClient
+from .. import _records
+from .._client import DevClient, DevClientError
 from ._managed_camera import ManagedCamera
 from ._managed_execution import _Execution as _Execution
+from ._managed_holding import _Holding
 from ._managed_lease import _Lease as _Lease
 from ._managed_step import _Step as _Step
 from ._managed_types import (
     ActionResult as ActionResult, ArmAction as ArmAction, ArmJog as ArmJog,
-    DogAction as DogAction, DogPosture as DogPosture, LeasePolicy as LeasePolicy,
+    DogAction as DogAction, DogPosture as DogPosture, StandStill as StandStill, LeasePolicy as LeasePolicy,
+    SetHolding as SetHolding,
     ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
     SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
-    _Abort as _Abort, _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
-    _SetAutonomous as _SetAutonomous, _TERMINAL as _TERMINAL,
+    _Abort as _Abort, SetAdaptiveElasticity as SetAdaptiveElasticity, _EnableHolding as _EnableHolding,
+    _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
+    SetAutonomous as SetAutonomous, _ToggleCrawl as _ToggleCrawl,
+    _TERMINAL as _TERMINAL,
     _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
     _number as _number, _validate as _validate,
 )
@@ -67,6 +72,8 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._lease_policy = lease_policy
         self._condition = threading.Condition()
         self._active: Optional[_Execution] = None
+        self._holding: Optional[_Holding] = None
+        self._holding_release_cancel: Optional[threading.Event] = None
         self._camera_active = 0
         self._observations_active = 0
         self._closed = False
@@ -103,6 +110,9 @@ class ManagedClient(ManagedCamera, ManagedObservations):
 
     def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Prepare, submit once and await one action; timeout includes preparation."""
+        if isinstance(action, SetHolding):
+            _number(timeout, 'timeout')
+            return self._set_holding(action.enabled, timeout=timeout)
         result = self.run_sequence((action,), policy='completed_only', timeout=timeout)
         if result._single_result is not None:
             return result._single_result
@@ -110,17 +120,59 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
 
-    def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
-        return self.run(DogPosture('standUp'), timeout=timeout)
+    def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
+        """Send one crawl/normal toggle from stationary standing feedback."""
+        return self.run(_ToggleCrawl(), timeout=timeout)
 
-    def stand_up_if_not(self, *, timeout: float = 30.0) -> ActionResult:
-        return self.run(DogPosture('standUpIfNot'), timeout=timeout)
+    def _set_holding(self, flag: bool, *, timeout: float = 30.0,
+                     _deadline: Optional[float] = None,
+                     _cancelled: Optional[threading.Event] = None) -> ActionResult:
+        """Keep the dog standing between actions until holding is disabled."""
+        if type(flag) is not bool:
+            raise ValueError('flag must be a boolean')
+        if flag:
+            return self.run(_EnableHolding(), timeout=timeout)
+        deadline = time.monotonic() + timeout if _deadline is None else _deadline
+        cancelled = _cancelled if _cancelled is not None else threading.Event()
+        with self._condition:
+            if self._closed or self._active is not None:
+                raise RuntimeError('Managed client is closed or already executing')
+            self._holding_release_cancel = cancelled
+            try:
+                if cancelled.is_set():
+                    return ActionResult('cancelled', reason='Managed execution was cancelled')
+                if time.monotonic() >= deadline:
+                    return ActionResult('timed_out', reason='Managed execution deadline elapsed')
+                try:
+                    result = self._release_holding(deadline=deadline)
+                except DevClientError as error:
+                    if cancelled.is_set():
+                        return ActionResult('cancelled', reason='Managed execution was cancelled',
+                                            cleanup_error=str(error))
+                    if time.monotonic() >= deadline:
+                        return ActionResult('timed_out', reason='Managed execution deadline elapsed',
+                                            cleanup_error=str(error))
+                    raise
+                if cancelled.is_set():
+                    return replace(result, phase='cancelled', reason='Managed execution was cancelled')
+                if time.monotonic() >= deadline:
+                    return replace(result, phase='timed_out', reason='Managed execution deadline elapsed')
+                return result
+            finally:
+                self._holding_release_cancel = None
 
-    def lie_down(self, *, timeout: float = 30.0) -> ActionResult:
-        return self.run(DogPosture('lieDown'), timeout=timeout)
-
-    def lie_down_if_not(self, *, timeout: float = 30.0) -> ActionResult:
-        return self.run(DogPosture('lieDownIfNot'), timeout=timeout)
+    def _release_holding(self, *, deadline: Optional[float] = None) -> ActionResult:
+        holding, self._holding = self._holding, None
+        if holding is None:
+            return ActionResult('completed')
+        holding.lease.request_stop()
+        holding.lease.join()
+        request_timeout = self._request_timeout
+        if deadline is not None:
+            request_timeout = min(request_timeout, max(.001, deadline - time.monotonic()))
+        status = self._client._request('control/release', _records.control_status,
+                                       {'lease': holding.lease.token}, timeout=request_timeout)
+        return ActionResult('completed', status=status)
 
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                      timeout: float = 60.0) -> SequenceResult:
@@ -157,6 +209,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
 
     def cancel(self) -> None:
         """Request cancellation of the current call; cleanup uses only its lease."""
+        holding_release = self._holding_release_cancel
+        if holding_release is not None:
+            holding_release.set()
+            return
         with self._condition:
             if self._active is not None:
                 self._active.cancel()
@@ -169,6 +225,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 self._active.cancel()
             while self._active is not None or self._camera_active or self._observations_active:
                 self._condition.wait()
+            self._release_holding()
 
     def __enter__(self) -> 'ManagedClient':
         with self._condition:

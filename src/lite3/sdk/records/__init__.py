@@ -10,6 +10,7 @@ from .arm import ArmCommissioning as ArmCommissioning
 from .arm import ArmObservationStatus as ArmObservationStatus
 from .arm import ArmDiagnosticOperation as ArmDiagnosticOperation
 from .arm import ArmHardwareOperation as ArmHardwareOperation
+from .arm import ArmElasticityOperation as ArmElasticityOperation
 from .arm import ArmOperation as ArmOperation
 from .arm import ArmCapabilities as ArmCapabilities
 from .arm import ArmStatus as ArmStatus
@@ -29,8 +30,10 @@ from .dog import DogActionCapability as DogActionCapability
 from .dog import DogActionCapabilities as DogActionCapabilities
 from .dog import DogPostureStatus as DogPostureStatus
 from .dog import DogAutonomousStatus as DogAutonomousStatus
+from .dog import DogCrawlStatus as DogCrawlStatus
 from .dog import DogCapabilities as DogCapabilities
 from .dog import DogStatus as DogStatus
+from .dog import SpeakerStatus as SpeakerStatus
 from .dog import VelocityParameters as VelocityParameters
 from lite3.protocol.dog import DogActionName as DogActionName
 from lite3.protocol.dog import DogPhase as DogPhase

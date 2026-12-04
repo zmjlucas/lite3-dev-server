@@ -56,13 +56,15 @@ class DogPostureTests(unittest.TestCase):
         self.assertEqual(self.service.status()['dog']['phase'], 'ready')
 
     def test_strict_target_conflicts_name_explicit_conditional_function(self):
-        for basic, route, hint in [(6, 'stand-up', 'stand_up_if_not'), (6, 'stand', 'stand_up_if_not'),
-                                    (1, 'lie-down', 'lie_down_if_not')]:
+        for basic, route, hint, managed in [(6, 'stand-up', 'stand_up_if_not', 'standUpIfNot'),
+                                             (6, 'stand', 'stand_up_if_not', 'standUpIfNot'),
+                                             (1, 'lie-down', 'lie_down_if_not', 'lieDownIfNot')]:
             with self.subTest(route=route):
                 self.observe(basic)
                 with self.assertRaisesRegex(control.ControlError, hint) as caught:
                     self.request(route)
                 self.assertEqual(caught.exception.code, 'conflict')
+                self.assertIn("DogPosture('{}')".format(managed), str(caught.exception))
         self.assertEqual(self.toggles(), [])
 
     def test_conditional_at_target_never_toggles(self):

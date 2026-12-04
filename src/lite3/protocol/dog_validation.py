@@ -100,6 +100,12 @@ _DOG_AUTONOMOUS = _shape({
 })
 
 
+_DOG_CRAWL = _shape({
+    'id': _lease, 'phase': _choice('running', 'completed', 'cancelled', 'fault'),
+    'reason': _nullable(_string), 'verified': _literal(False),
+})
+
+
 _DOG_STATUS = _shape({
     'phase': _choice(*get_args(DogPhase)),
     'velocity': _VELOCITY,
@@ -112,7 +118,8 @@ _DOG_STATUS = _shape({
     'action': _nullable(_dog_action),
     'actions_enabled': _boolean,
 }, {'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE),
-    'autonomous_action': _nullable(_DOG_AUTONOMOUS),
+    'autonomous_action': _nullable(_DOG_AUTONOMOUS), 'crawl_action': _nullable(_DOG_CRAWL),
+    'crawl_supported': _boolean,
     'raw_velocity_ready': _boolean,
     'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease)})
 

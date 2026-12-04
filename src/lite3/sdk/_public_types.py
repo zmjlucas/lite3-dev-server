@@ -18,6 +18,10 @@ from .limits import ValueRange as _Ranged
 
 DogAction = _managed.DogAction
 DogPosture = _managed.DogPosture
+StandStill = _managed.StandStill
+SetAutonomous = _managed.SetAutonomous
+SetAdaptiveElasticity = _managed.SetAdaptiveElasticity
+SetHolding = _managed.SetHolding
 LeasePolicy = _managed.LeasePolicy
 SequencePolicy = _managed.SequencePolicy
 ManagedPhase = _managed.ManagedPhase
@@ -91,7 +95,8 @@ class ArmAction:
         _wire_action(self)
 
 
-ManagedAction = Union[DogAction, DogPosture, ArmJog, ArmAction]
+SequenceAction = Union[DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, ArmJog, ArmAction]
+ManagedAction = Union[SequenceAction, SetHolding]
 MotionParameters = Union[DogAction, ArmJog, ArmAction, api.VelocityParameters]
 
 
@@ -122,7 +127,7 @@ def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
         return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration, action.tolerance)
     if isinstance(action, ArmAction):
         return _managed.ArmAction(targets_to_wire(action.targets), action.duration, action.speed, action.acceleration, action.tolerance)
-    if isinstance(action, (DogAction, DogPosture)):
+    if isinstance(action, (DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding)):
         return action
     raise ValueError('Expected a managed action dataclass')
 

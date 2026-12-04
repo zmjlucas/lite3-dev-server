@@ -28,17 +28,62 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
 
 ## Stand up and lie down
 
-This program sends a stand-up command. The `if_not` method also accepts a dog that is standing.
+This program sends a stand-up command. `standUpIfNot` also accepts a dog that is standing.
+
+```python
+from lite3.sdk import AsyncManagedClient, DogPosture
+
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(DogPosture("standUpIfNot"))
+    print(result.phase, result.reason, result.cleanup_error)
+```
+
+Use `DogPosture("lieDownIfNot")` for a conditional lie-down command. The strict actions `DogPosture("standUp")` and `DogPosture("lieDown")` return an error result if the dog is already in the target posture. Always read the result before you send a new command.
+
+## Keep the dog standing
+
+Use `SetHolding` to keep the client's control lease and maintain standing between actions:
+
+```python
+from lite3.sdk import AsyncManagedClient, SetHolding
+
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(SetHolding(True))
+    print(result.phase, result.reason, result.cleanup_error)
+    if result.phase == "completed":
+        # Run other actions here.
+        result = await robot.run(SetHolding(False))
+        print(result.phase, result.reason, result.cleanup_error)
+```
+
+The client renews the lease while holding is enabled. It releases the lease when you disable holding or close the client. Some failed actions also release the lease. If an action leaves the dog lying down while holding remains active, the client prepares it to stand again. Use `SetHolding` with `run`; it cannot be a step in `run_sequence`.
+
+If a release is cancelled or reaches its deadline before it starts, holding stays active. Check the result and control status before you continue. Closing the client releases any lease it still holds.
+
+!!! note "Check the robot"
+    Holding controls the service's standing command and lease. Check the robot and its surroundings while it is active.
+
+## Switch crawl height
+
+Use `toggle_crawl()` to request a switch between normal height and crawl height. The dog must be stationary and standing, with fresh, balanced feedback.
 
 ```python
 from lite3.sdk import AsyncManagedClient
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-    result = await robot.stand_up_if_not()
+    result = await robot.toggle_crawl()
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Similarly, use `await robot.lie_down_if_not()` to send a lie-down command. The strict methods `stand_up()` and `lie_down()` return an error result if the dog is in the target posture. Always read the result before you send a new command.
+Each call requests one switch. Check the dog's height before you call it again. The same method is available on `ManagedClient` and `DevClient`.
+
+!!! note "Check the result"
+    A successful managed call returns `commanded_unverified`. The service sent the command, and the available feedback cannot confirm the dog's height. If the result is uncertain, inspect the dog before you send another switch command.
+
+The managed client releases control after the command. To keep one lease while you inspect the dog and request further motion, use `DevClient.toggle_crawl()`. Continue the lease heartbeats and read `dog.crawl_action` until its phase changes from `running`. A `completed` phase confirms that the service sent the command; `verified` remains `False`. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for lease control.
+
+!!! warning "Validate crawl on your robot"
+    Crawl height, walking, and stopping need hardware validation. Measure the height of the complete robot, including the arm and other equipment. The effect of movement preparation and managed stop cleanup on crawl height also needs validation. Check the robot and the available clearance before it enters a low area.
 
 ## Move and turn
 
@@ -64,10 +109,10 @@ Set a numeric `speed` on each action. Forward and backward speeds are from 0 to 
 !!! note "Update existing programs"
     Replace `SetSpeed`, `set_speed()`, and `get_speed()` with a numeric speed on each forward or backward `DogAction`. Update the SDK and service together. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
 
-Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `False` for manual mode. The dog must be idle and have current, stationary feedback. A subsequent action can select its own mode.
+Use `await robot.run(SetAutonomous(True))` to send an autonomous-mode command. Import `SetAutonomous` from `lite3.sdk`. Use `False` for manual mode. The dog must be idle and have current, stationary feedback. A subsequent action can select its own mode.
 
 !!! note "`commanded_unverified`"
-    `set_autonomous()` returns `commanded_unverified` after it sends the mode command. The available feedback cannot confirm the selected mode.
+    The action returns `commanded_unverified` after it sends the mode command. The available feedback cannot confirm the selected mode.
 
 ## Action sequences
 

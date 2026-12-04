@@ -175,9 +175,17 @@ class SerialSession:
 
     def write_targets(self, targets, speed, acceleration=10.0):
         targets, speed, acceleration = motion_targets(targets, speed, acceleration)
+        self._write_command(dict(targets, T=122, spd=speed, acc=acceleration))
+
+    def set_adaptive_elasticity(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be a boolean")
+        values = dict(b=60, s=100, e=35, w=35, h=35) if enabled else dict.fromkeys("bsewh", 1000)
+        self._write_command(dict(values, T=112, mode=int(enabled)))
+
+    def _write_command(self, command):
         if self._closed or self._failed:
             raise RuntimeError("Arm session unavailable; explicit reconnect required.")
-        command = dict(targets, T=122, spd=speed, acc=acceleration)
         payload = (json.dumps(command, allow_nan=False, separators=(",", ":")) + "\n").encode("ascii")
         try:
             if self._port is None:
@@ -224,6 +232,9 @@ def serve(device, incoming, outgoing):
                     reply = {"id": request_id, "ok": True, "state": session.read_state()}
                 elif request.get("action") == "write_targets" and set(request) == {"id", "action", "targets", "speed", "acceleration"}:
                     session.write_targets(request["targets"], request["speed"], request["acceleration"])
+                    reply = {"id": request_id, "ok": True}
+                elif request.get("action") == "set_adaptive_elasticity" and set(request) == {"id", "action", "enabled"}:
+                    session.set_adaptive_elasticity(request["enabled"])
                     reply = {"id": request_id, "ok": True}
                 else:
                     raise ValueError("Invalid arm request.")

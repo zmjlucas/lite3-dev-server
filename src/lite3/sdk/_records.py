@@ -9,6 +9,7 @@ from lite3.protocol import arm_validation as arm_records
 from lite3.protocol import camera_validation as camera_records
 from lite3.protocol import control_validation as control_records
 from lite3.protocol import dog_validation as dog_records
+from lite3.protocol import speaker as speaker_records
 from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
 from lite3.protocol import wire as _wire
 from lite3.protocol._fields import _Shape
@@ -16,6 +17,7 @@ from lite3.protocol.arm_validation import arm_operation as arm_operation
 from lite3.protocol.camera_validation import camera_health as camera_health, camera_sources as camera_sources
 from lite3.protocol.control_validation import error_response as error_response
 from lite3.protocol.dog_validation import dog_action_status as dog_action_status, dog_capabilities as dog_capabilities
+from lite3.protocol.speaker import speaker_sent as speaker_sent, speaker_status as speaker_status
 from lite3.protocol.requests import request_body as request_body, camera_request_body as camera_request_body, owned_request_body as owned_request_body
 from lite3.protocol.wire import AcquireResponse, ArmReconnectResponse, ArmState, ControlStatus
 
@@ -40,6 +42,8 @@ def acquire(value: object) -> AcquireResponse:
 
 
 def _arm_operation_type(value: object, path: str) -> Type[Any]:
+    if isinstance(value, dict) and value.get('kind') == 'adaptive_elasticity':
+        return api.ArmElasticityOperation
     return api.ArmHardwareOperation if arm_records.is_hardware_operation(value, path) else api.ArmDiagnosticOperation
 
 
@@ -68,12 +72,14 @@ def arm_reconnect(value: object) -> ArmReconnectResponse:
 _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.ControlStatus: control_records._CONTROL_STATUS,
     api.DogStatus: dog_records._DOG_STATUS,
+    api.SpeakerStatus: speaker_records._SPEAKER_STATUS,
     api.DogFeedback: dog_records._DOG_FEEDBACK,
     api.DogActionStatus: dog_records._DOG_ACTION_FIELDS,
     api.DogSequenceActionStatus: dog_records._DOG_SEQUENCE_ACTION,
     api.DogSequenceStatus: dog_records._DOG_SEQUENCE,
     api.DogPostureStatus: dog_records._DOG_POSTURE,
     api.DogAutonomousStatus: dog_records._DOG_AUTONOMOUS,
+    api.DogCrawlStatus: dog_records._DOG_CRAWL,
     api.DogCapabilities: dog_records._DOG_CAPABILITIES,
     api.DogActionCapabilities: dog_records._DOG_ACTION_CAPABILITIES,
     api.DogActionCapability: cast(_Shape, dog_records._DOG_ACTION_CAPABILITIES.optional['forward']),
@@ -83,6 +89,7 @@ _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.ArmCapabilities: arm_records._ARM_CAPABILITIES,
     api.ArmDiagnosticOperation: arm_records._ARM_DIAGNOSTIC_OPERATION,
     api.ArmHardwareOperation: arm_records._HARDWARE_ARM_OPERATION_FIELDS,
+    api.ArmElasticityOperation: arm_records._ARM_ELASTICITY_OPERATION_FIELDS,
     api.ArmSample: arm_records._ARM_SAMPLE,
     api.ArmCachedFeedback: arm_records._ARM_CACHED_FEEDBACK,
     api.ArmCommissioning: arm_records._ARM_COMMISSIONING,

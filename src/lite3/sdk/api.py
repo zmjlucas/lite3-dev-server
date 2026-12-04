@@ -10,6 +10,7 @@ from .records import ArmCommissioning as ArmCommissioning
 from .records import ArmObservationStatus as ArmObservationStatus
 from .records import ArmDiagnosticOperation as ArmDiagnosticOperation
 from .records import ArmHardwareOperation as ArmHardwareOperation
+from .records import ArmElasticityOperation as ArmElasticityOperation
 from .records import ArmOperation as ArmOperation
 from .records import ArmCapabilities as ArmCapabilities
 from .records import ArmStatus as ArmStatus
@@ -29,8 +30,10 @@ from .records import DogActionCapability as DogActionCapability
 from .records import DogActionCapabilities as DogActionCapabilities
 from .records import DogPostureStatus as DogPostureStatus
 from .records import DogAutonomousStatus as DogAutonomousStatus
+from .records import DogCrawlStatus as DogCrawlStatus
 from .records import DogCapabilities as DogCapabilities
 from .records import DogStatus as DogStatus
+from .records import SpeakerStatus as SpeakerStatus
 from .records import VelocityParameters as VelocityParameters
 from .records import DogActionName as DogActionName
 from .records import DogPhase as DogPhase

@@ -61,6 +61,7 @@ class ProtocolRecordTests(unittest.TestCase):
             (_wire.DogSequenceStatus, api.DogSequenceStatus),
             (_wire.DogPostureStatus, api.DogPostureStatus),
             (_wire.DogAutonomousStatus, api.DogAutonomousStatus),
+            (_wire.DogCrawlStatus, api.DogCrawlStatus),
             (_wire.DogActionCapability, api.DogActionCapability),
             (_wire.DogCapabilities, api.DogCapabilities),
             (_wire.ArmStatus, api.ArmStatus),

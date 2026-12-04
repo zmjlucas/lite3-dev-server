@@ -2,20 +2,22 @@
 from __future__ import annotations
 
 import threading
-from typing import TYPE_CHECKING, Optional
+from typing import Callable, Optional, Protocol
 
 from .. import _records
 from .._client import DevClient, DevClientError
 from lite3.protocol.wire import ControlStatus
 
-if TYPE_CHECKING:
-    from ._managed_execution import _Execution
+class _LeaseLifetime(Protocol):
+    deadline: float
+    cancelled: threading.Event
+    monotonic: Callable[[], float]
 
 
 class _Lease:
     """One immutable capability; worker lifetime ends before cleanup or reacquisition."""
 
-    def __init__(self, client: DevClient, token: str, execution: _Execution,
+    def __init__(self, client: DevClient, token: str, execution: _LeaseLifetime,
                  interval: float, request_timeout: float, interrupt_release: bool = False,
                  release_on_failure: bool = True) -> None:
         self.token = token

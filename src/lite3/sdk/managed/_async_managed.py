@@ -3,12 +3,13 @@ import asyncio
 from contextvars import copy_context
 from functools import partial
 import sys
+import threading
 import time
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
-from ._managed import (ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient,
-                      SequencePolicy, SequenceResult, _SetAutonomous)
+from ._managed import (ActionResult, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy,
+                       SequenceResult, SetHolding, _EnableHolding, _number, _ToggleCrawl)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
@@ -59,6 +60,8 @@ class AsyncManagedClient(ManagedObservations):
         self._observer = self._managed._observer
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending: Optional['asyncio.Future[SequenceResult]'] = None
+        self._holding_pending: Optional['asyncio.Future[ActionResult]'] = None
+        self._holding_cancel: Optional[threading.Event] = None
         self._camera_pending: Set['asyncio.Future[CameraFrame]'] = set()
         self._observation_pending: Set['asyncio.Future[Any]'] = set()
         self._closed = False
@@ -88,12 +91,40 @@ class AsyncManagedClient(ManagedObservations):
 
     async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         """Await one action and its cleanup; timeout includes queueing and preparation."""
+        if isinstance(action, SetHolding):
+            _number(timeout, 'timeout')
+            return await self._set_holding(action.enabled, timeout=timeout)
         result = await self.run_sequence((action,), policy='completed_only', timeout=timeout)
         if result._single_result is not None:
             return result._single_result
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
+
+    async def _set_holding(self, flag: bool, *, timeout: float) -> ActionResult:
+        """Keep the dog standing between actions while the client is open."""
+        if type(flag) is not bool:
+            raise ValueError('flag must be a boolean')
+        if flag:
+            return await self.run(_EnableHolding(), timeout=timeout)
+        loop = self._event_loop()
+        if self._closed or self._pending is not None or self._holding_pending is not None:
+            raise RuntimeError('Async managed client is closed or already executing')
+        deadline = time.monotonic() + timeout
+        cancelled = threading.Event()
+        pending = loop.run_in_executor(None, partial(self._managed._set_holding, False, timeout=timeout,
+                                                     _deadline=deadline, _cancelled=cancelled))
+        self._holding_pending = pending
+        self._holding_cancel = cancelled
+        try:
+            try:
+                return await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                await _drain(pending)
+                raise
+        finally:
+            self._holding_pending = None
+            self._holding_cancel = None
 
     async def get_camera_frame(self, kind: Optional[CameraKind] = None, *, source_id: Optional[str] = None,
                                timeout: float = 10.0) -> CameraFrame:
@@ -135,7 +166,7 @@ class AsyncManagedClient(ManagedObservations):
                            timeout: float = 60.0) -> SequenceResult:
         """Await steps in order, advancing only after completed results."""
         loop = self._event_loop()
-        if self._closed or self._pending is not None:
+        if self._closed or self._pending is not None or self._holding_pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
         execution = self._managed._reserve(actions, policy, timeout)
         try:
@@ -162,37 +193,37 @@ class AsyncManagedClient(ManagedObservations):
 
     def cancel(self) -> None:
         """Thread-safe request for the active run to return a cancelled outcome."""
+        holding_cancel = self._holding_cancel
+        if holding_cancel is not None:
+            holding_cancel.set()
         self._managed.cancel()
 
     async def aclose(self) -> None:
         """Reject new calls, cancel active work and await its scoped cleanup."""
-        self._event_loop()
+        loop = self._event_loop()
         self._closed = True
+        holding_pending = self._holding_pending
+        cancelled = await _drain(holding_pending) if holding_pending is not None else False
         self.cancel()
         pending = self._pending
-        cancelled = await _drain(pending) if pending is not None else False
+        if pending is not None:
+            cancelled = await _drain(pending) or cancelled
         for camera in tuple(self._camera_pending):
             cancelled = await _drain(camera) or cancelled
         for observation in tuple(self._observation_pending):
             cancelled = await _drain(observation) or cancelled
+        if self._managed._holding is None:
+            self._managed.close()
+        else:
+            cleanup = loop.run_in_executor(None, self._managed.close)
+            cancelled = await _drain(cleanup) or cancelled
+            cleanup.result()
         if cancelled:
             raise asyncio.CancelledError()
 
-    async def set_autonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
-        """Select autonomous or manual mode without starting motion."""
-        return await self.run(_SetAutonomous(enabled), timeout=timeout)
-
-    async def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('standUp'), timeout=timeout)
-
-    async def stand_up_if_not(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('standUpIfNot'), timeout=timeout)
-
-    async def lie_down(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('lieDown'), timeout=timeout)
-
-    async def lie_down_if_not(self, *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(DogPosture('lieDownIfNot'), timeout=timeout)
+    async def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
+        """Send one crawl/normal toggle from stationary standing feedback."""
+        return await self.run(_ToggleCrawl(), timeout=timeout)
 
     async def __aenter__(self) -> 'AsyncManagedClient':
         self._event_loop()

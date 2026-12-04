@@ -32,13 +32,21 @@ The observation console shows camera frames, dog feedback and R5 arm status. Cam
 
 The launcher captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
 
-After installing the Python package, use `lite3-deploy` to fetch the upstream branch, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, Git, `ssh` and `scp`. The perception host needs Python 3.8 or later and Bash. The command needs access to the upstream repository and the robot.
+After installing the Python package, use `lite3-deploy` to fetch the upstream branch, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, `ssh` and `scp`. The perception host needs Python 3.8 or later and Bash. The default command also needs Git and access to the upstream repository. All deployments need access to the robot.
 
 ```bash
 lite3-deploy
 ```
 
 The branch defaults to `main`; use `--branch BRANCH` to select another upstream branch. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
+
+If the robot's Wi-Fi cannot reach the upstream repository, install the package before connecting to that Wi-Fi. Then deploy the installed package:
+
+```bash
+lite3-deploy --offline --direct
+```
+
+This option does not need Git or an internet connection. It still needs SSH and SCP access to the robot. If you also supply `--branch`, the command ignores that option and deploys the installed package.
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands on standard error with a `[command]` prefix. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
@@ -116,6 +124,22 @@ Hardware R5 motion uses the same shared control lease as the dog in normal `hard
 
 The R5 helper sends `{"T":105}` and validates `T=1051` replies. It converts controller feedback from radians to degrees. SDK `position_deg` records expose `base`, `shoulder`, `elbow`, `wrist` and `hand`.
 
+## Speaker switch
+
+The speaker switch sends the vendor's `0x2101030D` command to the configured motion host. It supports on, off, and a state query. These operations require hardware control mode but do not take the motion lease. The server keeps speaker-send errors separate from dog and arm motion. A successful send confirms only that the local UDP socket accepted the datagram.
+
+```python
+from lite3.sdk import DevClient
+
+robot = DevClient('http://192.168.1.103:8080')
+robot.set_speaker(True)
+robot.query_speaker()
+status = robot.speaker_status()
+print(status.enabled, status.age_s)
+```
+
+The query returns after the datagram is sent. Read `speaker_status()` later for the latest valid `0x11050F08` reply. `enabled` and `age_s` are `None` until a reply is observed. A successful switch or query send clears the previous observation. The reported age includes time that a reply may have spent in the receive queue. Replies use the existing dog feedback receiver, including passive capture when configured. The robot's feedback destination must reach that receiver. The protocol has no query identifier, so a received state is an observation and cannot prove that a particular request changed the switch. The switch and response format require hardware validation on this robot. This interface does not send audio files or synthesize speech.
+
 ## Control lifecycle and limits
 
 1. Acquire the sole control lease. It expires after two seconds without heartbeat.
@@ -167,7 +191,7 @@ Software emergency stop latches motion and requests cancellation. Dog hardware m
 
 ## Posture functions
 
-`DevClient`, `ManagedClient`, `AsyncManagedClient` and the browser client expose these methods:
+`DevClient` and the browser client expose these methods. Managed clients use the corresponding `DogPosture` action with `run`:
 
 | Method | Required starting posture | Already at target |
 | --- | --- | --- |
@@ -176,22 +200,24 @@ Software emergency stop latches motion and requests cancellation. Dog hardware m
 | `lie_down()` | Standing still | Error directing the caller to `lie_down_if_not()` |
 | `lie_down_if_not()` | Lying or standing | Succeed without a toggle |
 
+The managed action names are `standUp`, `standUpIfNot`, `lieDown`, and `lieDownIfNot`, respectively.
+
 The server checks fresh feedback when accepting the request and again immediately before the toggle. `dog.feedback.posture` is `lying`, `standing` or `unknown`. Lying requires basic state `1`; standing requires basic state `6`. Both require stationary, balanced feedback no older than 0.5 seconds. Standing posture classification is independent of gait; timed actions and raw velocity use low-speed gait. Missing, stale, moving, transitional or unrecognized feedback rejects posture operations, including conditional calls. The verified legacy cold-start state `98` is an initialization source that can authorize standing only, under the guards described above; its posture stays `unknown`. Native 208-byte state `98` remains rejected. Lease and posture deadlines are checked again under the feedback lock at the toggle write. Standing preparation also requires a standing sample newer than its low-gait command.
 
 Posture requests return status immediately. `dog.posture_action` contains `id`, `name`, `phase` (`running`, `completed`, `cancelled`, `fault`) and `reason`. Direct clients must maintain their lease and poll this operation. The server requires a newer `sample_monotonic` than the send time to confirm an actual transition. A timeout or uncertain send ends the operation without replaying the toggle. A completed lying operation leaves the direct caller's lease active. Stop and release preserve physical posture; `dog.phase='disarmed'` describes control ownership/readiness.
 
-Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with the conditional-method hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing `stand()` method and `/api/dog/stand` now have strict semantics and reject an already standing dog. Updated client aliases use the new `/api/dog/stand-up` route, so an older server rejects the request without entering its legacy voice-start path. Upgrade the server before using these clients. Replace repeated preparation calls with explicit `stand_up_if_not()` calls.
+Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with a conditional-operation hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing direct `stand()` method and `/api/dog/stand` have strict semantics and reject an already standing dog. Upgrade the server before using these clients. Use `DogPosture('standUpIfNot')` for managed conditional preparation.
 
 ```python
 import asyncio
-from lite3.sdk import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient, DogPosture
 
 async def main():
     async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-        result = await robot.stand_up_if_not(timeout=15)
+        result = await robot.run(DogPosture('standUpIfNot'), timeout=15)
         if result.phase != 'completed':
             raise RuntimeError(result.reason)
-        result = await robot.lie_down(timeout=15)
+        result = await robot.run(DogPosture('lieDown'), timeout=15)
 
 asyncio.run(main())
 ```
@@ -208,6 +234,8 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 
 | POST path | JSON body |
 | --- | --- |
+| `/api/speaker/set` | `{"enabled":true}` or `{"enabled":false}`; returns `{"sent":true}` |
+| `/api/speaker/query` | `{}`; requests a speaker state upload and returns `{"sent":true}` |
 | `/api/control/acquire` | `{"owner":"my-script"}`; response includes the private `lease` |
 | `/api/control/heartbeat` | `{"lease":"..."}` |
 | `/api/control/release` | `{"lease":"..."}` |
@@ -224,13 +252,15 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 | `/api/dog/action/sequence` | `{"lease":"...","seq":4,"deadline_monotonic":12345.0,"actions":[{"name":"forward","duration":1.0},{"name":"turn_left","speed":0.2,"duration":0.5}]}`; deadline uses `server_monotonic` from status; returns `dog.sequence` |
 | `/api/dog/action/status` | `{"id":"<action_id>"}`; ID must be a string of 1–128 characters; returns `DogActionStatus` without a lease or sequence |
 | `/api/dog/stop` | `{}` for an observer stop, or current `lease`; a stale supplied lease is rejected |
-| `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2,"tolerance":1}`; relative degrees on any of the five joints. Hardware returns an asynchronous operation. |
-| `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"duration":3,"speed":10,"acceleration":10,"tolerance":1}`; absolute degrees and positive finite seconds. The first hardware action requires all five targets. Speed, acceleration and the nonnegative degree tolerance are optional; tolerance defaults to 1°. |
+| `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2,"tolerance":5}`; relative degrees on any of the five joints. Hardware returns an asynchronous operation. |
+| `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"duration":3,"speed":10,"acceleration":10,"tolerance":5}`; absolute degrees and positive finite seconds. The first hardware action requires all five targets. Speed, acceleration and the nonnegative degree tolerance are optional; tolerance defaults to 5°. |
 | `/api/arm/state` | `{}`; explicit hardware serial query |
 | `/api/arm/observe` | `{}`; request one observation when the arm is idle. Returns `observed` and `busy`; the sample is available in cached feedback. |
 | `/api/arm/reconnect` | `{}`; clear a failed read session and leave the transport unopened until the next read. The next hardware action must provide all five targets after reconnect. |
 | `/api/arm/operation` | `{"id":"<operation_id>"}`; read the current/latest matching hardware operation without a lease. Unknown or superseded IDs return 404. |
 | `/api/arm/stop` | `{}` for an observer stop, or `{"lease":"..."}` for the current owner. Requests cancellation, revokes the shared lease and returns control status. |
+
+`GET /api/speaker/status` returns `{"enabled":null,"age_s":null}` until a speaker reply is observed. An observed reply contains a boolean and its age in seconds.
 
 Success is HTTP 200; validation 400, origin 403, missing action 404, ownership conflicts 409, too-large body 413, safety latch/capability block 423, transport/unavailable 503. Error bodies contain `error`. POST requests are never automatically retried. A transport failure can mean an operation was accepted but the response was lost; reacquire only after inspecting status and taking appropriate stop action.
 
@@ -246,9 +276,11 @@ Change imports from `lite3_dev_server` to `lite3.sdk` and update the mypy plugin
 
 Development builds with SDK 0.8.0 used protocol 4 and three translation speed levels. Review action durations and expected travel when migrating to numeric speeds.
 
-SDK 0.6.0 requires protocol 3, explicit `Deg(...)` or `Rad(...)` motion values, and a matching updated server. Arm tolerance defaults to `Deg(1)` and can use a different angle wrapper from the motion values. HTTP bodies use numeric degrees.
+SDK 0.6.0 requires protocol 3, explicit `Deg(...)` or `Rad(...)` motion values, and a matching updated server.
 
-The Python SDK validates required response fields, nested objects, discriminators and finite numeric values before returning dataclasses. Additional fields require an updated SDK data model. Unknown values of existing enums and missing or incorrectly typed required fields raise `DevClientError`; these changes require an updated contract. Action-ID lookups preserve ownership on validation failure. Validation failures from other requests clear ownership for the originating session, while a newer session remains intact. Keep wire-incompatible changes behind a new protocol version and update the SDK, browser client and contract tests together.
+The current arm tolerance defaults to `Deg(5)` and can use a different angle wrapper from the motion values. Use `set_default_tolerance()` and `get_default_tolerance()` to change or read the SDK default in the current Python process. HTTP bodies use numeric degrees. See [Set completion tolerance](user/arm.md#set-completion-tolerance).
+
+The Python SDK validates required response fields, nested objects, discriminators and finite numeric values before returning dataclasses. Additional fields require an updated SDK data model. Unknown values of existing enums and missing or incorrectly typed required fields raise `DevClientError`; these changes require an updated contract. Action-ID lookups and speaker requests preserve ownership on validation failure. Validation failures from other requests clear ownership for the originating session, while a newer session remains intact. Keep wire-incompatible changes behind a new protocol version and update the SDK, browser client and contract tests together.
 
 The passive arm fields remain optional in protocol 3. The SDK validates them when present and exports `ArmCommissioning`,
 `ArmCachedFeedback` and `ArmObservationStatus`; new hardware operations also expose `ArmHardwareOperation`. Optional attributes are `None` when earlier servers omit them.
@@ -289,7 +321,7 @@ lite3-control --url http://192.168.1.103:8080 --transport real arm jog elbow --u
 lite3-control --url http://192.168.1.103:8080 --transport real arm operation OPERATION_ID
 ```
 
-`arm state` explicitly requests serial feedback. Motion requires `--execute` and an explicit transport. The CLI polls acknowledged operations while renewing the lease and accepts `--tolerance` in the selected angle unit. Hardware reports `completed` after feedback confirms the requested target within tolerance. Physical stopping remains unverified. [R5 hardware control](R5_DIAGNOSTICS.md)
+`arm state` explicitly requests serial feedback. Motion requires `--execute` and an explicit transport. The CLI polls acknowledged operations while renewing the lease and accepts `--tolerance` in the selected angle unit. When omitted, the CLI uses 5° with either `--unit deg` or `--unit rad`. Hardware reports `completed` after feedback confirms the requested target within tolerance. Physical stopping remains unverified. [R5 hardware control](R5_DIAGNOSTICS.md)
 
 For recovery after a failed session, run `lite3-control --url http://192.168.1.103:8080 --transport real arm reconnect`. The next read or action opens the transport. Supply all five targets in the next hardware action.
 
@@ -317,7 +349,7 @@ SIGINT (Ctrl+C), SIGTERM and supported SIGHUP handlers prevent subsequent comman
 
 ## Release and build identity
 
-`VERSION` declares SDK release `0.9.0`, which requires control HTTP protocol `5`. Each release increases this three-part version; compatible releases may share a protocol version.
+`VERSION` declares SDK release `0.10.0`, which requires control HTTP protocol `5`. Each release increases this three-part version; compatible releases may share a protocol version.
 
 Built wheels and source distributions contain `_build.json`. It records the release, full source commit, whether the checkout had local changes, and a deterministic SHA-256 build identifier derived from the artifact's source bytes and provenance. Rebuilding a wheel from an unchanged source distribution preserves this information. Changes to its code or `VERSION` produce a new identity with unknown source provenance. Git is needed at build time to establish a source commit; installed wheels and deployed servers can read their metadata without Git.
 
@@ -326,7 +358,7 @@ Install a newer release with a normal upgrade, from its checkout or wheel:
 ```bash
 python -m pip install --upgrade .
 # Or install the wheel built from the desired release:
-python -m pip install --upgrade dist/lite3_dev_server-0.9.0-py3-none-any.whl
+python -m pip install --upgrade dist/lite3_dev_server-0.10.0-py3-none-any.whl
 python -c "import lite3.sdk as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 python -m pip show lite3-dev-server
 ```
@@ -362,7 +394,7 @@ Install the SDK from the repository root on your development machine. It needs P
 python -m pip install --upgrade .
 ```
 
-The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`. Use the installed `lite3.sdk` package for Python callers. Robot deployment uses a standalone `lite3` package bundle.
+The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `SetAutonomous`, `SetAdaptiveElasticity`, `SetHolding`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`. Use the installed `lite3.sdk` package for Python callers. Robot deployment uses a standalone `lite3` package bundle.
 
 Use client methods and high-level values such as `DogAction`, `ArmJog`, `ArmAction` and `ArmTargets`; the clients manage their own leases and motion sequence numbers. An omitted jog speed resolves to 1 degree per second in `DevClient`, managed clients and `validate_arm_jog`.
 
@@ -373,9 +405,9 @@ Classes and SDK type aliases use PascalCase; functions and methods use snake_cas
 | `asyncManagedClient`, `managedClient`, `devClient` | `AsyncManagedClient`, `ManagedClient`, `DevClient` |
 | `dogAction`, `dogPosture` | `DogAction`, `DogPosture` |
 | `armJog`, `armAction`, `armTargets`, `deg`, `rad` | `ArmJog`, `ArmAction`, `ArmTargets`, `Deg`, `Rad` |
-| `setAutonomous()` | `set_autonomous()` |
-| `standUp()`, `standUpIfNot()` | `stand_up()`, `stand_up_if_not()` |
-| `lieDown()`, `lieDownIfNot()` | `lie_down()`, `lie_down_if_not()` |
+| Managed `setAutonomous()` | `run(SetAutonomous(...))` |
+| Managed `standUp()`, `standUpIfNot()` | `run(DogPosture('standUp'))`, `run(DogPosture('standUpIfNot'))` |
+| Managed `lieDown()`, `lieDownIfNot()` | `run(DogPosture('lieDown'))`, `run(DogPosture('lieDownIfNot'))` |
 
 The old SDK class names and camel-case method names have been removed. Pickled objects that refer to old class paths need migration before loading with this SDK.
 
@@ -421,9 +453,17 @@ asyncio.run(main())
 
 Set each translation speed on its `DogAction`. For example, `DogAction("forward", speed=0.5)` commands 0.5 m/s. The default translation speed is 0.1 m/s.
 
-`await robot.set_autonomous(True)` sends the autonomous-mode command; pass `False` to select manual mode. The argument must be a boolean. The dog must be idle with fresh, stationary lying or standing feedback. The server zeros both control families and checks feedback again before dispatch. This call does not stand the dog or start movement. The client acquires and releases its own lease, waits for the writer and stop cleanup, and returns an `ActionResult`. The result is `commanded_unverified` after the UDP command is sent because available feedback does not confirm the selected mode. Inspect `reason` and `cleanup_error` for other outcomes.
+`await robot.run(SetAutonomous(True))` sends the autonomous-mode command; pass `False` to select manual mode. The argument must be a boolean. The dog must be idle with fresh, stationary lying or standing feedback. The server zeros both control families and checks feedback again before dispatch. This action does not stand the dog or start movement. The client acquires and releases its own lease, waits for the writer and stop cleanup, and returns an `ActionResult`. The result is `commanded_unverified` after the UDP command is sent because available feedback does not confirm the selected mode. Inspect `reason` and `cleanup_error` for other outcomes.
 
-Mode selection is an immediate command, and later posture preparation or movement actions can choose the mode they need. A manual selection blocks raw autonomous velocity while the lease remains active; `stand_up_if_not()` prepares autonomous mode for that endpoint. Upgrade the server before using `set_autonomous`; older servers return a capability fault before the client acquires control. The server status field `dog.autonomous_action` records the latest requested switch and its dispatch outcome; it does not confirm the physical mode.
+`run(SetHolding(True))` prepares the dog and retains the control lease across later actions. `run(SetHolding(False))` releases it. Closing the client also releases a retained lease. Submit `SetHolding` through `run`; it is unavailable in sequences. An action that leaves the dog lying down is followed by standing preparation while holding remains active. Read the [standing hold guide](user/dog.md#keep-the-dog-standing) before use.
+
+Use `run(SetAdaptiveElasticity(enabled))` for the arm mode command. The operation reports `commanded_unverified` after dispatch. It also clears saved arm targets, so provide all five targets before a later jog or partial action. See [Adaptive elasticity](R5_DIAGNOSTICS.md#adaptive-elasticity).
+
+`robot.toggle_crawl()` sends one Lite3 crawl/normal toggle. Use `await robot.toggle_crawl()` with `AsyncManagedClient`. The dog must have fresh, stationary standing feedback. If the server is disarmed, the writer selects movement mode before sending the toggle. It does not select a gait during this preparation. The managed client releases its lease after dispatch. A successful result has phase `commanded_unverified`: the server can confirm its UDP write, while available feedback cannot confirm the body height. Each call requests a toggle. Inspect the dog before another call; an uncertain response can mean that the command was sent.
+
+For control under one lease, use `DevClient.toggle_crawl()` while the dog is standing. The method returns the accepted status. Continue heartbeats and read `dog.crawl_action` until its phase changes from `running`. `completed` means that the writer sent the command; `verified` is always `False`. The explicit client retains its lease, so a caller can inspect the dog before requesting movement or a return toggle. A toggle that starts while the server is disarmed leaves it disarmed; use the normal preparation flow before requesting movement. The existing gait preparation, autonomous velocity behavior, and managed stop cleanup require hardware validation in crawl mode. If feedback reports an unsupported gait, the existing movement checks can reject movement even though a return toggle remains available.
+
+Mode selection is an immediate command, and later posture preparation or movement actions can choose the mode they need. A manual selection blocks raw autonomous velocity while the lease remains active; conditional standing preparation selects autonomous mode for that endpoint. Upgrade the server before using `SetAutonomous`; older servers return a capability fault before the client acquires control. The server status field `dog.autonomous_action` records the latest requested switch and its dispatch outcome; it does not confirm the physical mode.
 
 Only `completed` advances a sequence. `ActionResult.phase` can also be `cancelled`, `fault`, `timed_out`, `unknown` or `commanded_unverified`; all halt the sequence. An action result carries `action_id`, `reason`, and the available full `status` and arm `operation` evidence. A single `run()` also reports its cleanup failure in `ActionResult.cleanup_error`.
 
@@ -431,7 +471,7 @@ Only `completed` advances a sequence. `ActionResult.phase` can also be `cancelle
 
 For a dog batch, the status is a shared server snapshot: use `dog.sequence.actions` and each `action_id` to inspect individual records; `dog.action` shows the latest action. Caller cancellation and deadline expiry describe the managed execution outcome; the preserved server evidence can still show an arm operation stopping. Invalid static arguments raise `ValueError` or `TypeError` before network access. Treat a lost or mismatched action ID, uncertain submission or transport failure as an unresolved outcome and inspect the result before deciding what to do next.
 
-Use full joint names: `base`, `shoulder`, `elbow`, `wrist`, `hand`. Use `ArmJog(joint, Deg(delta), speed=Deg(speed), tolerance=Deg(1))` for hardware targets; `Rad(...)` is also supported. Targets, speeds, and accelerations in an action use the same unit; tolerance accepts either unit independently and defaults to `Deg(1)`. An omitted jog speed retains the 1°/s managed default. Hardware requires a complete initial `ArmAction` with all five targets. The server checks two consecutive feedback samples against the requested joints and returns `completed` when both satisfy the tolerance. A `completed_only` sequence halts on `commanded_unverified`, cancellation, timeout, or fault. Physical stopping remains unverified.
+Use full joint names: `base`, `shoulder`, `elbow`, `wrist`, `hand`. Use `ArmJog(joint, Deg(delta), speed=Deg(speed), tolerance=Deg(1))` to select a 1° completion tolerance; `Rad(...)` is also supported. Targets, speeds, and accelerations in an action use the same unit; tolerance accepts either unit independently and defaults to `Deg(5)`. New actions capture the current SDK default when constructed. Use the [global tolerance functions](user/arm.md#set-completion-tolerance) to change that default, or supply an explicit `tolerance=` for one action. An omitted jog speed retains the 1°/s managed default. Hardware requires a complete initial `ArmAction` with all five targets. The server checks two consecutive feedback samples against the requested joints and returns `completed` when both satisfy the tolerance. A `completed_only` sequence halts on `commanded_unverified`, cancellation, timeout, or fault. Physical stopping remains unverified.
 
 The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=0.05`, `heartbeat_interval=0.4` and `lease_policy='fail'`. Timing values must be finite and positive; request timeout is at most 1 second, polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again at step and batch boundaries. One renewal worker serves the shared lease throughout a multi-step sequence. Heartbeats leave raw velocity TTL unchanged.
 

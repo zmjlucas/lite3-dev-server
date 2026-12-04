@@ -9,16 +9,16 @@ from .angles import Angle, Deg, Rad
 from .limits import ValueRange
 from .api import (
     AcquireResponse, ArmCachedFeedback, ArmCapabilities, ArmJointValues, ArmPosition, ArmTargets,
-    ArmCommissioning, ArmDiagnosticOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
+    ArmCommissioning, ArmDiagnosticOperation, ArmElasticityOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
     ArmJoint, ArmObservationStatus, ArmOperation,
     ArmReconnectResponse, ArmSample, ArmState, ArmStatus, CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind,
     CameraSource, CameraSourceCatalog, ControlMode, ControlStatus, DogActionCapability,
-    DogActionName, DogActionStatus, DogAutonomousStatus, DogCapabilities,
+    DogActionName, DogActionStatus, DogAutonomousStatus, DogCrawlStatus, DogCapabilities,
     DogActionCapabilities, DogFeedback, DogPhase, DogPostureName, DogPostureStatus, DogSequenceActionStatus,
     DogSequenceStatus, Posture, DogStatus, Environment, ErrorResponse, EulerAngles, MotionOperation,
     ObservedArmState, PreflightReason, PreflightResult, PROTOCOL_HEADER,
-    PROTOCOL_VERSION, TargetTransport,
+    PROTOCOL_VERSION, SpeakerStatus, TargetTransport,
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
 from .managed import AsyncManagedClient, ManagedClient
@@ -26,7 +26,8 @@ from ._public_types import (
     ActionResult, ArmAction, ArmJog, CameraClientError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
-    ManagedPhase, MotionParameters, PreflightError, SequencePolicy, SequenceResult,
+    ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequencePolicy, SequenceResult, StandStill,
+    SetAdaptiveElasticity, SetAutonomous, SetHolding,
 )
 
 from .client import DevClient
@@ -41,7 +42,7 @@ __all__ = [
     'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad',
     'ValueRange',
     'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmCachedFeedback',
-    'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmFeedbackJoint',
+    'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmElasticityOperation', 'ArmFeedbackJoint',
     'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJoint', 'ArmObservationStatus',
     'ArmOperation', 'ArmReconnectResponse', 'ArmSample', 'ArmState',
     'ArmStatus', 'AsyncManagedClient', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',
@@ -49,12 +50,13 @@ __all__ = [
     'CameraHealthStatus', 'CameraSource', 'CameraSourceCatalog', 'CameraStream', 'ControlMode',
     'ControlStatus', 'DepthFrame', 'DevClient', 'DevClientError', 'DevClientTimeout', 'DogAction',
     'DogActionCapabilities', 'DogActionCapability', 'DogActionName', 'DogActionStatus',
-    'DogAutonomousStatus', 'DogCapabilities', 'DogFeedback', 'DogPhase', 'DogStatus',
+    'DogAutonomousStatus', 'DogCrawlStatus', 'DogCapabilities', 'DogFeedback', 'DogPhase', 'DogStatus',
     'DogPosture', 'DogPostureName', 'DogPostureStatus', 'DogSequenceActionStatus', 'DogSequenceStatus', 'Posture',
     'Environment', 'ErrorResponse', 'EulerAngles', 'LeasePolicy', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
-    'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult',
+    'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
+    'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
     'validate_arm_jog', 'validate_dog_action',

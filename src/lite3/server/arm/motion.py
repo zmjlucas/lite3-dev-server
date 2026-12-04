@@ -113,6 +113,17 @@ class _Operation:
             self.state.update(joint=joint, delta_deg=delta, speed_deg_s=speed)
 
 
+class _ElasticityOperation:
+    def __init__(self, enabled, lease_deadline):
+        self.enabled = enabled
+        self.lease_deadline = lease_deadline
+        self.cancel = threading.Event()
+        self.writing = False
+        self.state = {'operation_id': secrets.token_hex(12), 'kind': 'adaptive_elasticity',
+                      'enabled': enabled, 'phase': 'preflight', 'reason': None, 'writes': 0,
+                      'hold_status': 'not_needed', 'stop_verified': False}
+
+
 class ArmMotionGateway:
     """One motion owner; cancellation prevents starting additional target writes.
 
@@ -227,9 +238,9 @@ class ArmMotionGateway:
             self._available(allow_read=True)
             if not math.isfinite(operation.lease_deadline) or operation.lease_deadline <= self._clock():
                 raise ArmGatewayError('Arm lease expired.')
-            if self._targets is None and (operation.joint is not None or set(operation.requested) != JOINTS):
+            if isinstance(operation, _Operation) and self._targets is None and (operation.joint is not None or set(operation.requested) != JOINTS):
                 raise ArmGatewayError('Set all five joint targets using arm/action first.')
-            if operation.joint is not None:
+            if isinstance(operation, _Operation) and operation.joint is not None:
                 command_target(operation.joint, self._targets[operation.joint] + operation.delta)
             self._active = operation
             worker = threading.Thread(target=self._run, args=(operation,), name='r5-motion', daemon=True)
@@ -259,6 +270,11 @@ class ArmMotionGateway:
             raise ValueError('tolerance must be nonnegative')
         return self._start(_Operation(values, duration, lease_deadline, speed=speed,
                                       acceleration=acceleration, tolerance=tolerance))
+
+    def set_adaptive_elasticity(self, enabled, lease_deadline):
+        if type(enabled) is not bool:
+            raise ValueError('enabled must be a boolean')
+        return self._start(_ElasticityOperation(enabled, lease_deadline))
 
     def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=5.0):
         if not isinstance(joint, str) or joint not in JOINTS:
@@ -311,7 +327,10 @@ class ArmMotionGateway:
             self._check(operation)
             operation.writing = True
         try:
-            self._transport.write_targets(targets, speed, operation.acceleration)
+            if isinstance(operation, _ElasticityOperation):
+                self._transport.set_adaptive_elasticity(operation.enabled)
+            else:
+                self._transport.write_targets(targets, speed, operation.acceleration)
         except Exception:
             with self._gate:
                 operation.writing = False
@@ -321,9 +340,13 @@ class ArmMotionGateway:
             # Publish the acknowledgement and clear the in-flight flag together,
             # so a concurrent stop always sees that a write may need holding.
             operation.writing = False
-            self._targets = None if self._closed else dict(targets)
             operation.state['writes'] += 1
-            operation.state['commanded_position_deg'] = dict(targets)
+            if isinstance(operation, _Operation):
+                self._targets = None if self._closed else dict(targets)
+                operation.state['commanded_position_deg'] = dict(targets)
+            else:
+                # The mode change can allow joints to leave their last targets.
+                self._targets = None
             operation.state['hold_status'] = 'unavailable'
             self._check(operation)
 
@@ -368,6 +391,16 @@ class ArmMotionGateway:
                 self._check(operation)
                 if self._failed:
                     raise ArmGatewayError('Arm transport failed; explicit reconnect required.')
+                if isinstance(operation, _ElasticityOperation):
+                    operation.state['phase'] = 'moving'
+                else:
+                    operation.state['phase'] = 'preflight'
+            if isinstance(operation, _ElasticityOperation):
+                self._write(operation, None, None)
+                reason = 'Adaptive elasticity command sent; controller state is unverified.'
+                return
+            with self._gate:
+                self._check(operation)
                 initial = self._targets is None
                 if initial:
                     # The controller gives no trustworthy complete starting

@@ -63,6 +63,140 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.action_id, 'action-1')
         self.assertEqual(result.status.dog.phase, 'disarmed')
 
+    async def test_cancelled_queued_action_releases_existing_holding(self):
+        self.assertEqual((await self.client.run(sdk.SetHolding(True))).phase, 'completed')
+        loop = asyncio.get_running_loop()
+        occupied = threading.Event()
+        allow_executor = threading.Event()
+        executor = ThreadPoolExecutor(max_workers=1)
+
+        def occupy_executor():
+            occupied.set()
+            allow_executor.wait(2)
+
+        loop.set_default_executor(executor)
+        occupied_future = loop.run_in_executor(None, occupy_executor)
+        try:
+            await self.wait_event(occupied)
+            pending = asyncio.create_task(self.client.run(sdk.StandStill(.1)))
+            await asyncio.sleep(0)
+            pending.cancel()
+            allow_executor.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await pending
+            self.assertIsNone(self.endpoint.lease)
+            self.assertEqual(self.endpoint.bodies('control/release'), [{'lease': 'lease-1'}])
+        finally:
+            allow_executor.set()
+            await occupied_future
+            await self.client.aclose()
+            executor.shutdown(wait=True)
+
+    async def test_closing_during_holding_disable_does_not_block_the_event_loop(self):
+        self.assertEqual((await self.client.run(sdk.SetHolding(True))).phase, 'completed')
+        original = self.endpoint.open
+        release_started = threading.Event()
+        allow_release = threading.Event()
+
+        def delayed_release(request, timeout):
+            if request.full_url.endswith('/api/control/release'):
+                release_started.set()
+                allow_release.wait(1)
+            return original(request, timeout)
+
+        self.endpoint.open = delayed_release
+        disabling = asyncio.create_task(self.client.run(sdk.SetHolding(False)))
+        timer = threading.Timer(.15, allow_release.set)
+        try:
+            await self.wait_event(release_started)
+            timer.start()
+            with self.assertRaises(RuntimeError):
+                await self.client.run(sdk.StandStill(.01))
+            closing = asyncio.create_task(self.client.aclose())
+            started = asyncio.get_running_loop().time()
+            await asyncio.sleep(.005)
+            self.assertLess(asyncio.get_running_loop().time() - started, .1)
+            self.assertFalse(closing.done())
+        finally:
+            allow_release.set()
+            await disabling
+            await self.client.aclose()
+            if timer.ident is not None:
+                timer.cancel()
+                timer.join()
+
+    async def test_queued_holding_release_respects_the_run_deadline(self):
+        self.assertEqual((await self.client.run(sdk.SetHolding(True))).phase, 'completed')
+        loop = asyncio.get_running_loop()
+        occupied, allow_executor = threading.Event(), threading.Event()
+        executor = ThreadPoolExecutor(max_workers=1)
+
+        def occupy_executor():
+            occupied.set()
+            allow_executor.wait(2)
+
+        loop.set_default_executor(executor)
+        occupied_future = loop.run_in_executor(None, occupy_executor)
+        try:
+            await self.wait_event(occupied)
+            pending = asyncio.create_task(self.client.run(sdk.SetHolding(False), timeout=.01))
+            await asyncio.sleep(.03)
+            allow_executor.set()
+            result = await pending
+            self.assertEqual(result.phase, 'timed_out', result)
+            self.assertIsNotNone(self.endpoint.lease)
+            self.assertEqual(self.endpoint.bodies('control/release'), [])
+            self.assertEqual((await self.client.run(sdk.SetHolding(False))).phase, 'completed')
+        finally:
+            allow_executor.set()
+            await occupied_future
+            await self.client.aclose()
+            executor.shutdown(wait=True)
+
+    async def test_cancelled_queued_holding_release_keeps_the_lease(self):
+        self.assertEqual((await self.client.run(sdk.SetHolding(True))).phase, 'completed')
+        loop = asyncio.get_running_loop()
+        occupied, allow_executor = threading.Event(), threading.Event()
+        executor = ThreadPoolExecutor(max_workers=1)
+
+        def occupy_executor():
+            occupied.set()
+            allow_executor.wait(2)
+
+        loop.set_default_executor(executor)
+        occupied_future = loop.run_in_executor(None, occupy_executor)
+        try:
+            await self.wait_event(occupied)
+            pending = asyncio.create_task(self.client.run(sdk.SetHolding(False)))
+            await asyncio.sleep(0)
+            self.client.cancel()
+            allow_executor.set()
+            result = await pending
+            self.assertEqual(result.phase, 'cancelled', result)
+            self.assertIsNotNone(self.endpoint.lease)
+            self.assertEqual(self.endpoint.bodies('control/release'), [])
+            self.assertEqual((await self.client.run(sdk.SetHolding(False))).phase, 'completed')
+        finally:
+            allow_executor.set()
+            await occupied_future
+            await self.client.aclose()
+            executor.shutdown(wait=True)
+
+    async def test_holding_release_timeout_reports_cleanup_error(self):
+        self.assertEqual((await self.client.run(sdk.SetHolding(True))).phase, 'completed')
+        original = self.endpoint.open
+
+        def timeout_release(request, timeout):
+            if request.full_url.endswith('/api/control/release'):
+                time.sleep(.03)
+                raise URLError('release timed out')
+            return original(request, timeout)
+
+        self.endpoint.open = timeout_release
+        result = await self.client.run(sdk.SetHolding(False), timeout=.01)
+        self.assertEqual(result.phase, 'timed_out', result)
+        self.assertIn('release timed out', result.cleanup_error)
+
     async def test_task_cancel_waits_for_cleanup_and_client_can_be_reused(self):
         self.endpoint.complete = False
         pending = self.start()
@@ -435,7 +569,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.endpoint.acquisitions, 0)
 
     async def test_autonomous_mode_rejects_older_server_before_acquiring_control(self):
-        result = await self.client.set_autonomous(True)
+        result = await self.client.run(sdk.SetAutonomous(True))
         self.assertEqual(result.phase, 'fault')
         self.assertEqual(self.endpoint.acquisitions, 0)
 
@@ -537,7 +671,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
         await self.client.aclose()
 
     async def test_true_and_false_wait_for_the_matching_mode_command(self):
-        results = [await self.client.set_autonomous(enabled, timeout=2) for enabled in (True, False)]
+        results = [await self.client.run(sdk.SetAutonomous(enabled), timeout=2) for enabled in (True, False)]
         for result, enabled in zip(results, (True, False)):
             self.assertEqual(result.phase, 'commanded_unverified', result)
             operation = result.status.dog.autonomous_action
@@ -551,7 +685,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_booleans_fail_before_any_network_request(self):
         for value in (0, 1, None, 'true'):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                await self.client.set_autonomous(value)
+                await self.client.run(sdk.SetAutonomous(value))
         self.assertEqual(self.endpoint.calls, [])
 
     async def test_cancel_releases_a_queued_mode_switch(self):
@@ -562,7 +696,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
         endpoint = ControlEndpoint(service)
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as client:
-                pending = asyncio.create_task(client.set_autonomous(True, timeout=2))
+                pending = asyncio.create_task(client.run(sdk.SetAutonomous(True), timeout=2))
                 deadline = asyncio.get_running_loop().time() + 1
                 while service.status()['dog']['autonomous_action'] is None:
                     self.assertLess(asyncio.get_running_loop().time(), deadline)
@@ -587,7 +721,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
             return response
 
         self.endpoint.open = wrong_acknowledgement
-        result = await self.client.set_autonomous(True, timeout=2)
+        result = await self.client.run(sdk.SetAutonomous(True), timeout=2)
         self.assertEqual(result.phase, 'unknown')
         self.assertFalse(self.control.status()['lease_active'])
 
@@ -602,7 +736,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
             try:
                 with patch('lite3.sdk._client.build_opener', return_value=ControlEndpoint(service)):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
-                        result = await client.set_autonomous(True, timeout=2)
+                        result = await client.run(sdk.SetAutonomous(True), timeout=2)
             finally:
                 service.close()
         self.assertEqual(result.phase, 'commanded_unverified', result)

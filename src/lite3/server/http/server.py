@@ -98,6 +98,9 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/status":
             self._json(200, self.server.application.status())
             return
+        if path == "/api/speaker/status":
+            self._json(200, self.server.application.dispatch('speaker/status', {}))
+            return
         if path in ("/", "/control"):
             page = (WEB_DIR / "console.html").read_bytes()
             self._respond(200, "text/html; charset=utf-8", page)
@@ -244,9 +247,9 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
 
     def _control_post(self):
         action = self.path.partition("?")[0][5:]
-        allowed = {"control/acquire", "control/heartbeat", "control/release", "control/estop",
-                   "control/reset", "dog/stand", "dog/set-autonomous", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
-                   "dog/stop", "arm/jog", "arm/state", "arm/observe", "arm/reconnect", "arm/action", "arm/operation",
+        allowed = {"speaker/set", "speaker/query", "control/acquire", "control/heartbeat", "control/release", "control/estop",
+                   "control/reset", "dog/stand", "dog/set-autonomous", "dog/toggle-crawl", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
+                   "dog/stop", "arm/jog", "arm/state", "arm/observe", "arm/reconnect", "arm/action", "arm/operation", "arm/adaptive-elasticity",
                    "arm/stop", "dog/stand-up", "dog/stand-up-if-not", "dog/lie-down", "dog/lie-down-if-not"}
         if action not in allowed:
             self._json(404, {"error": "Unknown control operation"})

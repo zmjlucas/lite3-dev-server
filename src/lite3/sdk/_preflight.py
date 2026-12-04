@@ -55,6 +55,8 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
 
     active_arm = arm.get('operation')
     arm_busy = active_arm is not None and active_arm['phase'] in ('preflight', 'moving', 'stopping')
+    elasticity = arm.get('elasticity_operation')
+    arm_busy = arm_busy or (elasticity is not None and elasticity['phase'] in ('preflight', 'moving', 'stopping'))
     if operation == 'acquire':
         if dog['phase'] == 'stopping':
             block('stop_in_progress', 'Wait for the bounded dog stop attempt')
@@ -77,6 +79,12 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
             if posture == destination and not operation.endswith('-if-not'):
                 hint = 'lie_down_if_not' if destination == 'lying' else 'stand_up_if_not'
                 block('already_at_target', 'Dog is already {}. Call {}() explicitly.'.format(destination, hint))
+        elif operation == 'dog/toggle-crawl':
+            if dog.get('crawl_supported') is not True:
+                block('capability_unavailable', 'Target does not support crawl switching')
+            feedback = dog['feedback']
+            if dog['phase'] not in ('disarmed', 'ready') or posture_source(feedback) != 'standing':
+                block('dog_not_ready', 'Stationary standing feedback is required to toggle crawl')
         elif operation == 'dog/velocity':
             if (dog['phase'] not in ('ready', 'moving') or dog.get('raw_velocity_ready') is False
                     or not dog['feedback']['motion_ready'] or dog['feedback']['gait_state'] != 0):
@@ -95,6 +103,8 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                     or not feedback['observed']):
                 block('feedback_unavailable', feedback['reason'] or 'Fresh stable standing feedback is required')
     else:
+        if operation == 'arm/adaptive-elasticity' and 'elasticity_operation' not in arm:
+            block('capability_unavailable', 'Target does not support adaptive elasticity')
         if operation == 'arm/action':
             if not arm['motion_enabled'] or arm.get('capabilities') is None:
                 block('capability_unavailable', arm['reason'] or 'Arm target actions are unavailable')
@@ -106,7 +116,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
             if (not arm['motion_enabled'] or arm_caps is None
                     or (arm_caps is not None and not arm_caps['joints'])):
                 block('capability_unavailable', arm['reason'] or 'Arm jog capability is unavailable')
-        if arm.get('targets_initialized') is False:
+        if operation in ('arm/action', 'arm/jog') and arm.get('targets_initialized') is False:
             targets = parameters.get('targets') if parameters is not None else None
             if operation == 'arm/jog' or (parameters is not None and
                     (not isinstance(targets, dict) or set(targets) != set('bsewh'))):
