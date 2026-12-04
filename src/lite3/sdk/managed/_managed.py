@@ -25,7 +25,7 @@ from ._managed_types import (
     ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
     SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
     _Abort as _Abort, _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
-    _SetAutonomous as _SetAutonomous, _TERMINAL as _TERMINAL,
+    _SetAutonomous as _SetAutonomous, _ToggleCrawl as _ToggleCrawl, _TERMINAL as _TERMINAL,
     _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
     _number as _number, _validate as _validate,
 )
@@ -121,6 +121,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
 
     def lie_down_if_not(self, *, timeout: float = 30.0) -> ActionResult:
         return self.run(DogPosture('lieDownIfNot'), timeout=timeout)
+
+    def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
+        """Send one crawl/normal toggle from stationary standing feedback."""
+        return self.run(_ToggleCrawl(), timeout=timeout)
 
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
                      timeout: float = 60.0) -> SequenceResult:

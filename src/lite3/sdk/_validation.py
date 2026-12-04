@@ -122,7 +122,8 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
                          status: Optional[ControlStatus] = None) -> None:
     fields = {
         'acquire': (), 'dog/stand': (), 'dog/stand-up': (), 'dog/stand-up-if-not': (),
-        'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
+        'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/toggle-crawl': (),
+        'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
         'dog/action': ('name', 'duration'), 'arm/jog': ('joint', 'delta', 'speed'),
         'arm/action': ('targets', 'duration'),
     }
@@ -142,6 +143,8 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
                 _maximum(parameters[field], field)
     if 'tolerance' in parameters:
         _range(parameters['tolerance'], 'tolerance', 0., float('inf'))
+    if operation == 'dog/toggle-crawl' and status is not None and status['dog'].get('crawl_supported') is not True:
+        raise ValueError('Target does not support crawl switching')
     if operation == 'dog/action':
         if status is not None and status['dog'].get('capabilities') is None:
             raise ValueError('Target dog action capability is unavailable')

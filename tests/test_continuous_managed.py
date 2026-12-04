@@ -90,6 +90,15 @@ class ContinuousManagedTests(unittest.TestCase):
                                          policy='completed_only', timeout=5)
         self.assert_shared_dog_sequence(result)
 
+    def test_sync_crawl_reports_unverified_dispatch(self):
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            result = client.toggle_crawl(timeout=5)
+        self.assertEqual(result.phase, 'commanded_unverified', result)
+        self.assertFalse(result.status.dog.crawl_action.verified)
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+        self.assertFalse(self.control.status()['lease_active'])
+
 
 if __name__ == '__main__':
     unittest.main()

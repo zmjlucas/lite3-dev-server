@@ -273,7 +273,7 @@ class DevClient:
             if epoch != self._epoch or self._lease is None:
                 raise DevClientError('Control operation was superseded by a session change')
             lease = self._lease
-        if motion and (self._target is not None or action == 'dog/action'):
+        if motion and (self._target is not None or action in ('dog/action', 'dog/toggle-crawl')):
             status = self._request('status', _records.control_status, epoch=epoch)
             if self._target is None:
                 try:
@@ -422,6 +422,10 @@ class DevClient:
     def lie_down_if_not(self) -> ControlStatus:
         """Request lying down only when fresh feedback confirms standing."""
         return self._owned('dog/lie-down-if-not', motion=True)
+
+    def toggle_crawl(self) -> ControlStatus:
+        """Send one crawl/normal toggle; inspect crawl_action for dispatch evidence."""
+        return self._owned('dog/toggle-crawl', motion=True)
 
     def velocity(self, vx: float = 0.0, vy: float = 0.0, yaw: float = 0.0,
                  ttl: float = 0.3) -> ControlStatus:

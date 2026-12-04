@@ -40,6 +40,10 @@ class AsyncManagedClient(_Observations):
         """Request a mode switch and retain its typed dispatch evidence."""
         return _action_result(await _await(self._managed.set_autonomous(enabled, timeout=timeout)))
 
+    async def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
+        """Send one crawl/normal toggle and report unverified dispatch."""
+        return _action_result(await _await(self._managed.toggle_crawl(timeout=timeout)))
+
     async def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
         return await self.run(DogPosture('standUp'), timeout=timeout)
 

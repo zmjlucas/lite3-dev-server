@@ -83,6 +83,7 @@ BUNDLE_FILES = (
     'lite3/server/control/service.py',
     'lite3/server/dog/__init__.py',
     'lite3/server/dog/actions.py',
+    'lite3/server/dog/crawl.py',
     'lite3/server/dog/state.py',
     'lite3/server/dog/state_capture.py',
     'lite3/server/dog/transitions.py',

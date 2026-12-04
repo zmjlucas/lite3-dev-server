@@ -77,6 +77,12 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
             if posture == destination and not operation.endswith('-if-not'):
                 hint = 'lie_down_if_not' if destination == 'lying' else 'stand_up_if_not'
                 block('already_at_target', 'Dog is already {}. Call {}() explicitly.'.format(destination, hint))
+        elif operation == 'dog/toggle-crawl':
+            if dog.get('crawl_supported') is not True:
+                block('capability_unavailable', 'Target does not support crawl switching')
+            feedback = dog['feedback']
+            if dog['phase'] not in ('disarmed', 'ready') or posture_source(feedback) != 'standing':
+                block('dog_not_ready', 'Stationary standing feedback is required to toggle crawl')
         elif operation == 'dog/velocity':
             if (dog['phase'] not in ('ready', 'moving') or dog.get('raw_velocity_ready') is False
                     or not dog['feedback']['motion_ready'] or dog['feedback']['gait_state'] != 0):

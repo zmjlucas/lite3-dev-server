@@ -84,6 +84,10 @@ class DevClient:
     def lie_down_if_not(self) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(self._client.lie_down_if_not))
 
+    def toggle_crawl(self) -> api.ControlStatus:
+        """Request one crawl/normal toggle while retaining the control lease."""
+        return from_wire(api.ControlStatus, _call(self._client.toggle_crawl))
+
     def velocity(self, vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0,
                  vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
         """Send raw velocity.

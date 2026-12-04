@@ -74,6 +74,7 @@ _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.DogSequenceStatus: dog_records._DOG_SEQUENCE,
     api.DogPostureStatus: dog_records._DOG_POSTURE,
     api.DogAutonomousStatus: dog_records._DOG_AUTONOMOUS,
+    api.DogCrawlStatus: dog_records._DOG_CRAWL,
     api.DogCapabilities: dog_records._DOG_CAPABILITIES,
     api.DogActionCapabilities: dog_records._DOG_ACTION_CAPABILITIES,
     api.DogActionCapability: cast(_Shape, dog_records._DOG_ACTION_CAPABILITIES.optional['forward']),

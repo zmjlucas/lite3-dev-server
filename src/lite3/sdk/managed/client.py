@@ -47,6 +47,10 @@ class ManagedClient(_Observations):
     def lie_down_if_not(self, *, timeout: float = 30.0) -> ActionResult:
         return self.run(DogPosture('lieDownIfNot'), timeout=timeout)
 
+    def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
+        """Send one crawl/normal toggle and report unverified dispatch."""
+        return _action_result(_call(lambda: self._managed.toggle_crawl(timeout=timeout)))
+
     def cancel(self) -> None:
         self._managed.cancel()
 

@@ -8,7 +8,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
 from ._managed import (ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient,
-                      SequencePolicy, SequenceResult, _SetAutonomous)
+                      SequencePolicy, SequenceResult, _SetAutonomous, _ToggleCrawl)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
@@ -181,6 +181,10 @@ class AsyncManagedClient(ManagedObservations):
     async def set_autonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
         """Select autonomous or manual mode without starting motion."""
         return await self.run(_SetAutonomous(enabled), timeout=timeout)
+
+    async def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
+        """Send one crawl/normal toggle from stationary standing feedback."""
+        return await self.run(_ToggleCrawl(), timeout=timeout)
 
     async def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
         return await self.run(DogPosture('standUp'), timeout=timeout)

@@ -29,6 +29,7 @@ from .dog import DogActionCapability as DogActionCapability
 from .dog import DogActionCapabilities as DogActionCapabilities
 from .dog import DogPostureStatus as DogPostureStatus
 from .dog import DogAutonomousStatus as DogAutonomousStatus
+from .dog import DogCrawlStatus as DogCrawlStatus
 from .dog import DogCapabilities as DogCapabilities
 from .dog import DogStatus as DogStatus
 from .dog import VelocityParameters as VelocityParameters

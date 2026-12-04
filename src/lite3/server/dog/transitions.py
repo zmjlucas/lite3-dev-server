@@ -9,6 +9,7 @@ from lite3.server.dog.actions import (
 )
 from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
 from lite3.server.dog.state import posture_source
+from lite3.server.dog.crawl import CrawlToggle
 
 if TYPE_CHECKING:
     from typing import Dict, Optional, Tuple
@@ -31,6 +32,7 @@ POSTURE_ROUTES: 'Dict[str, Tuple[DogPostureName, str, bool]]' = {
 STATIONARY = 0x21010D05
 MOVE = 0x21010D06
 LOW_GAIT = 0x21010300
+CRAWL_TOGGLE = 0x21010406
 AUTONOMOUS = 0x21010C03
 MANUAL = 0x21010C02
 MANUAL_AXES = (('vx', 0x21010130), ('vy', 0x21010131), ('yaw', 0x21010135))
@@ -59,6 +61,7 @@ class DogTransitions:
         self._context = context
         self._clock = clock
         self._actions = DogActions(clock)
+        self._crawl = CrawlToggle(context, clock)
         self._phase: 'DogPhase' = 'disarmed'
         self._velocity: 'Dict[VelocityAxis, float]' = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
@@ -109,6 +112,7 @@ class DogTransitions:
 
     def stop(self, reason, action_phase):
         self._actions.stop(action_phase, reason)
+        self._crawl.stop(action_phase, reason)
         if self._posture_running():
             self._posture_action.update(phase=action_phase, reason=reason)
         if self._autonomous_running():
@@ -150,6 +154,8 @@ class DogTransitions:
                                if self._posture_action else None),
             'autonomous_action': (cast('DogAutonomousStatus', dict(self._autonomous_action))
                                   if self._autonomous_action else None),
+            'crawl_action': dict(self._crawl.action) if self._crawl.action else None,
+            'crawl_supported': True,
             'actions_enabled': (actions_allowed and self._phase == 'ready' and feedback['standing']),
             'motion_enabled': motion_allowed,
         }
@@ -161,6 +167,12 @@ class DogTransitions:
             return self._request_posture(action, body)
         if action == 'dog/set-autonomous':
             return self._request_mode(body)
+        if action == 'dog/toggle-crawl':
+            self._crawl.request(body, self._phase, self._feedback_locked())
+            self._actions.invalidate_continuation()
+            self._phase = 'preparing'
+            self._context.schedule(self._clock())
+            return
         if action == 'dog/action':
             return self._request_action(body)
         if action == 'dog/action/sequence':
@@ -488,6 +500,11 @@ class DogTransitions:
         with self._context.lock:
             if generation != self._context.generation:
                 return
+            if self._crawl.running:
+                if self._crawl.dispatch(generation, self._feedback_locked(), self.zero_packets(),
+                                        _command(MOVE), _command(CRAWL_TOGGLE)):
+                    self._phase = self._crawl.previous_phase
+                return
             if self._autonomous_running():
                 self._autonomous_tick(generation)
                 return
@@ -528,5 +545,5 @@ class DogTransitions:
 
 
 DOG_REQUESTS = frozenset(POSTURE_ROUTES) | frozenset((
-    'dog/set-autonomous', 'dog/action', 'dog/action/sequence', 'dog/velocity',
+    'dog/set-autonomous', 'dog/toggle-crawl', 'dog/action', 'dog/action/sequence', 'dog/velocity',
 ))

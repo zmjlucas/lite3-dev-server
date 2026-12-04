@@ -49,6 +49,11 @@ class _SetAutonomous:
 
 
 @dataclass(frozen=True)
+class _ToggleCrawl:
+    """Request one vendor crawl-height toggle."""
+
+
+@dataclass(frozen=True)
 class DogPosture:
     """Strict or conditional posture operation, also usable in run_sequence."""
 
@@ -83,7 +88,7 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, DogPosture, _SetAutonomous, ArmJog, ArmAction]
+ManagedAction = Union[DogAction, DogPosture, _SetAutonomous, _ToggleCrawl, ArmJog, ArmAction]
 
 
 @dataclass(frozen=True)
@@ -136,6 +141,8 @@ def _validate(action: ManagedAction) -> None:
     elif isinstance(action, _SetAutonomous):
         if type(action.enabled) is not bool:
             raise ValueError('enabled must be a boolean')
+    elif isinstance(action, _ToggleCrawl):
+        pass
     elif isinstance(action, DogPosture):
         if action.name not in _POSTURE_PATHS:
             raise ValueError('Unsupported dog posture operation')
@@ -170,7 +177,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     _available(state)
     initialized = state['arm'].get('targets_initialized') is not False
     for action in actions:
-        if isinstance(action, (DogAction, DogPosture, _SetAutonomous)):
+        if isinstance(action, (DogAction, DogPosture, _SetAutonomous, _ToggleCrawl)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
             if isinstance(action, DogPosture):
@@ -180,6 +187,10 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
             if isinstance(action, _SetAutonomous):
                 if 'autonomous_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support autonomous mode switching')
+                continue
+            if isinstance(action, _ToggleCrawl):
+                if state['dog'].get('crawl_supported') is not True:
+                    raise _Abort('fault', 'Target does not support crawl switching')
                 continue
             dog_caps = state['dog'].get('capabilities')
             if dog_caps is None:
