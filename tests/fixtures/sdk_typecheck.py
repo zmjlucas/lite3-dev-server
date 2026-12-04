@@ -1,6 +1,6 @@
 """Static consumer fixture. Copy outside the checkout to check the installed SDK."""
 from typing import Optional, Tuple
-from lite3_dev_server import (
+from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, ManagedClient, ManagedPhase, SequenceResult,
@@ -8,7 +8,7 @@ from lite3_dev_server import (
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
-    SetSpeed, SpeedLevel, validate_speed_level, ArmState, ArmStatus, DogStatus,
+    ArmState, ArmStatus, DogStatus, Angle, get_default_tolerance, set_default_tolerance,
 )
 
 
@@ -157,11 +157,11 @@ async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
 
 
 def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:
-    validate_dog_action(name, duration=1., capabilities=state.dog.capabilities,
-                        limits=state.dog.limits, speed_level=state.dog.speed_level)
+    speed = .2 if name in ('turn_left', 'turn_right') else .1
+    validate_dog_action(name, speed=speed, duration=1., capabilities=state.dog.capabilities,
+                        limits=state.dog.limits)
     validate_velocity(vx=.1, limits=state.dog.limits)
     validate_arm_jog('elbow', 1., capabilities=state.arm.capabilities)
-    speed = .2 if name in ('turn_left', 'turn_right') else None
     parameters = DogAction(name, speed=speed, duration=1.)
     return check_preflight(state, 'dog/action', 'hardware', owns_lease=True, parameters=parameters)
 
@@ -188,6 +188,9 @@ def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
 
 
 def wait_arm_targets(robot: DevClient) -> Optional[ArmOperation]:
+    previous_tolerance: Angle = get_default_tolerance()
+    set_default_tolerance(Deg(5))
+    set_default_tolerance(previous_tolerance)
     accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)), duration=3.,
                                                tolerance=Deg(2.))
     operation = accepted.arm.operation
@@ -254,17 +257,18 @@ async def read_async_camera(robot: AsyncManagedClient) -> bytes:
     catalog: CameraSourceCatalog = await robot.camera_sources()
     assert other.image and catalog.sources
     return frame.image
-def speed_level_actions(robot: DevClient, managed: ManagedClient, level: SpeedLevel) -> SequenceResult:
-    validate_speed_level(level)
-    robot.set_speed(level)
-    managed.set_speed()
-    return managed.run_sequence([SetSpeed(level), DogAction('forward', duration=.5)],
+def numeric_speed_actions(robot: DevClient, managed: ManagedClient, speed: float) -> SequenceResult:
+    robot.forward(.5, speed=speed)
+    robot.backward(speed=speed)
+    robot.velocity(vx=-speed)
+    return managed.run_sequence([DogAction('forward', speed=speed, duration=.5),
+                                 DogAction('turn_left', speed=.2)],
                                 policy='completed_only')
 
 
-async def async_speed_level_actions(robot: AsyncManagedClient, level: SpeedLevel) -> SequenceResult:
-    await robot.set_speed(level)
-    return await robot.run_sequence([SetSpeed(), DogAction('backward')], policy='completed_only')
+async def async_numeric_speed_actions(robot: AsyncManagedClient, speed: float) -> SequenceResult:
+    return await robot.run_sequence([DogAction('backward', speed=speed), DogAction('turn_right', speed=.2)],
+                                    policy='completed_only')
 
 
 async def set_autonomous_mode(robot: AsyncManagedClient, enabled: bool) -> ActionResult:
@@ -275,15 +279,14 @@ async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedCl
     for observer in (robot, async_robot):
         status: ControlStatus = await observer.get_status()
         dog: DogStatus = await observer.get_dog_status()
-        gear: SpeedLevel = await observer.get_speed()
         arm: ArmStatus = await observer.get_arm_status()
         sample: ArmState = await observer.get_arm_state()
         action: DogActionStatus = await observer.get_dog_action_status('action-id')
         operation: ArmOperation = await observer.get_arm_operation('operation-id')
-        assert status and dog and gear and arm and sample and action and operation
+        assert status and dog and arm and sample and action and operation
 
 
 def logging_configuration() -> bool:
-    from lite3_dev_server import configure_logging, flush_logging
+    from lite3.sdk import configure_logging, flush_logging
     configure_logging(level='DEBUG', color=False)
     return flush_logging(timeout=1.0)

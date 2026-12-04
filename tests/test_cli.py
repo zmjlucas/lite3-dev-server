@@ -7,9 +7,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from src.application import ControlApplication
-from src.control import ControlService
-from src.lite3_dev_server import cli
+from lite3.server.control.application import ControlApplication
+from lite3.server.control.service import ControlService
+from lite3.sdk import cli
+from lite3.sdk import get_default_tolerance, set_default_tolerance
 from tests.test_continuous_managed import ControlEndpoint
 from tests.test_r5_full_control import initialized_gateway
 
@@ -50,7 +51,7 @@ class CliOfflineTests(unittest.TestCase):
         control.start()
         self.addCleanup(control.close)
         endpoint = ControlEndpoint(ControlApplication(control, gateway))
-        with patch('src.lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             code, output, _ = self.invoke(base + ['--unit', 'rad', '--tolerance', str(math.pi / 90)])
         self.assertEqual(code, 0, output)
         self.assertEqual(json.loads(output)['result']['phase'], 'completed')
@@ -60,6 +61,16 @@ class CliOfflineTests(unittest.TestCase):
         self.assertAlmostEqual(body['acceleration'], 180000.)
         self.assertAlmostEqual(body['tolerance'], 2.)
         self.assertAlmostEqual(transport.targets[-1][0]['b'], 1.)
+
+        original = get_default_tolerance()
+        self.addCleanup(set_default_tolerance, original)
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
+            for tolerance in (cli.Deg(5), cli.Rad(math.pi / 60)):
+                set_default_tolerance(tolerance)
+                code, output, _ = self.invoke(base + ['--unit', 'rad'])
+                self.assertEqual(code, 0, output)
+                expected = 5. if isinstance(tolerance, cli.Deg) else 3.
+                self.assertAlmostEqual(endpoint.bodies('arm/action')[-1]['tolerance'], expected)
 
         operation = {'operation_id': 'arm-1', 'phase': 'commanded_unverified',
                      'reason': 'target outside tolerance'}

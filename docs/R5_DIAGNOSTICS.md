@@ -4,31 +4,36 @@ The default `dist` server in `hardware` mode exposes R5 control alongside the do
 
 R5 uses full five-joint `T=122` target messages. A `T=105` query returns joint feedback in radians; the serial worker converts the controller's `t` field to the SDK gripper field `hand` and returns all five angles in degrees. Feedback angles can differ from command coordinates. The first hardware `arm/action` requires all five absolute targets. The server sends those targets directly and remembers the last fully submitted five-target command for later actions and jogs. Omitted axes retain their last submitted targets. Restarting, reconnecting, or a transport error clears the remembered targets, requiring another complete action.
 
-Absolute targets and resulting jog targets must be within the inclusive limits: base −180° to 180°, shoulder/elbow/wrist −90° to 90°, and hand −45° to 45°. Speed must be between 0°/s and 360°/s inclusive; acceleration remains positive and finite. The initial command uses controller speed 10°/s and acceleration 10°/s² by default. The initial action's duration is a local waiting interval; the controller receives the full initial target once. An explicit speed of zero is forwarded to the controller; its physical effect is unverified. Use an independent physical stop procedure.
+Absolute targets and resulting jog targets must be within the inclusive limits: base −180° to 180°, shoulder/elbow/wrist −90° to 90°, and hand −45° to 45°. Speed must be greater than 0°/s and less than 360°/s, or greater than 0 and less than 2π rad/s. Acceleration must be positive and finite. Commands that previously used 0°/s or 360°/s must use a value inside the new range. Zero-degree joint targets remain valid. The initial command uses controller speed 10°/s and acceleration 10°/s² by default. The initial action's duration is a local waiting interval; the controller receives the full initial target once. Use an independent physical stop procedure.
 
-For later actions and jogs, the server streams coordinated joint targets at up to 20 updates per second using a smooth start and finish. The trajectory begins at the last submitted targets, which may differ from the physical arm's current pose. The requested duration is a minimum: the server extends its planned duration as needed for the continuous reference trajectory's speed and acceleration. It caps derived speed at 360°/s. When speed is zero, the trajectory planner uses the 360°/s ceiling and forwards zero to the controller. The serial commands sample the trajectory. When an action omits speed, the server derives the controller speed from the trajectory. The operation keeps the submitted `duration` and reports `planned_duration` separately once planning begins. A lease must remain active throughout the planned interval. Serial timing, firmware tracking, and actual physical motion require hardware verification.
+For later actions and jogs, the server streams coordinated joint targets at up to 20 updates per second using a smooth start and finish. The trajectory begins at the last submitted targets, which may differ from the physical arm's current pose. The requested duration is a minimum: the server extends its planned duration as needed for the continuous reference trajectory's speed and acceleration. When an action omits speed, the server derives the controller speed from the trajectory and caps it at 359°/s. The serial commands sample the trajectory. The operation keeps the submitted `duration` and reports `planned_duration` separately once planning begins. A lease must remain active throughout the planned interval. Serial timing, firmware tracking, and actual physical motion require hardware verification.
 
 The former `--arm-motion-profile` option has been removed. When updating an existing deployment, regenerate its service configuration and remove this option from any local systemd overrides before restarting.
 
 ## Python SDK
 
 ```python
-from lite3_dev_server import ArmTargets, Deg, DevClient
+from lite3.sdk import ArmTargets, Deg, DevClient
 
-with DevClient('http://127.0.0.1:8080', target='hardware') as robot:
+with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
     print(robot.status().arm)
     robot.acquire('r5-operator')
     # Supply the intended absolute values for all five joints.
     accepted = robot.arm_action(ArmTargets(base=Deg(0), shoulder=Deg(0), elbow=Deg(0), wrist=Deg(0), hand=Deg(45)),
                                 duration=1, speed=Deg(10), acceleration=Deg(10))
     operation = accepted.arm.operation
+    assert operation is not None
     result = robot.wait_arm_operation(operation.operation_id, timeout=10)
     print(result.phase, result.commanded_position_deg)
+    if result.phase != 'completed':
+        raise RuntimeError((result.phase, result.reason))
     accepted = robot.arm_jog('shoulder', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
-    print(robot.wait_arm_operation(accepted.arm.operation.operation_id, timeout=10))
+    operation = accepted.arm.operation
+    assert operation is not None
+    print(robot.wait_arm_operation(operation.operation_id, timeout=10))
 ```
 
-The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units](user/arm.md#set-absolute-targets). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. In the browser, acquire control, select a unit, enter all five absolute targets and send the action. The command-line interface provides the same operations:
+The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(1)`. It warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units and target examples](DEV_SERVER.md#arm-actions-and-waiting). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`; their `completed_only` sequences halt when a hardware result is `commanded_unverified`. Set the SDK wait timeout above the planned duration and feedback verification time. The observation console displays arm status. Use the command-line interface for arm operations:
 
 ```bash
 lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \

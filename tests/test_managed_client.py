@@ -13,8 +13,8 @@ from urllib.error import HTTPError, URLError
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from lite3_dev_server import DogAction, ManagedClient
+import lite3.sdk as sdk
+from lite3.sdk import DogAction, ManagedClient
 from tests.test_dev_client import HttpResponse, arm_operation, control_status, protocol_headers
 
 
@@ -25,9 +25,11 @@ class ManagedEndpoint:
         self.calls = []
         self.lock = threading.RLock()
         self.state = control_status()
+        self.state['dog']['posture_action'] = None
         self.lease = None
         self.acquisitions = 0
         self.submissions = 0
+        self.postures = 0
         self.terminal_phase = 'completed'
         self.complete = True
         self.submitted = threading.Event()
@@ -93,7 +95,7 @@ class ManagedEndpoint:
             elif path == 'dog/action/status':
                 if body != {'id': 'action-1'}:
                     raise self.error(path, 404, 'Unknown dog action')
-                value = dict(id='action-1', name='forward', speed=1.3, speed_level='medium',
+                value = dict(id='action-1', name='forward', speed=.15,
                              duration=1., phase='completed', reason=None, remaining_s=0.)
             elif path == 'control/acquire':
                 if self.lease is not None:
@@ -113,24 +115,19 @@ class ManagedEndpoint:
                     self.state['dog']['phase'] = 'disarmed'
                 value = self.state
             elif path == 'dog/stand-up-if-not':
+                self.postures += 1
                 self.state['dog']['phase'] = 'ready'
                 self.state['dog']['actions_enabled'] = True
-                value = self.state
-            elif path == 'dog/set-speed':
-                self.state['dog']['speed_level'] = body['level']
-                for name in ('forward', 'backward'):
-                    self.state['dog']['capabilities']['actions'][name]['max_speed'] = {
-                        'low': .5, 'medium': 1.3, 'high': 2.5}[body['level']]
+                self.state['dog']['posture_action'] = dict(
+                    id='posture-{}'.format(self.postures), name='standUpIfNot',
+                    phase='completed', reason=None)
                 value = self.state
             elif path == 'dog/action':
                 self.submissions += 1
                 self.state['dog'].update(phase='moving', actions_enabled=False)
                 self.state['dog']['action'] = dict(
                     id='action-{}'.format(self.submissions), name=body['name'],
-                    speed=(body.get('speed', {'low': .5, 'medium': 1.3, 'high': 2.5}[
-                        self.state['dog']['speed_level']])),
-                    speed_level=(self.state['dog']['speed_level']
-                                 if body['name'] in ('forward', 'backward') else None),
+                    speed=body['speed'],
                     duration=body['duration'], phase='running',
                     reason=None, remaining_s=body['duration'])
                 self.submitted.set()
@@ -140,8 +137,7 @@ class ManagedEndpoint:
             elif path == 'dog/action/sequence':
                 self.submissions += 1
                 actions = [dict(id='action-{}'.format(self.submissions + index), name=entry['name'],
-                                speed=entry.get('speed', {'low': .5, 'medium': 1.3, 'high': 2.5}[dog['speed_level']]),
-                                speed_level=dog['speed_level'] if entry['name'] in ('forward', 'backward') else None,
+                                speed=entry['speed'],
                                 duration=entry['duration'],
                                 phase='running' if index == 0 else 'queued', reason=None,
                                 remaining_s=entry['duration'])
@@ -161,7 +157,7 @@ class ManagedEndpoint:
 class ManagedClientTests(unittest.TestCase):
     def setUp(self):
         self.endpoint = ManagedEndpoint()
-        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -202,26 +198,24 @@ class ManagedClientTests(unittest.TestCase):
 
     def test_awaitable_observation_reads_state_and_operations_without_control(self):
         client = self.client()
-        self.endpoint.state['dog']['speed_level'] = 'medium'
 
         async def observe():
             state = await client.get_status()
             dog = await client.get_dog_status()
-            speed = await client.get_speed()
             arm = await client.get_arm_status()
             sample = await client.get_arm_state()
             dog_action = await client.get_dog_action_status('action-1')
             operation = await client.get_arm_operation('operation-1')
-            return state, dog, speed, arm, sample, dog_action, operation
+            return state, dog, arm, sample, dog_action, operation
 
-        state, dog, speed, arm, sample, dog_action, operation = asyncio.run(observe())
-        self.assertEqual((state.dog.speed_level, dog.speed_level, speed),
-                         ('medium', 'medium', 'medium'))
+        state, dog, arm, sample, dog_action, operation = asyncio.run(observe())
+        self.assertEqual((state.dog.phase, dog.phase), ('disarmed', 'disarmed'))
         self.assertIsNone(arm.position_deg)
         self.assertTrue(sample.observed)
         self.assertEqual(sample.position_deg.elbow, 3)
         self.assertEqual(sample.position_deg.hand, -44.3)
         self.assertEqual(dog_action.id, 'action-1')
+        self.assertEqual(dog_action.speed, .15)
         self.assertEqual(operation.operation_id, 'operation-1')
         self.assertEqual(self.endpoint.acquisitions, 0)
         self.assertEqual(self.endpoint.bodies('arm/state'), [{}])
@@ -230,10 +224,9 @@ class ManagedClientTests(unittest.TestCase):
 
         client.close()
         with self.assertRaises(RuntimeError):
-            asyncio.run(client.get_speed())
+            asyncio.run(client.get_status())
 
-    def test_set_speed_sequence_uses_confirmed_level_without_standing_for_setter(self):
-        self.assertTrue(hasattr(sdk, 'SetSpeed'), 'SetSpeed action is required')
+    def test_sequence_sends_and_acknowledges_each_action_speed(self):
         client = self.client()
         with self.assertRaises(TypeError):
             client.run_sequence([DogAction('forward')])
@@ -241,19 +234,53 @@ class ManagedClientTests(unittest.TestCase):
             client.run_sequence([DogAction('forward')], policy='continue')
         self.assertEqual(self.endpoint.calls, [])
         result = client.run_sequence(
-            [sdk.SetSpeed('medium'), DogAction('forward'), sdk.SetSpeed(), DogAction('backward')],
+            [DogAction('forward', speed=.75), DogAction('backward', speed=.25),
+             DogAction('turn_left'), DogAction('forward')],
             policy='completed_only', timeout=1)
         self.assertEqual(result.phase, 'completed', result)
-        self.assertEqual([step.status.dog.speed_level for step in result.results],
-                         ['medium', 'medium', 'low', 'low'])
+        self.assertEqual([step.phase for step in result.results], ['completed'] * 4)
+        self.assertEqual([step.action_id for step in result.results],
+                         ['action-1', 'action-2', 'action-3', 'action-4'])
+        self.assertEqual([action.speed for action in result.results[-1].status.dog.sequence.actions],
+                         [.75, .25, .2, .1])
         self.assertEqual(self.endpoint.count('dog/stand-up-if-not'), 1)
-        self.assertEqual(self.endpoint.bodies('dog/set-speed'), [
-            {'lease': 'lease-1', 'seq': 1, 'level': 'medium'},
-            {'lease': 'lease-1', 'seq': 4, 'level': 'low'}])
         self.assertEqual(self.endpoint.acquisitions, 1)
-        self.assertTrue(all('speed' not in action for body in self.endpoint.bodies('dog/action/sequence')
-                            for action in body['actions']))
+        self.assertEqual(self.endpoint.bodies('dog/action/sequence')[0]['actions'], [
+            {'name': 'forward', 'speed': .75, 'duration': 1.},
+            {'name': 'backward', 'speed': .25, 'duration': 1.},
+            {'name': 'turn_left', 'speed': .2, 'duration': 1.},
+            {'name': 'forward', 'speed': .1, 'duration': 1.},
+        ])
         self._check_noncompleted_sequence_stops()
+
+    def test_mismatched_action_speed_acknowledgement_is_uncertain(self):
+        for sequence in (False, True):
+            with self.subTest(sequence=sequence):
+                endpoint = ManagedEndpoint()
+                original = endpoint.open
+                path = '/api/dog/action/sequence' if sequence else '/api/dog/action'
+
+                def wrong_speed(request, timeout):
+                    reply = original(request, timeout)
+                    if request.full_url.endswith(path):
+                        state = json.load(reply)
+                        if sequence:
+                            state['dog']['sequence']['actions'][1]['speed'] = .9
+                        else:
+                            state['dog']['action']['speed'] = .9
+                        return HttpResponse(state)
+                    return reply
+
+                endpoint.open = wrong_speed
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
+                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.002) as client:
+                        result = (client.run_sequence(
+                            [DogAction('forward', speed=.6), DogAction('backward', speed=.4)],
+                            policy='completed_only') if sequence else
+                            client.run(DogAction('forward', speed=.6)))
+                self.assertEqual(result.phase, 'unknown')
+                self.assertIn('acknowledge', result.reason)
+                self.assertEqual(endpoint.bodies('control/release'), [{'lease': 'lease-1'}])
 
     def _check_noncompleted_sequence_stops(self):
         for phase in ('fault', 'cancelled', 'unknown', 'timed_out'):
@@ -262,14 +289,15 @@ class ManagedClientTests(unittest.TestCase):
                 endpoint.terminal_phase = phase
                 endpoint.lose_reply = phase == 'unknown'
                 endpoint.complete = phase != 'timed_out'
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.005) as client:
-                        outcome = client.run_sequence([DogAction('forward'), sdk.SetSpeed('high')],
+                        outcome = client.run_sequence([DogAction('forward'), DogAction('backward', speed=.8)],
                                                       policy='completed_only',
                                                       timeout=.03 if phase == 'timed_out' else 1)
                 self.assertEqual(outcome.phase, phase)
-                self.assertEqual(endpoint.bodies('dog/set-speed'), [])
+                self.assertEqual(len(outcome.results), 1)
+                self.assertEqual(endpoint.submissions, 1)
 
 
     def test_sequence_preserves_evidence_for_lost_reply_and_cleanup_failures(self):
@@ -302,7 +330,7 @@ class ManagedClientTests(unittest.TestCase):
                     return original(request, timeout)
 
                 endpoint.open = fail_release
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.01) as client:
                         outcome = client.run_sequence([DogAction('forward'), DogAction('backward')],
@@ -329,11 +357,11 @@ class ManagedClientTests(unittest.TestCase):
                     return original(request, timeout)
 
                 endpoint.open = fail_release
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.01) as client:
-                        outcome = (client.run_sequence([sdk.SetSpeed('low')], policy='completed_only')
-                                   if sequence else client.run(sdk.SetSpeed('low')))
+                        outcome = (client.run_sequence([sdk.DogPosture('standUpIfNot')], policy='completed_only')
+                                   if sequence else client.run(sdk.DogPosture('standUpIfNot')))
                 self.assertEqual(outcome.phase, 'unknown')
                 self.assertIsNotNone(outcome.cleanup_error)
                 self.assertIn('cleanup reply was lost', outcome.cleanup_error)
@@ -398,14 +426,14 @@ class ManagedClientTests(unittest.TestCase):
 
                 endpoint.open = gated_release
                 outcomes = []
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                        poll_interval=.002, heartbeat_interval=.005) as client:
                         def run_with_release_failure():
                             if mode == 'run':
-                                outcomes.append(client.run(sdk.SetSpeed('low')))
+                                outcomes.append(client.run(sdk.DogPosture('standUpIfNot')))
                             else:
-                                actions = [sdk.SetSpeed('low')] * (1 if mode == 'singleton' else 2)
+                                actions = [sdk.DogPosture('standUpIfNot')] * (1 if mode == 'singleton' else 2)
                                 outcomes.append(client.run_sequence(actions, policy='completed_only'))
 
                         worker = threading.Thread(target=run_with_release_failure)
@@ -425,7 +453,7 @@ class ManagedClientTests(unittest.TestCase):
                     self.assertTrue(all(step.phase == 'completed' for step in outcome.results))
 
     def _check_finalization_evidence(self):
-        from lite3_dev_server._managed import _Execution
+        from lite3.sdk.managed._managed import _Execution
         for length, finalization in ((1, 'cancel'), (2, 'cancel'), (1, 'renewal'), (2, 'renewal')):
             with self.subTest(length=length, finalization=finalization):
                 endpoint = ManagedEndpoint()
@@ -456,7 +484,7 @@ class ManagedClientTests(unittest.TestCase):
                     return original_wait(execution)
 
                 outcomes = []
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                         patch.object(_Execution, 'wait_for_renewal', observe_join):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                        poll_interval=.002, heartbeat_interval=.005) as client:
@@ -503,13 +531,13 @@ class ManagedClientTests(unittest.TestCase):
 
         endpoint.open = gated_heartbeat
         errors = []
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint), \
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                 patch.object(threading.Thread, 'start', fail_interrupt_start):
             with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                poll_interval=.002, heartbeat_interval=.005) as client:
                 def run_with_failed_worker():
                     try:
-                        client.run(sdk.SetSpeed('low'))
+                        client.run(sdk.DogPosture('standUpIfNot'))
                     except BaseException as error:
                         errors.append(error)
 

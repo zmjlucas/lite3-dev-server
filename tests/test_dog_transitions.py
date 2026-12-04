@@ -3,7 +3,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import control, dog_state
+from lite3.server.control import service as control
+from lite3.server.dog import state as dog_state
 from tests.test_control import DatagramSink, TestClock, prepare_dog
 from tests.test_dog_state import state_packet
 
@@ -68,10 +69,12 @@ class DogTransitionSafetyTests(unittest.TestCase):
         next_sequence = self.start_sequence(seq=3, continue_from=finished['id'])
         self.assertEqual(next_sequence['phase'], 'running')
 
-    def test_speed_selection_invalidates_sequence_continuation(self):
+    def test_mode_switch_invalidates_sequence_continuation(self):
         self.ready()
         finished = self.finish_sequence()
-        self.service.dispatch('dog/set-speed', {'lease': self.lease, 'seq': 3, 'level': 'medium'})
+        self.observe(motion=0)
+        self.service.dispatch('dog/set-autonomous', {'lease': self.lease, 'seq': 3, 'enabled': True})
+        self.service._tick()
         with self.assertRaises(control.ControlError) as caught:
             self.start_sequence(seq=4, continue_from=finished['id'])
         self.assertEqual(caught.exception.code, 'conflict')
@@ -90,7 +93,7 @@ class DogTransitionSafetyTests(unittest.TestCase):
 
     def test_accepted_arm_command_invalidates_sequence_continuation(self):
         import time
-        from src.arm_motion import ArmMotionGateway
+        from lite3.server.arm.motion import ArmMotionGateway
         from tests.test_r5_full_control import FakeTransport, finish
 
         self.ready()
@@ -98,7 +101,7 @@ class DogTransitionSafetyTests(unittest.TestCase):
         transport = FakeTransport()
         gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=transport)
         self.addCleanup(gateway.close)
-        with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             initial = gateway.action(dict.fromkeys('bsewh', 0.), .01, self.clock() + 2)
             deadline = time.monotonic() + 1
             while not transport.targets and time.monotonic() < deadline:
@@ -127,6 +130,31 @@ class DogTransitionSafetyTests(unittest.TestCase):
         self.assertFalse(status['lease_active'])
         self.assertEqual(status['dog']['sequence']['phase'], 'fault')
         self.assertIsNone(status['dog']['sequence']['zeroed_at'])
+
+    def test_sequence_deadline_during_final_zero_writes_prevents_completion(self):
+        self.ready()
+        self.service.dispatch('dog/action/sequence', {
+            'lease': self.lease, 'seq': 2, 'deadline_monotonic': self.clock() + .3,
+            'actions': [{'name': 'turn_left', 'speed': .2, 'duration': .2}],
+        })
+        self.service._tick()
+        self.clock.advance(.21)
+        self.observe(motion=1)
+        self.sink.packets.clear()
+
+        def expire_on_first_zero(code, amount):
+            if code == 0x21010130 and amount == 0:
+                self.clock.advance(.1)
+
+        self.sink.after_send = expire_on_first_zero
+        self.service._tick()
+        self.sink.after_send = None
+        status = self.service.status()
+        self.assertFalse(status['lease_active'])
+        self.assertEqual(status['dog']['sequence']['phase'], 'fault')
+        self.assertEqual(status['dog']['action']['reason'], 'sequence_deadline_elapsed')
+        self.assertIsNone(status['dog']['sequence']['zeroed_at'])
+        self.assertFalse(any(code == 0x21010131 for code, _, _, _ in self.sink.packets))
 
     def test_stop_during_one_output_prevents_later_nonzero_outputs(self):
         self.ready()

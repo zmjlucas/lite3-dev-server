@@ -4,7 +4,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src import camera, server, wide_angle
+from lite3.server.camera import controller as camera, wide_angle
+from lite3.server.camera.sessions import LatestFrame
+from lite3.server import main as server
 
 
 MOTION_HOST = "192.168.1.120"
@@ -116,7 +118,7 @@ class CaptureControllerTests(unittest.TestCase):
         self.assertIsNone(second[4])
 
     def test_first_frame_wait_wakes_when_identity_arrives_after_publication(self):
-        frames = camera.LatestFrame("realsense", kind="depth")
+        frames = LatestFrame("realsense", kind="depth")
         frames.publish(b"preview", b"image", (b"\x01\x00", 1, 1, .001))
         self.assertTrue(callable(getattr(frames, "wait_for_data", None)))
         waiting = threading.Event()

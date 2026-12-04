@@ -14,7 +14,7 @@ import time
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / 'src' / 'deploy.py'
+SCRIPT = Path(__file__).resolve().parents[2] / 'src' / 'lite3' / 'tools' / 'deploy.py'
 BUILD = 'sha256:' + 'a' * 64
 
 
@@ -76,8 +76,8 @@ class DeployOutputTests(unittest.TestCase):
                     shutil.copytree(os.environ['FAKE_REAL_SOURCE'], str(source))
                     (source.parent / '.git').mkdir()
                 else:
-                    source.mkdir(parents=True)
-                    shutil.copyfile(os.environ['FAKE_LAUNCHER'], str(source / 'launcher.py'))
+                    (source / 'lite3' / 'tools').mkdir(parents=True)
+                    shutil.copyfile(os.environ['FAKE_LAUNCHER'], str(source / 'lite3' / 'tools' / 'launcher.py'))
             elif '--show-toplevel' in sys.argv:
                 print(sys.argv[2])
             elif 'status' in sys.argv:
@@ -111,7 +111,7 @@ class DeployOutputTests(unittest.TestCase):
                 build = re.search(r'sha256:[0-9a-f]{64}', command).group(0)
                 print('Restarted lite3-dev-server.service (PID 5179). HTTP ready on port 8080: '
                       'environment=dist, mode=hardware, build=' + build)
-            elif 'mkdir -p "$HOME/lite3-dev-server/web"' in command:
+            elif 'mkdir -p "$HOME/lite3-dev-server"' in command:
                 pass
             else:
                 print('Unexpected SSH command: ' + command, file=sys.stderr)
@@ -209,7 +209,7 @@ class DeployOutputTests(unittest.TestCase):
         self.assertIn('Running dev-server commit: 8d91c3', output)
 
     def test_real_launcher_uses_verbose_ssh_and_scp_without_losing_build_identity(self):
-        source = SCRIPT.parent
+        source = SCRIPT.parents[2]
         result = self.run_deploy('--verbose', env=dict(self.env, FAKE_REAL_SOURCE=str(source)))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreaterEqual(result.stderr.count('[command] scp '), 20)

@@ -10,13 +10,15 @@ Software components and hardware connections[^docs/system-design/#component-mode
 
 ## Request path
 
-The SDK sends an HTTP request to the service. `src/http_server.py` parses the request and sends it to `ControlApplication` in `src/application.py`. The application coordinates the control and device modules. The response gives the status or an error to the client.
+The SDK sends an HTTP request to the service. `src/lite3/server/http/server.py` parses the request and sends control operations to `ControlApplication` in `src/lite3/server/control/application.py`. The application coordinates the control and device modules. The response gives the status or an error to the client.
+
+The SDK and service share wire contracts and request validation in `src/lite3/protocol/`. The SDK can check inputs before a request. The service also checks the live control lease, sequence, and device state.
 
 See the [HTTP contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#http-contract) for routes and response fields.
 
 ## Control lifecycle
 
-The dog and arm share one time-limited control lease. The managed client gets the lease and renews it during an action. It releases the lease during cleanup. Lease expiry starts stop handling. A new lease is necessary for a new action.
+The dog and arm share one time-limited control lease. One managed execution coordinates an action or sequence, including lease acquisition, renewal, results, and cleanup. Lease expiry starts stop handling. After expiry, later control needs a new lease.
 
 [![Control lease lifecycle from acquisition through release or expiry](assets/images/control-lease-lifecycle.png)](assets/images/control-lease-lifecycle.png)
 
@@ -28,17 +30,17 @@ A stop result gives the software lifecycle state. The result does not show that 
 
 The control service sends dog commands over UDP. The feedback listener receives state uploads from the configured dog host. Before a posture change or timed action, the service examines the current feedback. It continues to examine feedback during timed actions.
 
-`src/dog_transitions.py` manages posture and mode transitions. `src/dog_state.py` reads and classifies feedback. See the [dog action contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for limits and readiness conditions.
+`src/lite3/server/dog/transitions.py` manages posture and mode transitions. `src/lite3/server/dog/actions.py` manages action and sequence state. `src/lite3/server/dog/state.py` reads and classifies feedback. See the [dog action contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for limits and readiness conditions.
 
 ## Arm control and feedback
 
-The arm gateway uses a local serial device or a fixed helper over SSH. The server sends target values and reads controller feedback through that gateway. The SDK exposes five joint names and returns angles in degrees.
+The arm gateway uses a local serial device or a fixed helper over SSH. The server sends target values and reads controller feedback through that gateway. The motion module checks target and speed values. The SDK exposes five joint names and returns angles in degrees.
 
 The first hardware action must give five absolute targets. The service keeps the last submitted targets for subsequent partial actions and jogs. See [R5 arm control](arm.md).
 
 ## Camera capture
 
-The service discovers supported camera sources and maintains capture sessions. Each session holds the latest frame for one source. Use a camera kind or source ID for a direct SDK read.
+The service discovers supported camera sources and maintains capture sessions. `src/lite3/server/camera/sessions.py` owns session identity, reuse, and lifetime. Each session holds the latest frame for one source. Use a camera kind or source ID for a direct SDK read.
 
 The shared source selection changes the default stream and snapshot. The browser console uses direct frame reads for its own camera choice. See [Cameras](cameras.md) and the [camera source guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources).
 

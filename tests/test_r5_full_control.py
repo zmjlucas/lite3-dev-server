@@ -4,10 +4,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src.arm_gateway import ArmGatewayError
-from src.arm_motion import ArmMotionGateway
-from src.application import ControlApplication
-from src.control import ControlError, ControlService
+from lite3.server.arm.gateway import ArmGatewayError
+from lite3.server.arm.motion import ArmMotionGateway
+from lite3.server.control.application import ControlApplication
+from lite3.server.control.service import ControlError, ControlService
 
 
 class FakeTransport:
@@ -57,7 +57,7 @@ def initialized_gateway():
     transport = FakeTransport()
     transport.position = dict.fromkeys('bsewh', 0.)
     gateway = ArmMotionGateway('/dev/testR5', transport=transport)
-    with patch('src.arm_motion.VERIFY_INTERVAL', .001):
+    with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
         initial = gateway.action(dict.fromkeys('bsewh', 0.), .001, time.monotonic() + 2)
         if finish(gateway, initial)['phase'] != 'completed':
             gateway.close()
@@ -67,7 +67,7 @@ def initialized_gateway():
 
 class R5HardwareTests(unittest.TestCase):
     def setUp(self):
-        interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval = patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
         self.transport = FakeTransport()
@@ -92,7 +92,7 @@ class R5HardwareTests(unittest.TestCase):
         self.assertEqual(self.transport.targets[0][1:], (55, 23))
         self.transport.position.update(b=165, s=-96, e=124, w=-118)
         self.assertEqual(self.gateway.read_state()['position_deg']['h'], -30)
-        operation = self.gateway.jog('s', 25, 360, time.monotonic() + 2, acceleration=100000)
+        operation = self.gateway.jog('s', 25, 359, time.monotonic() + 2, acceleration=100000)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
         self.assertEqual(self.transport.targets[-1][0]['s'], -55)
         self.assertEqual(self.transport.targets[-1][0]['h'], -30)

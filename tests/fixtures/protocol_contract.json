@@ -3,7 +3,7 @@
     {
       "name": "forward",
       "duration": 0.25,
-      "wire": {"name": "forward", "duration": 0.25}
+      "wire": {"name": "forward", "speed": 0.1, "duration": 0.25}
     },
     {
       "name": "turn_left",

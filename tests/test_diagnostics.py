@@ -18,7 +18,7 @@ class DiagnosticOutputTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_readonly_dog_receiver_reports_feedback_and_bind_failures(self):
-        from src.remote.camera_doctor import feedback_report
+        from lite3.tools.remote.camera_doctor import feedback_report
 
         control = {'mode': 'readonly', 'dog': {'simulated': False,
                    'feedback': {'observed': True, 'fresh': True}}}
@@ -34,7 +34,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             from contextlib import redirect_stderr
             from unittest.mock import patch
             sys.path.insert(0, 'src')
-            import lite3_dev_server as sdk
+            import lite3.sdk as sdk
 
             class Refused:
                 def open(self, *args, **kwargs):
@@ -44,7 +44,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             for color in (False, True):
                 sdk.configure_logging(color=color)
                 stream = io.StringIO()
-                with redirect_stderr(stream), patch('lite3_dev_server._client.build_opener', return_value=Refused()):
+                with redirect_stderr(stream), patch('lite3.sdk._client.build_opener', return_value=Refused()):
                     try:
                         sdk.DevClient('http://127.0.0.1:8080').status()
                     except sdk.DevClientError as error:
@@ -54,9 +54,9 @@ class DiagnosticOutputTests(unittest.TestCase):
                     assert sdk.flush_logging(timeout=1)
                 outputs.append(stream.getvalue())
             structured = io.StringIO()
-            logger = logging.getLogger('lite3_dev_server')
+            logger = logging.getLogger('lite3.sdk')
             logger.handlers = [logging.StreamHandler(structured)]
-            with patch('lite3_dev_server._client.build_opener', return_value=Refused()):
+            with patch('lite3.sdk._client.build_opener', return_value=Refused()):
                 try:
                     sdk.DevClient('http://127.0.0.1:8080').status()
                 except sdk.DevClientError:
@@ -84,7 +84,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             import io, json, sys, warnings
             from contextlib import redirect_stderr
             sys.path.insert(0, 'src')
-            import lite3_dev_server as sdk
+            import lite3.sdk as sdk
 
             sdk.configure_logging(color=True)
             stream = io.StringIO()
@@ -123,7 +123,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             import io, json, os, sys, warnings
             from contextlib import redirect_stderr
             sys.path.insert(0, 'src')
-            import lite3_dev_server as sdk
+            import lite3.sdk as sdk
 
             class Terminal(io.StringIO):
                 def isatty(self): return True
@@ -165,7 +165,7 @@ class DiagnosticOutputTests(unittest.TestCase):
             from contextlib import redirect_stderr
             warnings.formatwarning = lambda message, category, filename, lineno, line=None: 'host: {}\\n'.format(message)
             sys.path.insert(0, 'src')
-            import lite3_dev_server as sdk
+            import lite3.sdk as sdk
             sdk.configure_logging(color=True)
             stream = io.StringIO()
             with warnings.catch_warnings(), redirect_stderr(stream):

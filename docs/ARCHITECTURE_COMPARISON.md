@@ -1,10 +1,12 @@
 # Lite3 架构与高星 GitHub 项目比较
 
+> This research records the project at the study date. For current interfaces and paths, use the [development guide](DEVELOPMENT.md).
+
 研究日期：2026-11-28。研究基线：`dd3bde12a75305e31fd53e03d1d5ce7126ed78ba`。
 
-实施跟进：下文保留重构前的比较依据。契约校验、应用编排、设备模块拆分、launcher 入口、浏览器客户端与安装包检查已在工作区落实；当前用法和模块职责见 [README](../README.md#repository-layout) 与 [开发指南](DEV_SERVER.md#verification)。
+实施跟进：下文保留重构前的比较依据。契约校验、应用编排、设备模块拆分、launcher 入口、浏览器客户端与安装包检查已在工作区落实；当前用法和模块职责见 [repository layout](DEVELOPMENT.md#repository-layout) 与 [开发指南](DEV_SERVER.md#verification)。
 
-后续决策：按用户要求移除向后兼容层，统一使用 `src/launcher.py` 与 `lite3_dev_server` 包；客户端严格要求当前协议头，状态响应统一为完整 `ControlStatus`。下文关于保留旧入口的建议已被这一决策替代。
+Current SDK imports use `lite3.sdk`. Use `lite3-launcher` for deployment. See the [current repository layout](DEVELOPMENT.md#repository-layout).
 
 **结论：server、SDK、API 契约保留在同一仓库，符合本项目的规模与部署约束。当前结构已经具备轻量 SDK、设备网关、独立控制看门狗和接口测试。最值得完善的是契约验证、HTTP 与设备编排的职责归属，以及安装包验收。** 可以继续采用一个服务进程，逐步改善内部模块。
 
@@ -23,9 +25,7 @@
 | `src/arm_gateway.py`、`src/arm_motion.py` | 串口访问、远程 helper、受限操作状态机 | 已有实际设备接口与可注入测试依赖 |
 | `src/remote/`、`src/web/` | 设备端 helper 与 Web 客户端 | 部署内容与仓库维护脚本已经区分 |
 
-依据：[CLI 与部署清单](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/client.py)、[兼容导入桥](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/dev_client.py)、[SDK](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/lite3_dev_server/client.py)、[类型契约](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/lite3_dev_server/api.py)、[服务端](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/server.py)、[控制模块](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/control.py)。
-
-当前运行约束对目录选择有直接影响：SDK 要求 Python 3.8+ 且运行时仅用标准库；设备端代码保持 Python 3.6 语法兼容，直接拷贝脚本运行；安装包仅包含 `lite3_dev_server`。服务端通过 TYPE_CHECKING 引用类型，运行时无需加载 TypedDict。SDK 包的 `__init__.py` 会立即导入类型和客户端，所以后续整理目录时，需要继续保持设备端与 SDK 的运行时导入独立。服务面向可信局域网，匿名 HTTP 是项目已明确的访问策略，本比较沿用这一约束。[包配置](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/pyproject.toml)、[公开导入](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/lite3_dev_server/__init__.py)、[兼容性检查](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/scripts/check.py)、[项目说明](../README.md)。
+当前运行约束对目录选择有直接影响：SDK 要求 Python 3.8+ 且运行时仅用标准库；设备端代码保持 Python 3.6 语法兼容，直接拷贝脚本运行；安装包仅包含 `lite3_dev_server`。服务端通过 TYPE_CHECKING 引用类型，运行时无需加载 TypedDict。SDK 包的 `__init__.py` 会立即导入类型和客户端，所以后续整理目录时，需要继续保持设备端与 SDK 的运行时导入独立。服务面向可信局域网，匿名 HTTP 是项目已明确的访问策略，本比较沿用这一约束。[项目说明](../README.md)。
 
 ## GitHub 项目比较
 
@@ -88,25 +88,25 @@ Lite3 的独立 writer/watchdog、TTL 和 observed/stop_verified 字段值得保
 
 ### 优先级一：把已声明的契约真正验收起来
 
-SDK `_request()` 检查响应是 JSON object，`status()` 随后用 `cast()` 标注为 StatusResponse。纯内存假响应 `{}` 会被 `status()` 原样返回；这是本次直接复现的行为。潜在后果是服务与 SDK 漂移时，调用者在访问字段时才发现不匹配。[SDK 响应处理](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/lite3_dev_server/client.py)。
+SDK `_request()` 检查响应是 JSON object，`status()` 随后用 `cast()` 标注为 StatusResponse。纯内存假响应 `{}` 会被 `status()` 原样返回；这是本次直接复现的行为。潜在后果是服务与 SDK 漂移时，调用者在访问字段时才发现不匹配。
 
-当前已经有字典形状测试和真实 loopback 集成；这些测试提供了良好基础。CI 运行 AST 语法检查与 unittest，尚未执行实际的 mypy/pyright；`sdk_typecheck.py` fixture 主要供未来静态检查使用。包测试检查源码导入与类型注解，尚未覆盖隔离环境安装 wheel。[形状测试](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/tests/test_dev_server.py)、[集成测试](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/tests/test_dev_integration.py)、[类型 fixture](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/tests/fixtures/sdk_typecheck.py)、[包测试](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/tests/test_sdk_package.py)、[CI](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/.github/workflows/ci.yml)。
+当前已经有字典形状测试和真实 loopback 集成；这些测试提供了良好基础。CI 运行 AST 语法检查与 unittest，尚未执行实际的 mypy/pyright；`sdk_typecheck.py` fixture 主要供未来静态检查使用。包测试检查源码导入与类型注解，尚未覆盖隔离环境安装 wheel。
 
 建议先加一款静态检查器，并验证构建后的 wheel 在仓库外可以导入和调用模拟服务；对 mode、lease、关键状态区分字段补标准库校验，同时允许兼容的新增响应字段。完整 schema/codegen 的收益可以随外部消费者增加再评估。
 
 ### 优先级二：收拢设备编排，沿现有接口拆开 server
 
-`server.py` 有 947 行，包含 Linux V4L2/sysfs/proc 发现、RealSense/V4L2 采集、HTTP、参数和服务装配。拆分理由在于它承载了多个独立变化来源：换相机驱动、修改 HTTP 契约、调整服务启动都需要修改同一个模块。[服务端源码](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/server.py)。
+`server.py` 有 947 行，包含 Linux V4L2/sysfs/proc 发现、RealSense/V4L2 采集、HTTP、参数和服务装配。拆分理由在于它承载了多个独立变化来源：换相机驱动、修改 HTTP 契约、调整服务启动都需要修改同一个模块。
 
-更具体的职责交叉在 `arm/state`、`arm/reconnect`：HTTP handler 直接调用 gateway，串口 I/O 结束后再读取 control 状态，组合 motion_enabled 与 estop。这段应用规则适合集中到一个设备服务入口；迁移时保留串口 I/O 不占用 control mutex 的约束。`ControlError` 携带 HTTP status 的耦合可以随后处理。[arm 编排](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/server.py)、[ControlService](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/control.py)、[并发急停断言](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/tests/test_dev_server.py)。
+更具体的职责交叉在 `arm/state`、`arm/reconnect`：HTTP handler 直接调用 gateway，串口 I/O 结束后再读取 control 状态，组合 motion_enabled 与 estop。这段应用规则适合集中到一个设备服务入口；迁移时保留串口 I/O 不占用 control mutex 的约束。`ControlError` 携带 HTTP status 的耦合可以随后处理。
 
 近期可以继续保留一个服务进程，把相机实现、HTTP 传输、设备应用逻辑和启动装配分成可单独定位的模块。现有 LatestFrame、CaptureController 与 gateway 已经提供了拆分位置。
 
 ### 优先级三：明确公共入口、交付与演进策略
 
-三个 client 文件分别对应部署 CLI、兼容桥和 SDK。用一张入口表明确职责，后续可以将 CLI 的实现迁到 launcher 命名下并保留旧脚本入口。整理目录时同步更新 SERVER_BUNDLE，并继续运行“仅部署清单中的文件也能启动”的测试。[部署清单](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/client.py)、[部署集成](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/tests/test_dev_integration.py)。
+三个 client 文件分别对应部署 CLI、兼容桥和 SDK。用一张入口表明确职责，后续可以将 CLI 的实现迁到 launcher 命名下并保留旧脚本入口。整理目录时同步更新 SERVER_BUNDLE，并继续运行“仅部署清单中的文件也能启动”的测试。
 
-服务端已经发送 `X-Lite3-Dev-Protocol: 1`，SDK 当前没有消费该 header。可先定义新增字段、未知能力、必需字段缺失和不兼容协议版本的处理约定，再增加相应测试。`api.py` 当前专注控制字典，camera endpoints、错误 envelope 和路由仍由其他代码及文档描述；是否扩展 SDK 到相机功能，需要按实际调用需求决定。[协议响应头](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/server.py)、[SDK](https://github.com/zmjlucas/lite3-dev-server/blob/dd3bde12a75305e31fd53e03d1d5ce7126ed78ba/src/lite3_dev_server/client.py)、[HTTP 契约说明](DEV_SERVER.md)。
+服务端已经发送 `X-Lite3-Dev-Protocol: 1`，SDK 当前没有消费该 header。可先定义新增字段、未知能力、必需字段缺失和不兼容协议版本的处理约定，再增加相应测试。`api.py` 当前专注控制字典，camera endpoints、错误 envelope 和路由仍由其他代码及文档描述；是否扩展 SDK 到相机功能，需要按实际调用需求决定。[HTTP 契约说明](DEV_SERVER.md)。
 
 ## 验证范围
 

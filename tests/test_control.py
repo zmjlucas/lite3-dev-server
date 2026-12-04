@@ -5,7 +5,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from src import control
+from lite3.server.control import service as control
 
 
 class TestClock:
@@ -61,7 +61,7 @@ def prepare_dog(service, clock, lease):
 
 
 def hardware_service(clock, arm_gateway=None):
-    from src.dog_state import DogStateReceiver
+    from lite3.server.dog.state import DogStateReceiver
     receiver = DogStateReceiver('127.0.0.1', clock=clock)
     return control.ControlService(clock=clock, dog_host='127.0.0.1',
                                   dog_state=receiver, arm_gateway=arm_gateway)
@@ -99,7 +99,7 @@ class ControlTests(unittest.TestCase):
         return lease
 
     def hardware(self):
-        from src.dog_state import DogStateReceiver
+        from lite3.server.dog.state import DogStateReceiver
         from tests.test_dog_state import state_packet
         sink = DatagramSink()
         patched = patch.object(control.socket, 'socket', return_value=sink)

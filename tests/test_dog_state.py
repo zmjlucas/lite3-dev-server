@@ -2,7 +2,7 @@
 import struct
 import unittest
 
-from src import dog_state
+from lite3.server.dog import state as dog_state
 from tests.test_control import TestClock
 
 
@@ -110,7 +110,7 @@ class DogStateTests(unittest.TestCase):
                 self.assertFalse(self.receiver.snapshot()['fresh'])
 
     def test_readonly_service_receives_dog_state(self):
-        from src.server import development_services, parse_args
+        from lite3.server.main import development_services, parse_args
 
         options = parse_args(['--source', 'none', '--control-mode', 'readonly',
                               '--dog-host', '127.0.0.1'])

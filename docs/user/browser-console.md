@@ -3,7 +3,7 @@
 Open `http://192.168.1.103:8080/` on a network that can reach the service. The `/control` path opens the same console. The launcher can also open it through an SSH tunnel:
 
 ```bash
-python3 src/launcher.py view ysc@192.168.1.103 --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --existing-only --console
 ```
 
 The console displays camera frames, dog feedback and R5 arm status. Data updates while the page is open. The page does not acquire control or send motion commands.

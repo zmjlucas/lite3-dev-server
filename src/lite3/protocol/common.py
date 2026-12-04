@@ -1,0 +1,57 @@
+"""Common wire records for Lite3."""
+from typing import Dict, List, Literal, Optional, TypedDict, Union
+
+
+PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'
+
+
+PROTOCOL_VERSION = '5'
+
+
+CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
+
+
+CAMERA_PROTOCOL_VERSION = '1'
+
+
+class _OptionalErrorCode(TypedDict, total=False):
+    code: str
+
+
+class ErrorResponse(_OptionalErrorCode):
+    """HTTP error envelope. A semantic code, when present, is stable across messages."""
+
+    error: str
+
+
+Environment = Literal['dev', 'dist']
+
+
+ControlMode = Literal['disabled', 'readonly', 'hardware']
+
+
+TargetTransport = Literal['hardware']
+
+
+MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
+                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
+
+
+class AcquireRequest(TypedDict):
+    owner: str
+
+
+class LeaseRequest(TypedDict):
+    lease: str
+
+
+class MotionRequest(LeaseRequest):
+    seq: int
+
+
+class StopRequest(TypedDict, total=False):
+    lease: str
+
+
+class ResetRequest(TypedDict):
+    revision: str

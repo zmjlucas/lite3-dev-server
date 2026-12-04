@@ -16,13 +16,14 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+PREVIOUS_RELEASE = ROOT / 'tests/fixtures/lite3_dev_server-0.7.0-py3-none-any.whl'
 
 
 def run(arguments, **kwargs):
     subprocess.run([str(argument) for argument in arguments], check=True, **kwargs)
 
 
-def wheel_provenance(path, package='lite3_dev_server'):
+def wheel_provenance(path, package='lite3'):
     with zipfile.ZipFile(str(path)) as wheel:
         return json.loads(wheel.read(package + '/_build.json'))
 
@@ -42,29 +43,14 @@ def stage_annotation_backport(directory):
             wheel.write(str(distribution.locate_file(path)), str(path))
 
 
-def previous_release(temporary):
-    """A 0.6.0 distribution fixture exercises pip's installed-version comparison."""
-    source = temporary / 'previous'
-    package = source / 'lite3_dev_server'
-    package.mkdir(parents=True)
-    (package / '__init__.py').write_text("__version__ = '0.6.0'\n", encoding='utf-8')
-    (package / 'previous_release.py').write_text('# Removed by the upgrade.\n', encoding='utf-8')
-    (source / 'pyproject.toml').write_text(
-        '[build-system]\nrequires = ["setuptools>=61"]\nbuild-backend = "setuptools.build_meta"\n'
-        '[project]\nname = "lite3-dev-server"\nversion = "0.6.0"\n', encoding='utf-8')
-    wheels = source / 'dist'
-    run([sys.executable, '-m', 'build', '--wheel', '--no-isolation', '--outdir', wheels, source])
-    wheel, = wheels.glob('*.whl')
-    return wheel
-
-
 def main():
     # All source checks use the declared Python 3.8 consumer contract.
-    run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3_dev_server'], cwd=ROOT)
+    run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3/sdk'], cwd=ROOT)
     run([sys.executable, 'scripts/check_arm_range_types.py'], cwd=ROOT)
+    run([sys.executable, 'scripts/check_dog_range_types.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
-         'src/application.py', 'src/control.py', 'src/dog_transitions.py',
-         'src/arm_gateway.py'], cwd=ROOT)
+         'src/lite3/server/control/application.py', 'src/lite3/server/control/service.py',
+         'src/lite3/server/dog/transitions.py', 'src/lite3/server/arm/gateway.py'], cwd=ROOT)
 
     with tempfile.TemporaryDirectory(prefix='lite3-sdk-check-') as directory:
         temporary = Path(directory)
@@ -85,23 +71,26 @@ def main():
         run([sys.executable, '-m', 'build', '--wheel', '--no-isolation', '--outdir', rebuilt, source], cwd=temporary)
         rebuilt_wheel, = rebuilt.glob('*.whl')
         assert wheel_provenance(rebuilt_wheel) == provenance, 'Source distribution lost SDK provenance'
-        tools_package = 'lite3_dev_server_tools'
-        assert wheel_provenance(rebuilt_wheel, tools_package) == wheel_provenance(wheel, tools_package), (
-            'Source distribution lost tools provenance')
         environment = temporary / 'environment'
         # Managed macOS interpreters resolve libpython relative to their real executable.
         venv.EnvBuilder(with_pip=True, symlinks=os.name != 'nt').create(str(environment))
         python = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-        run([python, '-I', '-m', 'pip', 'install', '--no-index', previous_release(temporary)], cwd=temporary)
-        run([python, '-I', '-c', 'from importlib.metadata import version; '
-             'assert version("lite3-dev-server") == "0.6.0"'], cwd=temporary)
         # The Python 3.8 annotation backport is already installed with the dev tools.
         stage_annotation_backport(rebuilt)
+        run([python, '-I', '-m', 'pip', 'install', '--no-index', '--find-links', rebuilt,
+             PREVIOUS_RELEASE], cwd=temporary)
+        run([python, '-I', '-c', 'import lite3_dev_server, lite3_dev_server_tools; '
+             'from importlib.metadata import version; '
+             'assert version("lite3-dev-server") == "0.7.0"'], cwd=temporary)
         # Exercise the upgrade by name with the package index disabled.
         run([python, '-I', '-m', 'pip', 'install', '--upgrade', '--no-index',
              '--find-links', rebuilt, 'lite3-dev-server[tools]'], cwd=temporary)
-        run([python, '-I', '-c', 'from importlib.metadata import version; '
-             'assert version("lite3-dev-server") == {!r}'.format(provenance['version'])], cwd=temporary)
+        run([python, '-I', '-c', 'import importlib.util; import lite3.sdk; '
+             'from importlib.metadata import version; '
+             'assert version("lite3-dev-server") == {!r}; '
+             'assert importlib.util.find_spec("lite3_dev_server") is None; '
+             'assert importlib.util.find_spec("lite3_dev_server_tools") is None'.format(provenance['version'])],
+            cwd=temporary)
 
         consumer = temporary / 'consumer'
         consumer.mkdir()
@@ -117,6 +106,8 @@ def main():
              '--python-executable', python, 'sdk_typecheck.py'],
             cwd=consumer, env=environment_variables)
         run([sys.executable, ROOT / 'scripts' / 'check_arm_range_types.py', '--installed-python', python],
+            cwd=consumer, env=environment_variables)
+        run([sys.executable, ROOT / 'scripts' / 'check_dog_range_types.py', '--installed-python', python],
             cwd=consumer, env=environment_variables)
 
         expected = consumer / 'expected-build.json'

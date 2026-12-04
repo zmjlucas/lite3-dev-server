@@ -4,41 +4,49 @@ import inspect
 import unittest
 from unittest.mock import patch
 
-import lite3_dev_server as sdk
+import lite3.sdk as sdk
 from tests.test_managed_client import ManagedEndpoint
 
 
 class NamingApiTests(unittest.TestCase):
-    def test_direct_client_set_speed_uses_the_existing_protocol(self):
+    def test_direct_client_forward_sends_numeric_speed(self):
         self.assertTrue(hasattr(sdk, 'DevClient'))
         endpoint = ManagedEndpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.DevClient('http://127.0.0.1:8080') as robot:
                 robot.acquire()
-                self.assertEqual(robot.set_speed('high').dog.speed_level, 'high')
-                self.assertFalse(hasattr(robot, 'setSpeed'))
-        self.assertEqual(endpoint.bodies('dog/set-speed'),
-                         [{'lease': 'lease-1', 'seq': 1, 'level': 'high'}])
+                self.assertEqual(robot.forward(duration=.5, speed=.8).dog.action.speed, .8)
+        self.assertEqual(endpoint.bodies('dog/action'), [
+            {'lease': 'lease-1', 'seq': 1, 'name': 'forward', 'speed': .8, 'duration': .5}])
         self.assertFalse(hasattr(sdk, 'devClient'))
 
-    def test_async_client_set_speed_uses_the_existing_protocol(self):
+    def test_async_client_sequence_sends_and_acknowledges_numeric_speeds(self):
         self.assertTrue(hasattr(sdk, 'AsyncManagedClient'))
         for name in sdk.__all__:
             if inspect.isclass(getattr(sdk, name)):
                 self.assertTrue(name[0].isupper(), name)
         for client_type in (sdk.DevClient, sdk.ManagedClient, sdk.AsyncManagedClient):
-            for old_name in ('setSpeed', 'setAutonomous', 'standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'):
+            for old_name in ('setAutonomous', 'standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'):
                 self.assertFalse(hasattr(client_type, old_name), (client_type, old_name))
         endpoint = ManagedEndpoint()
 
         async def exercise():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as robot:
-                result = await robot.set_speed('medium')
+                result = await robot.run_sequence(
+                    [sdk.DogAction('forward', speed=.65), sdk.DogAction('backward', speed=.25),
+                     sdk.DogAction('turn_right')], policy='completed_only')
                 self.assertEqual(result.phase, 'completed')
-                self.assertEqual(result.status.dog.speed_level, 'medium')
+                self.assertEqual([step.phase for step in result.results], ['completed'] * 3)
+                self.assertEqual([step.action_id for step in result.results],
+                                 ['action-1', 'action-2', 'action-3'])
+                self.assertEqual([action.speed for action in result.results[-1].status.dog.sequence.actions],
+                                 [.65, .25, .2])
 
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             asyncio.run(exercise())
-        self.assertEqual(endpoint.bodies('dog/set-speed'),
-                         [{'lease': 'lease-1', 'seq': 1, 'level': 'medium'}])
+        self.assertEqual(endpoint.bodies('dog/action/sequence')[0]['actions'], [
+            {'name': 'forward', 'speed': .65, 'duration': 1.},
+            {'name': 'backward', 'speed': .25, 'duration': 1.},
+            {'name': 'turn_right', 'speed': .2, 'duration': 1.},
+        ])
         self.assertFalse(hasattr(sdk, 'asyncManagedClient'))

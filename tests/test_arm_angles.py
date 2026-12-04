@@ -10,10 +10,10 @@ import warnings
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from src.control import ControlService
-from src.application import ControlApplication
-from src.arm_motion import ArmMotionGateway
+import lite3.sdk as sdk
+from lite3.server.control.service import ControlService
+from lite3.server.control.application import ControlApplication
+from lite3.server.arm.motion import ArmMotionGateway
 from tests.test_continuous_managed import ControlEndpoint
 from tests.test_dev_client import Endpoint, HttpResponse, arm_operation as diagnostic_operation
 from tests.test_r5_full_control import FakeTransport, finish, initialized_gateway
@@ -21,10 +21,10 @@ from tests.test_r5_full_control import FakeTransport, finish, initialized_gatewa
 
 class ArmAngleTests(unittest.TestCase):
     def setUp(self):
-        interval = patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval = patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
-        period = patch('src.control.PERIOD', .01)
+        period = patch('lite3.server.control.service.PERIOD', .01)
         period.start()
         self.addCleanup(period.stop)
         self.gateway, self.transport = initialized_gateway()
@@ -32,7 +32,7 @@ class ArmAngleTests(unittest.TestCase):
         self.control.start()
         self.addCleanup(self.control.close)
         self.endpoint = ControlEndpoint(ControlApplication(self.control, self.gateway))
-        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -84,9 +84,24 @@ class ArmAngleTests(unittest.TestCase):
             client.arm_action(sdk.ArmTargets(base=too_large), 1)
         self.assertEqual(self.endpoint.calls, [])
 
+    def test_direct_rejects_speed_endpoints_without_sending_requests(self):
+        client = sdk.DevClient('http://127.0.0.1:8080')
+        client.acquire('speed-test')
+        self.endpoint.calls.clear()
+        writes = len(self.transport.targets)
+        for factory, maximum in ((sdk.Deg, 360), (sdk.Rad, 2 * math.pi)):
+            for speed in (0, maximum):
+                with self.subTest(unit=factory.__name__, speed=speed):
+                    with self.assertRaises(sdk.DevClientError):
+                        client.arm_action(sdk.ArmTargets(base=factory(0)), 1, speed=factory(speed))
+                    with self.assertRaises(sdk.DevClientError):
+                        client.arm_jog('base', factory(0), speed=factory(speed))
+        self.assertEqual(self.endpoint.calls, [])
+        self.assertEqual(len(self.transport.targets), writes)
+
     def test_direct_converts_angles_and_derivatives_before_transport(self):
         endpoint = Endpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.DevClient('http://127.0.0.1:8080') as client:
                 client.acquire('angle-test')
                 client.arm_action(sdk.ArmTargets(base=sdk.Rad(math.pi / 2), shoulder=sdk.Rad(-math.pi / 4)), .02,
@@ -106,21 +121,77 @@ class ArmAngleTests(unittest.TestCase):
     def test_arm_tolerance_is_independently_typed_and_sent_in_degrees(self):
         with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
             result = client.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Rad(math.pi / 4)), .02,
-                                              speed=sdk.Rad(2 * math.pi),
+                                              speed=sdk.Rad(359 * math.pi / 180),
                                               acceleration=self.angle(sdk.Rad, 1000 * math.pi)), timeout=2)
             self.assertEqual(result.phase, 'completed', result)
             body = self.endpoint.bodies('arm/action')[-1]
             self.assertIn('tolerance', body)
-            self.assertEqual(body['tolerance'], 1.)
-            result = client.run(sdk.ArmJog('hand', sdk.Rad(-.2), speed=sdk.Rad(2 * math.pi),
+            self.assertEqual(body['tolerance'], 5.)
+            result = client.run(sdk.ArmJog('hand', sdk.Rad(-.2), speed=sdk.Rad(359 * math.pi / 180),
                                            acceleration=self.angle(sdk.Rad, 1000 * math.pi), tolerance=sdk.Deg(2)), timeout=2)
             self.assertEqual(result.phase, 'completed', result)
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['tolerance'], 2.)
         with sdk.DevClient('http://127.0.0.1:8080') as client:
             client.acquire('tolerance-test')
-            client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), .02, speed=sdk.Deg(360),
+            client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), .02, speed=sdk.Deg(359),
                               acceleration=sdk.Deg(100000), tolerance=sdk.Rad(math.pi / 90))
             self.assertAlmostEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 2.)
+
+    def test_global_tolerance_updates_direct_requests_and_rejects_invalid_settings(self):
+        original = sdk.get_default_tolerance()
+        self.addCleanup(sdk.set_default_tolerance, original)
+        endpoint = Endpoint()
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
+            with sdk.DevClient('http://127.0.0.1:8080') as client:
+                client.acquire('default-tolerance')
+                client.arm_action(sdk.ArmTargets(hand=sdk.Deg(0)), .02)
+                self.assertEqual(endpoint.calls[-1][1]['tolerance'], 5.)
+                sdk.set_default_tolerance(sdk.Rad(math.pi / 90))
+                client.arm_jog('hand', sdk.Deg(1))
+                self.assertAlmostEqual(endpoint.calls[-1][1]['tolerance'], 2.)
+                client.arm_action(sdk.ArmTargets(hand=sdk.Deg(0)), .02, tolerance=sdk.Deg(3))
+                self.assertEqual(endpoint.calls[-1][1]['tolerance'], 3.)
+                sdk.set_default_tolerance(sdk.Deg(0))
+                client.arm_jog('hand', sdk.Deg(1))
+                self.assertEqual(endpoint.calls[-1][1]['tolerance'], 0.)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', UserWarning)
+            for value, error in ((1., TypeError), (None, TypeError), (True, TypeError),
+                                 (sdk.Deg(-1), ValueError), (sdk.Rad(-1), ValueError),
+                                 (sdk.Rad(1e308), ValueError)):
+                with self.subTest(value=value):
+                    with self.assertRaises(error):
+                        sdk.set_default_tolerance(value)
+                    self.assertEqual(sdk.get_default_tolerance(), sdk.Deg(0))
+
+    def test_global_tolerance_is_captured_by_new_sync_and_async_actions(self):
+        original = sdk.get_default_tolerance()
+        self.addCleanup(sdk.set_default_tolerance, original)
+        earlier = sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(0)), .02)
+        sdk.set_default_tolerance(sdk.Deg(2))
+        with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+            result = client.run_sequence([
+                earlier,
+                sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
+                           tolerance=sdk.Deg(3)),
+            ], policy='completed_only', timeout=2)
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 5.)
+        self.assertEqual([body['tolerance'] for body in self.endpoint.bodies('arm/jog')], [2., 3.])
+
+        sdk.set_default_tolerance(sdk.Rad(math.pi / 45))
+        async def run_async():
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                return await client.run_sequence([
+                    sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(0)), .02,
+                                  speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                    sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                ], policy='completed_only', timeout=2)
+        result = asyncio.run(run_async())
+        self.assertEqual(result.phase, 'completed', result)
+        self.assertAlmostEqual(self.endpoint.bodies('arm/action')[-1]['tolerance'], 4.)
+        self.assertAlmostEqual(self.endpoint.bodies('arm/jog')[-1]['tolerance'], 4.)
 
     def test_invalid_arm_tolerance_is_rejected_before_any_request(self):
         with warnings.catch_warnings():
@@ -150,9 +221,9 @@ class ArmAngleTests(unittest.TestCase):
                 client.run_sequence([sdk.ArmJog('elbow', sdk.Deg(5)), object()], policy='completed_only')
             self.assertEqual(self.endpoint.calls, [])
             steps = [sdk.ArmAction(sdk.ArmTargets(base=sdk.Rad(math.pi / 6)), .02,
-                                   speed=sdk.Rad(2 * math.pi), acceleration=self.angle(sdk.Rad, 1000 * math.pi)),
-                     sdk.ArmJog('elbow', sdk.Deg(5), speed=sdk.Deg(360), acceleration=sdk.Deg(100000)),
-                     sdk.ArmJog('elbow', sdk.Rad(math.pi / 6), speed=sdk.Rad(2 * math.pi),
+                                   speed=sdk.Rad(359 * math.pi / 180), acceleration=self.angle(sdk.Rad, 1000 * math.pi)),
+                     sdk.ArmJog('elbow', sdk.Deg(5), speed=sdk.Deg(359), acceleration=sdk.Deg(100000)),
+                     sdk.ArmJog('elbow', sdk.Rad(math.pi / 6), speed=sdk.Rad(359 * math.pi / 180),
                                 acceleration=self.angle(sdk.Rad, 1000 * math.pi))]
             result = client.run_sequence(steps, policy='completed_only', timeout=3)
             self.assertEqual(result.phase, 'completed', result)
@@ -160,11 +231,11 @@ class ArmAngleTests(unittest.TestCase):
         async def run_async():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = await client.run(sdk.ArmJog('elbow', sdk.Rad(math.pi / 4),
-                    speed=sdk.Rad(2 * math.pi), acceleration=self.angle(sdk.Rad, 1000 * math.pi)), timeout=3)
+                    speed=sdk.Rad(359 * math.pi / 180), acceleration=self.angle(sdk.Rad, 1000 * math.pi)), timeout=3)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertAlmostEqual(result.operation.observed_position_deg.elbow, 80)
         asyncio.run(run_async())
-        self.assertAlmostEqual(self.endpoint.bodies('arm/jog')[-1]['speed'], 360.0)
+        self.assertAlmostEqual(self.endpoint.bodies('arm/jog')[-1]['speed'], 359.0)
 
     def test_managed_radians_match_synthetic_hardware_acknowledgements(self):
         transport = FakeTransport()
@@ -173,7 +244,7 @@ class ArmAngleTests(unittest.TestCase):
         control.start()
         self.addCleanup(control.close)
         endpoint = ControlEndpoint(control)
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 targets = sdk.ArmTargets(base=sdk.Rad(math.pi / 2), shoulder=sdk.Rad(0), elbow=sdk.Rad(0),
                                          wrist=sdk.Rad(0), hand=sdk.Rad(math.pi / 4))
@@ -202,16 +273,16 @@ class ArmAngleTests(unittest.TestCase):
             warnings.simplefilter('ignore', UserWarning)
             targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
                                      wrist=sdk.Deg(0), hand=sdk.Deg(10))
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = client.run_sequence([
                     sdk.ArmAction(targets, .02),
-                    sdk.ArmJog('hand', sdk.Deg(-5), speed=sdk.Deg(360), acceleration=sdk.Deg(100000),
+                    sdk.ArmJog('hand', sdk.Deg(-5), speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
                                tolerance=sdk.Deg(2)),
                 ], policy='completed_only', timeout=4)
             async def run_async():
                 async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
-                    return await client.run(sdk.ArmJog('hand', sdk.Deg(-1), speed=sdk.Deg(360),
+                    return await client.run(sdk.ArmJog('hand', sdk.Deg(-1), speed=sdk.Deg(359),
                                                        acceleration=sdk.Deg(100000)), timeout=3)
             async_result = asyncio.run(run_async())
         self.assertEqual(result.phase, 'completed', result)
@@ -220,7 +291,7 @@ class ArmAngleTests(unittest.TestCase):
         self.assertEqual(endpoint.bodies('arm/jog')[-2]['tolerance'], 2.)
         self.assertEqual(async_result.phase, 'completed', async_result)
         self.assertEqual(async_result.operation.observed_position_deg.hand, 4.)
-        self.assertEqual(endpoint.bodies('arm/jog')[-1]['tolerance'], 1.)
+        self.assertEqual(endpoint.bodies('arm/jog')[-1]['tolerance'], 5.)
 
         class UnverifiedEndpoint(ControlEndpoint):
             def open(self, request, timeout):
@@ -232,7 +303,7 @@ class ArmAngleTests(unittest.TestCase):
                 return response
 
         unverified = UnverifiedEndpoint(control)
-        with patch('lite3_dev_server._client.build_opener', return_value=unverified):
+        with patch('lite3.sdk._client.build_opener', return_value=unverified):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 outcome = client.run_sequence([
                     sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5)), .02),
@@ -268,7 +339,7 @@ class ArmAngleTests(unittest.TestCase):
                     warnings.simplefilter('ignore', UserWarning)
                     targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
                                              wrist=sdk.Deg(0), hand=sdk.Deg(10))
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                         result = client.run(sdk.ArmAction(targets, .02), timeout=2)
                 self.assertEqual(result.phase, 'unknown', result)
@@ -312,7 +383,7 @@ class ArmAngleTests(unittest.TestCase):
                                              wrist=sdk.Deg(0), hand=sdk.Deg(10))
                     action = (sdk.ArmAction(targets, .1) if action_type == 'action' else
                               sdk.ArmJog('hand', sdk.Deg(1), speed=sdk.Deg(10)))
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                         result = client.run(action, timeout=2)
                 self.assertEqual(result.phase, 'unknown', result)

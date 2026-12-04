@@ -5,7 +5,7 @@ import threading
 import time
 import unittest
 
-from src import lite3_dev_server as sdk
+import lite3.sdk as sdk
 
 
 class SlowCameraHandler(BaseHTTPRequestHandler):

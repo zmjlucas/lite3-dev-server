@@ -7,8 +7,8 @@ import time
 import unittest
 from unittest import mock
 
-from src.arm_motion import ArmMotionGateway
-from src.remote import arm_worker
+from lite3.server.arm.motion import ArmMotionGateway
+from lite3.server.arm import worker as arm_worker
 from tests.test_r5_full_control import FakeTransport, finish
 
 
@@ -53,10 +53,10 @@ def wait_for_sample(transport, timestamp):
 
 class SmoothTargetTests(unittest.TestCase):
     def setUp(self):
-        interval = mock.patch('src.arm_motion.VERIFY_INTERVAL', .005)
+        interval = mock.patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
-        interval = mock.patch('src.arm_motion.UPDATE_INTERVAL', .005)
+        interval = mock.patch('lite3.server.arm.motion.UPDATE_INTERVAL', .005)
         interval.start()
         self.addCleanup(interval.stop)
         self.clock = ManualClock()

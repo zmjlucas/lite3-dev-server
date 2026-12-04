@@ -2,18 +2,18 @@
 
 ## About
 
-Lite3 Dev Server connects a computer to a Lite3 robot, an R5 arm, and cameras. Your Python program sends requests to the service on the robot. The service sends commands to the devices and returns their state.
+Lite3 Dev Server provides high level API/SDK warping around hardware communications on the Lite3 robot. It unifies the control and camera interfaces into a single HTTP service. Your Python program sends requests to the service on the robot. The service then sends commands to the devices and returns their state.
 
 [![System overview showing the client computer, robot service, dog, arm, and cameras](assets/images/system-overview.png)](assets/images/system-overview.png)
 
-System overview[^docs/index/#system-model]. [View full size](assets/images/system-overview.png).
+Figure: System overview[^docs/index/#system-model]. [View full size](assets/images/system-overview.png).
 
 !!! warning "Use a trusted network"
     The service accepts requests without authentication. Connect it to a trusted network with no public internet access.
 
 ## How to install
 
-The client computer must have Python 3.8 or a newer version, Git, and OpenSSH. The robot host must have Python 3, Bash, and the dependencies for its devices. Connect the computer to the robot network before deployment.
+The client computer and robot host must have Python 3.8 or later. The client also needs Git and OpenSSH. The robot host needs Bash and the dependencies for its devices. Connect the computer to the robot's Wi-Fi before deployment.
 
 === "macOS / Linux"
 
@@ -25,13 +25,13 @@ The client computer must have Python 3.8 or a newer version, Git, and OpenSSH. T
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Install the service with `lite3-deploy`. Replace the account and addresses with the values for your robot:
+    Install the service with `lite3-deploy`:
 
     ```bash
-    lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1
+    lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1 --branch main
     ```
 
-    This command downloads the `main` branch and installs the service. It then starts the service again. It can show SSH and sudo password prompts. Use `--branch BRANCH` to select a different branch, or `--direct` for a direct SSH connection.
+    This command downloads the selected branch, installs the service, and starts it again. Use `--branch BRANCH` to select another branch, or `--direct` for a direct SSH connection.
 
 === "Windows"
 
@@ -43,61 +43,67 @@ The client computer must have Python 3.8 or a newer version, Git, and OpenSSH. T
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Use the launcher to install the service. Start it again after deployment:
+    Use the launcher to install the service from the installed package. Start it again after deployment:
 
     ```powershell
     lite3-launcher deploy ysc@192.168.1.103 --backend realsense --jump ysc@192.168.2.1
     lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
     ```
 
-These examples select the RealSense backend. The host must have the camera dependencies. For other camera options, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
+For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
+
+!!! note "Update a development build"
+    To replace an installed development build that has the same version, add `--force-reinstall` to the pip command. A release with a higher version can use the normal upgrade command.
 
 ## Set up an SSH tunnel
 
-A USB phone hotspot can change the route to the robot network. A jump host can send the SSH connection through the robot network. The tunnel gives your program a local address for the service.
+If you are using USB phone Hotspot, it will change the route to the robot network. Follow the instructions below to setup an SSH tunnel.
 
 [![Direct HTTP access and an SSH tunnel through a jump host](assets/images/ssh-connection-paths.png)](assets/images/ssh-connection-paths.png)
 
-Direct HTTP and SSH tunnel connections[^docs/index/#ssh-model]. [View full size](assets/images/ssh-connection-paths.png).
+Figure: Direct HTTP and SSH tunnel connections[^docs/index/#ssh-model]. [View full size](assets/images/ssh-connection-paths.png).
 
-For an installed service, run this command in a terminal:
+After installing the service, run this command and keep your terminal open:
 
 ```bash
 lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 --existing-only --url-only --local-port 18080
 ```
 
-Use the URL printed by the command in your Python program. With the default ports, it is `http://127.0.0.1:18080`. Keep the terminal open while your program uses the tunnel. Use **Ctrl+C** to close it.
+Replace `192.168.1.103:8080` with the SSH endpoint it provides. By default, it is `127.0.0.1:18080`. That is to say, write `AsyncManagedClient("http://127.0.0.1:18080")` instead of `AsyncManagedClient("http://192.168.1.103:8080")`.
 
 !!! note "Addresses"
     The IP addresses above are examples. Use your robot's SSH account, host address, and gateway address. On macOS, the launcher can also select a route automatically when `--jump` is omitted.
 
 ## First example
 
-This example sends five initial arm targets, moves the elbow, and reads feedback. Read [Before hardware motion](arm.md#before-hardware-motion) first. Replace each `None` with an angle in degrees. Make sure the angles are safe for your arm and work area.
+This example sends five initial arm targets, moves the elbow, and reads feedback. Read [Before hardware motion](arm.md#before-hardware-motion) first.
 
-!!! warning "The first command can move the arm"
-    Controller feedback and command coordinates can be different. Use target values that are safe for your arm. Make sure a physical stop works without the service.
-
-Save this as `first_arm_move.py`:
+!!! warning "This will move the arm"
+    Use target values that are safe for your arm. Make sure a physical stop works without the service.
 
 ```python
 import asyncio
-from lite3_dev_server import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg
+from lite3.sdk import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg
 
-angles = {"base": None, "shoulder": None, "elbow": None, "wrist": None, "hand": None}
-elbow_delta = None  # Enter a safe change in degrees.
+targets = ArmTargets(
+    base = Deg(0),
+    shoulder = Deg(0),
+    elbow = Deg(0),
+    wrist = Deg(0),
+    hand = Deg(0),
+)
+elbow_delta = Deg(0)  # Enter a safe change.
 
 async def main():
-    if any(value is None for value in angles.values()) or elbow_delta is None:
-        raise SystemExit("Enter five safe target angles and an elbow change.")
-    targets = ArmTargets(**{name: Deg(value) for name, value in angles.items()})
     async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
         result = await robot.run(ArmAction(targets, duration=2))
         if result.phase != "completed":
             raise RuntimeError((result.phase, result.reason, result.cleanup_error))
-        result = await robot.run(ArmJog("elbow", Deg(elbow_delta), speed=Deg(1)))
+        
+        result = await robot.run(ArmJog("elbow", elbow_delta, speed=Deg(1)))
         if result.phase != "completed":
             raise RuntimeError((result.phase, result.reason, result.cleanup_error))
+        
         state = await robot.get_arm_state()
         print("Observed:", state.observed)
         if state.observed:
@@ -108,7 +114,7 @@ async def main():
 asyncio.run(main())
 ```
 
-Run `python first_arm_move.py`. If `observed` is true, the output includes the controller-reported elbow angle. See [Read the result](arm.md#read-the-result) if the action does not complete.
+If `observed` is true, the output includes the controller-reported elbow angle. See [Read the result](arm.md#read-the-result) if the action does not complete.
 
 [^docs/index/#system-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
 [^docs/index/#ssh-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.

@@ -11,15 +11,44 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from lite3_dev_server import api, _records, _wire
+import lite3.sdk as sdk
+from lite3.sdk import api, _records
+from lite3.protocol import wire as _wire
 from tests.test_dev_client import Endpoint, HttpResponse, arm_operation, control_status
 from tests.test_control import TestClock, DatagramSink, hardware_service, prepare_dog
-from src.control import ControlService
-from src.camera import CaptureController
+from lite3.server.control.service import ControlService
+from lite3.server.camera.controller import CaptureController
 
 
 class ProtocolRecordTests(unittest.TestCase):
+    def test_sdk_accepts_numeric_translation_speeds_and_rejects_invalid_inputs(self):
+        self.assertEqual(sdk.validate_dog_action('forward', speed=1.0).vx, 1.0)
+        self.assertEqual(sdk.validate_dog_action('backward', speed=.75).vx, -.75)
+        self.assertEqual(sdk.validate_dog_action('forward').vx, .1)
+        self.assertEqual(sdk.validate_dog_action('forward', speed=0.0).vx, 0.0)
+        for speed in (-.01, 1.01, float('nan'), float('inf'), True):
+            with self.subTest(speed=speed), self.assertRaises(ValueError):
+                sdk.DogAction('forward', speed=speed)
+        sdk.validate_velocity(vx=-1.0)
+        sdk.validate_velocity(vx=1.0)
+        with self.assertRaises(ValueError):
+            sdk.validate_velocity(vx=1.01)
+
+    def test_server_speed_capabilities_match_sdk_translation_validation(self):
+        service = ControlService(dog_host='127.0.0.1')
+        self.addCleanup(service.close)
+        status = _records.from_wire(api.ControlStatus, _records.control_status(service.status()))
+        capabilities = status.dog.capabilities
+        self.assertEqual(sdk.validate_dog_action('forward').vx, .1)
+        self.assertEqual(capabilities.actions.forward.max_speed, 1.)
+        self.assertEqual(sdk.validate_dog_action('backward', speed=.75, capabilities=capabilities,
+                                                 limits=status.dog.limits).vx, -.75)
+        self.assertEqual(sdk.validate_dog_action('forward', speed=1., capabilities=capabilities,
+                                                 limits=status.dog.limits).vx, 1.)
+        tighter = api.VelocityLimits(vx=.05, vy=.1, yaw=.3, ttl=.5)
+        with self.assertRaises(ValueError):
+            sdk.validate_dog_action('forward', capabilities=capabilities, limits=tighter)
+
     def test_record_definitions_match_wire_and_public_fields(self):
         definition_for = getattr(_records, 'record_definition', None)
         self.assertTrue(callable(definition_for), 'record definitions must describe validated public records')
@@ -165,7 +194,7 @@ class ProtocolRecordTests(unittest.TestCase):
     def test_arm_operation_lookup_rejects_a_different_operation_id(self):
         endpoint = Endpoint()
         endpoint.response = arm_operation()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             with self.assertRaises(sdk.DevClientError):
                 client.arm_operation('unrelated')
@@ -174,7 +203,7 @@ class ProtocolRecordTests(unittest.TestCase):
         endpoint = Endpoint()
         started, release = threading.Event(), threading.Event()
         errors = []
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             client.acquire()
             original = endpoint.open
@@ -244,7 +273,7 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_direct_default_jog_sends_one_degree_per_second(self):
         endpoint = Endpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             client.acquire()
             client.arm_jog('elbow', sdk.Deg(1))
@@ -259,7 +288,7 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_invalid_jog_preserves_lease_and_next_sequence(self):
         endpoint = Endpoint()
-        with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             client.acquire()
             with self.assertRaises(ValueError):
@@ -272,7 +301,7 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_low_level_request_types_are_no_longer_public(self):
         for name in ('AcquireRequest', 'LeaseRequest', 'MotionRequest', 'StopRequest', 'ResetRequest',
-                     'VelocityRequest', 'DogActionRequest', 'SetSpeedRequest', 'DogActionStatusRequest',
+                     'VelocityRequest', 'DogActionRequest', 'DogActionStatusRequest',
                      'ArmJogRequest', 'ArmOperationRequest', 'ArmActionRequest'):
             with self.subTest(name=name):
                 self.assertFalse(hasattr(sdk, name))
@@ -283,7 +312,7 @@ class ProtocolRecordTests(unittest.TestCase):
         for action in fixture['dog_actions']:
             with self.subTest(name=action['name']):
                 endpoint = Endpoint()
-                with patch('lite3_dev_server._client.build_opener', return_value=endpoint):
+                with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     client = sdk.DevClient('http://127.0.0.1:8080')
                     client.acquire()
                     client.dog_action(action['name'], duration=action['duration'])
@@ -294,7 +323,7 @@ class ProtocolRecordTests(unittest.TestCase):
                 clock = TestClock()
                 service = hardware_service(clock)
                 try:
-                    with patch('src.control.socket.socket', return_value=DatagramSink()):
+                    with patch('lite3.server.control.service.socket.socket', return_value=DatagramSink()):
                         lease = service.dispatch('control/acquire', {'owner': 'contract-test'})['lease']
                         prepare_dog(service, clock, lease)
                         status = service.dispatch('dog/action', dict(action['wire'], lease=lease, seq=2))

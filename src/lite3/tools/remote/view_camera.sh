@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Arguments: Python shared-start source, port, dev server options.
+set -e
+helper=$1
+port=$2
+shift 2
+server="$HOME/lite3-dev-server"
+python3 -c "$helper" "$server" "$port" "$@"
+# Only this idle SSH command belongs to the client. The shared server is detached.
+exec sleep infinity

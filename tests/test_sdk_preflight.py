@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-import control
+import lite3.sdk as sdk
+from lite3.server.control import service as control
 from test_dev_client import HttpResponse
 from tests.test_control import TestClock
 
@@ -34,7 +34,7 @@ class GuardedClientTests(unittest.TestCase):
         self.service = control.ControlService(environment='dev', dog_host='127.0.0.1', clock=self.clock)
         self.addCleanup(self.service.close)
         self.endpoint = ServiceEndpoint(self.service)
-        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
 

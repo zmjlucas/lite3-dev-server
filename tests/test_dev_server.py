@@ -1,19 +1,22 @@
 """Exercise the dev API through the real HTTP parser without hardware."""
 import json
+from email.parser import BytesParser
+from io import BytesIO
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from src import control
-from src.application import ControlApplication
-from src.arm_gateway import ArmGateway
-from src.arm_motion import ArmMotionGateway
-from src.camera import LatestFrame
-from src.http_server import CameraRequestHandler
-from src.lite3_dev_server._build_info import UNKNOWN_BUILD
-from src.remote.arm_worker import observed_state
+from lite3.server.control import service as control
+from lite3.server.control.application import ControlApplication
+from lite3.server.arm.gateway import ArmGateway
+from lite3.server.arm.motion import ArmMotionGateway
+from lite3.server.camera.sessions import LatestFrame
+from lite3.server.http.server import CameraRequestHandler
+from lite3.provenance import UNKNOWN_BUILD
+from lite3.server.arm.worker import observed_state
 from fixtures.http_connection import MemoryConnection
 from tests.test_control import TestClock
+from tests.test_r5_full_control import FakeTransport, finish
 
 
 class DevHttpTests(unittest.TestCase):
@@ -73,6 +76,25 @@ class DevHttpTests(unittest.TestCase):
         status, body = self.post('dog/set-autonomous', b'{"lease":"expired","seq":1,"enabled":true}')
         self.assertEqual((status, body['code']), (409, 'conflict'))
 
+    def test_sdk_reads_live_server_protocol_and_speed_capabilities(self):
+        from lite3.sdk import DevClient
+
+        def respond(request, timeout):
+            raw = b'GET /api/status HTTP/1.1\r\nHost: localhost:8080\r\n\r\n'
+            conn = MemoryConnection(raw)
+            host = SimpleNamespace(frames=LatestFrame('none'), application=ControlApplication(self.control),
+                                   build_info=UNKNOWN_BUILD)
+            CameraRequestHandler(conn, ('127.0.0.1', 1), host)
+            head, payload = bytes(conn.output).split(b'\r\n\r\n', 1)
+            response = BytesIO(payload)
+            response.headers = BytesParser().parsebytes(head.split(b'\r\n', 1)[1] + b'\r\n\r\n')
+            return response
+
+        with patch('lite3.sdk._client.build_opener', return_value=SimpleNamespace(open=respond)):
+            status = DevClient('http://127.0.0.1:8080').status()
+        self.assertEqual(status.dog.capabilities.actions.forward.max_speed, 1.0)
+        self.assertEqual(status.dog.limits.vx, 1.0)
+
     def test_browser_entry_points_serve_one_observation_console(self):
         home_status, home = self.get('/')
         console_status, console = self.get('/control')
@@ -101,6 +123,34 @@ class DevHttpTests(unittest.TestCase):
         self.assertEqual(cached['position_deg'], values)
         self.assertTrue(cached['fresh'])
         self.assertFalse(app.snapshot()['lease_active'])
+
+    def test_arm_speed_endpoints_are_rejected_over_http_before_writes(self):
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        service = control.ControlService(arm_gateway=gateway, dog_enabled=False)
+        self.addCleanup(service.close)
+        app = ControlApplication(service, gateway)
+        status, acquired = self.post('control/acquire', b'{"owner":"speed-test"}', application=app)
+        self.assertEqual(status, 200)
+        lease = acquired['lease']
+        for speed in (0, 360):
+            for action, values in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0), 'duration': .01}),
+                                   ('arm/jog', {'joint': 'b', 'delta': 0})):
+                with self.subTest(speed=speed, action=action):
+                    body = json.dumps(dict(values, speed=speed, lease=lease, seq=1)).encode()
+                    status, response = self.post(action, body, application=app)
+                    self.assertEqual(status, 400)
+                    self.assertEqual(response['code'], 'invalid_request')
+                    self.assertEqual(transport.targets, [])
+        body = json.dumps({'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0),
+                           'duration': .01}).encode()
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
+            status, response = self.post('arm/action', body, application=app)
+            self.assertEqual(status, 200)
+            operation = response['arm']['hardware_operation']
+            self.assertEqual(finish(gateway, operation)['phase'], 'completed')
+        self.assertTrue(transport.targets)
+        self.assertTrue(all(0 < speed < 360 for _, speed, _ in transport.targets))
 
 
 if __name__ == '__main__':

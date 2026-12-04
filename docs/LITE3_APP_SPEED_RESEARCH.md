@@ -2,7 +2,7 @@
 
 调查日期：2026-11-30。本文记录实现前对公开厂商资料和基线代码的调查，调查过程未连接机器人或下发运动指令。
 
-后续用户已确认采用 `SetSpeed("low" | "medium" | "high")`，并要求前进/后退统一使用档位。当前实现通过平地步态与手动摇杆轴控制定时平移，标称最大速度采用 0.5 / 1.3 / 2.5 m/s；原始导航速度接口保留自身限值。实现契约和验证边界见 [开发服务器文档](DEV_SERVER.md#predefined-dog-actions)。下文的代码行为与建议保留为实现前的调查记录。
+SDK 0.9.0 uses a numeric translation speed from 0 to 1 m/s and defaults to 0.1 m/s. Raw `vx` accepts −1 to 1 m/s. See the [current action contract](DEV_SERVER.md#predefined-dog-actions) for migration and hardware validation. The research below records earlier code behavior and recommendations.
 
 ## 已确认的三档速度
 
@@ -54,11 +54,11 @@
 
 | 位置 | 当前行为 |
 | --- | --- |
-| [服务端 `control.py`](../src/control.py)，第 43–48、431、452 行 | `vx` ±0.2 m/s、`vy` ±0.1 m/s、`yaw` ±0.3 rad/s；动作和原始速度请求均受限 |
-| [SDK `validation.py`](../src/lite3_dev_server/validation.py)，第 12、45–52 行 | SDK 保留同样的本地上限，并取本地上限与服务端声明值中的较小值 |
-| [起立后的准备流程](../src/control.py)，第 615–627 行 | 固定发送移动模式、低速步态 `0x21010300`、自主模式 |
-| [反馈就绪判断](../src/dog_state.py)，第 187–206 行 | 定时动作所需的运动就绪状态要求 `gait_state == 0`，对应平地低速步态 |
-| [控制页面](https://github.com/zmjlucas/lite3-dev-server/blob/7d060a5d7e9f76b5cfe80b18be334d43bbe88528/src/web/control.html)，第 104、415 行 | 平移动作输入框另有 0.2 m/s 上限 |
+| 服务端 `control.py`，第 43–48、431、452 行 | `vx` ±0.2 m/s、`vy` ±0.1 m/s、`yaw` ±0.3 rad/s；动作和原始速度请求均受限 |
+| SDK `validation.py`，第 12、45–52 行 | SDK 保留同样的本地上限，并取本地上限与服务端声明值中的较小值 |
+| 起立后的准备流程，第 615–627 行 | 固定发送移动模式、低速步态 `0x21010300`、自主模式 |
+| 反馈就绪判断，第 187–206 行 | 定时动作所需的运动就绪状态要求 `gait_state == 0`，对应平地低速步态 |
+| 控制页面，第 104、415 行 | 平移动作输入框另有 0.2 m/s 上限 |
 
 三项速度上限均为上述官方导航接口范围的 20%；当前前后速度上限相当于手册慢档最大速度的 40%。Git 历史显示这组服务端限值由 `3fad885`（2026-11-27，首次加入开发服务器控制功能）引入，提交中的 `docs/DEV_SERVER.md` 将其列为 Server limit。
 
@@ -70,7 +70,7 @@
 | 相同调用，`speed=0.21` 或 `0.5` | 拒绝，允许上限 0.2 |
 | `validate_velocity(vx=0.5, limits={'vx':1.0, 'vy':0.5, 'yaw':1.5, 'ttl':0.5})` | 仍被 SDK 的 ±0.2 本地上限拒绝 |
 
-因此后续提高上限需要同步检查服务端、SDK 校验和页面输入约束。当前[状态解码](../src/dog_state.py)第 27–53 行校验了速度遥测的数值有效性，但返回结果仅保留基本状态、步态、运动状态和平衡标志；HTTP 状态中的命令速度不能用作实测速度证据。
+因此后续提高上限需要同步检查服务端、SDK 校验和页面输入约束。当前状态解码第 27–53 行校验了速度遥测的数值有效性，但返回结果仅保留基本状态、步态、运动状态和平衡标志；HTTP 状态中的命令速度不能用作实测速度证据。
 
 ## 对调整速度上限的含义
 

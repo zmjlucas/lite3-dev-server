@@ -1,0 +1,182 @@
+"""Opt-in, bounded action execution over the HTTP transport.
+
+Single actions use a private lease. Multi-step sequences retain one lease and
+schedule adjacent dog actions together. Uncertain results end execution.
+Software completion retains evidence about unverified physical stopping.
+"""
+import asyncio
+from contextvars import copy_context
+from dataclasses import replace
+import threading
+import time
+from types import TracebackType
+from typing import Callable, Literal, Optional, Sequence, Type, TypeVar
+
+from ._async_utils import drain
+from .._camera import CameraClient
+from .._client import DevClient
+from ._managed_camera import ManagedCamera
+from ._managed_execution import _Execution as _Execution
+from ._managed_lease import _Lease as _Lease
+from ._managed_step import _Step as _Step
+from ._managed_types import (
+    ActionResult as ActionResult, ArmAction as ArmAction, ArmJog as ArmJog,
+    DogAction as DogAction, DogPosture as DogPosture, LeasePolicy as LeasePolicy,
+    ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
+    SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
+    _Abort as _Abort, _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
+    _SetAutonomous as _SetAutonomous, _TERMINAL as _TERMINAL,
+    _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
+    _number as _number, _validate as _validate,
+)
+from ._observations import ManagedObservations
+
+_Response = TypeVar('_Response')
+
+
+class ManagedClient(ManagedCamera, ManagedObservations):
+    """Run explicitly requested actions with bounded preparation, renewal and cleanup.
+
+    `run_sequence` requires policy='completed_only' and retains one lease.
+    lease_policy='fail' rejects another owner; 'wait' waits within the call deadline.
+    cancel() signals the current call, and close() waits for its scoped cleanup.
+    Use one active call per client. A new explicit call can start a new execution;
+    an interrupted call never resumes itself.
+    """
+
+    def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
+                 request_timeout: float = 0.5, poll_interval: float = 0.05,
+                 heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail') -> None:
+        if (not isinstance(owner, str) or not owner.strip() or len(owner) > 80 or
+                any(ord(char) < 32 for char in owner)):
+            raise ValueError('owner must be a short nonempty label')
+        _number(request_timeout, 'request_timeout', 1.0)
+        _number(poll_interval, 'poll_interval', 0.5)
+        _number(heartbeat_interval, 'heartbeat_interval', 0.5)
+        if lease_policy not in ('fail', 'wait'):
+            raise ValueError('lease_policy must be fail or wait')
+        self._client = DevClient(url, timeout=request_timeout)
+        # Serial observations can take longer than the motion heartbeat budget.
+        # A separate observer cannot alter the action client's ownership state.
+        self._observer = DevClient(url, timeout=5.0)
+        self._camera = CameraClient(url)
+        self._owner = owner
+        self._request_timeout = request_timeout
+        self._poll_interval = poll_interval
+        self._heartbeat_interval = heartbeat_interval
+        self._lease_policy = lease_policy
+        self._condition = threading.Condition()
+        self._active: Optional[_Execution] = None
+        self._camera_active = 0
+        self._observations_active = 0
+        self._closed = False
+
+    async def _observe(self, operation: Callable[[], _Response]) -> _Response:
+        loop = asyncio.get_running_loop()
+        with self._condition:
+            if self._closed:
+                raise RuntimeError('Managed client is closed')
+            self._observations_active += 1
+
+        def finished() -> None:
+            with self._condition:
+                self._observations_active -= 1
+                self._condition.notify_all()
+
+        def read() -> _Response:
+            try:
+                return operation()
+            finally:
+                finished()
+
+        try:
+            context = copy_context()
+            pending = loop.run_in_executor(None, context.run, read)
+        except BaseException:
+            finished()
+            raise
+        try:
+            return await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            await drain(pending)
+            raise
+
+    def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
+        """Prepare, submit once and await one action; timeout includes preparation."""
+        result = self.run_sequence((action,), policy='completed_only', timeout=timeout)
+        if result._single_result is not None:
+            return result._single_result
+        if result.results:
+            return result.results[-1]
+        return ActionResult(result.phase, reason=result.reason)
+
+    def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('standUp'), timeout=timeout)
+
+    def stand_up_if_not(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('standUpIfNot'), timeout=timeout)
+
+    def lie_down(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('lieDown'), timeout=timeout)
+
+    def lie_down_if_not(self, *, timeout: float = 30.0) -> ActionResult:
+        return self.run(DogPosture('lieDownIfNot'), timeout=timeout)
+
+    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
+                     timeout: float = 60.0) -> SequenceResult:
+        """Validate every step first; advance only after confirmed completed results."""
+        return self._reserve(actions, policy, timeout).run()
+
+    def _reserve(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
+                 timeout: float) -> _Execution:
+        """Reserve before scheduling, so cancellation also covers a queued worker."""
+        if policy != 'completed_only':
+            raise ValueError('policy must be completed_only')
+        _number(timeout, 'timeout')
+        steps = tuple(actions)
+        if not steps:
+            raise ValueError('actions must contain at least one step')
+        for action in steps:
+            _validate(action)
+        steps = tuple(replace(action, targets=dict(action.targets)) if isinstance(action, ArmAction) else action
+                      for action in steps)
+        for action in steps:
+            _validate(action)
+        with self._condition:
+            if self._closed or self._active is not None:
+                raise RuntimeError('Managed client is closed or already executing')
+            execution = _Execution(self, steps, timeout, time.monotonic)
+            self._active = execution
+        return execution
+
+    def _end(self, execution: _Execution) -> None:
+        with self._condition:
+            if self._active is execution:
+                self._active = None
+                self._condition.notify_all()
+
+    def cancel(self) -> None:
+        """Request cancellation of the current call; cleanup uses only its lease."""
+        with self._condition:
+            if self._active is not None:
+                self._active.cancel()
+
+    def close(self) -> None:
+        """Cancel active motion and wait for cleanup, camera and observation requests."""
+        with self._condition:
+            self._closed = True
+            if self._active is not None:
+                self._active.cancel()
+            while self._active is not None or self._camera_active or self._observations_active:
+                self._condition.wait()
+
+    def __enter__(self) -> 'ManagedClient':
+        with self._condition:
+            if self._closed:
+                raise RuntimeError('Managed client is closed')
+        return self
+
+    def __exit__(self, exception_type: Optional[Type[BaseException]],
+                 exception: Optional[BaseException], traceback: Optional[TracebackType]) -> Literal[False]:
+        self.close()
+        return False

@@ -9,10 +9,10 @@ from unittest.mock import patch
 import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from lite3_dev_server import _wire
-from src.control import ControlService
-from src.application import ControlApplication
+import lite3.sdk as sdk
+from lite3.protocol import wire as _wire
+from lite3.server.control.service import ControlService
+from lite3.server.control.application import ControlApplication
 from tests.test_continuous_managed import ControlEndpoint
 from tests.test_r5_full_control import initialized_gateway
 
@@ -20,15 +20,15 @@ from tests.test_r5_full_control import initialized_gateway
 class PublicDataclassTests(unittest.TestCase):
     def setUp(self):
         self.gateway, self.transport = initialized_gateway()
-        for patcher in (patch('src.arm_motion.VERIFY_INTERVAL', .001),
-                        patch('src.arm_motion.UPDATE_INTERVAL', .005)):
+        for patcher in (patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001),
+                        patch('lite3.server.arm.motion.UPDATE_INTERVAL', .005)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.control = ControlService(environment='dev', dog_enabled=False, arm_gateway=self.gateway)
         self.control.start()
         self.addCleanup(self.control.close)
         self.endpoint = ControlEndpoint(ControlApplication(self.control, self.gateway))
-        patcher = patch('lite3_dev_server._client.build_opener', return_value=self.endpoint)
+        patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
         warning_context = warnings.catch_warnings()
@@ -42,10 +42,10 @@ class PublicDataclassTests(unittest.TestCase):
             self.assertTrue(is_dataclass(acquired))
             self.assertIsNone(acquired.status.arm.position_deg)
             status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)), .02,
-                                       speed=sdk.Deg(360), acceleration=sdk.Deg(100000))
+                                       speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
             self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
             client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
-            status = client.arm_jog('elbow', sdk.Deg(2), speed=sdk.Deg(360), acceleration=sdk.Deg(100000))
+            status = client.arm_jog('elbow', sdk.Deg(2), speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
             client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
             observed = client.arm_state()
@@ -68,7 +68,7 @@ class PublicDataclassTests(unittest.TestCase):
         async def exercise():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
                 result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)), .02,
-                                                        speed=sdk.Deg(360), acceleration=sdk.Deg(100000)), timeout=2)
+                                                        speed=sdk.Deg(359), acceleration=sdk.Deg(100000)), timeout=2)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertTrue(is_dataclass(result.status))
                 self.assertEqual(result.operation.target_position_deg.shoulder, 5)
@@ -142,11 +142,11 @@ class PublicDataclassTests(unittest.TestCase):
             inspect(client.arm_action(sdk.ArmTargets(base=sdk.Deg(3), hand=sdk.Deg(4)), .02))
 
     def test_public_submodules_expose_the_same_contract(self):
-        from lite3_dev_server.api import ArmTargets
-        from lite3_dev_server.client import DevClient
-        from lite3_dev_server.managed import ArmAction, ArmJog, ManagedClient
-        from lite3_dev_server.async_managed import AsyncManagedClient
-        from lite3_dev_server.camera import CameraClient
+        from lite3.sdk.api import ArmTargets
+        from lite3.sdk.client import DevClient
+        from lite3.sdk.managed import ArmAction, ArmJog, ManagedClient
+        from lite3.sdk.managed.async_client import AsyncManagedClient
+        from lite3.sdk.camera import CameraClient
         self.assertIs(ArmTargets, sdk.ArmTargets)
         self.assertIs(DevClient, sdk.DevClient)
         self.assertIs(ArmAction, sdk.ArmAction)

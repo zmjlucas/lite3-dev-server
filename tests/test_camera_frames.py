@@ -12,13 +12,13 @@ from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-import lite3_dev_server as sdk
-from src.camera import CaptureController
-from src.control import ControlService
-from src.http_server import CameraHttpServer, CameraRequestHandler
-from src.server import parse_args
-from src import wide_angle
-from src.build_info import server_build_info
+import lite3.sdk as sdk
+from lite3.server.camera.controller import CaptureController
+from lite3.server.control.service import ControlService
+from lite3.server.http.server import CameraHttpServer, CameraRequestHandler
+from lite3.server.main import parse_args
+from lite3.server.camera import wide_angle
+from lite3.bundle import server_build_info
 
 
 SOURCES = [
@@ -36,7 +36,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         cls.build_info = server_build_info(Path(__file__).resolve().parents[1] / 'src')
 
     def setUp(self):
-        build_info = patch('src.http_server.server_build_info', return_value=self.build_info)
+        build_info = patch('lite3.server.http.server.server_build_info', return_value=self.build_info)
         build_info.start()
         self.addCleanup(build_info.stop)
         probe = patch.object(wide_angle, 'probe', return_value=None)

@@ -2,7 +2,8 @@
 import unittest
 from unittest.mock import patch
 
-from src import control, dog_state
+from lite3.server.control import service as control
+from lite3.server.dog import state as dog_state
 from tests.dog_hardware_fixture import captured_startup
 from test_control import TestClock, DatagramSink
 from test_dog_state import legacy_state_packet
