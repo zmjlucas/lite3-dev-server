@@ -21,7 +21,6 @@ from .records import ArmReconnectResponse as ArmReconnectResponse
 from .records import Velocity as Velocity
 from .records import EulerAngles as EulerAngles
 from .records import VelocityLimits as VelocityLimits
-from .records import SpeedLevels as SpeedLevels
 from .records import DogFeedback as DogFeedback
 from .records import DogActionStatus as DogActionStatus
 from .records import DogSequenceActionStatus as DogSequenceActionStatus
@@ -37,7 +36,6 @@ from .records import DogActionName as DogActionName
 from .records import DogPhase as DogPhase
 from .records import DogPostureName as DogPostureName
 from .records import Posture as Posture
-from .records import SpeedLevel as SpeedLevel
 from .records import VelocityAxis as VelocityAxis
 from .records import VelocityLimit as VelocityLimit
 from .records import CameraSource as CameraSource

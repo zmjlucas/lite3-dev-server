@@ -7,7 +7,7 @@ from . import _managed
 from .._conversion import _action_result, _call, _sequence_result
 from ._public_observations import _Observations
 from .._public_types import (ActionResult, CameraFrame, DogPosture, LeasePolicy, ManagedAction,
-                             SequencePolicy, SequenceResult, SetSpeed, _wire_action)
+                             SequencePolicy, SequenceResult, _wire_action)
 from .._records import from_wire
 
 
@@ -34,9 +34,6 @@ class ManagedClient(_Observations):
 
     def camera_sources(self) -> api.CameraSourceCatalog:
         return from_wire(api.CameraSourceCatalog, _call(self._managed.camera_sources))
-
-    def set_speed(self, level: api.SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
-        return self.run(SetSpeed(level), timeout=timeout)
 
     def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
         return self.run(DogPosture('standUp'), timeout=timeout)

@@ -1,7 +1,7 @@
 """Typed observation methods shared by the managed clients."""
 from typing import Callable, TypeVar
 
-from lite3.protocol.wire import ArmOperation, ArmState, ArmStatus, ControlStatus, DogActionStatus, DogStatus, SpeedLevel
+from lite3.protocol.wire import ArmOperation, ArmState, ArmStatus, ControlStatus, DogActionStatus, DogStatus
 from .._client import DevClient
 
 
@@ -23,10 +23,6 @@ class ManagedObservations:
     async def get_dog_status(self) -> DogStatus:
         """Read the dog status and its feedback from a service snapshot."""
         return (await self.get_status())['dog']
-
-    async def get_speed(self) -> SpeedLevel:
-        """Return the selected dog speed level."""
-        return (await self.get_dog_status())['speed_level']
 
     async def get_arm_status(self) -> ArmStatus:
         """Read arm metadata, targets and cached feedback from a service snapshot."""

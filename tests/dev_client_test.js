@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const Lite3DevClient = require('../src/lite3/server/http/web/dev_client.js');
 
-function reply(body, status = 200, protocol = '4') {
+function reply(body, status = 200, protocol = '5') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
@@ -38,29 +38,17 @@ async function main() {
   await client.arm_action('owned', 9, {targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
   assert.equal(calls.at(-1).url, '/api/arm/action');
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
-  for (const [level, args] of [['low', []], ['medium', ['medium']], ['high', ['high']]]) {
-    await client.set_speed('owned', 9, ...args);
-    assert.equal(calls.at(-1).url, '/api/dog/set-speed');
-    assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, level});
-  }
-  assert.equal(client.setSpeed, undefined);
   assert.equal(globalThis.Lite3DevClient, Lite3DevClient);
   assert.equal(globalThis.lite3DevClient, undefined);
   for (const name of ['forward', 'backward', 'turn_left', 'turn_right']) {
     const values = {name, duration: 1};
-    if (name.startsWith('turn_')) values.speed = .2;
+    values.speed = name.startsWith('turn_') ? .2 : .75;
     await client.dog_action('owned', 10, values);
     assert.equal(calls.at(-1).url, '/api/dog/action');
     assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 10, ...values});
   }
-  const before_invalid = calls.length;
-  for (const level of [0.5, null, 'LOW', 'fast']) {
-    await assert.rejects(async () => client.set_speed('owned', 11, level), /level/i);
-  }
-  for (const name of ['forward', 'backward']) {
-    await assert.rejects(async () => client.dog_action('owned', 11, {name, speed: .1, duration: 1}), /speed/i);
-  }
-  assert.equal(calls.length, before_invalid, 'invalid gear and numeric translation fail before fetch');
+  await client.dog_action('owned', 11, {name: 'forward', duration: 1});
+  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 11, name: 'forward', duration: 1});
   await client.stop(null, {keepalive: true});
   assert.equal(calls.at(-1).url, '/api/dog/stop');
   assert.deepEqual(calls.at(-1).body, {});
@@ -80,7 +68,7 @@ async function main() {
 
   const current = new Lite3DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
-  for (const protocol of [null, '1', '2', '3', '4, 4', '', ' 4', '4 ']) {
+  for (const protocol of [null, '1', '2', '3', '4', '5, 5', '', ' 5', '5 ']) {
     const incompatible = new Lite3DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }

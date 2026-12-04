@@ -40,7 +40,7 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
     parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=15. if root else argparse.SUPPRESS,
                         help='per-stage wait limit in seconds (default: 15)')
     parser.add_argument('--execute', action='store_true', default=False if root else argparse.SUPPRESS,
-                        help='explicitly authorize motion, gear selection or reset')
+                        help='explicitly authorize motion or reset')
 
 
 _JOINTS = {'base': 'b', 'shoulder': 's', 'elbow': 'e', 'wrist': 'w', 'hand': 'h'}
@@ -78,19 +78,17 @@ def _parser() -> argparse.ArgumentParser:
         parent = commands.add_parser(group, allow_abbrev=False, help=help_text)
         _common(parent)
         children = parent.add_subparsers(required=True)
-        names = _DOG_ACTIONS + ('set-speed', 'stop') if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
+        names = _DOG_ACTIONS + ('stop',) if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
         for name in names:
             child = children.add_parser(name, allow_abbrev=False)
             _common(child)
             child.set_defaults(command=group + '.' + name)
             if group == 'dog' and name in _DOG_ACTIONS:
-                child.set_defaults(speed=None)
                 if name.startswith('turn_'):
-                    child.add_argument('--speed', type=float, required=True, help='positive rad/s, at most 0.3')
+                    child.add_argument('--speed', type=float, default=.2, help='0 to 0.3 rad/s (default: 0.2)')
+                else:
+                    child.add_argument('--speed', type=float, default=.1, help='0 to 1 m/s (default: 0.1)')
                 child.add_argument('--duration', type=float, required=True, help='seconds, at most 10')
-            if group == 'dog' and name == 'set-speed':
-                child.add_argument('--level', choices=('low', 'medium', 'high'), default='low',
-                                   help='forward/backward m/s: low 0.1, medium 0.15, high 0.2 (default: low)')
             if group == 'arm' and name == 'jog':
                 child.add_argument('joint', choices=tuple(_JOINTS))
                 child.add_argument('--delta', type=float, required=True, help='relative angle in --unit')
@@ -118,7 +116,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _requires_lease(args: argparse.Namespace) -> bool:
-    return args.command in tuple('dog.' + name for name in _DOG_ACTIONS) + ('dog.set-speed', 'arm.jog', 'arm.action')
+    return args.command in tuple('dog.' + name for name in _DOG_ACTIONS) + ('arm.jog', 'arm.action')
 
 
 def _positive(value: float, maximum: float, name: str) -> None:
@@ -397,25 +395,8 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
         return state
     if _requires_lease(args):
         _check_motion(args, state)
-        if args.command == 'dog.set-speed':
-            preflight = check_preflight(state, 'dog/set-speed',
-                                        'hardware',
-                                        parameters={'level': args.level})
-            blockers = [reason for reason in preflight['reasons'] if reason['code'] != 'lease_required']
-            if blockers:
-                raise DevClientError('; '.join(reason['message'] for reason in blockers))
         acquired = cancellation.call(client.acquire, 'lite3-control')
         _check_motion(args, acquired['status'])
-        if args.command == 'dog.set-speed':
-            preflight = check_preflight(acquired['status'], 'dog/set-speed',
-                                        'hardware',
-                                        owns_lease=True, parameters={'level': args.level})
-            if not preflight['ok']:
-                raise DevClientError('; '.join(reason['message'] for reason in preflight['reasons']))
-            selected = cancellation.call(client.set_speed, args.level)
-            if selected['dog']['speed_level'] != args.level:
-                raise _ExecutionError('Service acknowledged a different speed level', selected)
-            return selected
         if args.command.startswith('dog.'):
             return _dog_action(args, client, cancellation)
         return _arm_jog(args, client, cancellation)

@@ -1,11 +1,10 @@
 """Validation for dog wire responses."""
 from typing import List, cast, get_args
 
-from ._fields import (_boolean, _choice, _integer, _lease, _list, _literal, _nominal_speed,
-                      _nonnegative_number, _nullable, _number, _object, _positive, _positive_integer,
+from ._fields import (_boolean, _choice, _integer, _lease, _list, _literal,
+                      _nonnegative_number, _nullable, _number, _positive, _positive_integer,
                       _shape, _sign, _string)
-from .dog import (SPEED_LEVEL_VELOCITIES, DogActionName, DogActionStatus, DogCapabilities,
-                  DogPhase, SpeedLevel, VelocityAxis, VelocityLimit)
+from .dog import DogActionName, DogActionStatus, DogCapabilities, DogPhase, VelocityAxis, VelocityLimit
 
 
 _DOG_ACTION_CAPABILITIES = _shape({}, {
@@ -18,15 +17,9 @@ _DOG_ACTION_CAPABILITIES = _shape({}, {
     })
 
 
-_SPEED_LEVELS = _shape({
-    level: _nominal_speed(speed) for level, speed in SPEED_LEVEL_VELOCITIES.items()
-})
-
-
 _DOG_CAPABILITIES = _shape({
     'actions': _DOG_ACTION_CAPABILITIES,
     'max_duration': _positive,
-    'speed_levels': _SPEED_LEVELS,
 }, {'max_sequence_actions': _positive_integer})
 
 
@@ -61,10 +54,9 @@ _DOG_POSTURE = _shape({
 
 
 _DOG_ACTION_FIELDS = _shape({
-    'speed_level': _nullable(_choice(*get_args(SpeedLevel))),
     'id': _string,
     'name': _choice(*get_args(DogActionName)),
-    'speed': _number,
+    'speed': _nonnegative_number,
     'duration': _number,
     'phase': _choice('running', 'completed', 'cancelled', 'fault'),
     'reason': _nullable(_string),
@@ -73,9 +65,8 @@ _DOG_ACTION_FIELDS = _shape({
 
 
 _DOG_SEQUENCE_ACTION = _shape({
-    'speed_level': _nullable(_choice(*get_args(SpeedLevel))),
     'id': _lease, 'name': _choice(*get_args(DogActionName)),
-    'speed': _positive, 'duration': _positive,
+    'speed': _nonnegative_number, 'duration': _positive,
     'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault'),
     'reason': _nullable(_string), 'remaining_s': _nonnegative_number,
 })
@@ -83,8 +74,6 @@ _DOG_SEQUENCE_ACTION = _shape({
 
 def _dog_sequence_actions(value: object, path: str) -> None:
     _list(_DOG_SEQUENCE_ACTION)(value, path)
-    for index, entry in enumerate(cast(List[object], value)):
-        _dog_action_kind(entry, '{}[{}]'.format(path, index))
     if not 1 <= len(cast(List[object], value)) <= 128:
         raise ValueError('{} must contain 1 to 128 actions'.format(path))
 
@@ -97,13 +86,6 @@ _DOG_SEQUENCE = _shape({
 
 def _dog_action(value: object, path: str) -> None:
     _DOG_ACTION_FIELDS(value, path)
-    _dog_action_kind(value, path)
-
-
-def _dog_action_kind(value: object, path: str) -> None:
-    fields = _object(value, path)
-    if (fields['name'] in ('forward', 'backward')) != (fields['speed_level'] is not None):
-        raise ValueError(path + '.speed_level does not match the action kind')
 
 
 _VELOCITY = _shape(dict.fromkeys(get_args(VelocityAxis), _number))
@@ -119,7 +101,6 @@ _DOG_AUTONOMOUS = _shape({
 
 
 _DOG_STATUS = _shape({
-    'speed_level': _choice(*get_args(SpeedLevel)),
     'phase': _choice(*get_args(DogPhase)),
     'velocity': _VELOCITY,
     'limits': _VELOCITY_LIMITS,

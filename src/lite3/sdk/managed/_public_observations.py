@@ -1,5 +1,5 @@
 """Typed observation methods shared by managed SDK clients."""
-from typing import Any, cast
+from typing import Any
 
 from .. import api
 from .._conversion import _arm_operation_record, _arm_state_record, _await
@@ -14,9 +14,6 @@ class _Observations:
 
     async def get_dog_status(self) -> api.DogStatus:
         return from_wire(api.DogStatus, await _await(self._observer.get_dog_status()))
-
-    async def get_speed(self) -> api.SpeedLevel:
-        return cast(api.SpeedLevel, await _await(self._observer.get_speed()))
 
     async def get_arm_status(self) -> api.ArmStatus:
         return from_wire(api.ArmStatus, await _await(self._observer.get_arm_status()))

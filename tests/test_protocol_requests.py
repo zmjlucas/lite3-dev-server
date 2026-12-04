@@ -32,9 +32,8 @@ class ProtocolRequestTests(unittest.TestCase):
                          {'lease': 'owned', 'seq': 2, 'name': 'forward', 'duration': 1.0})
         self.assertEqual(encode('dog/action', {'lease': 'owned', 'seq': 3, 'name': 'turn_left',
                                                'speed': .2, 'duration': 1.0})['speed'], .2)
-        with self.assertRaises(ValueError):
-            encode('dog/action', {'lease': 'owned', 'seq': 4, 'name': 'forward',
-                                  'speed': .2, 'duration': 1.0})
+        self.assertEqual(encode('dog/action', {'lease': 'owned', 'seq': 4, 'name': 'forward',
+                                               'speed': .75, 'duration': 1.0})['speed'], .75)
         with self.assertRaises(ValueError):
             encode('control/heartbeat', {'lease': 'owned', 'seq': 4})
         with self.assertRaises(ValueError):

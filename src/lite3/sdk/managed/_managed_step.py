@@ -9,21 +9,18 @@ from .._client import DevClientError
 from ._managed_lease import _Lease
 from ._managed_types import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase,
-    SetSpeed, _Abort, _HeartbeatFailure, _POSTURE_PATHS, _SetAutonomous,
+    _Abort, _HeartbeatFailure, _POSTURE_PATHS, _SetAutonomous,
     _TERMINAL, _arm_parameters, _capabilities,
 )
-from lite3.protocol.wire import ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus, SpeedLevel
+from lite3.protocol.wire import ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus
 
 if TYPE_CHECKING:
     from ._managed_execution import _Execution
 
 
 class _Step:
-    def __init__(self, action: ManagedAction, expected_speed: Optional[SpeedLevel] = None) -> None:
+    def __init__(self, action: ManagedAction) -> None:
         self.action = action
-        self.expected_speed = expected_speed
-        self.batch_level: Optional[SpeedLevel] = None
-        self.batch_nominal = 0.0
         self.action_id: Optional[str] = None
         self.status: Optional[ControlStatus] = None
         self.operation: Optional[ArmOperation] = None
@@ -85,7 +82,6 @@ class _StepRunner:
                     step.status = reply['status']
                     execution.check()
                     _capabilities((step.action,), step.status)
-                    self._check_speed(step)
                     execution.lease = _Lease(self._client, execution.token, execution,
                                         self._heartbeat_interval, self._request_timeout,
                                         interrupt_release, release_on_failure)
@@ -121,22 +117,8 @@ class _StepRunner:
             step.check(execution)
             step.status = execution.request('status', _records.control_status)
 
-    @staticmethod
-    def _check_speed(step: _Step) -> None:
-        assert step.status is not None
-        actual = step.status['dog']['speed_level']
-        if step.expected_speed is not None and actual != step.expected_speed:
-            raise _Abort('fault', 'Speed level conflict: expected {}, observed {}'.format(
-                step.expected_speed, actual))
-
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
-        if isinstance(action, SetSpeed):
-            step.status = self._motion(step, execution, 'dog/set-speed', {'level': action.level})
-            if step.status['dog']['speed_level'] != action.level:
-                raise _Abort('unknown', 'set_speed submission did not acknowledge the requested speed level')
-            step.check(execution)
-            return step.result('completed')
         if isinstance(action, _SetAutonomous):
             assert step.status is not None
             previous_mode = step.status['dog'].get('autonomous_action')
@@ -160,20 +142,14 @@ class _StepRunner:
             self._prepare_dog(step, execution)
             step.status = execution.request('status', _records.control_status)
             _capabilities((action,), step.status)
-            self._check_speed(step)
             previous = step.status['dog']['action']
-            translation = action.name in ('forward', 'backward')
-            selected = step.status['dog']['speed_level'] if translation else None
-            caps = step.status['dog']['capabilities']
-            speed = caps['speed_levels'][selected] if selected is not None else (
-                .2 if action.speed is None else action.speed)
             values = _records.dog_action_parameters(action.name, action.speed, action.duration)
             step.status = self._motion(step, execution, 'dog/action', values)
             accepted = step.status['dog']['action']
             if (accepted is None or not accepted['id'] or
                     (previous is not None and accepted['id'] == previous['id']) or
-                    (accepted['name'], accepted['speed'], accepted['duration'], accepted.get('speed_level')) !=
-                    (action.name, speed, action.duration, selected)):
+                    (accepted['name'], accepted['speed'], accepted['duration']) !=
+                    (action.name, values['speed'], action.duration)):
                 raise _Abort('unknown', 'Dog submission did not acknowledge a new matching action')
             step.action_id = accepted['id']
         elif isinstance(action, ArmAction):
@@ -327,9 +303,8 @@ class _StepRunner:
             result = terminal
         return result
 
-    def _run_step(self, action: ManagedAction, execution: _Execution,
-                  expected_speed: Optional[SpeedLevel] = None) -> Tuple[ActionResult, ActionResult]:
-        step = _Step(action, expected_speed)
+    def _run_step(self, action: ManagedAction, execution: _Execution) -> Tuple[ActionResult, ActionResult]:
+        step = _Step(action)
         result: Optional[ActionResult] = None
         observed: Optional[ActionResult] = None
         try:

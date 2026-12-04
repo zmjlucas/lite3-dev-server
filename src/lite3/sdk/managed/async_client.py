@@ -7,7 +7,7 @@ from . import _async_managed as _async
 from .._conversion import _action_result, _await, _sequence_result
 from ._public_observations import _Observations
 from .._public_types import (ActionResult, CameraFrame, DogPosture, LeasePolicy, ManagedAction,
-                             SequencePolicy, SequenceResult, SetSpeed, _wire_action)
+                             SequencePolicy, SequenceResult, _wire_action)
 from .._records import from_wire
 
 
@@ -35,9 +35,6 @@ class AsyncManagedClient(_Observations):
 
     async def camera_sources(self) -> api.CameraSourceCatalog:
         return from_wire(api.CameraSourceCatalog, await _await(self._managed.camera_sources()))
-
-    async def set_speed(self, level: api.SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(SetSpeed(level), timeout=timeout)
 
     async def set_autonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
         """Request a mode switch and retain its typed dispatch evidence."""

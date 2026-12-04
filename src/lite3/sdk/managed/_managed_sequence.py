@@ -8,10 +8,10 @@ from .. import _records
 from .._client import DevClientError
 from ._managed_step import _Step, _StepRunner
 from ._managed_types import (
-    ActionResult, DogAction, ManagedAction, ManagedPhase, SequenceResult, SetSpeed,
+    ActionResult, DogAction, ManagedAction, ManagedPhase, SequenceResult,
     _Abort, _HeartbeatFailure, _capabilities,
 )
-from lite3.protocol.wire import ControlStatus, DogSequenceStatus, SpeedLevel
+from lite3.protocol.wire import ControlStatus, DogSequenceStatus
 
 if TYPE_CHECKING:
     from ._managed_execution import _Execution
@@ -80,11 +80,9 @@ class _SequenceRunner:
                 (action_ids is not None and ids != action_ids)):
             raise _Abort('unknown', 'Dog sequence acknowledgement has unexpected action IDs')
         for entry, action in zip(entries, actions):
-            translation = action.name in ('forward', 'backward')
-            speed = step.batch_nominal if translation else (.2 if action.speed is None else action.speed)
-            level = step.batch_level if translation else None
-            if (entry['name'], entry['speed'], entry['duration'], entry['speed_level']) != (
-                    action.name, speed, action.duration, level):
+            values = _records.dog_action_parameters(action.name, action.speed, action.duration)
+            if (entry['name'], entry['speed'], entry['duration']) != (
+                    action.name, values['speed'], action.duration):
                 raise _Abort('unknown', 'Dog sequence acknowledgement has unexpected actions')
         phases = [entry['phase'] for entry in entries]
         completed = 0
@@ -124,9 +122,6 @@ class _SequenceRunner:
         step.status = execution.request('status', _records.control_status)
         assert step.status is not None
         _capabilities(actions, step.status)
-        self._steps._check_speed(step)
-        step.batch_level = step.status['dog']['speed_level']
-        step.batch_nominal = step.status['dog']['capabilities']['speed_levels'][step.batch_level]
         previous = step.status['dog'].get('sequence')
         payload = [_records.dog_action_parameters(action.name, action.speed, action.duration)
                    for action in actions]
@@ -190,7 +185,6 @@ class _SequenceRunner:
         batch_offset = 0
         outcome: Optional[SequenceResult] = None
         previous_dog = False
-        expected_speed: Optional[SpeedLevel] = None
         last_zeroed_at: Optional[float] = None
         last_sequence_id: Optional[str] = None
         last_sequence_ids: Optional[Tuple[str, ...]] = None
@@ -199,14 +193,13 @@ class _SequenceRunner:
             index = 0
             while index < len(actions):
                 action = actions[index]
-                step = _Step(action, expected_speed)
+                step = _Step(action)
                 step.status = state
                 step.check(execution)
                 # A prior step can change posture, capability or stop state.
                 step.status = execution.request('status', _records.control_status)
                 _capabilities((action,), step.status)
                 if isinstance(action, DogAction):
-                    self._steps._check_speed(step)
                     batch: List[DogAction] = []
                     while index < len(actions) and isinstance(actions[index], DogAction) and len(batch) < limit:
                         batch.append(cast(DogAction, actions[index]))
@@ -250,8 +243,6 @@ class _SequenceRunner:
                     if result.phase != 'completed':
                         outcome = SequenceResult(result.phase, tuple(results), result.reason)
                         break
-                    if isinstance(action, SetSpeed):
-                        expected_speed = action.level
                 assert step.status is not None
                 state = step.status
             if outcome is None:

@@ -5,7 +5,7 @@ from typing import Dict, List, Literal, Optional, TypedDict, Union
 PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'
 
 
-PROTOCOL_VERSION = '4'
+PROTOCOL_VERSION = '5'
 
 
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
@@ -34,7 +34,7 @@ TargetTransport = Literal['hardware']
 
 
 MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
-                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/set-speed', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
+                          'dog/lie-down', 'dog/lie-down-if-not', 'dog/velocity', 'dog/action', 'arm/jog', 'arm/action']
 
 
 class AcquireRequest(TypedDict):

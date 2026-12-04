@@ -7,11 +7,11 @@ import time
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
-from ._managed import (ActionResult, DogPosture, SetSpeed, LeasePolicy, ManagedAction, ManagedClient,
+from ._managed import (ActionResult, DogPosture, LeasePolicy, ManagedAction, ManagedClient,
                       SequencePolicy, SequenceResult, _SetAutonomous)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
-from lite3.protocol.wire import CameraKind, CameraSourceCatalog, SpeedLevel
+from lite3.protocol.wire import CameraKind, CameraSourceCatalog
 from .._camera import CameraClientError, CameraFrame, _camera_timeout
 
 
@@ -177,9 +177,6 @@ class AsyncManagedClient(ManagedObservations):
             cancelled = await _drain(observation) or cancelled
         if cancelled:
             raise asyncio.CancelledError()
-
-    async def set_speed(self, level: SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
-        return await self.run(SetSpeed(level), timeout=timeout)
 
     async def set_autonomous(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
         """Select autonomous or manual mode without starting motion."""

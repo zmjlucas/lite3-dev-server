@@ -45,7 +45,6 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'dog/stand-up-if-not': _MOTION_REQUEST,
     'dog/lie-down': _MOTION_REQUEST,
     'dog/lie-down-if-not': _MOTION_REQUEST,
-    'dog/set-speed': _RequestShape(('lease', 'seq'), ('level',)),
     'dog/set-autonomous': _RequestShape(('lease', 'seq', 'enabled')),
     'dog/action': _DOG_ACTION_REQUEST,
     'dog/action/status': _IDENTIFIER_REQUEST,
@@ -71,13 +70,6 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
 }
 
 
-def _check_dog_request(value: Mapping[str, object], path: str) -> None:
-    name = value.get('name')
-    if ((name in ('forward', 'backward') and 'speed' in value) or
-            (name in ('turn_left', 'turn_right') and 'speed' not in value)):
-        raise ValueError(path + ' has a speed inconsistent with the action')
-
-
 def request_body(route: str, value: Optional[Mapping[str, object]]) -> Optional[Dict[str, object]]:
     """Build the known body for a control or camera request."""
     if route not in _REQUEST_DEFINITIONS:
@@ -85,8 +77,6 @@ def request_body(route: str, value: Optional[Mapping[str, object]]) -> Optional[
     body = _REQUEST_DEFINITIONS[route].body(value, route)
     if body is not None and route == 'camera/frame/read' and (('kind' in body) == ('source_id' in body)):
         raise ValueError('Choose one camera kind or source ID')
-    if body is not None and route == 'dog/action':
-        _check_dog_request(body, route)
     if body is not None and route == 'dog/action/sequence':
         actions = body['actions']
         if not isinstance(actions, list):
@@ -94,7 +84,6 @@ def request_body(route: str, value: Optional[Mapping[str, object]]) -> Optional[
         for item in actions:
             entry = _DOG_ACTION_ITEM.body(item, route + '.actions')
             assert entry is not None
-            _check_dog_request(entry, route + '.actions')
     return body
 
 

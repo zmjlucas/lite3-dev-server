@@ -417,18 +417,17 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             executor.shutdown(wait=True)
 
     async def test_observations_are_awaitable_and_preserve_feedback_and_lookup_errors(self):
-        self.endpoint.state['dog']['speed_level'] = 'medium'
-        status, dog, gear, arm, sample, action, operation = await asyncio.gather(
-            self.client.get_status(), self.client.get_dog_status(), self.client.get_speed(),
+        status, dog, arm, sample, action, operation = await asyncio.gather(
+            self.client.get_status(), self.client.get_dog_status(),
             self.client.get_arm_status(), self.client.get_arm_state(),
             self.client.get_dog_action_status('action-1'), self.client.get_arm_operation('operation-1'))
-        self.assertEqual((status.dog.speed_level, dog.speed_level, gear),
-                         ('medium', 'medium', 'medium'))
+        self.assertEqual((status.dog.phase, dog.phase), ('disarmed', 'disarmed'))
         self.assertIsNone(arm.position_deg)
         self.assertEqual(sample.position_deg.elbow, 3)
         self.assertEqual(sample.position_deg.hand, -44.3)
         self.assertTrue(sample.observed)
         self.assertEqual(action.id, 'action-1')
+        self.assertEqual(action.speed, .15)
         self.assertEqual(operation.operation_id, 'operation-1')
         with self.assertRaises(sdk.DevClientError) as error:
             await self.client.get_dog_action_status('missing')
@@ -459,7 +458,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.endpoint.complete = False
         run = self.start()
         await self.wait_event(self.endpoint.heartbeat_seen)
-        self.assertEqual(await self.client.get_speed(), 'low')
+        self.assertEqual((await self.client.get_dog_status()).phase, 'moving')
         self.assertFalse(read.done())
         self.endpoint.complete = True
         self.assertEqual((await run).phase, 'completed')
@@ -508,7 +507,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(read.done())
         self.assertFalse(close.done())
         with self.assertRaises(RuntimeError):
-            await self.client.get_speed()
+            await self.client.get_status()
         release.set()
         with self.assertRaises(asyncio.CancelledError):
             await read

@@ -77,11 +77,6 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
             if posture == destination and not operation.endswith('-if-not'):
                 hint = 'lie_down_if_not' if destination == 'lying' else 'stand_up_if_not'
                 block('already_at_target', 'Dog is already {}. Call {}() explicitly.'.format(destination, hint))
-        elif operation == 'dog/set-speed':
-            if dog['phase'] not in ('disarmed', 'ready'):
-                block('dog_busy', 'Wait for idle dog control before setting speed')
-            if dog.get('capabilities') is None:
-                block('capability_unavailable', 'Speed level capability is unavailable')
         elif operation == 'dog/velocity':
             if (dog['phase'] not in ('ready', 'moving') or dog.get('raw_velocity_ready') is False
                     or not dog['feedback']['motion_ready'] or dog['feedback']['gait_state'] != 0):

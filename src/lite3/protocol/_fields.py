@@ -118,14 +118,6 @@ def _positive_integer(value: object, path: str) -> None:
         raise ValueError('{} must be positive'.format(path))
 
 
-def _nominal_speed(expected: float) -> _Check:
-    def check(value: object, path: str) -> None:
-        _number(value, path)
-        if value != expected:
-            raise ValueError(path + ' has an unsupported nominal speed')
-    return check
-
-
 def _nonnegative_number(value: object, path: str) -> None:
     _number(value, path)
     if cast(float, value) < 0:

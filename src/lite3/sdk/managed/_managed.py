@@ -1,4 +1,4 @@
-"""Opt-in, bounded action execution over the v3 HTTP transport.
+"""Opt-in, bounded action execution over the HTTP transport.
 
 Single actions use a private lease. Multi-step sequences retain one lease and
 schedule adjacent dog actions together. Uncertain results end execution.
@@ -23,14 +23,13 @@ from ._managed_types import (
     ActionResult as ActionResult, ArmAction as ArmAction, ArmJog as ArmJog,
     DogAction as DogAction, DogPosture as DogPosture, LeasePolicy as LeasePolicy,
     ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
-    SequencePolicy as SequencePolicy, SequenceResult as SequenceResult, SetSpeed as SetSpeed,
+    SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
     _Abort as _Abort, _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
     _SetAutonomous as _SetAutonomous, _TERMINAL as _TERMINAL,
     _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
     _number as _number, _validate as _validate,
 )
 from ._observations import ManagedObservations
-from lite3.protocol.wire import SpeedLevel
 
 _Response = TypeVar('_Response')
 
@@ -110,9 +109,6 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
-
-    def set_speed(self, level: SpeedLevel = 'low', *, timeout: float = 30.0) -> ActionResult:
-        return self.run(SetSpeed(level), timeout=timeout)
 
     def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
         return self.run(DogPosture('standUp'), timeout=timeout)

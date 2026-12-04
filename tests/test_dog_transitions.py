@@ -69,10 +69,12 @@ class DogTransitionSafetyTests(unittest.TestCase):
         next_sequence = self.start_sequence(seq=3, continue_from=finished['id'])
         self.assertEqual(next_sequence['phase'], 'running')
 
-    def test_speed_selection_invalidates_sequence_continuation(self):
+    def test_mode_switch_invalidates_sequence_continuation(self):
         self.ready()
         finished = self.finish_sequence()
-        self.service.dispatch('dog/set-speed', {'lease': self.lease, 'seq': 3, 'level': 'medium'})
+        self.observe(motion=0)
+        self.service.dispatch('dog/set-autonomous', {'lease': self.lease, 'seq': 3, 'enabled': True})
+        self.service._tick()
         with self.assertRaises(control.ControlError) as caught:
             self.start_sequence(seq=4, continue_from=finished['id'])
         self.assertEqual(caught.exception.code, 'conflict')

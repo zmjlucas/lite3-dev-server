@@ -1,11 +1,11 @@
-"""Range metadata for R5 command angles and angular speeds, in degrees."""
+"""Range metadata for SDK command values."""
 from dataclasses import dataclass
 from typing import Dict
 
 
 @dataclass(frozen=True)
 class ValueRange:
-    """Inclusive bounds in degrees, or degrees per second for speeds."""
+    """Inclusive bounds in the units of the annotated parameter."""
 
     lo: float
     hi: float

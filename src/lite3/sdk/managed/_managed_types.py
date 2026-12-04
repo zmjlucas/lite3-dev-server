@@ -2,13 +2,20 @@
 
 from dataclasses import dataclass, field
 import math
+import sys
 from typing import Dict, Literal, Mapping, Optional, Sequence, Tuple, Union, cast
+
+if sys.version_info >= (3, 9):
+    from typing import Annotated
+else:
+    from typing_extensions import Annotated
 
 from .. import _records
 from ..angles import Angle, Deg
+from ..limits import ValueRange as _Ranged
 from .._client import DevClientError
-from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action, validate_speed_level
-from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName, SpeedLevel
+from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action
+from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName
 
 ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified']
 LeasePolicy = Literal['fail', 'wait']
@@ -20,18 +27,19 @@ _POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-no
 
 @dataclass(frozen=True)
 class DogAction:
-    """Timed translation at the selected speed level or a turn in rad/s."""
+    """A timed dog translation or turn.
+
+    Args:
+        speed: Translation speed is 0 to 1 m/s, inclusive. Turn speed is
+            0 to 0.3 rad/s. Defaults are 0.1 m/s and 0.2 rad/s.
+    """
 
     name: DogActionName
-    speed: Optional[float] = None
+    speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None
     duration: float = 1.0
 
-
-@dataclass(frozen=True)
-class SetSpeed:
-    """Select the persistent velocity level for later translations."""
-
-    level: SpeedLevel = 'low'
+    def __post_init__(self) -> None:
+        validate_dog_action(self.name, self.speed, self.duration)
 
 
 @dataclass(frozen=True)
@@ -74,7 +82,7 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, DogPosture, SetSpeed, _SetAutonomous, ArmJog, ArmAction]
+ManagedAction = Union[DogAction, DogPosture, _SetAutonomous, ArmJog, ArmAction]
 
 
 @dataclass(frozen=True)
@@ -124,8 +132,6 @@ def _number(value: float, name: str, maximum: Optional[float] = None) -> None:
 def _validate(action: ManagedAction) -> None:
     if isinstance(action, DogAction):
         validate_dog_action(action.name, action.speed, action.duration)
-    elif isinstance(action, SetSpeed):
-        validate_speed_level(action.level)
     elif isinstance(action, _SetAutonomous):
         if type(action.enabled) is not bool:
             raise ValueError('enabled must be a boolean')
@@ -139,7 +145,7 @@ def _validate(action: ManagedAction) -> None:
             raise ValueError('Arm action targets must be a mapping')
         _validate_parameters('arm/action', _arm_parameters(action))
     else:
-        raise ValueError('Expected a DogAction, DogPosture, SetSpeed, ArmJog or ArmAction')
+        raise ValueError('Expected a DogAction, DogPosture, ArmJog or ArmAction')
 
 
 def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
@@ -162,9 +168,8 @@ def _available(state: ControlStatus) -> None:
 def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> None:
     _available(state)
     initialized = state['arm'].get('targets_initialized') is not False
-    selected = state['dog']['speed_level']
     for action in actions:
-        if isinstance(action, (DogAction, DogPosture, SetSpeed, _SetAutonomous)):
+        if isinstance(action, (DogAction, DogPosture, _SetAutonomous)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
             if isinstance(action, DogPosture):
@@ -177,14 +182,10 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                 continue
             dog_caps = state['dog'].get('capabilities')
             if dog_caps is None:
-                raise _Abort('fault', 'Target speed level capability is unavailable')
-            if isinstance(action, SetSpeed):
-                selected = action.level
-                continue
+                raise _Abort('fault', 'Target dog action capability is unavailable')
             try:
                 validate_dog_action(action.name, action.speed, action.duration,
-                                    capabilities=dog_caps, limits=state['dog']['limits'],
-                                    speed_level=selected)
+                                    capabilities=dog_caps, limits=state['dog']['limits'])
             except ValueError as error:
                 raise _Abort('fault', str(error)) from None
         else:

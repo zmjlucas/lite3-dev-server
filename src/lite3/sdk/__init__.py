@@ -17,21 +17,21 @@ from .api import (
     DogActionCapabilities, DogFeedback, DogPhase, DogPostureName, DogPostureStatus, DogSequenceActionStatus,
     DogSequenceStatus, Posture, DogStatus, Environment, ErrorResponse, EulerAngles, MotionOperation,
     ObservedArmState, PreflightReason, PreflightResult, PROTOCOL_HEADER,
-    PROTOCOL_VERSION, SpeedLevel, TargetTransport,
-    UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters, SpeedLevels,
+    PROTOCOL_VERSION, TargetTransport,
+    UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
 from .managed import AsyncManagedClient, ManagedClient
 from ._public_types import (
     ActionResult, ArmAction, ArmJog, CameraClientError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
-    ManagedPhase, MotionParameters, PreflightError, SequencePolicy, SequenceResult, SetSpeed,
+    ManagedPhase, MotionParameters, PreflightError, SequencePolicy, SequenceResult,
 )
 
 from .client import DevClient
 from .camera import CameraClient
 from .preflight import check_preflight
-from .validation import validate_arm_jog, validate_dog_action, validate_speed_level, validate_velocity
+from .validation import validate_arm_jog, validate_dog_action, validate_velocity
 
 BUILD_INFO = _sdk_build_info(_Path(__file__).resolve().parents[1])
 __version__ = BUILD_INFO.version
@@ -54,7 +54,7 @@ __all__ = [
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
     'PROTOCOL_VERSION', 'SequencePolicy', 'SequenceResult',
-    'SetSpeed', 'SpeedLevel', 'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters', 'SpeedLevels',
+    'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'flush_logging', 'validate_arm_jog', 'validate_dog_action',
-    'validate_speed_level', 'validate_velocity',
+    'validate_velocity',
 ]

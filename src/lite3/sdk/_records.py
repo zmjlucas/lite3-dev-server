@@ -9,6 +9,7 @@ from lite3.protocol import arm_validation as arm_records
 from lite3.protocol import camera_validation as camera_records
 from lite3.protocol import control_validation as control_records
 from lite3.protocol import dog_validation as dog_records
+from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
 from lite3.protocol import wire as _wire
 from lite3.protocol._fields import _Shape
 from lite3.protocol.arm_validation import arm_operation as arm_operation
@@ -78,7 +79,6 @@ _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.DogActionCapability: cast(_Shape, dog_records._DOG_ACTION_CAPABILITIES.optional['forward']),
     api.Velocity: dog_records._VELOCITY,
     api.VelocityLimits: dog_records._VELOCITY_LIMITS,
-    api.SpeedLevels: dog_records._SPEED_LEVELS,
     api.ArmStatus: arm_records._ARM_STATUS,
     api.ArmCapabilities: arm_records._ARM_CAPABILITIES,
     api.ArmDiagnosticOperation: arm_records._ARM_DIAGNOSTIC_OPERATION,
@@ -135,13 +135,8 @@ def targets_to_wire(targets: api.ArmTargets) -> Dict[_wire.ArmJoint, Angle]:
 def dog_action_parameters(name: _wire.DogActionName, speed: Optional[float],
                           duration: float) -> Dict[str, object]:
     """Normalize one dog action for preflight, submission, or a batch."""
-    values: Dict[str, object] = {'name': name, 'duration': duration}
-    if name in ('turn_left', 'turn_right'):
-        values['speed'] = .2 if speed is None else speed
-    elif speed is not None:
-        # Keep invalid translation speeds visible to the parameter validator.
-        values['speed'] = speed
-    return values
+    default = DEFAULT_TRANSLATION_SPEED if name in ('forward', 'backward') else DEFAULT_TURN_SPEED
+    return {'name': name, 'duration': duration, 'speed': default if speed is None else speed}
 
 
 def _arm_angle_values(angles: Sequence[Angle], speed: Optional[Angle],
