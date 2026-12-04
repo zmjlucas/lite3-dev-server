@@ -191,7 +191,7 @@ Software emergency stop latches motion and requests cancellation. Dog hardware m
 
 ## Posture functions
 
-`DevClient`, `ManagedClient`, `AsyncManagedClient` and the browser client expose these methods:
+`DevClient` and the browser client expose these methods. Managed clients use the corresponding `DogPosture` action with `run`:
 
 | Method | Required starting posture | Already at target |
 | --- | --- | --- |
@@ -200,22 +200,24 @@ Software emergency stop latches motion and requests cancellation. Dog hardware m
 | `lie_down()` | Standing still | Error directing the caller to `lie_down_if_not()` |
 | `lie_down_if_not()` | Lying or standing | Succeed without a toggle |
 
+The managed action names are `standUp`, `standUpIfNot`, `lieDown`, and `lieDownIfNot`, respectively.
+
 The server checks fresh feedback when accepting the request and again immediately before the toggle. `dog.feedback.posture` is `lying`, `standing` or `unknown`. Lying requires basic state `1`; standing requires basic state `6`. Both require stationary, balanced feedback no older than 0.5 seconds. Standing posture classification is independent of gait; timed actions and raw velocity use low-speed gait. Missing, stale, moving, transitional or unrecognized feedback rejects posture operations, including conditional calls. The verified legacy cold-start state `98` is an initialization source that can authorize standing only, under the guards described above; its posture stays `unknown`. Native 208-byte state `98` remains rejected. Lease and posture deadlines are checked again under the feedback lock at the toggle write. Standing preparation also requires a standing sample newer than its low-gait command.
 
 Posture requests return status immediately. `dog.posture_action` contains `id`, `name`, `phase` (`running`, `completed`, `cancelled`, `fault`) and `reason`. Direct clients must maintain their lease and poll this operation. The server requires a newer `sample_monotonic` than the send time to confirm an actual transition. A timeout or uncertain send ends the operation without replaying the toggle. A completed lying operation leaves the direct caller's lease active. Stop and release preserve physical posture; `dog.phase='disarmed'` describes control ownership/readiness.
 
-Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with the conditional-method hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing `stand()` method and `/api/dog/stand` now have strict semantics and reject an already standing dog. Updated client aliases use the new `/api/dog/stand-up` route, so an older server rejects the request without entering its legacy voice-start path. Upgrade the server before using these clients. Replace repeated preparation calls with explicit `stand_up_if_not()` calls.
+Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with a conditional-operation hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing direct `stand()` method and `/api/dog/stand` have strict semantics and reject an already standing dog. Upgrade the server before using these clients. Use `DogPosture('standUpIfNot')` for managed conditional preparation.
 
 ```python
 import asyncio
-from lite3.sdk import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient, DogPosture
 
 async def main():
     async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-        result = await robot.stand_up_if_not(timeout=15)
+        result = await robot.run(DogPosture('standUpIfNot'), timeout=15)
         if result.phase != 'completed':
             raise RuntimeError(result.reason)
-        result = await robot.lie_down(timeout=15)
+        result = await robot.run(DogPosture('lieDown'), timeout=15)
 
 asyncio.run(main())
 ```
@@ -347,7 +349,7 @@ SIGINT (Ctrl+C), SIGTERM and supported SIGHUP handlers prevent subsequent comman
 
 ## Release and build identity
 
-`VERSION` declares SDK release `0.9.0`, which requires control HTTP protocol `5`. Each release increases this three-part version; compatible releases may share a protocol version.
+`VERSION` declares SDK release `0.10.0`, which requires control HTTP protocol `5`. Each release increases this three-part version; compatible releases may share a protocol version.
 
 Built wheels and source distributions contain `_build.json`. It records the release, full source commit, whether the checkout had local changes, and a deterministic SHA-256 build identifier derived from the artifact's source bytes and provenance. Rebuilding a wheel from an unchanged source distribution preserves this information. Changes to its code or `VERSION` produce a new identity with unknown source provenance. Git is needed at build time to establish a source commit; installed wheels and deployed servers can read their metadata without Git.
 
@@ -356,7 +358,7 @@ Install a newer release with a normal upgrade, from its checkout or wheel:
 ```bash
 python -m pip install --upgrade .
 # Or install the wheel built from the desired release:
-python -m pip install --upgrade dist/lite3_dev_server-0.9.0-py3-none-any.whl
+python -m pip install --upgrade dist/lite3_dev_server-0.10.0-py3-none-any.whl
 python -c "import lite3.sdk as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 python -m pip show lite3-dev-server
 ```
@@ -392,7 +394,7 @@ Install the SDK from the repository root on your development machine. It needs P
 python -m pip install --upgrade .
 ```
 
-The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`. Use the installed `lite3.sdk` package for Python callers. Robot deployment uses a standalone `lite3` package bundle.
+The `lite3.sdk` package exports `AsyncManagedClient`, `ManagedClient`, immutable `DogAction`, `DogPosture`, `SetAutonomous`, `SetAdaptiveElasticity`, `SetHolding`, `ArmJog` and `ArmAction` values, `ActionResult`, `SequenceResult` and the `ManagedPhase` type alias. It also exports `DevClient`, `DevClientError`, the `Environment` and `ControlMode` type aliases, and dataclasses for structured inputs and responses. Dog action contracts include `DogActionName`, `DogActionStatus`, `DogAutonomousStatus`, `DogSequenceStatus`, `DogSequenceActionStatus` and `DogFeedback`. Use the installed `lite3.sdk` package for Python callers. Robot deployment uses a standalone `lite3` package bundle.
 
 Use client methods and high-level values such as `DogAction`, `ArmJog`, `ArmAction` and `ArmTargets`; the clients manage their own leases and motion sequence numbers. An omitted jog speed resolves to 1 degree per second in `DevClient`, managed clients and `validate_arm_jog`.
 
@@ -403,9 +405,9 @@ Classes and SDK type aliases use PascalCase; functions and methods use snake_cas
 | `asyncManagedClient`, `managedClient`, `devClient` | `AsyncManagedClient`, `ManagedClient`, `DevClient` |
 | `dogAction`, `dogPosture` | `DogAction`, `DogPosture` |
 | `armJog`, `armAction`, `armTargets`, `deg`, `rad` | `ArmJog`, `ArmAction`, `ArmTargets`, `Deg`, `Rad` |
-| `setAutonomous()` | `set_autonomous()` |
-| `standUp()`, `standUpIfNot()` | `stand_up()`, `stand_up_if_not()` |
-| `lieDown()`, `lieDownIfNot()` | `lie_down()`, `lie_down_if_not()` |
+| Managed `setAutonomous()` | `run(SetAutonomous(...))` |
+| Managed `standUp()`, `standUpIfNot()` | `run(DogPosture('standUp'))`, `run(DogPosture('standUpIfNot'))` |
+| Managed `lieDown()`, `lieDownIfNot()` | `run(DogPosture('lieDown'))`, `run(DogPosture('lieDownIfNot'))` |
 
 The old SDK class names and camel-case method names have been removed. Pickled objects that refer to old class paths need migration before loading with this SDK.
 
@@ -451,13 +453,17 @@ asyncio.run(main())
 
 Set each translation speed on its `DogAction`. For example, `DogAction("forward", speed=0.5)` commands 0.5 m/s. The default translation speed is 0.1 m/s.
 
-`await robot.set_autonomous(True)` sends the autonomous-mode command; pass `False` to select manual mode. The argument must be a boolean. The dog must be idle with fresh, stationary lying or standing feedback. The server zeros both control families and checks feedback again before dispatch. This call does not stand the dog or start movement. The client acquires and releases its own lease, waits for the writer and stop cleanup, and returns an `ActionResult`. The result is `commanded_unverified` after the UDP command is sent because available feedback does not confirm the selected mode. Inspect `reason` and `cleanup_error` for other outcomes.
+`await robot.run(SetAutonomous(True))` sends the autonomous-mode command; pass `False` to select manual mode. The argument must be a boolean. The dog must be idle with fresh, stationary lying or standing feedback. The server zeros both control families and checks feedback again before dispatch. This action does not stand the dog or start movement. The client acquires and releases its own lease, waits for the writer and stop cleanup, and returns an `ActionResult`. The result is `commanded_unverified` after the UDP command is sent because available feedback does not confirm the selected mode. Inspect `reason` and `cleanup_error` for other outcomes.
+
+`run(SetHolding(True))` prepares the dog and retains the control lease across later actions. `run(SetHolding(False))` releases it. Closing the client also releases a retained lease. Submit `SetHolding` through `run`; it is unavailable in sequences. An action that leaves the dog lying down is followed by standing preparation while holding remains active. Read the [standing hold guide](user/dog.md#keep-the-dog-standing) before use.
+
+Use `run(SetAdaptiveElasticity(enabled))` for the arm mode command. The operation reports `commanded_unverified` after dispatch. It also clears saved arm targets, so provide all five targets before a later jog or partial action. See [Adaptive elasticity](R5_DIAGNOSTICS.md#adaptive-elasticity).
 
 `robot.toggle_crawl()` sends one Lite3 crawl/normal toggle. Use `await robot.toggle_crawl()` with `AsyncManagedClient`. The dog must have fresh, stationary standing feedback. If the server is disarmed, the writer selects movement mode before sending the toggle. It does not select a gait during this preparation. The managed client releases its lease after dispatch. A successful result has phase `commanded_unverified`: the server can confirm its UDP write, while available feedback cannot confirm the body height. Each call requests a toggle. Inspect the dog before another call; an uncertain response can mean that the command was sent.
 
 For control under one lease, use `DevClient.toggle_crawl()` while the dog is standing. The method returns the accepted status. Continue heartbeats and read `dog.crawl_action` until its phase changes from `running`. `completed` means that the writer sent the command; `verified` is always `False`. The explicit client retains its lease, so a caller can inspect the dog before requesting movement or a return toggle. A toggle that starts while the server is disarmed leaves it disarmed; use the normal preparation flow before requesting movement. The existing gait preparation, autonomous velocity behavior, and managed stop cleanup require hardware validation in crawl mode. If feedback reports an unsupported gait, the existing movement checks can reject movement even though a return toggle remains available.
 
-Mode selection is an immediate command, and later posture preparation or movement actions can choose the mode they need. A manual selection blocks raw autonomous velocity while the lease remains active; `stand_up_if_not()` prepares autonomous mode for that endpoint. Upgrade the server before using `set_autonomous`; older servers return a capability fault before the client acquires control. The server status field `dog.autonomous_action` records the latest requested switch and its dispatch outcome; it does not confirm the physical mode.
+Mode selection is an immediate command, and later posture preparation or movement actions can choose the mode they need. A manual selection blocks raw autonomous velocity while the lease remains active; conditional standing preparation selects autonomous mode for that endpoint. Upgrade the server before using `SetAutonomous`; older servers return a capability fault before the client acquires control. The server status field `dog.autonomous_action` records the latest requested switch and its dispatch outcome; it does not confirm the physical mode.
 
 Only `completed` advances a sequence. `ActionResult.phase` can also be `cancelled`, `fault`, `timed_out`, `unknown` or `commanded_unverified`; all halt the sequence. An action result carries `action_id`, `reason`, and the available full `status` and arm `operation` evidence. A single `run()` also reports its cleanup failure in `ActionResult.cleanup_error`.
 

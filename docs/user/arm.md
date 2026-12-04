@@ -44,6 +44,23 @@ plugins = lite3.sdk.mypy_plugin
 
 Run mypy on your code after installing the SDK. Computed values are checked at runtime when an action is constructed or submitted. Without the plugin, ordinary type checkers check the underlying `Deg`/`Rad` type and leave the range metadata to other tools. Python 3.8 installations use `typing_extensions` for these annotations.
 
+## Set adaptive elasticity
+
+Use `SetAdaptiveElasticity` to request the R5 controller's adaptive elasticity mode:
+
+```python
+from lite3.sdk import AsyncManagedClient, SetAdaptiveElasticity
+
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(SetAdaptiveElasticity(True))
+    print(result.phase, result.reason, result.cleanup_error)
+```
+
+Use `False` to request the disabled mode. The action can run before the first five-joint target. After a mode command, send all five joint targets again before a jog or a partial target action.
+
+!!! warning "Check the arm"
+    A mode change can affect holding torque and cause the arm to move or drop. `commanded_unverified` confirms that the service sent the command; it does not confirm the controller mode or physical effect. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md#adaptive-elasticity).
+
 ## Set absolute targets
 
 Use `ArmTargets` along with `ArmAction` to send absolute targets.

@@ -30,6 +30,9 @@ from lite3.sdk.records.arm import ArmTargets
 !!! note "Updating an existing program"
     Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK and service together for control protocol 5. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
 
+!!! note "Managed action migration"
+    Managed posture, autonomous mode, adaptive elasticity, and standing hold commands now use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. `DevClient` keeps its direct methods. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
+
 ## Connect a Python client
 
 ```python
@@ -58,6 +61,8 @@ if result.phase != "completed":
 ```
 
 Use this fragment inside an `async with AsyncManagedClient(...)` block after you define `action`. Complete examples are in [Move and turn](dog.md#move-and-turn) and [Set absolute targets](arm.md#set-absolute-targets).
+
+`DogPosture`, `SetAutonomous`, and `SetAdaptiveElasticity` can also be sequence steps. The sequence stops when a step returns `commanded_unverified`. Use `SetHolding` with `run` to control the lease across actions. See [Keep the dog standing](dog.md#keep-the-dog-standing).
 
 !!! caution "Read uncertain results"
     Examine `timed_out`, `unknown`, and `commanded_unverified` results. A cleanup error can also make the outcome uncertain. Examine the robot and available result data before a new action.

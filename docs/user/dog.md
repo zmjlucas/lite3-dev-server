@@ -28,17 +28,40 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
 
 ## Stand up and lie down
 
-This program sends a stand-up command. The `if_not` method also accepts a dog that is standing.
+This program sends a stand-up command. `standUpIfNot` also accepts a dog that is standing.
 
 ```python
-from lite3.sdk import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient, DogPosture
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-    result = await robot.stand_up_if_not()
+    result = await robot.run(DogPosture("standUpIfNot"))
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Similarly, use `await robot.lie_down_if_not()` to send a lie-down command. The strict methods `stand_up()` and `lie_down()` return an error result if the dog is in the target posture. Always read the result before you send a new command.
+Use `DogPosture("lieDownIfNot")` for a conditional lie-down command. The strict actions `DogPosture("standUp")` and `DogPosture("lieDown")` return an error result if the dog is already in the target posture. Always read the result before you send a new command.
+
+## Keep the dog standing
+
+Use `SetHolding` to keep the client's control lease and maintain standing between actions:
+
+```python
+from lite3.sdk import AsyncManagedClient, SetHolding
+
+async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    result = await robot.run(SetHolding(True))
+    print(result.phase, result.reason, result.cleanup_error)
+    if result.phase == "completed":
+        # Run other actions here.
+        result = await robot.run(SetHolding(False))
+        print(result.phase, result.reason, result.cleanup_error)
+```
+
+The client renews the lease while holding is enabled. It releases the lease when you disable holding or close the client. Some failed actions also release the lease. If an action leaves the dog lying down while holding remains active, the client prepares it to stand again. Use `SetHolding` with `run`; it cannot be a step in `run_sequence`.
+
+If a release reaches its deadline before it starts, holding stays active. Check a `timed_out` result and the control status before you continue. Closing the client releases any lease it still holds.
+
+!!! note "Check the robot"
+    Holding controls the service's standing command and lease. Check the robot and its surroundings while it is active.
 
 ## Switch crawl height
 
@@ -86,10 +109,10 @@ Set a numeric `speed` on each action. Forward and backward speeds are from 0 to 
 !!! note "Update existing programs"
     Replace `SetSpeed`, `set_speed()`, and `get_speed()` with a numeric speed on each forward or backward `DogAction`. Update the SDK and service together. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
 
-Use `await robot.set_autonomous(True)` to send an autonomous-mode command. Use `False` for manual mode. The dog must be idle and have current, stationary feedback. A subsequent action can select its own mode.
+Use `await robot.run(SetAutonomous(True))` to send an autonomous-mode command. Import `SetAutonomous` from `lite3.sdk`. Use `False` for manual mode. The dog must be idle and have current, stationary feedback. A subsequent action can select its own mode.
 
 !!! note "`commanded_unverified`"
-    `set_autonomous()` returns `commanded_unverified` after it sends the mode command. The available feedback cannot confirm the selected mode.
+    The action returns `commanded_unverified` after it sends the mode command. The available feedback cannot confirm the selected mode.
 
 ## Action sequences
 

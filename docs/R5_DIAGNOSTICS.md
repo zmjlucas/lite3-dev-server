@@ -12,17 +12,17 @@ The former `--arm-motion-profile` option has been removed. When updating an exis
 
 ## Adaptive elasticity
 
-Use `toggle_adaptive_elasticity(enabled)` to request the R5 manual's adaptive elasticity mode. The Boolean argument selects the requested state. The command can run before the first five-joint action. The managed clients acquire and release control for this request:
+Use `SetAdaptiveElasticity(enabled)` to request the R5 manual's adaptive elasticity mode through a managed client. The Boolean argument selects the requested state. The command can run before the first five-joint action. The managed clients acquire and release control for this request:
 
 ```python
-from lite3.sdk import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient, SetAdaptiveElasticity
 
 async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-    result = await robot.toggle_adaptive_elasticity(True)
+    result = await robot.run(SetAdaptiveElasticity(True))
     print(result.phase, result.reason)
 ```
 
-Use `False` to disable the mode. `ManagedClient` provides the synchronous method. With `DevClient`, acquire a control lease first, call the method, and poll `status.arm.elasticity_operation.operation_id` with `wait_arm_operation()`. The method sends the vendor's `T=112` example values: enabling uses `b=60`, `s=100`, `e=35`, `w=35`, `h=35`; disabling sends `1000` for all five values. The vendor does not specify their units, scaling, safe operating range, or behavior for each motor.
+Use `False` to disable the mode. `ManagedClient.run()` provides the synchronous interface. With `DevClient`, acquire a control lease first, call `toggle_adaptive_elasticity(enabled)`, and poll `status.arm.elasticity_operation.operation_id` with `wait_arm_operation()`. The command sends the vendor's `T=112` example values: enabling uses `b=60`, `s=100`, `e=35`, `w=35`, `h=35`; disabling sends `1000` for all five values. The vendor does not specify their units, scaling, safe operating range, or behavior for each motor.
 
 The result `commanded_unverified` means the serial worker wrote the command. The controller's mode and physical effect remain unverified. A mode change can change holding torque and may cause the arm to move or drop. The controller can move the arm during power-on before the service sends this command; startup activation and persistence are unknown. Do not use the mode as a verified collision, stall, or thermal protection. The shoulder uses a stepper motor, while the other joints use servos.
 
