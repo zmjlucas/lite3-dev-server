@@ -2,7 +2,7 @@
 
 调查日期：2026-11-30。本文记录实现前对公开厂商资料和基线代码的调查，调查过程未连接机器人或下发运动指令。
 
-SDK 0.8.0 retains `SetSpeed("low" | "medium" | "high")` and sends autonomous translation commands of 0.1 / 0.15 / 0.2 m/s. See the [current action contract](DEV_SERVER.md#predefined-dog-actions) for migration and hardware validation. The research below records earlier code behavior and recommendations.
+SDK 0.9.0 uses a numeric translation speed from 0 to 1 m/s and defaults to 0.1 m/s. Raw `vx` accepts −1 to 1 m/s. See the [current action contract](DEV_SERVER.md#predefined-dog-actions) for migration and hardware validation. The research below records earlier code behavior and recommendations.
 
 ## 已确认的三档速度
 
