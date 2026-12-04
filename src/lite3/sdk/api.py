@@ -10,6 +10,7 @@ from .records import ArmCommissioning as ArmCommissioning
 from .records import ArmObservationStatus as ArmObservationStatus
 from .records import ArmDiagnosticOperation as ArmDiagnosticOperation
 from .records import ArmHardwareOperation as ArmHardwareOperation
+from .records import ArmElasticityOperation as ArmElasticityOperation
 from .records import ArmOperation as ArmOperation
 from .records import ArmCapabilities as ArmCapabilities
 from .records import ArmStatus as ArmStatus

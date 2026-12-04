@@ -193,6 +193,14 @@ class ArmGateway:
 
     def write_targets(self, targets, speed, acceleration=10.0):
         targets, speed, acceleration = motion_targets(targets, speed, acceleration)
+        self._write_action("write_targets", targets=targets, speed=speed, acceleration=acceleration)
+
+    def set_adaptive_elasticity(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be a boolean")
+        self._write_action("set_adaptive_elasticity", enabled=enabled)
+
+    def _write_action(self, action, **values):
         deadline = time.monotonic() + self.timeout
         if not self._lock.acquire(timeout=self.timeout):
             raise ArmGatewayError("Arm gateway is busy; write timed out.")
@@ -202,8 +210,7 @@ class ArmGateway:
             try:
                 if self._process is None:
                     self._start()
-                self._exchange(deadline, "write_targets", targets=targets, speed=speed,
-                               acceleration=acceleration)
+                self._exchange(deadline, action, **values)
                 with self._state_lock:
                     self._connected = True
             except Exception:

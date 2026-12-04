@@ -42,6 +42,8 @@ def acquire(value: object) -> AcquireResponse:
 
 
 def _arm_operation_type(value: object, path: str) -> Type[Any]:
+    if isinstance(value, dict) and value.get('kind') == 'adaptive_elasticity':
+        return api.ArmElasticityOperation
     return api.ArmHardwareOperation if arm_records.is_hardware_operation(value, path) else api.ArmDiagnosticOperation
 
 
@@ -87,6 +89,7 @@ _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.ArmCapabilities: arm_records._ARM_CAPABILITIES,
     api.ArmDiagnosticOperation: arm_records._ARM_DIAGNOSTIC_OPERATION,
     api.ArmHardwareOperation: arm_records._HARDWARE_ARM_OPERATION_FIELDS,
+    api.ArmElasticityOperation: arm_records._ARM_ELASTICITY_OPERATION_FIELDS,
     api.ArmSample: arm_records._ARM_SAMPLE,
     api.ArmCachedFeedback: arm_records._ARM_CACHED_FEEDBACK,
     api.ArmCommissioning: arm_records._ARM_COMMISSIONING,

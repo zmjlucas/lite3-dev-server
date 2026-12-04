@@ -9,7 +9,7 @@ from .._client import DevClientError
 from ._managed_lease import _Lease
 from ._managed_types import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase,
-    _Abort, _HeartbeatFailure, _POSTURE_PATHS, _SetAutonomous, _ToggleCrawl,
+    _Abort, _HeartbeatFailure, _POSTURE_PATHS, _SetAutonomous, _ToggleCrawl, _AdaptiveElasticity,
     _TERMINAL, _arm_parameters, _capabilities,
 )
 from lite3.protocol.wire import ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus
@@ -64,8 +64,10 @@ class _StepRunner:
             execution.check()
             _capabilities((step.action,), step.status)
             operation = step.status['arm'].get('operation')
+            elasticity = step.status['arm'].get('elasticity_operation')
             stopping = (step.status['dog']['phase'] == 'stopping' or
-                        (operation is not None and operation['phase'] in ('preflight', 'moving', 'stopping')))
+                        (operation is not None and operation['phase'] in ('preflight', 'moving', 'stopping')) or
+                        (elasticity is not None and elasticity['phase'] in ('preflight', 'moving', 'stopping')))
             if step.status['lease_active']:
                 if self._lease_policy == 'fail':
                     raise _Abort('fault', 'Another controller holds the lease')
@@ -121,13 +123,13 @@ class _StepRunner:
         action = step.action
         if isinstance(action, _ToggleCrawl):
             assert step.status is not None
-            previous = step.status['dog'].get('crawl_action')
+            previous_crawl = step.status['dog'].get('crawl_action')
             step.status = self._motion(step, execution, 'dog/toggle-crawl')
-            accepted = step.status['dog'].get('crawl_action')
-            if (accepted is None or not accepted['id'] or
-                    (previous is not None and accepted['id'] == previous['id'])):
+            accepted_crawl = step.status['dog'].get('crawl_action')
+            if (accepted_crawl is None or not accepted_crawl['id'] or
+                    (previous_crawl is not None and accepted_crawl['id'] == previous_crawl['id'])):
                 raise _Abort('unknown', 'Crawl submission did not acknowledge a new operation')
-            step.action_id = accepted['id']
+            step.action_id = accepted_crawl['id']
         elif isinstance(action, _SetAutonomous):
             assert step.status is not None
             previous_mode = step.status['dog'].get('autonomous_action')
@@ -161,6 +163,19 @@ class _StepRunner:
                     (action.name, values['speed'], action.duration)):
                 raise _Abort('unknown', 'Dog submission did not acknowledge a new matching action')
             step.action_id = accepted['id']
+        elif isinstance(action, _AdaptiveElasticity):
+            assert step.status is not None
+            previous_elasticity = step.status['arm'].get('elasticity_operation')
+            step.arm_operation_kind = 'adaptive_elasticity'
+            step.status = self._motion(step, execution, 'arm/adaptive-elasticity', {'enabled': action.enabled})
+            step.operation = step.status['arm'].get('elasticity_operation')
+            elasticity_operation = step.status['arm'].get('elasticity_operation')
+            if (elasticity_operation is None or elasticity_operation.get('kind') != step.arm_operation_kind or
+                    elasticity_operation.get('enabled') is not action.enabled or not elasticity_operation['operation_id'] or
+                    (previous_elasticity is not None and
+                     elasticity_operation['operation_id'] == previous_elasticity['operation_id'])):
+                raise _Abort('unknown', 'Elasticity submission did not acknowledge a new matching operation')
+            step.action_id = elasticity_operation['operation_id']
         elif isinstance(action, ArmAction):
             step.check(execution)
             step.status = execution.request('status', _records.control_status)
@@ -235,6 +250,8 @@ class _StepRunner:
                 raise _Abort('unknown', 'Acknowledged arm operation is missing or superseded')
             if operation.get('kind') != step.arm_operation_kind:
                 raise _Abort('unknown', 'Acknowledged arm operation changed kind')
+            if isinstance(step.action, _AdaptiveElasticity) and operation.get('enabled') is not step.action.enabled:
+                raise _Abort('unknown', 'Acknowledged elasticity operation changed mode')
             phase, reason = operation['phase'], operation['reason']
             if isinstance(step.action, (ArmAction, ArmJog)) and operation.get('kind') == 'hardware_targets':
                 hardware = cast(ArmHardwareOperation, operation)

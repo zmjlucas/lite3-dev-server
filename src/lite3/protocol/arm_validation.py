@@ -67,6 +67,14 @@ _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'controller_speed': _number, 'planned_duration': _nullable(_nonnegative_number)})
 
 
+_ARM_ELASTICITY_OPERATION_FIELDS = _shape({
+    'operation_id': _string, 'kind': _choice('adaptive_elasticity'), 'enabled': _boolean,
+    'phase': _choice('preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified'),
+    'reason': _nullable(_string), 'writes': _nonnegative_integer,
+    'hold_status': _choice('not_needed', 'unavailable'), 'stop_verified': _literal(False),
+})
+
+
 def _validate_hardware_arm_operation(value: object, path: str) -> None:
     _HARDWARE_ARM_OPERATION_FIELDS(value, path)
     operation = cast(ArmHardwareOperation, value)
@@ -93,14 +101,19 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
 def is_hardware_operation(value: object, path: str = 'response') -> bool:
     fields = _object(value, path)
     kind = fields.get('kind')
-    if kind is not None and kind != 'hardware_targets':
+    if kind is not None and kind not in ('hardware_targets', 'adaptive_elasticity'):
         raise ValueError(path + '.kind has an unsupported value')
-    return kind == 'hardware_targets'
+    return kind in ('hardware_targets', 'adaptive_elasticity')
 
 
 def _arm_operation(value: object, path: str) -> None:
-    check = _validate_hardware_arm_operation if is_hardware_operation(value, path) else _ARM_DIAGNOSTIC_OPERATION
-    check(value, path)
+    hardware = is_hardware_operation(value, path)
+    if hardware and _object(value, path)['kind'] == 'adaptive_elasticity':
+        _ARM_ELASTICITY_OPERATION_FIELDS(value, path)
+    elif hardware:
+        _validate_hardware_arm_operation(value, path)
+    else:
+        _ARM_DIAGNOSTIC_OPERATION(value, path)
 
 
 _ARM_CAPABILITIES = _shape({
@@ -129,6 +142,7 @@ _ARM_OPTIONAL: _Fields = {
     'capabilities': _ARM_CAPABILITIES,
     'hardware_capabilities': _ARM_CAPABILITIES,
     'hardware_operation': _nullable(_validate_hardware_arm_operation),
+    'elasticity_operation': _nullable(_ARM_ELASTICITY_OPERATION_FIELDS),
     'targets_initialized': _boolean,
     'gripper_initialized': _boolean,
 }

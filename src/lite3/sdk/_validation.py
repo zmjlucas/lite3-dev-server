@@ -125,7 +125,7 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/toggle-crawl': (),
         'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
         'dog/action': ('name', 'duration'), 'arm/jog': ('joint', 'delta', 'speed'),
-        'arm/action': ('targets', 'duration'),
+        'arm/action': ('targets', 'duration'), 'arm/adaptive-elasticity': ('enabled',),
     }
     required = set(fields[operation])
     optional = ({'acceleration', 'tolerance'} if operation == 'arm/jog' else
@@ -143,6 +143,8 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
                 _maximum(parameters[field], field)
     if 'tolerance' in parameters:
         _range(parameters['tolerance'], 'tolerance', 0., float('inf'))
+    if operation == 'arm/adaptive-elasticity' and type(parameters['enabled']) is not bool:
+        raise ValueError('enabled must be a boolean')
     if operation == 'dog/toggle-crawl' and status is not None and status['dog'].get('crawl_supported') is not True:
         raise ValueError('Target does not support crawl switching')
     if operation == 'dog/action':

@@ -48,6 +48,7 @@ from .arm import ArmCommissioning as ArmCommissioning
 from .arm import ArmObservationStatus as ArmObservationStatus
 from .arm import ArmDiagnosticOperation as ArmDiagnosticOperation
 from .arm import ArmHardwareOperation as ArmHardwareOperation
+from .arm import ArmElasticityOperation as ArmElasticityOperation
 from .arm import ArmOperation as ArmOperation
 from .arm import ArmCapabilities as ArmCapabilities
 from .arm import ArmStatus as ArmStatus

@@ -267,6 +267,7 @@ class ControlService:
         }
         if self._arm_gateway is not None:
             arm = self._arm_gateway.status()
+            operation = arm['active_operation'] or arm['last_operation']
             result['arm'].update({
                 'motion_enabled': bool(arm['motion_enabled'] and not self._closed and not self._estop),
                 'reason': arm['reason'],
@@ -275,7 +276,8 @@ class ControlService:
                 'cached_feedback': arm['cached_feedback'],
                 'targets_initialized': arm.get('targets_initialized', False),
                 'gripper_initialized': arm.get('gripper_initialized', False),
-                'hardware_operation': arm['active_operation'] or arm['last_operation'],
+                'hardware_operation': operation if operation and operation.get('kind') == 'hardware_targets' else None,
+                'elasticity_operation': operation if operation and operation.get('kind') == 'adaptive_elasticity' else None,
                 'hardware_capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
                                           'asynchronous': True, 'stop_verified': False,
                                           'gripper_feedback': True},
@@ -399,6 +401,19 @@ class ControlService:
                 self._stop_locked(action)
             elif action in DOG_REQUESTS:
                 self._dog.request(action, body)
+            elif action == 'arm/adaptive-elasticity':
+                if self._arm_gateway is None:
+                    raise ControlError('locked', ARM_BLOCK_REASON)
+                self._fields(body, ('lease', 'seq', 'enabled'), ('lease', 'seq', 'enabled'))
+                sequence = self._motion_locked(body)
+                try:
+                    self._arm_gateway.set_adaptive_elasticity(body['enabled'], self._lease_deadline)
+                except ValueError as error:
+                    raise ControlError('invalid_request', str(error)) from None
+                except RuntimeError as error:
+                    raise ControlError('locked', str(error)) from None
+                self._sequence = sequence
+                self._dog.invalidate_continuation()
             elif action == 'arm/action':
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)

@@ -100,6 +100,10 @@ class DevClient:
         """Request one crawl/normal toggle while retaining the control lease."""
         return from_wire(api.ControlStatus, _call(self._client.toggle_crawl))
 
+    def toggle_adaptive_elasticity(self, enabled: bool) -> api.ControlStatus:
+        """Request the documented R5 elasticity mode; inspect the arm operation."""
+        return from_wire(api.ControlStatus, _call(lambda: self._client.toggle_adaptive_elasticity(enabled)))
+
     def velocity(self, vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0,
                  vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
         """Send raw velocity.

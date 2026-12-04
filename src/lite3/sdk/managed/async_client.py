@@ -44,6 +44,10 @@ class AsyncManagedClient(_Observations):
         """Send one crawl/normal toggle and report unverified dispatch."""
         return _action_result(await _await(self._managed.toggle_crawl(timeout=timeout)))
 
+    async def toggle_adaptive_elasticity(self, enabled: bool, *, timeout: float = 30.0) -> ActionResult:
+        """Request the R5 elasticity mode and return its unverified outcome."""
+        return _action_result(await _await(self._managed.toggle_adaptive_elasticity(enabled, timeout=timeout)))
+
     async def stand_up(self, *, timeout: float = 30.0) -> ActionResult:
         return await self.run(DogPosture('standUp'), timeout=timeout)
 
