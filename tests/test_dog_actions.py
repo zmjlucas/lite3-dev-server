@@ -165,6 +165,28 @@ class DogActionTests(unittest.TestCase):
             self.assertEqual(service.status()['dog']['action']['phase'], 'fault')
             self.assertIn((control.VOICE, 0, 0, ('127.0.0.1', 43893)), sink.packets)
 
+    def test_stale_feedback_at_action_deadline_faults_and_stops(self):
+        lease = self.ready()
+        self.action(lease, duration=.5)
+        self.start()
+        for _ in range(9):
+            self.clock.advance(.05)
+            self.service._tick()
+        state = self.service.status()
+        self.assertTrue(state['dog']['feedback']['fresh'])
+        self.assertEqual(state['dog']['action']['phase'], 'running')
+
+        self.sink.packets.clear()
+        self.clock.advance(.06)
+        self.service._tick()
+        state = self.service.status()
+        self.assertFalse(state['dog']['feedback']['fresh'])
+        self.assertEqual(state['dog']['action']['phase'], 'fault')
+        self.assertEqual(state['dog']['action']['reason'], 'Dog state feedback is stale')
+        self.assertFalse(state['lease_active'])
+        self.assertIn((control.VOICE, 0, 0, ('127.0.0.1', 43893)), self.sink.packets)
+        self.assertIn((0x0140, 0.0, 1, ('127.0.0.1', 43893)), self.sink.packets)
+
 
     def test_sequence_transitions_between_actions_with_one_lease(self):
         lease = self.ready()

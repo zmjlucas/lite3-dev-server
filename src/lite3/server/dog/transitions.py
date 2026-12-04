@@ -320,7 +320,7 @@ class DogTransitions:
             feedback = self._feedback_locked()
             if self._drive_deadline is not None and now >= self._drive_deadline:
                 self._context.stop('Dog speed preparation timed out', 'fault')
-            elif self._actions.sequence_running and not feedback['motion_ready']:
+            elif not feedback['motion_ready']:
                 self._context.stop(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
             elif self._drive_stage is None and feedback['gait_state'] != 0:
                 self._context.stop('Dog gait changed during the action', 'fault')
@@ -340,8 +340,6 @@ class DogTransitions:
                     self._context.wake()
                 else:
                     self._context.stop('duration_elapsed', 'completed')
-            elif not feedback['motion_ready']:
-                self._context.stop(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
 
     def _feedback_locked(self):
         return feedback_status(self._context.dog_state)
