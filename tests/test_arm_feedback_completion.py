@@ -40,14 +40,14 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         return gateway
 
     def test_default_tolerance_waits_for_two_in_range_samples(self):
-        transport = FeedbackTransport([pose(-42), pose(-44), pose(-44)])
+        transport = FeedbackTransport([pose(-39), pose(-40), pose(-40)])
         gateway = self.gateway(transport)
         operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
         result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'completed')
         self.assertGreaterEqual(transport.reads, 3)
-        self.assertEqual(result['tolerance_deg'], 1.)
-        self.assertEqual(result['observed_position_deg']['h'], -44.)
+        self.assertEqual(result['tolerance_deg'], 5.)
+        self.assertEqual(result['observed_position_deg']['h'], -40.)
         self.assertFalse(result['stop_verified'])
 
     def test_custom_tolerance_must_be_met_before_completion(self):
@@ -110,14 +110,14 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         initial = gateway.action(pose(0), .01, time.monotonic() + 2)
         self.assertEqual(finish(gateway, initial)['phase'], 'completed')
         operation = gateway.action({'h': -45}, .01, time.monotonic() + 2,
-                                   speed=359, acceleration=1000000)
+                                   speed=359, acceleration=1000000, tolerance=1)
         result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'completed')
         self.assertEqual(result['observed_position_deg']['e'], 2.285156)
         self.assertEqual(result['observed_position_deg']['h'], -44.296875)
 
     def test_verification_timeout_preserves_unverified_result(self):
-        transport = FeedbackTransport([pose(-40)])
+        transport = FeedbackTransport([pose(-39)])
         gateway = self.gateway(transport)
         with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .08, create=True), \
                 patch('lite3.server.arm.motion.VERIFY_INTERVAL', .01, create=True):
@@ -125,7 +125,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
             result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'commanded_unverified')
         self.assertIn('tolerance', result['reason'])
-        self.assertEqual(result['observed_position_deg']['h'], -40.)
+        self.assertEqual(result['observed_position_deg']['h'], -39.)
 
     def test_stop_during_feedback_read_never_reports_completed(self):
         entered, release = threading.Event(), threading.Event()

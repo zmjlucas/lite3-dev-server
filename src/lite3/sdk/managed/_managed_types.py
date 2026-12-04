@@ -11,7 +11,8 @@ else:
     from typing_extensions import Annotated
 
 from .. import _records
-from ..angles import Angle, Deg
+from ..angles import Angle
+from .._defaults import get_default_tolerance
 from ..limits import ValueRange as _Ranged
 from .._client import DevClientError
 from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action
@@ -62,7 +63,7 @@ class ArmJog:
     delta: Angle
     speed: Optional[Angle] = None
     acceleration: Optional[Angle] = None
-    tolerance: Angle = Deg(1)
+    tolerance: Angle = field(default_factory=get_default_tolerance)
 
     def __post_init__(self) -> None:
         _validate(self)
@@ -76,7 +77,7 @@ class ArmAction:
     duration: float
     speed: Optional[Angle] = None
     acceleration: Optional[Angle] = None
-    tolerance: Angle = Deg(1)
+    tolerance: Angle = field(default_factory=get_default_tolerance)
 
     def __post_init__(self) -> None:
         _validate(self)

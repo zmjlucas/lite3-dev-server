@@ -19,7 +19,8 @@ from . import _records
 from ._diagnostics import diagnose_http_error
 from ._logging import safe_log
 from ._transport import DeadlineHttpHandler, DeadlineHttpsHandler
-from .angles import Angle, Deg
+from .angles import Angle
+from ._defaults import get_default_tolerance
 from lite3.protocol.wire import (
     AcquireRequest, AcquireResponse, ArmJoint, ArmReconnectResponse, ArmState,
     ArmOperation, ArmOperationRequest,
@@ -512,8 +513,9 @@ class DevClient:
         return self._request('control/reset', _records.control_status, body, epoch)
 
     def arm_jog(self, joint: ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
-                acceleration: Optional[Angle] = None, tolerance: Angle = Deg(1)) -> ControlStatus:
+                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None) -> ControlStatus:
         """Move a joint with explicit, consistent angular units."""
+        tolerance = get_default_tolerance() if tolerance is None else tolerance
         values = _records.arm_jog_parameters(joint, delta, speed, acceleration, tolerance)
         return self._owned('arm/jog', values, motion=True)
 
@@ -530,7 +532,7 @@ class DevClient:
 
     def arm_action(self, targets: Mapping[ArmJoint, Angle], duration: float, *,
                    speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
-                   tolerance: Angle = Deg(1)) -> ControlStatus:
+                   tolerance: Optional[Angle] = None) -> ControlStatus:
         """Submit absolute targets with an acquired lease and positive duration.
 
         The first hardware action must include all five targets. Later actions
@@ -539,6 +541,7 @@ class DevClient:
         """
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
+        tolerance = get_default_tolerance() if tolerance is None else tolerance
         values = _records.arm_action_parameters(targets, duration, speed, acceleration, tolerance)
         return self._owned('arm/action', values, motion=True)
 

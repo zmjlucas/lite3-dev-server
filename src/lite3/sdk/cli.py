@@ -11,6 +11,7 @@ from typing import Callable, Dict, Iterator, Literal, NoReturn, Optional, Sequen
 from urllib.parse import urlsplit
 
 from .angles import Deg, Rad, _degrees
+from ._defaults import get_default_tolerance
 
 from lite3.protocol.wire import ArmJoint, ControlStatus, DogActionName
 from ._client import DevClient, DevClientError
@@ -105,7 +106,8 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
             if group == 'arm' and name in ('jog', 'action'):
                 child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
-                child.add_argument('--tolerance', type=float, help='allowed target error in --unit (default: 1 degree)')
+                child.add_argument('--tolerance', type=float,
+                                   help='allowed target error in --unit (default: SDK setting, initially 5 degrees)')
     for name in ('estop', 'reset'):
         child = commands.add_parser(name, allow_abbrev=False)
         _common(child)
@@ -150,7 +152,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
         factory = Deg if args.unit == 'deg' else Rad
         args.angle_speed = factory(args.speed) if args.speed is not None else None
         args.angle_acceleration = factory(args.acceleration) if args.acceleration is not None else None
-        args.angle_tolerance = factory(args.tolerance) if args.tolerance is not None else Deg(1)
+        args.angle_tolerance = factory(args.tolerance) if args.tolerance is not None else get_default_tolerance()
         args.tolerance_deg = _degrees([args.angle_tolerance])[0]
         if args.tolerance_deg < 0:
             raise ValueError('--tolerance must be nonnegative')

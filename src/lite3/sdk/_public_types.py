@@ -1,5 +1,5 @@
 """Public motion, result, and error types."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import sys
 from typing import Any, Optional, Tuple, Union, cast
 
@@ -11,7 +11,8 @@ else:
 from . import api, _camera, _client
 from .managed import _managed
 from ._records import dog_action_parameters, joint_to_wire, targets_to_wire, to_wire
-from .angles import Angle, Deg
+from .angles import Angle
+from ._defaults import get_default_tolerance
 from .limits import ValueRange as _Ranged
 
 
@@ -58,13 +59,14 @@ class ArmJog:
 
     Args:
         speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
+        tolerance: Uses the current SDK default at construction, initially ``Deg(5)``.
     """
 
     joint: api.ArmJoint
     delta: Angle
     speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None
     acceleration: Optional[Angle] = None
-    tolerance: Angle = Deg(1)
+    tolerance: Angle = field(default_factory=get_default_tolerance)
 
     def __post_init__(self) -> None:
         _wire_action(self)
@@ -76,13 +78,14 @@ class ArmAction:
 
     Args:
         speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
+        tolerance: Uses the current SDK default at construction, initially ``Deg(5)``.
     """
 
     targets: api.ArmTargets
     duration: float
     speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None
     acceleration: Optional[Angle] = None
-    tolerance: Angle = Deg(1)
+    tolerance: Angle = field(default_factory=get_default_tolerance)
 
     def __post_init__(self) -> None:
         _wire_action(self)
