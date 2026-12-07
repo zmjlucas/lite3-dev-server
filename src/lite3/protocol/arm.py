@@ -135,7 +135,10 @@ class _OptionalArmSample(TypedDict, total=False):
 
 
 class ObservedArmState(_OptionalArmSample):
-    """Controller-reported positions in degrees for all five joints."""
+    """Feedback positions in degrees for all five joints.
+
+    The shoulder sign follows the target direction.
+    """
 
     position_deg: Dict[ArmFeedbackJoint, float]
     observed: Literal[True]

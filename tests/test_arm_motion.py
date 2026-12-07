@@ -109,7 +109,37 @@ class MotionRaceTests(unittest.TestCase):
 
 
 class WorkerProtocolTests(unittest.TestCase):
-    def test_feedback_maps_controller_gripper_angle_to_public_h_degrees(self):
+    def test_feedback_accepts_a_reply_after_point_nine_seconds(self):
+        clock = [100.]
+
+        class SerialPort:
+            def __init__(self):
+                self.data = io.BytesIO(b'{"T":1051,"b":0,"s":-0.7853981633974483,"e":0,"w":0,"t":0}\n')
+                self.delayed = False
+
+            def reset_input_buffer(self):
+                pass
+
+            def write(self, data):
+                return len(data)
+
+            def read(self, count):
+                if not self.delayed:
+                    self.delayed = True
+                    clock[0] += .93
+                    return b''
+                return self.data.read(count)
+
+        session = arm_worker.SerialSession('/dev/testR5')
+        session._port = SerialPort()
+        with mock.patch.object(arm_worker.time, 'monotonic', side_effect=lambda: clock[0]):
+            try:
+                state = session._query()
+            except TimeoutError:
+                self.fail('A feedback reply after 0.93 seconds must be accepted')
+        self.assertAlmostEqual(state['position_deg']['s'], 45.)
+
+    def test_feedback_converts_joints_to_public_degrees(self):
         class SerialPort:
             def __init__(self, frame):
                 self.data = io.BytesIO(frame)
@@ -125,15 +155,21 @@ class WorkerProtocolTests(unittest.TestCase):
             def read(self, count):
                 return self.data.read(count)
 
-        port = SerialPort(b'{"T":1051,"b":0,"s":0,"e":0,"w":0,"t":-0.773126317}\n')
-        session = arm_worker.SerialSession('/dev/testR5')
-        session._port = port
-        state = session._query()
-        self.assertEqual(port.requests, [b'{"T":105}\n'])
-        self.assertIn('h', state['position_deg'])
-        self.assertAlmostEqual(state['position_deg']['h'], -44.296875, places=4)
-        self.assertEqual(set(state['position_deg']), set('bsewh'))
-        self.assertNotIn('gripper_position_deg', state)
+        for shoulder, expected in ((-0.7853981633974483, 45),
+                                   (0.5235987755982988, -30), (0, 0)):
+            with self.subTest(shoulder=shoulder):
+                frame = {'T': 1051, 'b': 0.5235987755982988, 's': shoulder,
+                         'e': -0.7853981633974483, 'w': 1.0471975511965976, 't': -0.773126317}
+                port = SerialPort((json.dumps(frame) + '\n').encode())
+                session = arm_worker.SerialSession('/dev/testR5')
+                session._port = port
+                state = session._query()
+                self.assertEqual(port.requests, [b'{"T":105}\n'])
+                self.assertEqual(set(state['position_deg']), set('bsewh'))
+                for joint, degrees in (('b', 30), ('s', expected), ('e', -45),
+                                       ('w', 60), ('h', -44.296875)):
+                    self.assertAlmostEqual(state['position_deg'][joint], degrees, places=4)
+                self.assertNotIn('gripper_position_deg', state)
 
     def test_feedback_requires_a_finite_gripper_value(self):
         class SerialPort:

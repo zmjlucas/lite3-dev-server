@@ -26,7 +26,7 @@ class ArmGatewayError(RuntimeError):
     """An arm transport or operation failed."""
 
 
-FEEDBACK_FRESH_S = 0.25
+FEEDBACK_FRESH_S = 2.0
 
 
 def cached_feedback(sample: 'Optional[ArmSample]', source: 'Literal["local_serial", "ssh_serial"]',

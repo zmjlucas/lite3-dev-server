@@ -560,7 +560,8 @@ class DevClient:
 
         The first hardware action must include all five targets. Later actions
         preserve omitted joints' last submitted targets. Hardware completion
-        uses controller-reported positions and the selected angular tolerance.
+        uses feedback positions and the selected angular tolerance. The shoulder
+        feedback sign follows the target direction.
         """
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')

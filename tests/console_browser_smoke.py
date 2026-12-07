@@ -44,6 +44,10 @@ window.addEventListener('load', async () => {
     check(!(await calls()).some(row => row.path === '/api/arm/observe'), 'arm opened before observation was enabled');
     $('arm-observe').click();
     await until(() => $('joint-b').textContent.includes('12.5'), 'arm feedback');
+    await scenario('arm-slow');
+    await until(() => $('arm-detail').textContent.includes('1.'), 'slow arm feedback');
+    check($('arm-status').textContent.includes('Live'), 'slow arm feedback was marked stale');
+    await scenario('arm-normal');
     await until(() => !$('camera-frame').hidden && !$('depth-frame').hidden, 'camera and depth');
     check($('camera-frame').dataset.sourceId === '__configured__', 'unidentified configured camera missing');
     await scenario('discover');
@@ -148,7 +152,7 @@ def main():
     observations = queue.Queue()
     requests = []
     state = {'mode': 'hardware', 'lease_active': False, 'arm_sampled': False,
-             'dog_fresh': True, 'arm_fresh': True, 'status_online': True,
+             'dog_fresh': True, 'arm_fresh': True, 'arm_age': .02, 'status_online': True,
              'camera_online': True, 'slow_front': False, 'catalog_ready': False,
              'slow_sources': False, 'dog_error': False, 'empty': False, 'posture': 'standing',
              'arm_fail_next': False, 'arm_fault': False, 'camera_corrupt': False}
@@ -167,7 +171,7 @@ def main():
                 'arm': {'connected': state['arm_sampled'] and not state['arm_fault'],
                         'reconnect_required': state['arm_fault'],
                         'cached_feedback': {'observed': True, 'fresh': state['arm_fresh'],
-                        'age_s': .02 if state['arm_fresh'] else 2.0,
+                        'age_s': state['arm_age'] if state['arm_fresh'] else 2.1,
                         'source': 'local_serial', 'position_deg': {'b': 12.5, 's': -3, 'e': 5, 'w': 6, 'h': 7}}
                         if state['arm_sampled'] else None,
                         'hardware_operation': {'phase': 'completed', 'target_position_deg': {'b': 20}}}},
@@ -241,6 +245,8 @@ def main():
                 if name == 'dog-error': state['dog_error'] = True
                 if name == 'empty': state['empty'] = True
                 if name == 'arm-stale': state['arm_fresh'] = False
+                if name == 'arm-slow': state['arm_age'] = 1.0
+                if name == 'arm-normal': state['arm_age'] = .02
                 if name == 'arm-read-failure': state['lease_active'], state['arm_fail_next'] = False, True
                 if name == 'slow-front': state['slow_front'] = True
                 if name == 'stale': state['dog_fresh'] = False
