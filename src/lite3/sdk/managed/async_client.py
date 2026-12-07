@@ -36,10 +36,6 @@ class AsyncManagedClient(_Observations):
     async def camera_sources(self) -> api.CameraSourceCatalog:
         return from_wire(api.CameraSourceCatalog, await _await(self._managed.camera_sources()))
 
-    async def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
-        """Send one crawl/normal toggle and report unverified dispatch."""
-        return _action_result(await _await(self._managed.toggle_crawl(timeout=timeout)))
-
     def cancel(self) -> None:
         self._managed.cancel()
 

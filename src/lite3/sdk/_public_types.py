@@ -22,6 +22,7 @@ StandStill = _managed.StandStill
 SetAutonomous = _managed.SetAutonomous
 SetAdaptiveElasticity = _managed.SetAdaptiveElasticity
 SetHolding = _managed.SetHolding
+ToggleCrawl = _managed.ToggleCrawl
 LeasePolicy = _managed.LeasePolicy
 SequencePolicy = _managed.SequencePolicy
 ManagedPhase = _managed.ManagedPhase
@@ -95,7 +96,8 @@ class ArmAction:
         _wire_action(self)
 
 
-SequenceAction = Union[DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, ArmJog, ArmAction]
+SequenceAction = Union[DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, ToggleCrawl,
+                       ArmJog, ArmAction]
 ManagedAction = Union[SequenceAction, SetHolding]
 MotionParameters = Union[DogAction, ArmJog, ArmAction, api.VelocityParameters]
 
@@ -127,7 +129,8 @@ def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
         return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration, action.tolerance)
     if isinstance(action, ArmAction):
         return _managed.ArmAction(targets_to_wire(action.targets), action.duration, action.speed, action.acceleration, action.tolerance)
-    if isinstance(action, (DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding)):
+    if isinstance(action, (DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity,
+                           SetHolding, ToggleCrawl)):
         return action
     raise ValueError('Expected a managed action dataclass')
 

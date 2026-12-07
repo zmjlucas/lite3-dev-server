@@ -29,7 +29,7 @@ from ._managed_types import (
     SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
     _Abort as _Abort, SetAdaptiveElasticity as SetAdaptiveElasticity, _EnableHolding as _EnableHolding,
     _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
-    SetAutonomous as SetAutonomous, _ToggleCrawl as _ToggleCrawl,
+    SetAutonomous as SetAutonomous, ToggleCrawl as ToggleCrawl,
     _TERMINAL as _TERMINAL,
     _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
     _number as _number, _validate as _validate,
@@ -119,10 +119,6 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         if result.results:
             return result.results[-1]
         return ActionResult(result.phase, reason=result.reason)
-
-    def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
-        """Send one crawl/normal toggle from stationary standing feedback."""
-        return self.run(_ToggleCrawl(), timeout=timeout)
 
     def _set_holding(self, flag: bool, *, timeout: float = 30.0,
                      _deadline: Optional[float] = None,

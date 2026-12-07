@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
-    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, ManagedClient, ManagedPhase, SequenceResult,
+    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, ToggleCrawl, ManagedClient, ManagedPhase, SequenceResult,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
@@ -280,12 +280,16 @@ def configure_managed(robot: ManagedClient, enabled: bool) -> None:
     robot.run(SetHolding(enabled))
     robot.run(SetAutonomous(enabled))
     robot.run(SetAdaptiveElasticity(enabled))
+    robot.run(ToggleCrawl())
+    robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy='completed_only')
 
 
 async def configure_async_managed(robot: AsyncManagedClient, enabled: bool) -> None:
     await robot.run(SetHolding(enabled))
     await robot.run(SetAutonomous(enabled))
     await robot.run(SetAdaptiveElasticity(enabled))
+    await robot.run(ToggleCrawl())
+    await robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy='completed_only')
 
 
 async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedClient) -> None:

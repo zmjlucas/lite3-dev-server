@@ -35,10 +35,6 @@ class ManagedClient(_Observations):
     def camera_sources(self) -> api.CameraSourceCatalog:
         return from_wire(api.CameraSourceCatalog, _call(self._managed.camera_sources))
 
-    def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
-        """Send one crawl/normal toggle and report unverified dispatch."""
-        return _action_result(_call(lambda: self._managed.toggle_crawl(timeout=timeout)))
-
     def cancel(self) -> None:
         self._managed.cancel()
 

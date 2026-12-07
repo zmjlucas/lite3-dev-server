@@ -9,7 +9,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
 from ._managed import (ActionResult, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy,
-                       SequenceResult, SetHolding, _EnableHolding, _number, _ToggleCrawl)
+                       SequenceResult, SetHolding, _EnableHolding, _number)
 from ._async_utils import drain as _drain
 from ._observations import ManagedObservations
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
@@ -220,10 +220,6 @@ class AsyncManagedClient(ManagedObservations):
             cleanup.result()
         if cancelled:
             raise asyncio.CancelledError()
-
-    async def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
-        """Send one crawl/normal toggle from stationary standing feedback."""
-        return await self.run(_ToggleCrawl(), timeout=timeout)
 
     async def __aenter__(self) -> 'AsyncManagedClient':
         self._event_loop()

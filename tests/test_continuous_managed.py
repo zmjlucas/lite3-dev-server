@@ -174,7 +174,12 @@ class ContinuousManagedTests(unittest.TestCase):
             sequence = client.run_sequence([DogAction('backward', duration=.02), sdk.StandStill(.01)],
                                            policy='completed_only', timeout=3)
             self.assertEqual(sequence.phase, 'completed', sequence)
-            self.assertEqual(client.toggle_crawl(timeout=3).phase, 'commanded_unverified')
+            self.assertEqual(client.run(sdk.ToggleCrawl(), timeout=3).phase, 'commanded_unverified')
+            crawl_sequence = client.run_sequence([sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
+                                                 policy='completed_only', timeout=3)
+            self.assertEqual(crawl_sequence.phase, 'commanded_unverified', crawl_sequence)
+            self.assertEqual([step.phase for step in crawl_sequence.results], ['commanded_unverified'])
+            self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
             self.assertTrue(self.control.status()['lease_active'])
             self.assertEqual(self.control.status()['dog']['phase'], 'ready')
             self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
@@ -299,6 +304,80 @@ class ContinuousManagedTests(unittest.TestCase):
         self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
         self.assertFalse(self.control.status()['lease_active'])
 
+    def test_crawl_toggle_stops_a_completed_only_sequence(self):
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            sequence = client.run_sequence([sdk.StandStill(.02), sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
+                                           policy='completed_only', timeout=3)
+        self.assertEqual(sequence.phase, 'commanded_unverified', sequence)
+        self.assertEqual([step.phase for step in sequence.results], ['completed', 'commanded_unverified'])
+        crawl = sequence.results[-1]
+        self.assertEqual(crawl.action_id, crawl.status.dog.crawl_action.id)
+        self.assertFalse(crawl.status.dog.crawl_action.verified)
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+        self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
+        self.assertFalse(self.control.status()['lease_active'])
+
+    def test_async_crawl_toggle_stops_a_completed_only_sequence(self):
+        async def exercise():
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                                              heartbeat_interval=.02) as client:
+                return await client.run_sequence([sdk.ToggleCrawl(), sdk.ToggleCrawl()],
+                                                 policy='completed_only', timeout=3)
+
+        sequence = asyncio.run(exercise())
+        self.assertEqual(sequence.phase, 'commanded_unverified', sequence)
+        self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+
+    def test_holding_status_failure_preserves_one_crawl_step(self):
+        original = self.endpoint.open
+        dispatched = False
+        failed = False
+
+        def fail_holding_status(request, timeout):
+            nonlocal dispatched, failed
+            path = request.full_url.split('/api/', 1)[1]
+            if path == 'status' and dispatched and not failed:
+                failed = True
+                raise URLError('holding status response lost')
+            response = original(request, timeout)
+            if path in ('status', 'dog/toggle-crawl'):
+                state = json.loads(response.getvalue())
+                crawl = state['dog'].get('crawl_action')
+                if crawl is not None and crawl['phase'] == 'completed':
+                    dispatched = True
+            return response
+
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+            self.endpoint.open = fail_holding_status
+            sequence = client.run_sequence([sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
+                                           policy='completed_only', timeout=3)
+        self.assertTrue(failed)
+        self.assertEqual(sequence.phase, 'unknown')
+        self.assertIn('holding status response lost', sequence.reason)
+        self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+        self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
+
+    def test_crawl_lost_response_is_not_retried(self):
+        original = self.endpoint.open
+
+        def lose_toggle_response(request, timeout):
+            response = original(request, timeout)
+            if request.full_url.endswith('/api/dog/toggle-crawl'):
+                raise URLError('toggle response was lost')
+            return response
+
+        self.endpoint.open = lose_toggle_response
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            result = client.run(sdk.ToggleCrawl(), timeout=3)
+        self.assertEqual(result.phase, 'unknown', result)
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+
     def test_holding_cannot_be_a_sequence_step(self):
         with ManagedClient('http://127.0.0.1:8080') as client:
             with self.assertRaisesRegex(ValueError, 'SetHolding.*run'):
@@ -377,7 +456,7 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_sync_crawl_reports_unverified_dispatch(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02) as client:
-            result = client.toggle_crawl(timeout=5)
+            result = client.run(sdk.ToggleCrawl(), timeout=5)
         self.assertEqual(result.phase, 'commanded_unverified', result)
         self.assertFalse(result.status.dog.crawl_action.verified)
         self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)

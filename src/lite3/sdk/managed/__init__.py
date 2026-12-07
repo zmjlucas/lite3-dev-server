@@ -14,5 +14,6 @@ from .._public_types import SequenceAction as SequenceAction
 from .._public_types import SequencePolicy as SequencePolicy
 from .._public_types import SequenceResult as SequenceResult
 from .._public_types import StandStill as StandStill
+from .._public_types import ToggleCrawl as ToggleCrawl
 from .client import ManagedClient as ManagedClient
 from .async_client import AsyncManagedClient as AsyncManagedClient

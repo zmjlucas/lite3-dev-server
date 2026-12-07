@@ -10,7 +10,7 @@ from ._managed_holding import _Holding
 from ._managed_step import _Step, _StepRunner
 from ._managed_types import (
     ActionResult, DogAction, ManagedAction, ManagedPhase, SequenceResult,
-    _Abort, _HeartbeatFailure, SetAutonomous, _ToggleCrawl, _capabilities,
+    _Abort, _HeartbeatFailure, SetAutonomous, ToggleCrawl, _capabilities,
 )
 from lite3.protocol.wire import ControlStatus, DogSequenceStatus
 
@@ -238,11 +238,9 @@ class _SequenceRunner:
                         execution.pause(self._poll_interval)
                         step.check(execution)
                         result = self._steps._read(step, execution)
-                    if ((isinstance(action, SetAutonomous) or
-                         (execution.retain_lease and len(actions) == 1 and isinstance(action, _ToggleCrawl)))
-                            and result.phase == 'completed'):
+                    if isinstance(action, (SetAutonomous, ToggleCrawl)) and result.phase == 'completed':
                         reason = ('Crawl toggle sent; body height is not observable'
-                                  if isinstance(action, _ToggleCrawl)
+                                  if isinstance(action, ToggleCrawl)
                                   else 'Mode command sent; physical mode is not observable')
                         result = replace(result, phase='commanded_unverified', reason=reason)
                     results.append(result)
@@ -266,20 +264,20 @@ class _SequenceRunner:
         except _HeartbeatFailure as failure:
             outcome = self._shared_failure(step, active_batch, results, 'unknown',
                                            'Lease renewal failed: {}'.format(failure.error),
-                                           len(results) == len(actions))
+                                           outcome is not None or len(results) == len(actions))
         except _Abort as error:
             outcome = self._shared_failure(step, active_batch, results, error.phase, error.reason,
-                                           len(results) == len(actions))
+                                           outcome is not None or len(results) == len(actions))
         except DevClientError as error:
             try:
                 execution.check()
             except _Abort as interrupted:
                 outcome = self._shared_failure(step, active_batch, results, interrupted.phase, interrupted.reason,
-                                               len(results) == len(actions))
+                                               outcome is not None or len(results) == len(actions))
             else:
                 error_phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
                 outcome = self._shared_failure(step, active_batch, results, error_phase, str(error),
-                                               len(results) == len(actions))
+                                               outcome is not None or len(results) == len(actions))
         finally:
             execution.stop_renewal()
             try:
@@ -362,8 +360,8 @@ class _SequenceRunner:
 
     def _shared_failure(self, step: _Step, actions: Optional[Tuple[DogAction, ...]],
                         results: List[ActionResult], phase: ManagedPhase, reason: str,
-                        all_steps_complete: bool) -> SequenceResult:
-        if all_steps_complete:
+                        step_result_recorded: bool) -> SequenceResult:
+        if step_result_recorded:
             return SequenceResult(phase, tuple(results), reason)
         if actions is not None and step.batch_id is not None and step.batch_status is not None:
             try:

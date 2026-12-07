@@ -9,7 +9,7 @@ from .._client import DevClientError
 from ._managed_lease import _Lease
 from ._managed_types import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase, SetHolding, StandStill,
-    _Abort, SetAdaptiveElasticity, _EnableHolding, _HeartbeatFailure, _POSTURE_PATHS, SetAutonomous, _ToggleCrawl,
+    _Abort, SetAdaptiveElasticity, _EnableHolding, _HeartbeatFailure, _POSTURE_PATHS, SetAutonomous, ToggleCrawl,
     _TERMINAL, _arm_parameters, _capabilities,
 )
 from lite3.protocol.wire import ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus
@@ -156,7 +156,7 @@ class _StepRunner:
                     return step.result('completed')
                 execution.pause(min(self._poll_interval, remaining))
                 step.status = execution.request('status', _records.control_status)
-        elif isinstance(action, _ToggleCrawl):
+        elif isinstance(action, ToggleCrawl):
             assert step.status is not None
             previous_crawl = step.status['dog'].get('crawl_action')
             step.status = self._motion(step, execution, 'dog/toggle-crawl')
@@ -259,7 +259,7 @@ class _StepRunner:
     @staticmethod
     def _terminal(step: _Step) -> Optional[ActionResult]:
         phase: str
-        if isinstance(step.action, _ToggleCrawl):
+        if isinstance(step.action, ToggleCrawl):
             crawl = step.status['dog'].get('crawl_action') if step.status is not None else None
             if crawl is None or crawl['id'] != step.action_id:
                 raise _Abort('unknown', 'Acknowledged crawl operation is missing or superseded')
@@ -317,7 +317,7 @@ class _StepRunner:
         return None
 
     def _read(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
-        if isinstance(step.action, (DogAction, DogPosture, SetAutonomous, _ToggleCrawl)):
+        if isinstance(step.action, (DogAction, DogPosture, SetAutonomous, ToggleCrawl)):
             step.status = execution.request('status', _records.control_status)
         else:
             step.operation = execution.request('arm/operation', _records.arm_operation,
@@ -348,7 +348,7 @@ class _StepRunner:
         while result.phase == 'completed':
             execution.check()
             assert step.status is not None
-            if isinstance(step.action, (DogPosture, SetAutonomous, _ToggleCrawl)):
+            if isinstance(step.action, (DogPosture, SetAutonomous, ToggleCrawl)):
                 observed = self._terminal(step)
                 if observed is None:
                     raise _Abort('unknown', 'Completed dog operation lost its terminal state')
@@ -417,10 +417,10 @@ class _StepRunner:
                 if execution.token is not None and not step.dog_terminal():
                     try:
                         released = execution.release(reuse_interrupt=True)
-                        if isinstance(action, (DogPosture, SetAutonomous, _ToggleCrawl)):
+                        if isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl)):
                             step.status = released
                         if (result is not None and result.phase == 'completed'
-                                and isinstance(action, (DogPosture, SetAutonomous, _ToggleCrawl))):
+                                and isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl))):
                             step.status = released
                             result = replace(result, status=released)
                             try:
@@ -431,7 +431,7 @@ class _StepRunner:
                             operation = released['arm'].get('operation')
                             if operation is None or operation['operation_id'] != step.action_id:
                                 operation = result.operation
-                            evidence = step.status if isinstance(action, (DogPosture, SetAutonomous, _ToggleCrawl)) else released
+                            evidence = step.status if isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl)) else released
                             result = replace(result, status=evidence, operation=operation)
                     except DevClientError as error:
                         cleanup_interruption: Optional[_Abort] = None
@@ -444,7 +444,7 @@ class _StepRunner:
                             result = replace(result, phase=cleanup_interruption.phase, reason=cleanup_interruption.reason,
                                              cleanup_error=None if error.status == 409 else str(error))
                         elif (result is not None and result.phase == 'completed' and
-                                isinstance(action, (DogPosture, SetAutonomous, _ToggleCrawl)) and error.status == 409):
+                                isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl)) and error.status == 409):
                             # The lease may have expired or been superseded during cleanup.
                             # Observe the acknowledged operation and stop state before success.
                             try:
@@ -466,17 +466,17 @@ class _StepRunner:
                 execution.check()
             except _Abort as error:
                 result = replace(result, phase=error.phase, reason=error.reason)
-        if (result.phase == 'completed' and isinstance(action, (SetAutonomous, _ToggleCrawl))
+        if (result.phase == 'completed' and isinstance(action, (SetAutonomous, ToggleCrawl))
                 and result.status is not None):
             result = replace(result, phase='commanded_unverified',
-                             reason=('Crawl toggle sent; body height is not observable' if isinstance(action, _ToggleCrawl)
+                             reason=('Crawl toggle sent; body height is not observable' if isinstance(action, ToggleCrawl)
                                      else 'Mode command sent; physical mode is not observable'))
         if (observed is None or result.phase == 'completed'
                 or (result.cleanup_error is None and result.phase == observed.phase)):
             return result, result
-        if (observed.phase == 'completed' and isinstance(action, (SetAutonomous, _ToggleCrawl))
+        if (observed.phase == 'completed' and isinstance(action, (SetAutonomous, ToggleCrawl))
                 and observed.status is not None):
             observed = replace(observed, phase='commanded_unverified',
-                               reason=('Crawl toggle sent; body height is not observable' if isinstance(action, _ToggleCrawl)
+                               reason=('Crawl toggle sent; body height is not observable' if isinstance(action, ToggleCrawl)
                                        else 'Mode command sent; physical mode is not observable'))
         return result, observed
