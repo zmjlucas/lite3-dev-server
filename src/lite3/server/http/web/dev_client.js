@@ -20,7 +20,7 @@
           keepalive: Boolean(options.keepalive)
         });
         const protocol = response.headers.get('X-Lite3-Dev-Protocol');
-        if (protocol !== '5') throw new Error('Unsupported Lite3 protocol');
+        if (protocol !== '6') throw new Error('Unsupported Lite3 protocol');
         const data = await response.json();
         if (!response.ok) {
           const error = new Error(typeof data?.error === 'string' ? data.error : 'HTTP ' + response.status);

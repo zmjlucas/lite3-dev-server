@@ -6,6 +6,7 @@ from .. import api
 from . import _managed
 from .._conversion import _action_result, _call, _sequence_result
 from ._public_observations import _Observations
+from ._policy import _DEFAULT_POLICY
 from .._public_types import (ActionResult, CameraFrame, LeasePolicy, ManagedAction, SequenceAction,
                              SequencePolicy, SequenceResult, _wire_action)
 from .._records import from_wire
@@ -24,9 +25,11 @@ class ManagedClient(_Observations):
     def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         return _action_result(_call(lambda: self._managed.run(_wire_action(action), timeout=timeout)))
 
-    def run_sequence(self, actions: Sequence[SequenceAction], *, policy: SequencePolicy, timeout: float = 60.0) -> SequenceResult:
+    def run_sequence(self, actions: Sequence[SequenceAction], *, policy: SequencePolicy = _DEFAULT_POLICY,
+                     timeout: float = 60.0) -> SequenceResult:
         steps = tuple(_wire_action(action) for action in actions)
-        return _sequence_result(_call(lambda: self._managed.run_sequence(steps, policy=policy, timeout=timeout)))
+        return _sequence_result(_call(lambda: self._managed.run_sequence(steps, policy=policy, timeout=timeout)),
+                                len(steps))
 
     def get_camera_frame(self, kind: Optional[api.CameraKind] = None, *, source_id: Optional[str] = None,
                          timeout: float = 10.0) -> CameraFrame:
@@ -34,10 +37,6 @@ class ManagedClient(_Observations):
 
     def camera_sources(self) -> api.CameraSourceCatalog:
         return from_wire(api.CameraSourceCatalog, _call(self._managed.camera_sources))
-
-    def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
-        """Send one crawl/normal toggle and report unverified dispatch."""
-        return _action_result(_call(lambda: self._managed.toggle_crawl(timeout=timeout)))
 
     def cancel(self) -> None:
         self._managed.cancel()

@@ -9,8 +9,9 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
 
 from ._managed import (ActionResult, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy,
-                       SequenceResult, SetHolding, _EnableHolding, _number, _ToggleCrawl)
+                       SequenceResult, SetHolding, _EnableHolding, _number)
 from ._async_utils import drain as _drain
+from ._policy import Allow, COMPLETED, _DEFAULT_POLICY
 from ._observations import ManagedObservations
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
 from .._camera import CameraClientError, CameraFrame, _camera_timeout
@@ -94,7 +95,7 @@ class AsyncManagedClient(ManagedObservations):
         if isinstance(action, SetHolding):
             _number(timeout, 'timeout')
             return await self._set_holding(action.enabled, timeout=timeout)
-        result = await self.run_sequence((action,), policy='completed_only', timeout=timeout)
+        result = await self.run_sequence((action,), policy=Allow(COMPLETED), timeout=timeout)
         if result._single_result is not None:
             return result._single_result
         if result.results:
@@ -162,9 +163,9 @@ class AsyncManagedClient(ManagedObservations):
         """Read the camera source catalog without blocking the event loop."""
         return await self._observe(self._managed.camera_sources)
 
-    async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
+    async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY,
                            timeout: float = 60.0) -> SequenceResult:
-        """Await steps in order, advancing only after completed results."""
+        """Await steps in order and apply the outcome policy."""
         loop = self._event_loop()
         if self._closed or self._pending is not None or self._holding_pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
@@ -220,10 +221,6 @@ class AsyncManagedClient(ManagedObservations):
             cleanup.result()
         if cancelled:
             raise asyncio.CancelledError()
-
-    async def toggle_crawl(self, *, timeout: float = 30.0) -> ActionResult:
-        """Send one crawl/normal toggle from stationary standing feedback."""
-        return await self.run(_ToggleCrawl(), timeout=timeout)
 
     async def __aenter__(self) -> 'AsyncManagedClient':
         self._event_loop()

@@ -8,7 +8,7 @@
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
     <dc:title>R5 joints and command limits</dc:title>
-    <dc:description>Geometry: user-supplied R5.STEP, SHA-256 dcf4fbbf964080dd48dc885610e1dacbf571b308565d1613210405bade6f1b2e. Limits and elbow/hand signs: 机械臂技术开发文档2025, page 2. Base/shoulder/wrist signs: user-observed +30 degree commands on wr5dun, 2026-12-03. Positive wrist motion is counterclockwise viewed from elbow toward wrist. Shoulder feedback coordinates require separate validation. CAD pose is an illustration reference.</dc:description>
+    <dc:description>Geometry: user-supplied R5.STEP, SHA-256 dcf4fbbf964080dd48dc885610e1dacbf571b308565d1613210405bade6f1b2e. Limits and hand sign: 机械臂技术开发文档2025, page 2. Elbow direction: user correction, 2026-12-07. Base/shoulder/wrist signs: user-observed +30 degree commands on wr5dun, 2026-12-03. Positive wrist motion is counterclockwise viewed from elbow toward wrist. Shoulder feedback coordinates require separate validation. CAD pose is an illustration reference.</dc:description>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -222,160 +222,158 @@ z
 " clip-path="url(#pd33e995315)" style="fill: #1765a8; stroke: #1765a8; stroke-width: 2.7; stroke-linecap: round"/>
    </g>
    <g id="patch_3">
-    <path d="M 406.060593 237.652493 
-L 406.726414 236.738714 
-L 407.37168 235.808301 
-L 407.996107 234.861663 
-L 408.59942 233.899217 
-L 409.181352 232.921388 
-L 409.741648 231.928605 
-L 410.28006 230.921306 
-L 410.796352 229.899936 
-L 411.290297 228.864942 
-L 411.761675 227.816783 
-L 412.210281 226.755919 
-L 412.635916 225.682817 
-L 413.038393 224.597951 
-L 413.417534 223.501798 
-L 413.773173 222.394841 
-L 414.105152 221.277568 
-L 414.413327 220.15047 
-L 414.69756 219.014045 
-L 414.957727 217.868792 
-L 415.193713 216.715217 
-L 415.405414 215.553827 
-L 415.592737 214.385134 
-L 415.755599 213.209653 
-L 415.893929 212.027901 
-L 416.007666 210.8404 
-L 416.096759 209.647671 
-L 416.16117 208.450242 
-L 416.200869 207.248638 
-L 416.21584 206.04339 
-L 416.206077 204.835027 
-L 416.171582 203.624084 
-L 416.112371 202.411092 
-L 416.028472 201.196586 
-L 415.919919 199.981101 
-L 415.786762 198.765173 
-L 415.629059 197.549338 
-L 415.446879 196.334129 
-L 415.240303 195.120084 
-L 415.009421 193.907737 
-L 414.754336 192.697621 
-L 414.475159 191.49027 
-L 414.172014 190.286216 
-L 413.845034 189.085989 
-L 413.494364 187.890118 
-L 413.120157 186.699129 
-L 412.722578 185.513547 
-L 412.301804 184.333894 
-L 411.858018 183.16069 
-L 411.391417 181.994452 
-L 410.902205 180.835694 
-L 410.390599 179.684925 
-L 409.856825 178.542653 
-L 409.301116 177.409381 
-L 408.723717 176.285607 
-L 408.124884 175.171828 
-L 407.50488 174.068534 
-L 406.863977 172.97621 
-L 406.202459 171.895338 
-L 405.520617 170.826394 
-L 404.81875 169.769849 
-L 404.097169 168.726168 
-L 403.356191 167.695811 
-L 402.596142 166.679232 
-L 401.817357 165.676878 
-L 401.02018 164.689191 
-L 400.204961 163.716607 
-L 399.372059 162.759553 
-L 398.521842 161.818451 
-L 397.654683 160.893716 
-L 396.770966 159.985754 
-L 390.436786 154.589886 
+    <path d="M 388.138842 152.632348
+L 389.153258 153.372289
+L 390.15486 154.132317
+L 391.143206 154.912098
+L 392.11786 155.711287
+L 393.078395 156.529533
+L 394.024386 157.366476
+L 394.955417 158.221746
+L 395.871078 159.094967
+L 396.770966 159.985754
+L 397.654683 160.893716
+L 398.521842 161.818451
+L 399.372059 162.759553
+L 400.204961 163.716607
+L 401.02018 164.689191
+L 401.817357 165.676878
+L 402.596142 166.679232
+L 403.356191 167.695811
+L 404.097169 168.726168
+L 404.81875 169.769849
+L 405.520617 170.826394
+L 406.202459 171.895338
+L 406.863977 172.97621
+L 407.50488 174.068534
+L 408.124884 175.171828
+L 408.723717 176.285607
+L 409.301116 177.409381
+L 409.856825 178.542653
+L 410.390599 179.684925
+L 410.902205 180.835694
+L 411.391417 181.994452
+L 411.858018 183.16069
+L 412.301804 184.333894
+L 412.722578 185.513547
+L 413.120157 186.699129
+L 413.494364 187.890118
+L 413.845034 189.085989
+L 414.172014 190.286216
+L 414.475159 191.49027
+L 414.754336 192.697621
+L 415.009421 193.907737
+L 415.240303 195.120084
+L 415.446879 196.334129
+L 415.629059 197.549338
+L 415.786762 198.765173
+L 415.919919 199.981101
+L 416.028472 201.196586
+L 416.112371 202.411092
+L 416.171582 203.624084
+L 416.206077 204.835027
+L 416.21584 206.04339
+L 416.200869 207.248638
+L 416.16117 208.450242
+L 416.096759 209.647671
+L 416.007666 210.8404
+L 415.893929 212.027901
+L 415.755599 213.209653
+L 415.592737 214.385134
+L 415.405414 215.553827
+L 415.193713 216.715217
+L 414.957727 217.868792
+L 414.69756 219.014045
+L 414.413327 220.15047
+L 414.105152 221.277568
+L 413.773173 222.394841
+L 413.417534 223.501798
+L 413.038393 224.597951
+L 412.635916 225.682817
+L 412.210281 226.755919
+L 411.761675 227.816783
+L 407.574404 235.040812
 " clip-path="url(#pd33e995315)" style="fill: none; stroke: #ffffff; stroke-width: 5; stroke-linecap: round"/>
-    <path d="M 406.060593 237.652493 
-L 406.726414 236.738714 
-L 407.37168 235.808301 
-L 407.996107 234.861663 
-L 408.59942 233.899217 
-L 409.181352 232.921388 
-L 409.741648 231.928605 
-L 410.28006 230.921306 
-L 410.796352 229.899936 
-L 411.290297 228.864942 
-L 411.761675 227.816783 
-L 412.210281 226.755919 
-L 412.635916 225.682817 
-L 413.038393 224.597951 
-L 413.417534 223.501798 
-L 413.773173 222.394841 
-L 414.105152 221.277568 
-L 414.413327 220.15047 
-L 414.69756 219.014045 
-L 414.957727 217.868792 
-L 415.193713 216.715217 
-L 415.405414 215.553827 
-L 415.592737 214.385134 
-L 415.755599 213.209653 
-L 415.893929 212.027901 
-L 416.007666 210.8404 
-L 416.096759 209.647671 
-L 416.16117 208.450242 
-L 416.200869 207.248638 
-L 416.21584 206.04339 
-L 416.206077 204.835027 
-L 416.171582 203.624084 
-L 416.112371 202.411092 
-L 416.028472 201.196586 
-L 415.919919 199.981101 
-L 415.786762 198.765173 
-L 415.629059 197.549338 
-L 415.446879 196.334129 
-L 415.240303 195.120084 
-L 415.009421 193.907737 
-L 414.754336 192.697621 
-L 414.475159 191.49027 
-L 414.172014 190.286216 
-L 413.845034 189.085989 
-L 413.494364 187.890118 
-L 413.120157 186.699129 
-L 412.722578 185.513547 
-L 412.301804 184.333894 
-L 411.858018 183.16069 
-L 411.391417 181.994452 
-L 410.902205 180.835694 
-L 410.390599 179.684925 
-L 409.856825 178.542653 
-L 409.301116 177.409381 
-L 408.723717 176.285607 
-L 408.124884 175.171828 
-L 407.50488 174.068534 
-L 406.863977 172.97621 
-L 406.202459 171.895338 
-L 405.520617 170.826394 
-L 404.81875 169.769849 
-L 404.097169 168.726168 
-L 403.356191 167.695811 
-L 402.596142 166.679232 
-L 401.817357 165.676878 
-L 401.02018 164.689191 
-L 400.204961 163.716607 
-L 399.372059 162.759553 
-L 398.521842 161.818451 
-L 397.654683 160.893716 
-L 396.770966 159.985754 
-L 390.436786 154.589886 
+    <path d="M 388.138842 152.632348
+L 389.153258 153.372289
+L 390.15486 154.132317
+L 391.143206 154.912098
+L 392.11786 155.711287
+L 393.078395 156.529533
+L 394.024386 157.366476
+L 394.955417 158.221746
+L 395.871078 159.094967
+L 396.770966 159.985754
+L 397.654683 160.893716
+L 398.521842 161.818451
+L 399.372059 162.759553
+L 400.204961 163.716607
+L 401.02018 164.689191
+L 401.817357 165.676878
+L 402.596142 166.679232
+L 403.356191 167.695811
+L 404.097169 168.726168
+L 404.81875 169.769849
+L 405.520617 170.826394
+L 406.202459 171.895338
+L 406.863977 172.97621
+L 407.50488 174.068534
+L 408.124884 175.171828
+L 408.723717 176.285607
+L 409.301116 177.409381
+L 409.856825 178.542653
+L 410.390599 179.684925
+L 410.902205 180.835694
+L 411.391417 181.994452
+L 411.858018 183.16069
+L 412.301804 184.333894
+L 412.722578 185.513547
+L 413.120157 186.699129
+L 413.494364 187.890118
+L 413.845034 189.085989
+L 414.172014 190.286216
+L 414.475159 191.49027
+L 414.754336 192.697621
+L 415.009421 193.907737
+L 415.240303 195.120084
+L 415.446879 196.334129
+L 415.629059 197.549338
+L 415.786762 198.765173
+L 415.919919 199.981101
+L 416.028472 201.196586
+L 416.112371 202.411092
+L 416.171582 203.624084
+L 416.206077 204.835027
+L 416.21584 206.04339
+L 416.200869 207.248638
+L 416.16117 208.450242
+L 416.096759 209.647671
+L 416.007666 210.8404
+L 415.893929 212.027901
+L 415.755599 213.209653
+L 415.592737 214.385134
+L 415.405414 215.553827
+L 415.193713 216.715217
+L 414.957727 217.868792
+L 414.69756 219.014045
+L 414.413327 220.15047
+L 414.105152 221.277568
+L 413.773173 222.394841
+L 413.417534 223.501798
+L 413.038393 224.597951
+L 412.635916 225.682817
+L 412.210281 226.755919
+L 411.761675 227.816783
+L 407.574404 235.040812
 " clip-path="url(#pd33e995315)" style="fill: none; stroke: #1765a8; stroke-width: 2.7; stroke-linecap: round"/>
-    <path d="M 393.932802 162.822618 
-L 390.436786 154.589886 
-L 399.120581 156.732712 
+    <path d="M 415.046916 230.125371
+L 407.574404 235.040812
+L 408.125559 226.113538
 z
 " clip-path="url(#pd33e995315)" style="fill: #1765a8; stroke: #ffffff; stroke-width: 5; stroke-linecap: round"/>
-    <path d="M 393.932802 162.822618 
-L 390.436786 154.589886 
-L 399.120581 156.732712 
+    <path d="M 415.046916 230.125371
+L 407.574404 235.040812
+L 408.125559 226.113538
 z
 " clip-path="url(#pd33e995315)" style="fill: #1765a8; stroke: #1765a8; stroke-width: 2.7; stroke-linecap: round"/>
    </g>
@@ -843,42 +841,42 @@ z
     <text style="font-weight: 700; font-size: 22px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #26323b" x="32.4" y="121.116562" transform="rotate(-0 32.4 121.116562)">elbow</text>
    </g>
    <g id="text_2">
-    <!-- $[-90^\circ,\,90^\circ]$ -->
+    <!-- $[-90°,\,90°]$ -->
     <g style="fill: #26323b" transform="translate(32.4 146.88)">
      <text>
       <tspan x="0" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">[</tspan>
       <tspan x="7.022461" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">−</tspan>
       <tspan x="22.104492" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
       <tspan x="33.556641" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="58.470117" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
-      <tspan x="70.621055" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
-      <tspan x="82.073203" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="106.98668" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
-      <tspan x="47.63584" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
-      <tspan x="96.152402" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
+      <tspan x="45.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="54.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
+      <tspan x="66.159726" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
+      <tspan x="77.611875" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
+      <tspan x="89.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="98.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
      </text>
     </g>
    </g>
    <g id="text_3">
-    <text style="font-size: 18px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="32.4" y="175.677188" transform="rotate(-0 32.4 175.677188)">+ raises forearm</text>
+    <text style="font-size: 18px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="32.4" y="175.677188" transform="rotate(-0 32.4 175.677188)">+ lowers forearm</text>
    </g>
    <g id="text_4">
     <text style="font-weight: 700; font-size: 22px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #26323b" x="32.4" y="373.116562" transform="rotate(-0 32.4 373.116562)">shoulder</text>
    </g>
    <g id="text_5">
-    <!-- $[-90^\circ,\,90^\circ]$ -->
+    <!-- $[-90°,\,90°]$ -->
     <g style="fill: #26323b" transform="translate(32.4 398.88)">
      <text>
       <tspan x="0" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">[</tspan>
       <tspan x="7.022461" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">−</tspan>
       <tspan x="22.104492" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
       <tspan x="33.556641" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="58.470117" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
-      <tspan x="70.621055" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
-      <tspan x="82.073203" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="106.98668" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
-      <tspan x="47.63584" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
-      <tspan x="96.152402" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
+      <tspan x="45.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="54.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
+      <tspan x="66.159726" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
+      <tspan x="77.611875" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
+      <tspan x="89.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="98.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
      </text>
     </g>
    </g>
@@ -889,7 +887,7 @@ z
     <text style="font-weight: 700; font-size: 22px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #26323b" x="32.4" y="545.916562" transform="rotate(-0 32.4 545.916562)">base</text>
    </g>
    <g id="text_8">
-    <!-- $[-180^\circ,\,180^\circ]$ -->
+    <!-- $[-180°,\,180°]$ -->
     <g style="fill: #26323b" transform="translate(32.4 571.68)">
      <text>
       <tspan x="0" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">[</tspan>
@@ -897,13 +895,13 @@ z
       <tspan x="22.104492" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">1</tspan>
       <tspan x="33.556641" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">8</tspan>
       <tspan x="45.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="69.922266" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
-      <tspan x="82.073203" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">1</tspan>
-      <tspan x="93.525351" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">8</tspan>
-      <tspan x="104.9775" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="129.890976" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
-      <tspan x="59.087988" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
-      <tspan x="119.056699" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
+      <tspan x="56.460938" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="65.460938" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
+      <tspan x="77.611875" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">1</tspan>
+      <tspan x="89.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">8</tspan>
+      <tspan x="100.516172" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
+      <tspan x="111.96832" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="120.96832" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
      </text>
     </g>
    </g>
@@ -914,19 +912,19 @@ z
     <text style="font-weight: 700; font-size: 22px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #26323b" x="784.8" y="121.116562" transform="rotate(-0 784.8 121.116562)">wrist</text>
    </g>
    <g id="text_11">
-    <!-- $[-90^\circ,\,90^\circ]$ -->
+    <!-- $[-90°,\,90°]$ -->
     <g style="fill: #26323b" transform="translate(784.8 146.88)">
      <text>
       <tspan x="0" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">[</tspan>
       <tspan x="7.022461" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">−</tspan>
       <tspan x="22.104492" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
       <tspan x="33.556641" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="58.470117" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
-      <tspan x="70.621055" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
-      <tspan x="82.073203" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
-      <tspan x="106.98668" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
-      <tspan x="47.63584" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
-      <tspan x="96.152402" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
+      <tspan x="45.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="54.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
+      <tspan x="66.159726" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">9</tspan>
+      <tspan x="77.611875" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">0</tspan>
+      <tspan x="89.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="98.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
      </text>
     </g>
    </g>
@@ -937,19 +935,19 @@ z
     <text style="font-weight: 700; font-size: 22px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #26323b" x="784.8" y="329.916562" transform="rotate(-0 784.8 329.916562)">hand</text>
    </g>
    <g id="text_14">
-    <!-- $[-45^\circ,\,45^\circ]$ -->
+    <!-- $[-45°,\,45°]$ -->
     <g style="fill: #26323b" transform="translate(784.8 355.68)">
      <text>
       <tspan x="0" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">[</tspan>
       <tspan x="7.022461" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">−</tspan>
       <tspan x="22.104492" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">4</tspan>
       <tspan x="33.556641" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">5</tspan>
-      <tspan x="58.470117" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
-      <tspan x="70.621055" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">4</tspan>
-      <tspan x="82.073203" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">5</tspan>
-      <tspan x="106.98668" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
-      <tspan x="47.63584" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
-      <tspan x="96.152402" y="-7.762125" style="font-size: 12.6px; font-family: 'DejaVu Sans'; fill: #26323b">∘</tspan>
+      <tspan x="45.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="54.008789" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">,</tspan>
+      <tspan x="66.159726" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">4</tspan>
+      <tspan x="77.611875" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">5</tspan>
+      <tspan x="89.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">°</tspan>
+      <tspan x="98.064023" y="-0.328125" style="font-size: 18px; font-family: 'DejaVu Sans'; fill: #26323b">]</tspan>
      </text>
     </g>
    </g>
@@ -960,7 +958,7 @@ z
     <text style="font-weight: 700; font-size: 25px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="363.62936" y="466.880964" transform="rotate(-0 363.62936 466.880964)">+</text>
    </g>
    <g id="text_17">
-    <text style="font-weight: 700; font-size: 25px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="398.938842" y="153.626489" transform="rotate(-0 398.938842 153.626489)">+</text>
+    <text style="font-weight: 700; font-size: 25px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="416.860593" y="245.846633" transform="rotate(-0 416.860593 245.846633)">+</text>
    </g>
    <g id="text_18">
     <text style="font-weight: 700; font-size: 25px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="426.795248" y="505.701378" transform="rotate(-0 426.795248 505.701378)">+</text>

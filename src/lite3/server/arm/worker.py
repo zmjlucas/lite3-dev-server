@@ -92,7 +92,7 @@ def decode_json(data):
 class SerialSession:
     """Own a single lazy serial open, latched closed on any query failure."""
 
-    def __init__(self, device, timeout=0.8, strict_feedback=False):
+    def __init__(self, device, timeout=2.0, strict_feedback=False):
         self.strict_feedback = strict_feedback
         self.device = validate_device(device)
         self.timeout = finite_angle(timeout, 10.0)
@@ -165,7 +165,8 @@ class SerialSession:
             position: 'Dict[ArmFeedbackJoint, float]' = {}
             for axis in LIMITS_DEG:
                 radians = finite_number(value.get("t" if axis == "h" else axis))
-                position[axis] = math.degrees(radians)
+                # Shoulder feedback uses the opposite direction to its target.
+                position[axis] = math.degrees(-radians if axis == "s" else radians)
                 if not math.isfinite(position[axis]):
                     raise ValueError("Invalid arm feedback.")
             if time.monotonic() >= deadline:

@@ -560,7 +560,8 @@ class DevClient:
 
         The first hardware action must include all five targets. Later actions
         preserve omitted joints' last submitted targets. Hardware completion
-        uses controller-reported positions and the selected angular tolerance.
+        uses feedback positions and the selected angular tolerance. The shoulder
+        feedback sign follows the target direction.
         """
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
@@ -573,7 +574,7 @@ class DevClient:
                            heartbeat_interval: float = .5) -> ArmOperation:
         """Poll one ID, optionally renewing the lease held at entry.
 
-        Returns completed, cancelled, fault or commanded_unverified unchanged.
+        Returns terminal operation phases unchanged.
         Observers can wait without a lease. A session change ends this wait's
         renewal; it continues observing the same ID. DevClientTimeout includes
         the last snapshot. No renewal continues after this method exits. A
@@ -615,7 +616,8 @@ class DevClient:
                         raise DevClientError('Arm operation response identified a different operation')
                     operation = candidate
                     remaining()
-                    if operation['phase'] in ('completed', 'cancelled', 'fault', 'commanded_unverified'):
+                    if operation['phase'] in ('completed', 'cancelled', 'fault', 'commanded_unverified',
+                                              'commanded_out_of_tolerance'):
                         with self._lock:
                             if (operation['phase'] == 'cancelled' and epoch == self._epoch
                                     and operation_id == self._arm_operation_id):

@@ -15,7 +15,7 @@ Clear the arm's work area and make sure cables can move freely. Use a physical s
 
 The first arm action after service start must give absolute targets for all five joints. A restart, reconnect, or transport error clears these saved targets. Supply all five again before a jog or partial target action.
 
-Controller feedback angles can be different from command coordinates. Find safe command values for your arm before use. A target sent to the controller can reach it after a stop command. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for the current limits and test status.
+Feedback angles can differ from command targets. Find safe command values for your arm before use. A target sent to the controller can reach it after a stop command. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for the current limits and test status.
 
 ## Joint and speed limits
 
@@ -92,7 +92,12 @@ After the first complete target, omitted joints keep their last submitted target
 
 ## Set completion tolerance
 
-Tolerance is the allowed difference between a requested target and its controller-reported angle during the completion check. The default is `Deg(5)`. The tolerance changes this check; commanded targets keep their specified values.
+Tolerance is the allowed difference between a requested target and its feedback angle during the completion check. The default is `Deg(5)`. The tolerance changes this check; commanded targets keep their specified values.
+
+The completion check uses two consecutive feedback reads. Each read must finish within 2 seconds of its request. A completed result does not verify physical stopping.
+
+!!! caution "Check the physical arm"
+    Feedback age starts at the service's query. The controller values can differ from the physical pose. Check the arm to confirm its position and that it has stopped.
 
 Use `set_default_tolerance()` to change the default for your Python process. Use `get_default_tolerance()` to read it:
 
@@ -149,18 +154,24 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
         print("Joint angles in degrees:", state.position_deg)
 ```
 
-When `observed` is true, `position_deg` contains the controller-reported angles. Read [Before hardware motion](#before-hardware-motion) before you use these values to plan a command.
+When `observed` is true, `position_deg` contains the feedback angles in degrees. Read [Before hardware motion](#before-hardware-motion) before you use these values to plan a command.
+
+!!! note "Feedback request timeout"
+    Managed clients give observation requests 5 seconds. `DevClient` and the CLI use a 2-second request timeout by default. For a slow arm, use `DevClient("http://192.168.1.103:8080", timeout=5)` or add `--timeout 5` to the CLI command. This gives the client more time to receive the reply.
+
+!!! note "Shoulder feedback"
+    The service reverses the sign of the controller's shoulder feedback so that it follows the target direction. For example, controller feedback of −49.48° becomes +49.48° in `position_deg` and the operation's `observed_position_deg`. The magnitude stays the same and can differ from the target. Check the physical arm before you use feedback to plan a movement.
 
 ## Read the result
 
 | Result | Meaning |
 | --- | --- |
 | `completed` | Two current controller samples met the target tolerance. |
-| `commanded_unverified` | The service sent the targets. Feedback did not show the target positions within tolerance before the deadline. |
+| `commanded_out_of_tolerance` | The service sent the targets. Two consecutive fresh feedback samples did not meet the target tolerance within the verification window. |
 | `timed_out` | The client reached its deadline. Examine the available operation data. |
 | `fault`, `cancelled`, or `unknown` | The action failed, was cancelled, or its outcome is uncertain. Read `reason` and `cleanup_error`. |
 
 !!! caution "After an uncertain result"
-    Examine the arm and the result before you send a new command. A completed result does not show that the arm stops.
+    Examine the arm and the result before you send a new command. For `commanded_out_of_tolerance`, read `reason` and the operation's `observed_position_deg` when available. A completed result does not show that the arm stops.
 
 [^docs/arm/#model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.

@@ -21,13 +21,14 @@ from .api import (
     PROTOCOL_VERSION, SpeakerStatus, TargetTransport,
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
-from .managed import AsyncManagedClient, ManagedClient
+from .managed import (Allow, AsyncManagedClient, CANCELLED, COMMANDED_OUT_OF_TOLERANCE, COMMANDED_UNVERIFIED,
+                      COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus)
 from ._public_types import (
     ActionResult, ArmAction, ArmJog, CameraClientError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
     ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequencePolicy, SequenceResult, StandStill,
-    SetAdaptiveElasticity, SetAutonomous, SetHolding,
+    SetAdaptiveElasticity, SetAutonomous, SetHolding, ToggleCrawl,
 )
 
 from .client import DevClient
@@ -39,7 +40,8 @@ BUILD_INFO = _sdk_build_info(_Path(__file__).resolve().parents[1])
 __version__ = BUILD_INFO.version
 
 __all__ = [
-    'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad',
+    'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad', 'Allow', 'Disallow',
+    'SequenceOutcome', 'SequenceStatus', 'COMPLETED', 'COMMANDED_OUT_OF_TOLERANCE', 'COMMANDED_UNVERIFIED', 'FAULT', 'CANCELLED',
     'ValueRange',
     'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmCachedFeedback',
     'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmElasticityOperation', 'ArmFeedbackJoint',
@@ -56,7 +58,7 @@ __all__ = [
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
     'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
-    'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding',
+    'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding', 'ToggleCrawl',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
     'validate_arm_jog', 'validate_dog_action',

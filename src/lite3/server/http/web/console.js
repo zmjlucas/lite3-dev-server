@@ -76,7 +76,7 @@
     const sample = arm.cached_feedback || {};
     const armAge = finite(sample.age_s) ? sample.age_s + elapsed(state.statusStarted) : null;
     const armObserved = sample.observed === true;
-    const armFresh = armObserved && sample.fresh === true && armAge !== null && armAge <= .25;
+    const armFresh = armObserved && sample.fresh === true && armAge !== null && armAge <= 2;
     let armStatus = !online ? 'Unavailable' : armFresh ?
       (state.armEnabled ? 'Live controller' : 'Cached controller') :
       armObserved ? 'Stale controller' : 'Waiting';
@@ -98,7 +98,8 @@
     else if (!state.armEnabled) armDetail = 'Start feedback to read the arm controller. Angles are in degrees.';
     set('arm-detail', armDetail);
     const phases = {preflight: 'Preparing', moving: 'Moving', stopping: 'Stopping', completed: 'Completed',
-      cancelled: 'Cancelled', fault: 'Fault', commanded_unverified: 'Completion unverified'};
+      cancelled: 'Cancelled', fault: 'Fault', commanded_unverified: 'Completion unverified',
+      commanded_out_of_tolerance: 'Out of tolerance'};
     set('arm-operation', phases[operation.phase] ? 'Last operation: ' + phases[operation.phase] : 'No recent arm operation.');
   }
 

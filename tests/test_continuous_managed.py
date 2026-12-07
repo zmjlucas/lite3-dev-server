@@ -16,6 +16,7 @@ from tests.test_dog_state import state_packet
 from tests.test_dev_client import HttpResponse, protocol_headers
 from tests.test_adaptive_elasticity import ElasticTransport
 from lite3.sdk import DogAction, ManagedClient
+from lite3.server.arm.gateway import ArmGatewayError
 from lite3.server.arm.motion import ArmMotionGateway
 import lite3.sdk as sdk
 
@@ -84,7 +85,7 @@ class ContinuousManagedTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def assert_shared_dog_sequence(self, result):
-        self.assertEqual(result.phase, 'completed', result)
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
         self.assertEqual([item.phase for item in result.results], ['completed', 'completed'])
         self.assertEqual(len({item.action_id for item in result.results}), 2)
         self.assertTrue(all(item.action_id for item in result.results))
@@ -101,8 +102,85 @@ class ContinuousManagedTests(unittest.TestCase):
                            heartbeat_interval=.02) as client:
             result = client.run_sequence([DogAction('forward', duration=.05),
                                           DogAction('backward', duration=.05)],
-                                         policy='completed_only', timeout=5)
+                                         policy=sdk.Allow(sdk.COMPLETED), timeout=5)
         self.assert_shared_dog_sequence(result)
+
+    def test_policy_rejecting_completed_stops_before_the_next_dog_action(self):
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            result = client.run_sequence([DogAction('forward', duration=.05),
+                                          DogAction('backward', duration=.05)],
+                                         policy=sdk.Disallow(sdk.COMPLETED), timeout=3)
+        self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY, result)
+        self.assertEqual([step.phase for step in result.results], ['completed'])
+        self.assertIsNone(result.trace[1])
+        batches = self.endpoint.bodies('dog/action/sequence')
+        self.assertEqual(len(batches), 1)
+        self.assertEqual([action['name'] for action in batches[0]['actions']], ['forward'])
+
+    def test_held_policy_stop_waits_for_fresh_stationary_feedback(self):
+        original = self.endpoint.open
+        terminal_seen, allow_fresh = threading.Event(), threading.Event()
+
+        def delayed_feedback(request, timeout):
+            response = original(request, timeout)
+            if request.full_url.endswith('/api/status'):
+                state = json.load(response)
+                sequence = state['dog'].get('sequence')
+                if sequence is not None and sequence['phase'] == 'completed' and not allow_fresh.is_set():
+                    state['dog']['feedback']['sample_monotonic'] = sequence['zeroed_at']
+                    terminal_seen.set()
+                return HttpResponse(state)
+            return response
+
+        results = []
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+            self.endpoint.open = delayed_feedback
+            thread = threading.Thread(target=lambda: results.append(client.run_sequence(
+                [DogAction('forward', duration=.05), DogAction('backward', duration=.05)],
+                policy=sdk.Disallow(sdk.COMPLETED), timeout=3)))
+            thread.start()
+            try:
+                self.assertTrue(terminal_seen.wait(1))
+                thread.join(.05)
+                self.assertTrue(thread.is_alive(), 'held sequence returned before fresh stationary feedback')
+            finally:
+                allow_fresh.set()
+                thread.join(2)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(results[0].status, sdk.SequenceStatus.STOPPED_BY_POLICY)
+            self.assertTrue(self.control.status()['lease_active'])
+
+    def test_policy_can_continue_after_an_arm_fault_when_dog_control_is_available(self):
+        class FaultingElasticTransport(ElasticTransport):
+            def set_adaptive_elasticity(self, enabled):
+                raise ArmGatewayError('arm mode write failed')
+
+        for policy, expected in ((None, sdk.SequenceStatus.STOPPED_BY_POLICY),
+                                 (sdk.Allow(sdk.FAULT | sdk.COMMANDED_UNVERIFIED), sdk.SequenceStatus.FINISHED)):
+            for single in (True, False):
+                with self.subTest(policy=policy, single=single):
+                    gateway = ArmMotionGateway('/dev/testR5', transport=FaultingElasticTransport())
+                    with self.control._lock:
+                        self.control._arm_gateway = gateway
+                        self.control._gateway_to_close = gateway
+                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.002,
+                                       heartbeat_interval=.02) as client:
+                        actions = [sdk.SetAdaptiveElasticity(True)]
+                        if not single:
+                            actions.append(sdk.SetAutonomous(True))
+                        result = (client.run_sequence(actions, timeout=3) if policy is None else
+                                  client.run_sequence(actions, policy=policy, timeout=3))
+                    self.assertEqual(result.status, expected, result)
+                    self.assertEqual(result.trace[0].phase, 'fault')
+                    if not single:
+                        if policy is None:
+                            self.assertIsNone(result.trace[1])
+                        else:
+                            self.assertEqual(result.trace[1].phase, 'commanded_unverified')
+                    gateway.close()
 
     def test_stand_still_keeps_the_dog_ready_for_the_requested_duration(self):
         client = ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
@@ -135,8 +213,8 @@ class ContinuousManagedTests(unittest.TestCase):
                            heartbeat_interval=.02) as client:
             result = client.run_sequence([DogAction('forward', duration=.05), sdk.StandStill(.03),
                                           DogAction('backward', duration=.05)],
-                                         policy='completed_only', timeout=5)
-        self.assertEqual(result.phase, 'completed', result)
+                                         policy=sdk.Allow(sdk.COMPLETED), timeout=5)
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
         self.assertEqual([item.phase for item in result.results], ['completed'] * 3)
         self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
         self.assertEqual(len(self.endpoint.bodies('control/release')), 1)
@@ -172,9 +250,14 @@ class ContinuousManagedTests(unittest.TestCase):
             self.assertTrue(self.control.status()['lease_active'])
             self.assertEqual(client.run(DogAction('forward', duration=.05), timeout=3).phase, 'completed')
             sequence = client.run_sequence([DogAction('backward', duration=.02), sdk.StandStill(.01)],
-                                           policy='completed_only', timeout=3)
-            self.assertEqual(sequence.phase, 'completed', sequence)
-            self.assertEqual(client.toggle_crawl(timeout=3).phase, 'commanded_unverified')
+                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            self.assertEqual(sequence.status, sdk.SequenceStatus.FINISHED, sequence)
+            self.assertEqual(client.run(sdk.ToggleCrawl(), timeout=3).phase, 'commanded_unverified')
+            crawl_sequence = client.run_sequence([sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
+                                                 policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            self.assertEqual(crawl_sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, crawl_sequence)
+            self.assertEqual([step.phase for step in crawl_sequence.results], ['commanded_unverified'])
+            self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
             self.assertTrue(self.control.status()['lease_active'])
             self.assertEqual(self.control.status()['dog']['phase'], 'ready')
             self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
@@ -281,8 +364,8 @@ class ContinuousManagedTests(unittest.TestCase):
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.endpoint.open = fail_restoration
             result = client.run_sequence([DogAction('forward', duration=.05), sdk.DogPosture('lieDown')],
-                                         policy='completed_only', timeout=3)
-        self.assertEqual(result.phase, 'unknown', result)
+                                         policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+        self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
         self.assertEqual([item.phase for item in result.results], ['completed', 'completed'])
 
     def test_autonomous_mode_is_an_unverified_single_action_and_stops_a_sequence(self):
@@ -292,18 +375,92 @@ class ContinuousManagedTests(unittest.TestCase):
             self.assertEqual(result.phase, 'commanded_unverified', result)
             self.assertTrue(result.status.dog.autonomous_action.enabled)
             sequence = client.run_sequence([sdk.SetAutonomous(False), sdk.DogPosture('lieDown')],
-                                           policy='completed_only', timeout=3)
-        self.assertEqual(sequence.phase, 'commanded_unverified', sequence)
+                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+        self.assertEqual(sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, sequence)
         self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])
         self.assertFalse(sequence.results[0].status.dog.autonomous_action.enabled)
         self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
         self.assertFalse(self.control.status()['lease_active'])
 
+    def test_crawl_toggle_stops_a_completed_policy_sequence(self):
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            sequence = client.run_sequence([sdk.StandStill(.02), sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
+                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+        self.assertEqual(sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, sequence)
+        self.assertEqual([step.phase for step in sequence.results], ['completed', 'commanded_unverified'])
+        crawl = sequence.results[-1]
+        self.assertEqual(crawl.action_id, crawl.status.dog.crawl_action.id)
+        self.assertFalse(crawl.status.dog.crawl_action.verified)
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+        self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
+        self.assertFalse(self.control.status()['lease_active'])
+
+    def test_async_crawl_toggle_stops_a_completed_policy_sequence(self):
+        async def exercise():
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                                              heartbeat_interval=.02) as client:
+                return await client.run_sequence([sdk.ToggleCrawl(), sdk.ToggleCrawl()],
+                                                 policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+
+        sequence = asyncio.run(exercise())
+        self.assertEqual(sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, sequence)
+        self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+
+    def test_holding_status_failure_preserves_one_crawl_step(self):
+        original = self.endpoint.open
+        dispatched = False
+        failed = False
+
+        def fail_holding_status(request, timeout):
+            nonlocal dispatched, failed
+            path = request.full_url.split('/api/', 1)[1]
+            if path == 'status' and dispatched and not failed:
+                failed = True
+                raise URLError('holding status response lost')
+            response = original(request, timeout)
+            if path in ('status', 'dog/toggle-crawl'):
+                state = json.loads(response.getvalue())
+                crawl = state['dog'].get('crawl_action')
+                if crawl is not None and crawl['phase'] == 'completed':
+                    dispatched = True
+            return response
+
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+            self.endpoint.open = fail_holding_status
+            sequence = client.run_sequence([sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
+                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+        self.assertTrue(failed)
+        self.assertEqual(sequence.status, sdk.SequenceStatus.INDETERMINATE)
+        self.assertIn('holding status response lost', sequence.reason)
+        self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+        self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
+
+    def test_crawl_lost_response_is_not_retried(self):
+        original = self.endpoint.open
+
+        def lose_toggle_response(request, timeout):
+            response = original(request, timeout)
+            if request.full_url.endswith('/api/dog/toggle-crawl'):
+                raise URLError('toggle response was lost')
+            return response
+
+        self.endpoint.open = lose_toggle_response
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                           heartbeat_interval=.02) as client:
+            result = client.run(sdk.ToggleCrawl(), timeout=3)
+        self.assertEqual(result.phase, 'unknown', result)
+        self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
+
     def test_holding_cannot_be_a_sequence_step(self):
         with ManagedClient('http://127.0.0.1:8080') as client:
             with self.assertRaisesRegex(ValueError, 'SetHolding.*run'):
                 client.run_sequence([sdk.SetHolding(True), sdk.DogAction('forward')],
-                                    policy='completed_only')
+                                    policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(self.endpoint.bodies('control/acquire'), [])
 
     def test_posture_actions_run_on_both_managed_clients(self):
@@ -377,7 +534,7 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_sync_crawl_reports_unverified_dispatch(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02) as client:
-            result = client.toggle_crawl(timeout=5)
+            result = client.run(sdk.ToggleCrawl(), timeout=5)
         self.assertEqual(result.phase, 'commanded_unverified', result)
         self.assertFalse(result.status.dog.crawl_action.verified)
         self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)

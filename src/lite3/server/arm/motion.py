@@ -444,6 +444,7 @@ class ArmMotionGateway:
             if self._verify_target(operation, goal):
                 phase = 'completed'
             else:
+                phase = 'commanded_out_of_tolerance'
                 reason = 'Arm feedback did not reach the target within tolerance before verification timed out.'
         except _Cancelled:
             phase = 'cancelled'
@@ -458,7 +459,7 @@ class ArmMotionGateway:
                     operation.state['hold_status'] = 'unavailable'
         finally:
             with self._gate:
-                if phase in ('completed', 'commanded_unverified'):
+                if phase in ('completed', 'commanded_unverified', 'commanded_out_of_tolerance'):
                     try:
                         self._check(operation)
                     except _Cancelled:

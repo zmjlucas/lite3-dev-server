@@ -72,7 +72,7 @@ class CliOfflineTests(unittest.TestCase):
                 expected = 5. if isinstance(tolerance, cli.Deg) else 3.
                 self.assertAlmostEqual(endpoint.bodies('arm/action')[-1]['tolerance'], expected)
 
-        operation = {'operation_id': 'arm-1', 'phase': 'commanded_unverified',
+        operation = {'operation_id': 'arm-1', 'phase': 'commanded_out_of_tolerance',
                      'reason': 'target outside tolerance'}
         client = SimpleNamespace(arm_action=lambda *args, **kwargs: {
             'arm': {'simulated': False, 'operation': operation}})

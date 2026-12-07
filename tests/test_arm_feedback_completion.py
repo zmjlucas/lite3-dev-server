@@ -1,11 +1,15 @@
 """Controller feedback determines completion of R5 target operations."""
 from collections import deque
+import io
+import json
 import threading
 import time
 import unittest
 from unittest.mock import patch
 
+from lite3.server.arm.gateway import cached_feedback
 from lite3.server.arm.motion import ArmMotionGateway
+from lite3.server.arm.worker import SerialSession
 from tests.test_r5_full_control import FakeTransport, finish
 
 
@@ -39,6 +43,40 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.addCleanup(gateway.close)
         return gateway
 
+    def test_converted_shoulder_feedback_completes_target(self):
+        class SerialPort:
+            def __init__(self):
+                self.writes = []
+
+            def reset_input_buffer(self):
+                self.data = io.BytesIO(
+                    b'{"T":1051,"b":0,"s":-0.863631183998495,"e":0,"w":0,"t":0}\n')
+
+            def write(self, data):
+                self.writes.append(json.loads(data))
+                return len(data)
+
+            def read(self, count):
+                return self.data.read(count)
+
+            def close(self):
+                pass
+
+        port = SerialPort()
+        session = SerialSession('/dev/testR5')
+        session._port = port
+        gateway = self.gateway(session)
+        with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .08):
+            operation = gateway.action(dict(b=0, s=45, e=0, w=0, h=0), .01, time.monotonic() + 2)
+            result = finish(gateway, operation)
+        self.assertEqual(result['phase'], 'completed')
+        self.assertAlmostEqual(result['observed_position_deg']['s'], 49.482421899)
+        self.assertEqual(result['tolerance_deg'], 5.)
+        self.assertFalse(result['stop_verified'])
+        commands = [message for message in port.writes if message['T'] == 122]
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0]['s'], 45)
+
     def test_default_tolerance_waits_for_two_in_range_samples(self):
         transport = FeedbackTransport([pose(-39), pose(-40), pose(-40)])
         gateway = self.gateway(transport)
@@ -68,6 +106,35 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['phase'], 'completed')
         self.assertEqual(transport.reads, 2)
 
+    def test_completion_accepts_feedback_received_after_point_nine_seconds(self):
+        class TestClock:
+            offset = 0.
+
+            def __call__(self):
+                return time.monotonic() + self.offset
+
+        class SlowTransport(FeedbackTransport):
+            def read_state(self):
+                clock.offset += .93
+                return super().read_state()
+
+        clock = TestClock()
+        transport = SlowTransport([pose(-45)])
+        gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
+        self.addCleanup(gateway.close)
+        with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', 5):
+            operation = gateway.action(pose(-45), .01, clock() + 10)
+            result = finish(gateway, operation)
+        self.assertEqual(result['phase'], 'completed')
+        self.assertEqual(transport.reads, 2)
+        self.assertFalse(result['stop_verified'])
+
+    def test_cached_feedback_marks_a_slow_read_fresh_until_its_age_limit(self):
+        sample = {'position_deg': pose(-45), 'sample_monotonic': 10.}
+        self.assertTrue(cached_feedback(sample, 'local_serial', 10.93, True)['fresh'])
+        self.assertFalse(cached_feedback(sample, 'local_serial', 12.1, True)['fresh'])
+        self.assertFalse(cached_feedback(sample, 'local_serial', 10.93, False)['fresh'])
+
     def test_stale_feedback_cannot_complete_and_interrupts_consecutive_samples(self):
         class TestClock:
             offset = 0.
@@ -86,20 +153,20 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
                 return super().read_state()
 
         clock = TestClock()
-        transport = DelayedTransport(clock, [.3])
+        transport = DelayedTransport(clock, [2.1])
         gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
-        with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .8):
-            operation = gateway.action(pose(-45), .01, clock() + 3)
+        with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', 5):
+            operation = gateway.action(pose(-45), .01, clock() + 10)
             result = finish(gateway, operation)
-        self.assertEqual(result['phase'], 'commanded_unverified')
+        self.assertEqual(result['phase'], 'commanded_out_of_tolerance')
         self.assertIsNone(result['observed_position_deg'])
 
         clock = TestClock()
-        transport = DelayedTransport(clock, [0, .3, 0, 0])
+        transport = DelayedTransport(clock, [0, 2.1, 0, 0])
         gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
-        operation = gateway.action(pose(-45), .01, clock() + 3)
+        operation = gateway.action(pose(-45), .01, clock() + 10)
         self.assertEqual(finish(gateway, operation)['phase'], 'completed')
         self.assertEqual(transport.reads, 4)
 
@@ -116,14 +183,14 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['observed_position_deg']['e'], 2.285156)
         self.assertEqual(result['observed_position_deg']['h'], -44.296875)
 
-    def test_verification_timeout_preserves_unverified_result(self):
+    def test_verification_timeout_reports_out_of_tolerance(self):
         transport = FeedbackTransport([pose(-39)])
         gateway = self.gateway(transport)
         with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .08, create=True), \
                 patch('lite3.server.arm.motion.VERIFY_INTERVAL', .01, create=True):
             operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
             result = finish(gateway, operation)
-        self.assertEqual(result['phase'], 'commanded_unverified')
+        self.assertEqual(result['phase'], 'commanded_out_of_tolerance')
         self.assertIn('tolerance', result['reason'])
         self.assertEqual(result['observed_position_deg']['h'], -39.)
 

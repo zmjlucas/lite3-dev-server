@@ -10,6 +10,7 @@ else:
 
 from . import api, _camera, _client
 from .managed import _managed
+from .managed._policy import SequenceStatus
 from ._records import dog_action_parameters, joint_to_wire, targets_to_wire, to_wire
 from .angles import Angle
 from ._defaults import get_default_tolerance
@@ -22,6 +23,7 @@ StandStill = _managed.StandStill
 SetAutonomous = _managed.SetAutonomous
 SetAdaptiveElasticity = _managed.SetAdaptiveElasticity
 SetHolding = _managed.SetHolding
+ToggleCrawl = _managed.ToggleCrawl
 LeasePolicy = _managed.LeasePolicy
 SequencePolicy = _managed.SequencePolicy
 ManagedPhase = _managed.ManagedPhase
@@ -95,7 +97,8 @@ class ArmAction:
         _wire_action(self)
 
 
-SequenceAction = Union[DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, ArmJog, ArmAction]
+SequenceAction = Union[DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, ToggleCrawl,
+                       ArmJog, ArmAction]
 ManagedAction = Union[SequenceAction, SetHolding]
 MotionParameters = Union[DogAction, ArmJog, ArmAction, api.VelocityParameters]
 
@@ -114,12 +117,17 @@ class ActionResult:
 
 @dataclass(frozen=True)
 class SequenceResult:
-    """Sequence outcome and cleanup error, with attempted step evidence in order."""
+    """Sequence status and one trace entry for each requested action."""
 
-    phase: ManagedPhase
-    results: Tuple[ActionResult, ...] = ()
+    status: SequenceStatus
+    trace: Tuple[Optional[ActionResult], ...] = ()
     reason: Optional[str] = None
     cleanup_error: Optional[str] = None
+
+    @property
+    def results(self) -> Tuple[ActionResult, ...]:
+        """Return the actions that have a recorded result."""
+        return tuple(result for result in self.trace if result is not None)
 
 
 def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
@@ -127,7 +135,8 @@ def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
         return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration, action.tolerance)
     if isinstance(action, ArmAction):
         return _managed.ArmAction(targets_to_wire(action.targets), action.duration, action.speed, action.acceleration, action.tolerance)
-    if isinstance(action, (DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding)):
+    if isinstance(action, (DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity,
+                           SetHolding, ToggleCrawl)):
         return action
     raise ValueError('Expected a managed action dataclass')
 

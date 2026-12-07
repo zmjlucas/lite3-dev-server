@@ -65,22 +65,24 @@ If a release is cancelled or reaches its deadline before it starts, holding stay
 
 ## Switch crawl height
 
-Use `toggle_crawl()` to request a switch between normal height and crawl height. The dog must be stationary and standing, with fresh, balanced feedback.
+Use `ToggleCrawl()` to request a switch between normal height and crawl height. The dog must be stationary and standing, with fresh, balanced feedback.
 
 ```python
-from lite3.sdk import AsyncManagedClient
+from lite3.sdk import AsyncManagedClient, ToggleCrawl
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-    result = await robot.toggle_crawl()
+    result = await robot.run(ToggleCrawl())
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Each call requests one switch. Check the dog's height before you call it again. The same method is available on `ManagedClient` and `DevClient`.
+Each action requests one switch. Check the dog's height before you send another action. You can also use `ToggleCrawl()` with `ManagedClient`.
 
 !!! note "Check the result"
     A successful managed call returns `commanded_unverified`. The service sent the command, and the available feedback cannot confirm the dog's height. If the result is uncertain, inspect the dog before you send another switch command.
 
-The managed client releases control after the command. To keep one lease while you inspect the dog and request further motion, use `DevClient.toggle_crawl()`. Continue the lease heartbeats and read `dog.crawl_action` until its phase changes from `running`. A `completed` phase confirms that the service sent the command; `verified` remains `False`. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for lease control.
+You can add `ToggleCrawl()` to a sequence. The default policy continues after `commanded_unverified`. Use `Allow(COMPLETED)` to stop after that result, then inspect the dog before you start another action.
+
+The managed client releases control after the command unless holding is active. For explicit lease control, use `DevClient.toggle_crawl()`. Continue the lease heartbeats and read `dog.crawl_action` until its phase changes from `running`. A `completed` phase confirms that the service sent the command; `verified` remains `False`. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for lease control.
 
 !!! warning "Validate crawl on your robot"
     Crawl height, walking, and stopping need hardware validation. Measure the height of the complete robot, including the arm and other equipment. The effect of movement preparation and managed stop cleanup on crawl height also needs validation. Check the robot and the available clearance before it enters a low area.
@@ -116,20 +118,21 @@ Use `await robot.run(SetAutonomous(True))` to send an autonomous-mode command. I
 
 ## Action sequences
 
-A sequence holds one control lease for its steps. The `completed_only` policy stops the sequence if a step has a different result.
+A sequence holds one control lease for its steps. This example uses `Allow(COMPLETED)` to continue only after a completed action.
 
 ```python
-from lite3.sdk import AsyncManagedClient, DogAction
+from lite3.sdk import Allow, AsyncManagedClient, COMPLETED, DogAction
 
 async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
     result = await robot.run_sequence(
         [DogAction("forward", speed=0.1, duration=1.0),
             DogAction("turn_left", speed=0.2, duration=0.5)],
-        policy="completed_only",
+        policy=Allow(COMPLETED),
     )
-    print("Sequence:", result.phase, result.reason, result.cleanup_error)
-    for step in result.results:
-        print("Step:", step.action_id, step.phase, step.reason)
+    print("Sequence:", result.status, result.reason, result.cleanup_error)
+    for step in result.trace:
+        if step is not None:
+            print("Step:", step.action_id, step.phase, step.reason)
 ```
 
-The sequence result includes the attempted steps. A cleanup error can make the sequence result uncertain even if a step completed. See [Run actions and read results](sdk-cli.md#run-actions-and-read-results).
+The trace has one entry for each requested action. `None` means the client has no result for that action. A cleanup error can make the sequence result uncertain even if a step completed. See [Sequence policies](sdk-cli.md#sequence-policies) and [Sequence results](sdk-cli.md#sequence-results).

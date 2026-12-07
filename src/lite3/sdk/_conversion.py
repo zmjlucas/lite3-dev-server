@@ -3,6 +3,7 @@ from typing import Any, Awaitable, Callable, Type, TypeVar, cast
 
 from . import api, _camera, _client
 from .managed import _managed
+from .managed._policy import SequenceStatus
 from ._records import from_wire
 from ._public_types import (ActionResult, SequenceResult, DevClientError, CameraClientError,
                             PreflightError, DevClientTimeout, CameraFrameUnavailable)
@@ -27,9 +28,16 @@ def _action_result(value: _managed.ActionResult) -> ActionResult:
                         value.cleanup_error)
 
 
-def _sequence_result(value: _managed.SequenceResult) -> SequenceResult:
-    return SequenceResult(value.phase, tuple(_action_result(item) for item in value.results),
-                          value.reason, value.cleanup_error)
+def _sequence_result(value: _managed.SequenceResult, action_count: int) -> SequenceResult:
+    if value._stopped_by_policy:
+        status = SequenceStatus.STOPPED_BY_POLICY
+    else:
+        status = {'completed': SequenceStatus.FINISHED, 'cancelled': SequenceStatus.INTERRUPTED,
+                  'timed_out': SequenceStatus.TIMED_OUT, 'fault': SequenceStatus.FAILED}.get(
+                      value.phase, SequenceStatus.INDETERMINATE)
+    results = tuple(_action_result(item) for item in value.results)
+    trace = results + (None,) * (action_count - len(results))
+    return SequenceResult(status, trace, value.reason, value.cleanup_error)
 
 
 def _convert_error(error: Exception) -> Exception:

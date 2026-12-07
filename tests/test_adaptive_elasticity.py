@@ -8,6 +8,7 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 from lite3.provenance import UNKNOWN_BUILD
 from lite3.sdk import AsyncManagedClient, DevClient, ManagedClient
@@ -103,13 +104,187 @@ class AdaptiveElasticityTests(unittest.TestCase):
                 self.assertEqual(operation.phase, 'commanded_unverified')
                 self.assertTrue(operation.enabled)
 
-    def test_unverified_mode_stops_a_completed_only_sequence(self):
+    def test_unverified_mode_stops_a_completed_policy_sequence(self):
         with patch('lite3.sdk._client.build_opener', return_value=self):
             with ManagedClient('http://127.0.0.1:8080') as robot:
                 result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)],
-                                            policy='completed_only')
-        self.assertEqual(result.phase, 'commanded_unverified', result)
+                                            policy=sdk.Allow(sdk.COMPLETED))
+        self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY, result)
         self.assertEqual([step.phase for step in result.results], ['commanded_unverified'])
+        self.assertIsNone(result.trace[1])
+        self.assertEqual([write['mode'] for write in self.transport.port.writes], [1])
+
+    def test_default_policy_continues_after_unverified_mode(self):
+        with patch('lite3.sdk._client.build_opener', return_value=self):
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)])
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
+        self.assertEqual([step.phase for step in result.results],
+                         ['commanded_unverified', 'commanded_unverified'])
+        self.assertEqual([write['mode'] for write in self.transport.port.writes], [1, 0])
+
+    def test_policy_stop_reports_release_failure(self):
+        original = self.open
+        for count in (1, 2):
+            for conflict in (False, True):
+                with self.subTest(count=count, conflict=conflict):
+                    def lose_release(request, timeout):
+                        response = original(request, timeout)
+                        if request.full_url.endswith('/api/control/release'):
+                            if conflict:
+                                raise HTTPError(request.full_url, 409, 'release conflict', response.headers,
+                                                BytesIO(b'{"error":"release conflict"}'))
+                            raise URLError('release response lost')
+                        return response
+
+                    with patch.object(self, 'open', side_effect=lose_release), \
+                            patch('lite3.sdk._client.build_opener', return_value=self):
+                        with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                            actions = [sdk.SetAdaptiveElasticity(True)] * count
+                            result = robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                    self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
+                    self.assertIn('release', result.cleanup_error)
+                    self.assertEqual(result.trace[0].phase, 'commanded_unverified')
+                    if count == 2:
+                        self.assertIsNone(result.trace[1])
+
+    def test_interruption_during_release_preserves_trace(self):
+        original = self.open
+        for count in (1, 2):
+            for event in ('cancel', 'deadline', 'cancel_lost', 'deadline_lost'):
+                with self.subTest(count=count, event=event):
+                    def interrupt_release(request, timeout):
+                        response = original(request, timeout)
+                        if request.full_url.endswith('/api/control/release'):
+                            if event.startswith('cancel'):
+                                robot.cancel()
+                            else:
+                                execution = robot._managed._active
+                                execution.deadline = execution.monotonic() - 1
+                            if event.endswith('lost'):
+                                raise URLError('release response lost')
+                        return response
+
+                    with patch.object(self, 'open', side_effect=interrupt_release), \
+                            patch('lite3.sdk._client.build_opener', return_value=self):
+                        with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                            result = robot.run_sequence([sdk.SetAdaptiveElasticity(True)] * count,
+                                                        policy=sdk.Allow(sdk.COMPLETED))
+                    expected = (sdk.SequenceStatus.INTERRUPTED if event.startswith('cancel') else
+                                sdk.SequenceStatus.TIMED_OUT)
+                    self.assertEqual(result.status, expected, result)
+                    self.assertEqual(result.trace[0].phase, 'commanded_unverified')
+                    if event.endswith('lost'):
+                        self.assertIn('release response lost', result.cleanup_error)
+                    if count == 2:
+                        self.assertIsNone(result.trace[1])
+
+    def test_cancellation_during_release_after_action_fault_preserves_trace(self):
+        original = self.open
+
+        def cancel_on_release(request, timeout):
+            response = original(request, timeout)
+            if request.full_url.endswith('/api/control/release'):
+                robot.cancel()
+            return response
+
+        with patch.object(self.transport, 'set_adaptive_elasticity', side_effect=ArmGatewayError('mode failed')), \
+                patch.object(self, 'open', side_effect=cancel_on_release), \
+                patch('lite3.sdk._client.build_opener', return_value=self):
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True)])
+        self.assertEqual(result.status, sdk.SequenceStatus.INTERRUPTED, result)
+        self.assertEqual(result.trace[0].phase, 'fault')
+
+    def test_unverified_single_action_preserves_late_renewal_failure(self):
+        from lite3.sdk.managed._managed_execution import _Execution
+        original = self.open
+        original_wait = _Execution.wait_for_renewal
+        heartbeat_started, release_heartbeat, joining = threading.Event(), threading.Event(), threading.Event()
+
+        def gated(request, timeout):
+            if request.full_url.endswith('/api/control/heartbeat'):
+                heartbeat_started.set()
+                if not release_heartbeat.wait(2):
+                    raise AssertionError('heartbeat was not released')
+                raise URLError('heartbeat response lost')
+            response = original(request, timeout)
+            if request.full_url.endswith('/api/arm/adaptive-elasticity'):
+                if not heartbeat_started.wait(2):
+                    raise AssertionError('heartbeat did not start')
+            return response
+
+        def observe_join(execution):
+            joining.set()
+            return original_wait(execution)
+
+        results = []
+        with patch.object(self, 'open', side_effect=gated), \
+                patch('lite3.sdk._client.build_opener', return_value=self), \
+                patch.object(_Execution, 'wait_for_renewal', observe_join):
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, heartbeat_interval=.005) as robot:
+                thread = threading.Thread(target=lambda: results.append(
+                    robot.run_sequence([sdk.SetAdaptiveElasticity(True)], timeout=2)))
+                thread.start()
+                try:
+                    self.assertTrue(joining.wait(1))
+                finally:
+                    release_heartbeat.set()
+                    thread.join(2)
+                self.assertFalse(thread.is_alive())
+        result = results[0]
+        self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
+        self.assertIn('heartbeat response lost', result.reason)
+        self.assertEqual(result.trace[0].phase, 'commanded_unverified')
+
+    def test_explicit_policies_filter_unverified_mode(self):
+        actions = [sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)]
+        policies = ((sdk.Allow(sdk.COMPLETED | sdk.COMMANDED_UNVERIFIED), sdk.SequenceStatus.FINISHED, 2),
+                    (sdk.Disallow(sdk.COMMANDED_UNVERIFIED | sdk.FAULT), sdk.SequenceStatus.STOPPED_BY_POLICY, 1),
+                    (sdk.Allow(sdk.COMPLETED), sdk.SequenceStatus.STOPPED_BY_POLICY, 1))
+        with patch('lite3.sdk._client.build_opener', return_value=self):
+            for policy, phase, count in policies:
+                with self.subTest(policy=policy):
+                    self.transport.port.writes.clear()
+                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                        result = robot.run_sequence(actions, policy=policy)
+                    self.assertEqual(result.status, phase, result)
+                    self.assertEqual(len(result.results), count)
+                    self.assertEqual(len(result.trace), 2)
+                    self.assertEqual(len(self.transport.port.writes), count)
+
+            async def run_async():
+                async with AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                    return await robot.run_sequence(
+                        actions, policy=sdk.Allow(sdk.COMMANDED_UNVERIFIED | sdk.COMPLETED))
+
+            self.transport.port.writes.clear()
+            result = asyncio.run(run_async())
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
+        self.assertEqual(len(result.results), 2)
+        self.assertEqual(len(self.transport.port.writes), 2)
+
+    def test_policy_can_continue_after_a_cancelled_arm_operation(self):
+        targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
+                                 wrist=sdk.Deg(0), hand=sdk.Deg(0))
+        actions = [sdk.ArmAction(targets, .01), sdk.SetAdaptiveElasticity(True)]
+        original_read = self.transport.read_state
+
+        def cancel_operation():
+            self.gateway.stop('test cancellation')
+            return original_read()
+
+        with patch('lite3.sdk._client.build_opener', return_value=self), \
+                patch.object(self.transport, 'read_state', side_effect=cancel_operation):
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                stopped = robot.run_sequence(actions)
+                continued = robot.run_sequence(
+                    actions, policy=sdk.Allow(sdk.CANCELLED | sdk.COMMANDED_UNVERIFIED))
+        self.assertEqual(stopped.status, sdk.SequenceStatus.STOPPED_BY_POLICY, stopped)
+        self.assertEqual(stopped.trace[0].phase, 'cancelled')
+        self.assertIsNone(stopped.trace[1])
+        self.assertEqual(continued.status, sdk.SequenceStatus.FINISHED, continued)
+        self.assertEqual([step.phase for step in continued.trace], ['cancelled', 'commanded_unverified'])
         self.assertEqual([write['mode'] for write in self.transport.port.writes], [1])
 
     def test_service_requires_a_lease_and_boolean(self):

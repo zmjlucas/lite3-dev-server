@@ -16,12 +16,13 @@ from .._defaults import get_default_tolerance
 from ..limits import ValueRange as _Ranged
 from .._client import DevClientError
 from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action
+from ._policy import SequencePolicy as SequencePolicy
 from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName
 
-ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified']
+ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified',
+                       'commanded_out_of_tolerance']
 LeasePolicy = Literal['fail', 'wait']
-SequencePolicy = Literal['completed_only']
-_TERMINAL = ('completed', 'cancelled', 'fault', 'commanded_unverified')
+_TERMINAL = ('completed', 'cancelled', 'fault', 'commanded_unverified', 'commanded_out_of_tolerance')
 _POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-not',
                   'lieDown': 'dog/lie-down', 'lieDownIfNot': 'dog/lie-down-if-not'}
 
@@ -73,7 +74,7 @@ class SetAutonomous:
 
 
 @dataclass(frozen=True)
-class _ToggleCrawl:
+class ToggleCrawl:
     """Request one vendor crawl-height toggle."""
 
 
@@ -119,7 +120,7 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, StandStill, DogPosture, SetHolding, _EnableHolding, SetAutonomous, _ToggleCrawl,
+ManagedAction = Union[DogAction, StandStill, DogPosture, SetHolding, _EnableHolding, SetAutonomous, ToggleCrawl,
                       SetAdaptiveElasticity, ArmJog, ArmAction]
 
 
@@ -144,6 +145,7 @@ class SequenceResult:
     reason: Optional[str] = None
     cleanup_error: Optional[str] = None
     _single_result: Optional[ActionResult] = field(default=None, repr=False, compare=False)
+    _stopped_by_policy: bool = field(default=False, repr=False, compare=False)
 
 
 class _Abort(Exception):
@@ -179,7 +181,7 @@ def _validate(action: ManagedAction) -> None:
     elif isinstance(action, (SetAutonomous, SetAdaptiveElasticity)):
         if type(action.enabled) is not bool:
             raise ValueError('enabled must be a boolean')
-    elif isinstance(action, _ToggleCrawl):
+    elif isinstance(action, ToggleCrawl):
         pass
     elif isinstance(action, DogPosture):
         if action.name not in _POSTURE_PATHS:
@@ -216,7 +218,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     initialized = state['arm'].get('targets_initialized') is not False
     for action in actions:
         assert not isinstance(action, SetHolding)  # Holding is handled before execution.
-        if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, SetAutonomous, _ToggleCrawl)):
+        if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, SetAutonomous, ToggleCrawl)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
             if isinstance(action, (StandStill, _EnableHolding)):
@@ -229,7 +231,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                 if 'autonomous_action' not in state['dog']:
                     raise _Abort('fault', 'Target does not support autonomous mode switching')
                 continue
-            if isinstance(action, _ToggleCrawl):
+            if isinstance(action, ToggleCrawl):
                 if state['dog'].get('crawl_supported') is not True:
                     raise _Abort('fault', 'Target does not support crawl switching')
                 continue

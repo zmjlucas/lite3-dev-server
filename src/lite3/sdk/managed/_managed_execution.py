@@ -11,6 +11,7 @@ from .._logging import flush_diagnostics
 from ._managed_lease import _Lease
 from ._managed_sequence import _SequenceRunner
 from ._managed_step import _StepRunner
+from ._policy import _Policy
 from ._managed_types import (
     ActionResult, ManagedAction, SequenceResult, StandStill, _Abort, _capabilities, _EnableHolding,
 )
@@ -27,10 +28,11 @@ class _Execution:
     """Own one reserved execution and the lease and workers created for it."""
 
     def __init__(self, owner: 'ManagedClient', actions: Tuple[ManagedAction, ...], timeout: float,
-                 monotonic: Callable[[], float]) -> None:
+                 monotonic: Callable[[], float], policy: _Policy) -> None:
         self._owner = owner
         self.actions = actions
         self.monotonic = monotonic
+        self.policy = policy
         self.deadline = self.monotonic() + timeout
         self.cancelled = threading.Event()
         self.token: Optional[str] = None
@@ -43,7 +45,8 @@ class _Execution:
     def run(self) -> SequenceResult:
         try:
             result = self._execute()
-            if self.holding is not None and result.phase not in ('completed', 'commanded_unverified'):
+            if self.holding is not None and result.phase not in ('completed', 'commanded_unverified',
+                                                                  'commanded_out_of_tolerance'):
                 with self._owner._condition:
                     if self._owner._holding is self.holding:
                         try:
@@ -126,11 +129,17 @@ class _Execution:
                 return self._sequences._execute_shared(steps, self, state)
             for action in steps:
                 self.check()
-                result, observed = self._steps._run_step(action, self)
-                results.append(observed)
-                if result.phase != 'completed':
+                result, observed, terminal_observed = self._steps._run_step(action, self)
+                if observed is not None:
+                    results.append(observed)
+                if (not terminal_observed or self.cancelled.is_set() or result.cleanup_error is not None or
+                        not self.policy.allows(result.phase)):
                     return SequenceResult(result.phase, tuple(results), result.reason, result.cleanup_error,
-                                          _single_result=result)
+                                          _single_result=result,
+                                          _stopped_by_policy=(terminal_observed and not self.cancelled.is_set() and
+                                                              result.cleanup_error is None and
+                                                              not self.policy.allows(result.phase) and
+                                                              result.phase not in ('unknown', 'timed_out')))
             return SequenceResult('completed', tuple(results))
         except _Abort as error:
             return SequenceResult(error.phase, tuple(results), error.reason)

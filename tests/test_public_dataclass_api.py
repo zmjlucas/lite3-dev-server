@@ -51,6 +51,15 @@ class PublicDataclassTests(unittest.TestCase):
             observed = client.arm_state()
             self.assertEqual(observed.position_deg.elbow, 2)
             self.assertEqual(observed.position_deg.hand, -3)
+            feedback = {'position_deg': dict(self.transport.position), 'observed': True,
+                        'motion_enabled': True, 'reason': None}
+            with patch.object(self.transport, 'read_state', return_value=feedback), \
+                    patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .02):
+                status = client.arm_action(sdk.ArmTargets(hand=sdk.Deg(20)), .01,
+                                           speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
+                result = client.wait_arm_operation(status.arm.operation.operation_id, timeout=1, poll_interval=.005)
+            self.assertEqual(result.phase, 'commanded_out_of_tolerance')
+            self.assertEqual(result.observed_position_deg.hand, -3)
 
     def test_legacy_joint_and_mapping_targets_are_rejected_before_request(self):
         with sdk.DevClient('http://127.0.0.1:8080') as client:

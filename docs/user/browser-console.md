@@ -25,7 +25,9 @@ The service receives dog state on UDP port `43897` in both hardware and read-onl
 
 ## R5 arm
 
-The table shows the last controller-reported angle for each joint and any available target. The status and age identify a current, stale or unavailable sample. The operation row shows the latest available operation state.
+The table shows the last feedback angle for each joint and any available target. The service converts the shoulder feedback to the target direction; see [shoulder feedback](arm.md#read-arm-feedback). The status and age identify a current, stale or unavailable sample. The operation row shows the latest available operation state.
+
+The sample age starts when the service requests feedback. The console marks a sample as stale when its age exceeds 2 seconds or the arm connection is unavailable.
 
 Select **Start feedback** to read the arm controller in either hardware or read-only service mode. Opening the serial connection can reset the controller. Start feedback when it is safe. **Pause feedback** stops new reads; a read already in progress can finish. Leaving the page pauses feedback.
 

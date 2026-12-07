@@ -248,7 +248,8 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                                                           poll_interval=.002, heartbeat_interval=.005) as robot:
                             deadline = 1
                             operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
-                                                            policy='completed_only', timeout=deadline)
+                                                            policy=sdk.Allow(sdk.COMPLETED | sdk.CANCELLED),
+                                                            timeout=deadline)
                                          if sequence else robot.run(sdk.DogAction('forward'), timeout=deadline))
                             pending = asyncio.create_task(operation)
                             try:
@@ -269,7 +270,12 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                                     await pending
                             else:
                                 outcome = await pending
-                                self.assertEqual(outcome.phase, 'timed_out' if interruption == 'timeout' else 'cancelled')
+                                if sequence:
+                                    expected = (sdk.SequenceStatus.TIMED_OUT if interruption == 'timeout'
+                                                else sdk.SequenceStatus.INTERRUPTED)
+                                    self.assertEqual(outcome.status, expected)
+                                else:
+                                    self.assertEqual(outcome.phase, 'timed_out' if interruption == 'timeout' else 'cancelled')
                             self.assertIsNone(endpoint.lease)
                             self.assertTrue(all(body == {'lease': 'lease-1'}
                                                 for body in endpoint.bodies('control/release')))
@@ -301,7 +307,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                                       poll_interval=.002, heartbeat_interval=.005) as robot:
                         operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
-                                                        policy='completed_only', timeout=1)
+                                                        policy=sdk.Allow(sdk.COMPLETED), timeout=1)
                                      if sequence else robot.run(sdk.DogAction('forward'), timeout=1))
                         pending = asyncio.create_task(operation)
                         try:
@@ -344,7 +350,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                                       poll_interval=.002, heartbeat_interval=.005) as robot:
                         operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
-                                                        policy='completed_only', timeout=1)
+                                                        policy=sdk.Allow(sdk.COMPLETED), timeout=1)
                                      if sequence else robot.run(sdk.DogAction('forward'), timeout=1))
                         pending = asyncio.create_task(operation)
                         try:
@@ -354,7 +360,10 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                         finally:
                             allow_submission.set()
                         outcome = await pending
-                        self.assertEqual(outcome.phase, 'cancelled')
+                        if sequence:
+                            self.assertEqual(outcome.status, sdk.SequenceStatus.INTERRUPTED)
+                        else:
+                            self.assertEqual(outcome.phase, 'cancelled')
                         self.assertIsNotNone(outcome.cleanup_error)
                         self.assertIn('interrupt release reply was lost', outcome.cleanup_error)
 
@@ -389,7 +398,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                                                           poll_interval=.002, heartbeat_interval=.005) as robot:
                             timeout = 1
                             operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
-                                                            policy='completed_only', timeout=timeout)
+                                                            policy=sdk.Allow(sdk.COMPLETED), timeout=timeout)
                                          if sequence else robot.run(sdk.DogAction('forward'), timeout=timeout))
                             pending = asyncio.create_task(operation)
                             try:
@@ -402,7 +411,12 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                             finally:
                                 allow_submission.set()
                             outcome = await pending
-                            self.assertEqual(outcome.phase, 'timed_out' if interruption == 'timeout' else 'cancelled')
+                            if sequence:
+                                expected = (sdk.SequenceStatus.TIMED_OUT if interruption == 'timeout'
+                                            else sdk.SequenceStatus.INTERRUPTED)
+                                self.assertEqual(outcome.status, expected)
+                            else:
+                                self.assertEqual(outcome.phase, 'timed_out' if interruption == 'timeout' else 'cancelled')
                             self.assertEqual(endpoint.count('dog/action'), 0)
                             self.assertEqual(endpoint.count('dog/action/sequence'), 0)
 
@@ -447,7 +461,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                               poll_interval=.002, heartbeat_interval=.005) as robot:
                 pending = asyncio.create_task(robot.run_sequence(
-                    [sdk.DogAction('forward'), sdk.DogAction('backward')], policy='completed_only', timeout=1))
+                    [sdk.DogAction('forward'), sdk.DogAction('backward')], policy=sdk.Allow(sdk.COMPLETED), timeout=1))
                 try:
                     await self.wait_event(submission_started)
                     robot.cancel()
@@ -458,7 +472,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                     allow_submission.set()
                     allow_interrupt.set()
                 outcome = await pending
-                self.assertEqual(outcome.phase, 'cancelled')
+                self.assertEqual(outcome.status, sdk.SequenceStatus.INTERRUPTED)
                 self.assertIsNone(outcome.cleanup_error)
                 self.assertFalse(duplicate_release.is_set())
                 self.assertEqual(endpoint.count('control/release'), 1)
