@@ -156,11 +156,11 @@ When `observed` is true, `position_deg` contains the controller-reported angles.
 | Result | Meaning |
 | --- | --- |
 | `completed` | Two current controller samples met the target tolerance. |
-| `commanded_unverified` | The service sent the targets. Feedback did not show the target positions within tolerance before the deadline. |
+| `commanded_out_of_tolerance` | The service sent the targets. Two consecutive fresh feedback samples did not meet the target tolerance within the verification window. |
 | `timed_out` | The client reached its deadline. Examine the available operation data. |
 | `fault`, `cancelled`, or `unknown` | The action failed, was cancelled, or its outcome is uncertain. Read `reason` and `cleanup_error`. |
 
 !!! caution "After an uncertain result"
-    Examine the arm and the result before you send a new command. A completed result does not show that the arm stops.
+    Examine the arm and the result before you send a new command. For `commanded_out_of_tolerance`, read `reason` and the operation's `observed_position_deg` when available. A completed result does not show that the arm stops.
 
 [^docs/arm/#model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.

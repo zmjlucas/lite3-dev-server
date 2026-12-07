@@ -28,7 +28,7 @@ from lite3.sdk.records.arm import ArmTargets
 ```
 
 !!! note "Updating an existing program"
-    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK and service together for control protocol 5. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
+    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK, service, browser assets, and deployment tools together for control protocol 6. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
 
 !!! note "Managed action migration"
     Managed posture, autonomous mode, adaptive elasticity, standing hold, and crawl-height commands now use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Change `robot.toggle_crawl()` to `robot.run(ToggleCrawl())`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. `DevClient` keeps its direct methods. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
@@ -52,7 +52,7 @@ The context closes the client when the block ends. A status read does not take c
 
 ## Run actions and read results
 
-Use `await robot.run(action)` for one action. Use `await robot.run_sequence(actions, policy="completed_only")` for a sequence. The result has a `phase`, `reason`, and `cleanup_error`. A sequence also has `results`, which contains the attempted steps.
+Use `await robot.run(action)` for one action. Its result has a `phase`, `reason`, and `cleanup_error`.
 
 ```python
 result = await robot.run(action)
@@ -62,10 +62,41 @@ if result.phase != "completed":
 
 Use this fragment inside an `async with AsyncManagedClient(...)` block after you define `action`. Complete examples are in [Move and turn](dog.md#move-and-turn) and [Set absolute targets](arm.md#set-absolute-targets).
 
-`DogPosture`, `SetAutonomous`, `SetAdaptiveElasticity`, and `ToggleCrawl` can also be sequence steps. The sequence stops when a step returns `commanded_unverified`. Use `SetHolding` with `run` to control the lease across actions. See [Keep the dog standing](dog.md#keep-the-dog-standing).
+Use `await robot.run_sequence(actions)` for a sequence. `DogPosture`, `SetAutonomous`, `SetAdaptiveElasticity`, and `ToggleCrawl` can be sequence steps. Use `SetHolding` with `run` to control the lease across actions. See [Keep the dog standing](dog.md#keep-the-dog-standing).
+
+### Sequence policies
+
+The policy selects which action results let a sequence continue. Import `Allow`, `Disallow`, and these flags from `lite3.sdk`:
+
+| Flag | Action result |
+| --- | --- |
+| `COMPLETED` | `completed` |
+| `COMMANDED_OUT_OF_TOLERANCE` | `commanded_out_of_tolerance` |
+| `COMMANDED_UNVERIFIED` | `commanded_unverified` |
+| `FAULT` | `fault` |
+| `CANCELLED` | `cancelled` |
+
+Combine flags with `|`. For example, `Allow(COMPLETED | COMMANDED_UNVERIFIED)` continues after either selected result. `Disallow(COMMANDED_OUT_OF_TOLERANCE | FAULT)` stops after either selected result. To continue only after `completed`, use `Allow(COMPLETED)`.
+
+The default is `Disallow(CANCELLED | FAULT)`. It continues after `completed`, `commanded_unverified`, or `commanded_out_of_tolerance`. A sequence timeout, an explicit cancellation, uncertain ownership, or a cleanup failure also stops execution. An allowed action result can be followed by a readiness or ownership failure.
+
+### Sequence results
+
+`SequenceResult.status` reports the sequence outcome. Its value is a `SequenceStatus` member:
+
+| Status | Meaning |
+| --- | --- |
+| `FINISHED` | Every action result passed the policy and cleanup succeeded. |
+| `STOPPED_BY_POLICY` | An action result stopped the sequence under its policy. |
+| `INTERRUPTED` | The sequence was cancelled. |
+| `TIMED_OUT` | The sequence reached its deadline. |
+| `FAILED` | An execution failure stopped the sequence. |
+| `INDETERMINATE` | The sequence outcome is uncertain. |
+
+`SequenceResult.trace` contains one entry for each requested action, in order. An entry is `None` when the client has no result for that action. `results` contains the recorded action results. Each action result has its own `phase`, `reason`, and available evidence. See the [sequence example](dog.md#action-sequences).
 
 !!! caution "Read uncertain results"
-    Examine `timed_out`, `unknown`, and `commanded_unverified` results. A cleanup error can also make the outcome uncertain. Examine the robot and available result data before a new action.
+    Examine `timed_out`, `unknown`, `commanded_unverified`, and `commanded_out_of_tolerance` action results. A cleanup error can also make the sequence outcome uncertain. Examine the robot and available result data before a new action.
 
 ## Arm tolerance settings
 
