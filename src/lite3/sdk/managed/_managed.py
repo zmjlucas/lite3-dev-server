@@ -1,7 +1,7 @@
 """Opt-in, bounded action execution over the HTTP transport.
 
 Single actions use a private lease. Multi-step sequences retain one lease and
-schedule adjacent dog actions together. Uncertain results end execution.
+apply a policy to each action outcome. Adjacent dog actions can run together.
 Software completion retains evidence about unverified physical stopping.
 """
 import asyncio
@@ -21,6 +21,7 @@ from ._managed_execution import _Execution as _Execution
 from ._managed_holding import _Holding
 from ._managed_lease import _Lease as _Lease
 from ._managed_step import _Step as _Step
+from ._policy import Allow, Disallow, COMPLETED, _DEFAULT_POLICY
 from ._managed_types import (
     ActionResult as ActionResult, ArmAction as ArmAction, ArmJog as ArmJog,
     DogAction as DogAction, DogPosture as DogPosture, StandStill as StandStill, LeasePolicy as LeasePolicy,
@@ -42,7 +43,7 @@ _Response = TypeVar('_Response')
 class ManagedClient(ManagedCamera, ManagedObservations):
     """Run explicitly requested actions with bounded preparation, renewal and cleanup.
 
-    `run_sequence` requires policy='completed_only' and retains one lease.
+    `run_sequence` uses an outcome policy and retains one lease.
     lease_policy='fail' rejects another owner; 'wait' waits within the call deadline.
     cancel() signals the current call, and close() waits for its scoped cleanup.
     Use one active call per client. A new explicit call can start a new execution;
@@ -113,7 +114,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         if isinstance(action, SetHolding):
             _number(timeout, 'timeout')
             return self._set_holding(action.enabled, timeout=timeout)
-        result = self.run_sequence((action,), policy='completed_only', timeout=timeout)
+        result = self.run_sequence((action,), policy=Allow(COMPLETED), timeout=timeout)
         if result._single_result is not None:
             return result._single_result
         if result.results:
@@ -170,16 +171,16 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                                        {'lease': holding.lease.token}, timeout=request_timeout)
         return ActionResult('completed', status=status)
 
-    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy,
+    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY,
                      timeout: float = 60.0) -> SequenceResult:
-        """Validate every step first; advance only after confirmed completed results."""
+        """Validate every step first; advance when the policy allows its result."""
         return self._reserve(actions, policy, timeout).run()
 
     def _reserve(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
                  timeout: float) -> _Execution:
         """Reserve before scheduling, so cancellation also covers a queued worker."""
-        if policy != 'completed_only':
-            raise ValueError('policy must be completed_only')
+        if not isinstance(policy, (Allow, Disallow)):
+            raise ValueError('policy must be Allow or Disallow')
         _number(timeout, 'timeout')
         steps = tuple(actions)
         if not steps:
@@ -193,7 +194,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         with self._condition:
             if self._closed or self._active is not None:
                 raise RuntimeError('Managed client is closed or already executing')
-            execution = _Execution(self, steps, timeout, time.monotonic)
+            execution = _Execution(self, steps, timeout, time.monotonic, policy)
             self._active = execution
         return execution
 

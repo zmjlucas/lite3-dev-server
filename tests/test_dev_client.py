@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from lite3.sdk import Deg, DevClient, DevClientError
 
 
-def protocol_headers(versions=('5',)):
+def protocol_headers(versions=('6',)):
     headers = HTTPMessage()
     for version in versions:
         headers.add_header('X-Lite3-Dev-Protocol', version)
@@ -20,7 +20,7 @@ def protocol_headers(versions=('5',)):
 
 
 class HttpResponse(io.BytesIO):
-    def __init__(self, body, versions=('5',)):
+    def __init__(self, body, versions=('6',)):
         super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
         self.headers = protocol_headers(versions)
 
@@ -77,7 +77,7 @@ class Endpoint:
         self.calls = []
         self.failure = None
         self.response = None
-        self.versions = ('5',)
+        self.versions = ('6',)
         self.lease = 'opaque-lease'
 
     def open(self, request, timeout):
@@ -116,14 +116,15 @@ class DevClientTests(unittest.TestCase):
         self.assertFalse(hasattr(state, 'gripper_position_deg'))
 
     def test_control_protocol_rejects_level_based_translation_servers(self):
-        self.endpoint.versions = ('4',)
-        with self.assertRaises(DevClientError):
-            self.client.status()
+        for version in ('4', '5'):
+            self.endpoint.versions = (version,)
+            with self.assertRaises(DevClientError):
+                self.client.status()
         self.endpoint.calls.clear()
         with self.assertRaises(DevClientError):
             self.client.acquire()
         self.assertEqual([call[0].full_url.split('/api/')[1] for call in self.endpoint.calls], ['status'])
-        self.endpoint.versions = ('5',)
+        self.endpoint.versions = ('6',)
         self.assertEqual(self.client.status().mode, 'hardware')
 
     def test_direct_arm_operation_rejects_inconsistent_completed_feedback(self):
@@ -199,7 +200,7 @@ class DevClientTests(unittest.TestCase):
 
 
     def test_missing_incompatible_and_ambiguous_protocol_fail_without_retry(self):
-        for versions in ((), ('1',), ('2',), ('3',), ('4',), ('',), ('5, 5',), ('5', '5'), ('4', '5')):
+        for versions in ((), ('1',), ('2',), ('3',), ('4',), ('5',), ('',), ('6, 6',), ('6', '6'), ('5', '6')):
             with self.subTest(versions=versions):
                 self.client.acquire()
                 self.endpoint.versions = versions
@@ -210,7 +211,7 @@ class DevClientTests(unittest.TestCase):
                     self.assertIsNone(self.client.lease)
                     self.assertEqual(len(self.endpoint.calls), requests + 1)
                 finally:
-                    self.endpoint.versions = ('5',)
+                    self.endpoint.versions = ('6',)
                     self.client.release()
 
 if __name__ == '__main__':

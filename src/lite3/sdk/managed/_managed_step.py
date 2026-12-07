@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 class _Step:
     def __init__(self, action: ManagedAction) -> None:
         self.action = action
+        self.attempted = False
         self.action_id: Optional[str] = None
         self.status: Optional[ControlStatus] = None
         self.operation: Optional[ArmOperation] = None
@@ -139,10 +140,12 @@ class _StepRunner:
         action = step.action
         assert not isinstance(action, SetHolding)  # Holding is handled before execution.
         if isinstance(action, _EnableHolding):
+            step.attempted = True
             self._prepare_dog(step, execution)
             return step.result('completed')
         elif isinstance(action, StandStill):
             self._prepare_dog(step, execution)
+            step.attempted = True
             until = execution.monotonic() + action.duration
             while True:
                 step.check(execution)
@@ -159,6 +162,7 @@ class _StepRunner:
         elif isinstance(action, ToggleCrawl):
             assert step.status is not None
             previous_crawl = step.status['dog'].get('crawl_action')
+            step.attempted = True
             step.status = self._motion(step, execution, 'dog/toggle-crawl')
             accepted_crawl = step.status['dog'].get('crawl_action')
             if (accepted_crawl is None or not accepted_crawl['id'] or
@@ -168,6 +172,7 @@ class _StepRunner:
         elif isinstance(action, SetAutonomous):
             assert step.status is not None
             previous_mode = step.status['dog'].get('autonomous_action')
+            step.attempted = True
             step.status = self._motion(step, execution, 'dog/set-autonomous', {'enabled': action.enabled})
             accepted_mode = step.status['dog'].get('autonomous_action')
             if (accepted_mode is None or not accepted_mode['id'] or accepted_mode['enabled'] is not action.enabled or
@@ -177,6 +182,7 @@ class _StepRunner:
         elif isinstance(action, DogPosture):
             assert step.status is not None
             previous_posture = step.status['dog'].get('posture_action')
+            step.attempted = True
             step.status = self._motion(step, execution, _POSTURE_PATHS[action.name])
             accepted_posture = step.status['dog'].get('posture_action')
             if (accepted_posture is None or not accepted_posture['id'] or
@@ -190,6 +196,7 @@ class _StepRunner:
             _capabilities((action,), step.status)
             previous = step.status['dog']['action']
             values = _records.dog_action_parameters(action.name, action.speed, action.duration)
+            step.attempted = True
             step.status = self._motion(step, execution, 'dog/action', values)
             accepted = step.status['dog']['action']
             if (accepted is None or not accepted['id'] or
@@ -202,6 +209,7 @@ class _StepRunner:
             assert step.status is not None
             previous_elasticity = step.status['arm'].get('elasticity_operation')
             step.arm_operation_kind = 'adaptive_elasticity'
+            step.attempted = True
             step.status = self._motion(step, execution, 'arm/adaptive-elasticity', {'enabled': action.enabled})
             step.operation = step.status['arm'].get('elasticity_operation')
             elasticity_operation = step.status['arm'].get('elasticity_operation')
@@ -219,6 +227,7 @@ class _StepRunner:
             step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
             targets = cast(Dict[ArmJoint, float], parameters['targets'])
+            step.attempted = True
             step.status = self._motion(step, execution, 'arm/action', parameters)
             step.operation = step.status['arm'].get('operation')
             operation = step.operation
@@ -241,6 +250,7 @@ class _StepRunner:
             step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
             delta, speed = cast(float, parameters['delta']), cast(float, parameters['speed'])
+            step.attempted = True
             step.status = self._motion(step, execution, 'arm/jog', parameters)
             step.operation = step.status['arm'].get('operation')
             operation = step.operation
@@ -369,22 +379,27 @@ class _StepRunner:
             result = terminal
         return result
 
-    def _run_step(self, action: ManagedAction, execution: _Execution) -> Tuple[ActionResult, ActionResult]:
+    def _run_step(self, action: ManagedAction, execution: _Execution) -> Tuple[ActionResult, Optional[ActionResult], bool]:
         step = _Step(action)
         result: Optional[ActionResult] = None
         observed: Optional[ActionResult] = None
+        terminal_observed = False
         try:
             try:
                 result = self._perform(step, execution)
             except _HeartbeatFailure as failure:
                 result = self._reconcile(step, execution, failure.error)
             observed = result
+            terminal_observed = True
             # Join before accepting completion, so a late renewal failure cannot
             # leak into another step or silently permit continuation.
             execution.stop_renewal()
             error = execution.wait_for_renewal()
-            if error is not None and result.phase == 'completed':
-                result = self._reconcile(step, execution, error)
+            if error is not None:
+                if result.phase == 'completed':
+                    result = self._reconcile(step, execution, error)
+                else:
+                    raise _Abort('unknown', 'Lease renewal failed: {}'.format(error))
             if isinstance(action, DogAction) and result.phase == 'completed':
                 try:
                     result = self._wait_dog_stop(step, execution, result)
@@ -400,8 +415,10 @@ class _StepRunner:
             if result.cleanup_error is None:
                 execution.check()
         except _Abort as error:
+            terminal_observed = False
             result = step.result(error.phase, error.reason)
         except DevClientError as error:
+            terminal_observed = False
             try:
                 execution.check()
             except _Abort as interrupted:
@@ -410,7 +427,7 @@ class _StepRunner:
                 phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
                 result = step.result(phase, str(error))
         finally:
-            if observed is None:
+            if observed is None and step.attempted:
                 observed = result
             execution.stop_renewal()
             try:
@@ -435,7 +452,7 @@ class _StepRunner:
                             result = replace(result, status=evidence, operation=operation)
                     except DevClientError as error:
                         cleanup_interruption: Optional[_Abort] = None
-                        if result is not None and result.phase == 'completed':
+                        if result is not None:
                             try:
                                 execution.check()
                             except _Abort as failure:
@@ -455,17 +472,19 @@ class _StepRunner:
                             except DevClientError as observation_error:
                                 result = replace(result, phase='unknown', reason=str(observation_error),
                                                  cleanup_error=str(error))
-                        elif result is not None and error.status != 409:
+                        elif result is not None:
                             result = replace(result, cleanup_error=str(error),
-                                             phase='unknown' if result.phase == 'completed' else result.phase)
+                                             phase='unknown' if result.phase in ('completed', 'commanded_unverified',
+                                                                                 'commanded_out_of_tolerance')
+                                             else result.phase)
             finally:
                 execution.join_workers()
         assert result is not None
-        if result.phase == 'completed':
-            try:
-                execution.check()
-            except _Abort as error:
-                result = replace(result, phase=error.phase, reason=error.reason)
+        try:
+            execution.check()
+        except _Abort as error:
+            terminal_observed = False
+            result = replace(result, phase=error.phase, reason=error.reason)
         if (result.phase == 'completed' and isinstance(action, (SetAutonomous, ToggleCrawl))
                 and result.status is not None):
             result = replace(result, phase='commanded_unverified',
@@ -473,10 +492,10 @@ class _StepRunner:
                                      else 'Mode command sent; physical mode is not observable'))
         if (observed is None or result.phase == 'completed'
                 or (result.cleanup_error is None and result.phase == observed.phase)):
-            return result, result
+            return result, result if observed is not None else None, terminal_observed
         if (observed.phase == 'completed' and isinstance(action, (SetAutonomous, ToggleCrawl))
                 and observed.status is not None):
             observed = replace(observed, phase='commanded_unverified',
                                reason=('Crawl toggle sent; body height is not observable' if isinstance(action, ToggleCrawl)
                                        else 'Mode command sent; physical mode is not observable'))
-        return result, observed
+        return result, observed, terminal_observed

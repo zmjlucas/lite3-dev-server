@@ -66,7 +66,8 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     operation_id: str
     kind: Literal['hardware_targets']
     simulated: Literal[False]
-    phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified']
+    phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
+                   'commanded_out_of_tolerance']
     reason: Optional[str]
     duration: float
     requested_targets: Dict[ArmJoint, float]

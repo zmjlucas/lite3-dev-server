@@ -4,6 +4,7 @@ from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, ToggleCrawl, ManagedClient, ManagedPhase, SequenceResult,
+    Allow, Disallow, SequenceStatus, COMPLETED, COMMANDED_OUT_OF_TOLERANCE, CANCELLED, FAULT,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
@@ -101,21 +102,22 @@ async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult
         if result.phase != 'completed':
             robot.cancel()
             await robot.aclose()
-            return SequenceResult(result.phase, (result,), result.reason)
+            return SequenceResult(SequenceStatus.STOPPED_BY_POLICY, (result,), result.reason)
         sequence: SequenceResult = await robot.run_sequence(
-            [ArmJog('elbow', Deg(.5)), ArmJog('elbow', Deg(-.5))], policy='completed_only', timeout=15)
+            [ArmJog('elbow', Deg(.5)), ArmJog('elbow', Deg(-.5))],
+            policy=Allow(COMPLETED | COMMANDED_OUT_OF_TOLERANCE), timeout=15)
         return sequence
 
 
-def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[ManagedPhase, Tuple[ActionResult, ...]]:
+def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[SequenceStatus, Tuple[Optional[ActionResult], ...]]:
     with ManagedClient(url) as robot:
         sequence: SequenceResult = robot.run_sequence(
             [ArmJog(joint, delta=Deg(0.5)), ArmJog(joint, delta=Deg(-0.5))],
-            policy='completed_only', timeout=10,
+            policy=Disallow(CANCELLED | FAULT), timeout=10,
         )
-        phase: ManagedPhase = sequence.phase
-        results: Tuple[ActionResult, ...] = sequence.results
-        return phase, results
+        status: SequenceStatus = sequence.status
+        trace: Tuple[Optional[ActionResult], ...] = sequence.trace
+        return status, trace
 
 
 def managed_evidence(result: ActionResult) -> Tuple[
@@ -154,7 +156,7 @@ async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
     await robot.run(DogPosture('lieDown'))
     await robot.run(DogPosture('lieDownIfNot'))
     return await robot.run_sequence([DogPosture('standUpIfNot'), DogPosture('lieDown')],
-                                    policy='completed_only')
+                                    policy=Allow(COMPLETED))
 
 
 def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:
@@ -264,12 +266,12 @@ def numeric_speed_actions(robot: DevClient, managed: ManagedClient, speed: float
     robot.velocity(vx=-speed)
     return managed.run_sequence([DogAction('forward', speed=speed, duration=.5),
                                  DogAction('turn_left', speed=.2)],
-                                policy='completed_only')
+                                policy=Allow(COMPLETED))
 
 
 async def async_numeric_speed_actions(robot: AsyncManagedClient, speed: float) -> SequenceResult:
     return await robot.run_sequence([DogAction('backward', speed=speed), DogAction('turn_right', speed=.2)],
-                                    policy='completed_only')
+                                    policy=Allow(COMPLETED))
 
 
 async def set_autonomous_mode(robot: AsyncManagedClient, enabled: bool) -> ActionResult:
@@ -281,7 +283,7 @@ def configure_managed(robot: ManagedClient, enabled: bool) -> None:
     robot.run(SetAutonomous(enabled))
     robot.run(SetAdaptiveElasticity(enabled))
     robot.run(ToggleCrawl())
-    robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy='completed_only')
+    robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy=Allow(COMPLETED))
 
 
 async def configure_async_managed(robot: AsyncManagedClient, enabled: bool) -> None:
@@ -289,7 +291,7 @@ async def configure_async_managed(robot: AsyncManagedClient, enabled: bool) -> N
     await robot.run(SetAutonomous(enabled))
     await robot.run(SetAdaptiveElasticity(enabled))
     await robot.run(ToggleCrawl())
-    await robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy='completed_only')
+    await robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy=Allow(COMPLETED))
 
 
 async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedClient) -> None:

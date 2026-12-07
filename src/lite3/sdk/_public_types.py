@@ -10,6 +10,7 @@ else:
 
 from . import api, _camera, _client
 from .managed import _managed
+from .managed._policy import SequenceStatus
 from ._records import dog_action_parameters, joint_to_wire, targets_to_wire, to_wire
 from .angles import Angle
 from ._defaults import get_default_tolerance
@@ -116,12 +117,17 @@ class ActionResult:
 
 @dataclass(frozen=True)
 class SequenceResult:
-    """Sequence outcome and cleanup error, with attempted step evidence in order."""
+    """Sequence status and one trace entry for each requested action."""
 
-    phase: ManagedPhase
-    results: Tuple[ActionResult, ...] = ()
+    status: SequenceStatus
+    trace: Tuple[Optional[ActionResult], ...] = ()
     reason: Optional[str] = None
     cleanup_error: Optional[str] = None
+
+    @property
+    def results(self) -> Tuple[ActionResult, ...]:
+        """Return the actions that have a recorded result."""
+        return tuple(result for result in self.trace if result is not None)
 
 
 def _wire_action(action: ManagedAction) -> _managed.ManagedAction:

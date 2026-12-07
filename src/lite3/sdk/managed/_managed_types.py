@@ -16,12 +16,13 @@ from .._defaults import get_default_tolerance
 from ..limits import ValueRange as _Ranged
 from .._client import DevClientError
 from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action
+from ._policy import SequencePolicy as SequencePolicy
 from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName
 
-ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified']
+ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified',
+                       'commanded_out_of_tolerance']
 LeasePolicy = Literal['fail', 'wait']
-SequencePolicy = Literal['completed_only']
-_TERMINAL = ('completed', 'cancelled', 'fault', 'commanded_unverified')
+_TERMINAL = ('completed', 'cancelled', 'fault', 'commanded_unverified', 'commanded_out_of_tolerance')
 _POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-not',
                   'lieDown': 'dog/lie-down', 'lieDownIfNot': 'dog/lie-down-if-not'}
 
@@ -144,6 +145,7 @@ class SequenceResult:
     reason: Optional[str] = None
     cleanup_error: Optional[str] = None
     _single_result: Optional[ActionResult] = field(default=None, repr=False, compare=False)
+    _stopped_by_policy: bool = field(default=False, repr=False, compare=False)
 
 
 class _Abort(Exception):

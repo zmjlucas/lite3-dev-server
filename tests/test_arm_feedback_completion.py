@@ -92,7 +92,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .8):
             operation = gateway.action(pose(-45), .01, clock() + 3)
             result = finish(gateway, operation)
-        self.assertEqual(result['phase'], 'commanded_unverified')
+        self.assertEqual(result['phase'], 'commanded_out_of_tolerance')
         self.assertIsNone(result['observed_position_deg'])
 
         clock = TestClock()
@@ -116,14 +116,14 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['observed_position_deg']['e'], 2.285156)
         self.assertEqual(result['observed_position_deg']['h'], -44.296875)
 
-    def test_verification_timeout_preserves_unverified_result(self):
+    def test_verification_timeout_reports_out_of_tolerance(self):
         transport = FeedbackTransport([pose(-39)])
         gateway = self.gateway(transport)
         with patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .08, create=True), \
                 patch('lite3.server.arm.motion.VERIFY_INTERVAL', .01, create=True):
             operation = gateway.action(pose(-45), .01, time.monotonic() + 2)
             result = finish(gateway, operation)
-        self.assertEqual(result['phase'], 'commanded_unverified')
+        self.assertEqual(result['phase'], 'commanded_out_of_tolerance')
         self.assertIn('tolerance', result['reason'])
         self.assertEqual(result['observed_position_deg']['h'], -39.)
 

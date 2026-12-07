@@ -47,7 +47,7 @@ def finish(gateway, operation, timeout=3):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = gateway.operation(operation['operation_id'])
-        if result['phase'] in ('completed', 'commanded_unverified', 'fault', 'cancelled'):
+        if result['phase'] in ('completed', 'commanded_unverified', 'commanded_out_of_tolerance', 'fault', 'cancelled'):
             return result
         time.sleep(.005)
     raise AssertionError('operation did not finish')

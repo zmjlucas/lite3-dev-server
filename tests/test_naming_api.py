@@ -34,8 +34,8 @@ class NamingApiTests(unittest.TestCase):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as robot:
                 result = await robot.run_sequence(
                     [sdk.DogAction('forward', speed=.65), sdk.DogAction('backward', speed=.25),
-                     sdk.DogAction('turn_right')], policy='completed_only')
-                self.assertEqual(result.phase, 'completed')
+                     sdk.DogAction('turn_right')], policy=sdk.Allow(sdk.COMPLETED))
+                self.assertEqual(result.status, sdk.SequenceStatus.FINISHED)
                 self.assertEqual([step.phase for step in result.results], ['completed'] * 3)
                 self.assertEqual([step.action_id for step in result.results],
                                  ['action-1', 'action-2', 'action-3'])

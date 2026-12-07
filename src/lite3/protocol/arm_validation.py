@@ -55,7 +55,8 @@ _ARM_DIAGNOSTIC_OPERATION = _shape({
 
 _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
-    'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified'),
+    'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
+                     'commanded_out_of_tolerance'),
     'reason': _nullable(_string), 'duration': _number,
     'requested_targets': _ARM_PARTIAL_POSITION,
     'acceleration_deg_s2': _positive,
