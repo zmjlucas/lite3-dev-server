@@ -267,7 +267,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
     def test_policy_can_continue_after_a_cancelled_arm_operation(self):
         targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
                                  wrist=sdk.Deg(0), hand=sdk.Deg(0))
-        actions = [sdk.ArmAction(targets, .01), sdk.SetAdaptiveElasticity(True)]
+        actions = [sdk.ArmAction(targets), sdk.SetAdaptiveElasticity(True)]
         original_read = self.transport.read_state
 
         def cancel_operation():
@@ -310,7 +310,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
     def test_mode_change_requires_fresh_full_joint_targets_before_a_jog(self):
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
-            action = self.gateway.action(dict.fromkeys('bsewh', 0), .001, time.monotonic() + 2)
+            action = self.gateway.action(dict.fromkeys('bsewh', 0), time.monotonic() + 2)
             self.assertEqual(finish(self.gateway, action)['phase'], 'completed')
         operation = self.gateway.set_adaptive_elasticity(True, time.monotonic() + 2)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
@@ -318,6 +318,20 @@ class AdaptiveElasticityTests(unittest.TestCase):
         with self.assertRaises(ArmGatewayError):
             self.gateway.jog('b', 1, 1, time.monotonic() + 2)
         self.assertEqual(len(self.transport.targets), 1)
+
+    def test_sequence_rejects_interpolation_after_mode_change_before_writing(self):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
+            initial = self.gateway.action(dict.fromkeys('bsewh', 0), time.monotonic() + 2)
+            self.assertEqual(finish(self.gateway, initial)['phase'], 'completed')
+        targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
+                                 wrist=sdk.Deg(0), hand=sdk.Deg(0))
+        with patch('lite3.sdk._client.build_opener', return_value=self):
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True),
+                                             sdk.ArmAction(targets, interpolation='quintic')],
+                                            policy=sdk.Allow(sdk.COMPLETED | sdk.COMMANDED_UNVERIFIED))
+        self.assertEqual(result.status, sdk.SequenceStatus.FAILED)
+        self.assertEqual(self.transport.port.writes, [])
 
     def test_remote_worker_accepts_mode_requests_and_writes_to_serial(self):
         requests = [{'id': 1, 'action': 'set_adaptive_elasticity', 'enabled': True},

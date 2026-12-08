@@ -159,7 +159,6 @@ The query returns after the datagram is sent. Read `speaker_status()` later for 
 | Action `duration` | >0, ≤10 s | Monotonic lifetime from the first movement output |
 | Arm joints | finite values | Absolute targets or relative jogs on `base`, `shoulder`, `elbow`, `wrist`, `hand` |
 | Arm `speed` | >0 and <360°/s | Requested action or jog speed |
-| Arm `duration` | finite and >0 | Requested target duration |
 
 Limits reject out-of-range inputs, boolean values, NaN/infinity, unknown fields/actions, stale sequences and wrong/expired leases. Raw lateral/yaw values retain the native sign convention. Timed `forward` and `backward` use signed autonomous `vx` commands. The other two axes are zero during translation. Turns use autonomous velocity: `turn_left` maps to negative native `yaw`, and `turn_right` maps to positive native `yaw`. The yaw mapping follows the sign conversion in the pinned upstream [Lite3_ROS Jetson2Motion.cpp](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/src/Jetson2Motion.cpp#L383-L386).
 
@@ -253,7 +252,7 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 | `/api/dog/action/status` | `{"id":"<action_id>"}`; ID must be a string of 1–128 characters; returns `DogActionStatus` without a lease or sequence |
 | `/api/dog/stop` | `{}` for an observer stop, or current `lease`; a stale supplied lease is rejected |
 | `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2,"tolerance":5}`; relative degrees on any of the five joints. Hardware returns an asynchronous operation. |
-| `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"duration":3,"speed":10,"acceleration":10,"tolerance":5}`; absolute degrees and positive finite seconds. The first hardware action requires all five targets. Speed, acceleration and the nonnegative degree tolerance are optional; tolerance defaults to 5°. |
+| `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"speed":10,"acceleration":10,"tolerance":5}`; absolute degrees. The first action requires all five targets. Speed, acceleration, tolerance, and `interpolation` are optional; select `"quintic"` for a smooth trajectory after the initial target. |
 | `/api/arm/state` | `{}`; explicit hardware serial query |
 | `/api/arm/observe` | `{}`; request one observation when the arm is idle. Returns `observed` and `busy`; the sample is available in cached feedback. |
 | `/api/arm/reconnect` | `{}`; clear a failed read session and leave the transport unopened until the next read. The next hardware action must provide all five targets after reconnect. |
@@ -268,7 +267,7 @@ Control-service errors also carry an optional stable `code`: `invalid_request`, 
 
 ### Protocol contract
 
-Responses must advertise exactly one `X-Lite3-Dev-Protocol: 6` header. The Python SDK and browser command client reject missing, empty, ambiguous or different protocol values. A failed check never replays a command. Protocol 6 adds the arm operation phase `commanded_out_of_tolerance`. Update the server, SDK, browser assets and deployment tools together.
+Responses must advertise exactly one `X-Lite3-Dev-Protocol: 7` header. The Python SDK and browser command client reject missing, empty, ambiguous or different protocol values. A failed check never replays a command. Protocol 7 changes arm action requests and operation records. Update the server, SDK, browser assets and deployment tools together.
 
 SDK 0.9.0 requires control protocol 5. Update the SDK, server, browser assets and deployment tools together. Replace `SetSpeed` and `set_speed` calls with a numeric `speed` on each forward or backward action. The old `SpeedLevel`, speed-level status and capability fields, and `get_speed` observation are removed. Raw `vx` now accepts −1 to 1 m/s. The camera protocol remains version 1.
 
@@ -316,7 +315,7 @@ R5 commands expose feedback, absolute targets and jogs. Set all five targets bef
 
 ```bash
 lite3-control --url http://192.168.1.103:8080 --transport real arm state
-lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 --execute
 lite3-control --url http://192.168.1.103:8080 --transport real arm jog elbow --unit deg --delta 1 --speed 2 --execute
 lite3-control --url http://192.168.1.103:8080 --transport real arm operation OPERATION_ID
 ```
@@ -349,7 +348,7 @@ SIGINT (Ctrl+C), SIGTERM and supported SIGHUP handlers prevent subsequent comman
 
 ## Release and build identity
 
-`VERSION` declares SDK release `0.11.0`. This checkout requires control HTTP protocol `6`. Each release increases the three-part version; compatible releases may share a protocol version.
+`VERSION` declares SDK release `0.11.0`. This checkout requires control HTTP protocol `7`. Each release increases the three-part version; compatible releases may share a protocol version.
 
 Built wheels and source distributions contain `_build.json`. It records the release, full source commit, whether the checkout had local changes, and a deterministic SHA-256 build identifier derived from the artifact's source bytes and provenance. Rebuilding a wheel from an unchanged source distribution preserves this information. Changes to its code or `VERSION` produce a new identity with unknown source provenance. Git is needed at build time to establish a source commit; installed wheels and deployed servers can read their metadata without Git.
 
@@ -542,7 +541,7 @@ Acquisition reads status to check the protocol before requesting a lease. With a
 
 Arm preflight actions use `Deg(...)` or `Rad(...)`, as do motion methods. The pure `validate_arm_jog` helper accepts numeric degrees.
 
-Preparation and action readiness are separate checks. Starting posture preparation requires fresh feedback confirming a permitted source posture. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback. Control protocol 6 and `dog.capabilities.actions` are required for timed actions.
+Preparation and action readiness are separate checks. Starting posture preparation requires fresh feedback confirming a permitted source posture. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback. Control protocol 7 and `dog.capabilities.actions` are required for timed actions.
 
 Common reason codes include `transport_mismatch`, `control_disabled`, `control_readonly`, `estop_latched`, `control_error`, `capability_unavailable`, `lease_busy`, `lease_required`, `dog_not_disarmed`, `dog_not_ready`, `feedback_unavailable`, `action_running`, `arm_busy`, `stop_in_progress` and `invalid_parameters`. Automatic status/capability blockers raise `PreflightError`, which subclasses `DevClientError` and exposes the decision as `.result`. Its `.status` and `.code` are `None`; local reason codes live in `.result.reasons`. Offline protocol parameter validation raises `DevClientError` before any request; invalid arm angle wrappers or mixed units raise `TypeError` or `ValueError`. Parameter and capability blockers preserve a live local lease. In target mode, fresh status confirming `lease_active=false` clears that session's expired token; reacquisition remains explicit. Public `preflight("acquire")` also blocks an existing or pending local acquisition.
 
@@ -619,9 +618,13 @@ Hardware `arm_jog()` returns `ControlStatus` with `arm.operation`. Poll its `ope
 
 ### Arm actions and waiting
 
-One `arm_action(targets, duration)` call submits absolute joint targets. Supply all five targets for the first hardware action. Wrap all targets and optional angular speed and acceleration in `Deg(...)` or all in `Rad(...)`; different units in the same action raise `ValueError`, and unwrapped angular values raise `TypeError`. The SDK emits a `UserWarning` for $0 < |x| < \frac{\pi}{4}$ in `Deg(x)` or $|x| > 4\pi$ in `Rad(x)`. `Deg(0)` does not warn. These warnings do not prevent use. The SDK converts radians to degrees for the HTTP protocol. Omitted speed and acceleration retain their existing degree-based defaults. CLI arm motion requires `--unit deg` or `--unit rad`. `ArmTargets` must specify at least one of `base`, `shoulder`, `elbow`, `wrist`, or `hand`. The server validates every target and duration before accepting the group. Base targets are limited to −180° through 180°, shoulder/elbow/wrist to −90° through 90°, and hand to −45° through 45°. Speed must be greater than 0°/s and less than 360°/s, or greater than 0 and less than 2π rad/s. This change rejects the previously accepted speed endpoints; zero-degree joint targets remain valid. Values must be finite and duration must be positive. Invalid members reject the whole action without changing targets or consuming its sequence. The [arm guide](user/arm.md#joint-and-speed-limits) describes jog checks and the optional mypy plugin.
+One `arm_action(targets, speed=..., acceleration=...)` call submits absolute joint targets. Supply all five targets for the first hardware action. The server sends one complete target by default. After the initial target, select `interpolation='quintic'` for a smooth trajectory based on the saved targets. Omitted speed and acceleration default to 10°/s and 10°/s².
+
+Wrap the targets and optional speed and acceleration in `Deg(...)` or all in `Rad(...)`. The SDK converts radians to degrees for the HTTP protocol. CLI arm motion requires `--unit deg` or `--unit rad`. `ArmTargets` must specify at least one joint. Base targets are limited to −180° through 180°, shoulder/elbow/wrist to −90° through 90°, and hand to −45° through 45°. Speed must be greater than 0°/s and less than 360°/s, or greater than 0 and less than 2π rad/s. Values must be finite. Invalid values reject the action without consuming its sequence.
 
 The accepted response includes `arm.operation.operation_id`. The operation reports target positions, observed positions, phase, and tolerance. Physical stopping remains unverified.
+
+For direct targets, the server checks feedback while the lease remains active. Set the client wait timeout to cover the movement and feedback check. Interpolated actions also have a 30-second feedback window after the final target write.
 
 A running action rejects another arm action or manual arm jog with HTTP 423. Arm stop, dog stop, estop, release, lease expiry and shutdown cancel subsequent updates. The latest operation retains its terminal snapshot until another action is accepted. Normal completion retains the lease so another arm action can follow.
 
@@ -630,7 +633,7 @@ from lite3.sdk import ArmTargets, Deg, DevClient, DevClientTimeout
 
 with DevClient('http://192.168.1.103:8080') as robot:
     robot.acquire('hardware-arm')
-    accepted = robot.arm_action(ArmTargets(base=Deg(10), shoulder=Deg(0), elbow=Deg(-5), wrist=Deg(0), hand=Deg(-3)), duration=3)
+    accepted = robot.arm_action(ArmTargets(base=Deg(10), shoulder=Deg(0), elbow=Deg(-5), wrist=Deg(0), hand=Deg(-3)))
     operation = accepted.arm.operation
     assert operation is not None
     try:

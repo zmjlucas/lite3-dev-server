@@ -14,7 +14,7 @@ JOINTS = frozenset('bsewh')
 UPDATE_INTERVAL = 0.05
 VERIFY_INTERVAL = 0.1
 VERIFY_TIMEOUT = 30.0
-INITIAL_CONTROLLER_SPEED = 10.0
+DEFAULT_CONTROLLER_SPEED = 10.0
 MAX_PLANNED_SPEED_DEG_S = 359.0
 PEAK_PROFILE_SPEED = 1.875
 PEAK_PROFILE_ACCELERATION = 10.0 / math.sqrt(3.0)
@@ -92,19 +92,22 @@ class _Cancelled(Exception):
 
 class _Operation:
     def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
-                 acceleration=10.0, tolerance=5.0):
+                 acceleration=10.0, tolerance=5.0, interpolation=None):
         self.requested = requested
+        self.duration = duration
         self.joint = joint
         self.delta = delta
         self.speed = speed
         self.acceleration = acceleration
         self.tolerance = tolerance
+        self.interpolation = interpolation
         self.lease_deadline = lease_deadline
         self.cancel = threading.Event()
         self.writing = False
         self.state = {'operation_id': secrets.token_hex(12), 'kind': 'hardware_targets',
                       'simulated': False, 'phase': 'preflight', 'reason': None,
-                      'duration': duration, 'planned_duration': None, 'requested_targets': dict(requested),
+                      'planned_duration': None, 'requested_targets': dict(requested),
+                      'interpolation': interpolation,
                       'acceleration_deg_s2': acceleration, 'target_position_deg': None,
                       'commanded_position_deg': None, 'writes': 0,
                       'tolerance_deg': tolerance, 'observed_position_deg': None,
@@ -240,6 +243,8 @@ class ArmMotionGateway:
                 raise ArmGatewayError('Arm lease expired.')
             if isinstance(operation, _Operation) and self._targets is None and (operation.joint is not None or set(operation.requested) != JOINTS):
                 raise ArmGatewayError('Set all five joint targets using arm/action first.')
+            if isinstance(operation, _Operation) and self._targets is None and operation.interpolation is not None:
+                raise ArmGatewayError('Interpolation requires saved five-joint targets.')
             if isinstance(operation, _Operation) and operation.joint is not None:
                 command_target(operation.joint, self._targets[operation.joint] + operation.delta)
             self._active = operation
@@ -251,25 +256,27 @@ class ArmMotionGateway:
                 raise
             return copy.deepcopy(operation.state)
 
-    def action(self, targets, duration, lease_deadline, speed=None, acceleration=10.0, tolerance=5.0,
-               *, speed_is_explicit=False):
+    def action(self, targets, lease_deadline, speed=None, acceleration=10.0, tolerance=5.0,
+               *, speed_is_explicit=False, interpolation=None):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
         values = {axis: command_target(axis, _number(value, axis)) for axis, value in targets.items()}
-        duration = _number(duration, 'duration')
-        if duration <= 0:
-            raise ValueError('duration must be greater than zero')
-        # A supplied request speed must be numeric; direct callers can use None for automatic planning.
+        if interpolation is not None and interpolation != 'quintic':
+            raise ValueError('Unsupported arm interpolation')
+        # A supplied request speed must be numeric.
         if speed is not None or speed_is_explicit:
             speed = command_speed(_number(speed, 'speed'))
+        else:
+            speed = DEFAULT_CONTROLLER_SPEED
         acceleration = _number(acceleration, 'acceleration')
         if acceleration <= 0:
             raise ValueError('acceleration must be greater than zero')
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
-        return self._start(_Operation(values, duration, lease_deadline, speed=speed,
-                                      acceleration=acceleration, tolerance=tolerance))
+        return self._start(_Operation(values, 0.0, lease_deadline, speed=speed,
+                                      acceleration=acceleration, tolerance=tolerance,
+                                      interpolation=interpolation))
 
     def set_adaptive_elasticity(self, enabled, lease_deadline):
         if type(enabled) is not bool:
@@ -289,7 +296,8 @@ class ArmMotionGateway:
         duration = abs(delta) / speed
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
-        return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance))
+        return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance,
+                                      interpolation='quintic'))
 
     def _cancel(self, operation, reason):
         if not operation.cancel.is_set():
@@ -351,13 +359,13 @@ class ArmMotionGateway:
             self._check(operation)
 
     def _verify_target(self, operation, goal):
-        deadline = self._clock() + VERIFY_TIMEOUT
+        deadline = self._clock() + VERIFY_TIMEOUT if operation.interpolation is not None else None
         joints = {operation.joint} if operation.joint is not None else set(operation.requested)
         previous_in_range = False
         while True:
             with self._gate:
                 self._check(operation)
-                if self._clock() >= deadline:
+                if deadline is not None and self._clock() >= deadline:
                     return False
             started = self._clock()
             feedback = self._transport.read_state()
@@ -369,7 +377,7 @@ class ArmMotionGateway:
             with self._gate:
                 self._check(operation)
                 now = self._clock()
-                if now >= deadline:
+                if deadline is not None and now >= deadline:
                     return False
                 if now - started <= FEEDBACK_FRESH_S:
                     operation.state['observed_position_deg'] = dict(positions)
@@ -402,12 +410,12 @@ class ArmMotionGateway:
             with self._gate:
                 self._check(operation)
                 initial = self._targets is None
+                speed = operation.speed if operation.speed is not None else DEFAULT_CONTROLLER_SPEED
                 if initial:
                     # The controller gives no trustworthy complete starting
                     # target. Submit the operator's five targets directly.
                     goal = dict(operation.requested)
                     start = None
-                    speed = operation.speed if operation.speed is not None else INITIAL_CONTROLLER_SPEED
                 else:
                     start = dict(self._targets)
                     goal = dict(start)
@@ -415,29 +423,27 @@ class ArmMotionGateway:
                         goal[operation.joint] = _number(goal[operation.joint] + operation.delta, 'target')
                     else:
                         goal.update(operation.requested)
-                duration = operation.state['duration']
-                if not initial:
+                duration = operation.duration
+                if operation.interpolation is not None:
                     duration, speed = _motion_profile(start, goal, duration, operation.speed,
                                                       operation.acceleration)
                 if not math.isfinite(speed):
                     raise ValueError('Arm speed must be finite')
                 operation.state.update(phase='moving', target_position_deg=dict(goal), controller_speed=speed,
-                                       planned_duration=duration)
+                                       planned_duration=duration if operation.interpolation is not None else None)
             started = self._clock()
-            if initial:
+            if operation.interpolation is None:
                 self._write(operation, goal, speed)
-            while True:
+            while operation.interpolation is not None:
                 with self._gate:
                     self._check(operation)
                     elapsed = max(0.0, self._clock() - started)
                     fraction = 1.0 if duration <= 0 else min(1.0, elapsed / duration)
-                    if not initial:
-                        fraction = _smooth_fraction(fraction)
-                        targets = {j: _interpolate(start[j], goal[j], fraction) for j in JOINTS}
-                        if fraction >= 1.0:
-                            targets = dict(goal)
-                if not initial:
-                    self._write(operation, targets, speed)
+                    fraction = _smooth_fraction(fraction)
+                    targets = {j: _interpolate(start[j], goal[j], fraction) for j in JOINTS}
+                    if fraction >= 1.0:
+                        targets = dict(goal)
+                self._write(operation, targets, speed)
                 if fraction >= 1.0:
                     break
                 operation.cancel.wait(min(UPDATE_INTERVAL, max(0.0, duration - elapsed)))

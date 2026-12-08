@@ -57,7 +57,7 @@ _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
     'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                      'commanded_out_of_tolerance'),
-    'reason': _nullable(_string), 'duration': _number,
+    'reason': _nullable(_string), 'interpolation': _nullable(_choice('quintic')),
     'requested_targets': _ARM_PARTIAL_POSITION,
     'acceleration_deg_s2': _positive,
     'target_position_deg': _nullable(_ARM_POSITION), 'commanded_position_deg': _nullable(_ARM_POSITION),

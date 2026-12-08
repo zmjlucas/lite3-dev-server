@@ -107,7 +107,7 @@ class ArmHardwareOperation:
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                    'commanded_out_of_tolerance']
     reason: Optional[str]
-    duration: float
+    interpolation: Optional[Literal['quintic']]
     requested_targets: ArmJointValues
     acceleration_deg_s2: float
     target_position_deg: Optional[ArmPosition]

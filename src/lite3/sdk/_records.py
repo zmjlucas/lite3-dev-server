@@ -163,17 +163,18 @@ def arm_jog_parameters(joint: _wire.ArmJoint, delta: Angle, speed: Optional[Angl
     return values
 
 
-def arm_action_parameters(targets: Mapping[_wire.ArmJoint, Angle], duration: float,
-                          speed: Optional[Angle], acceleration: Optional[Angle],
-                          tolerance: Angle) -> Dict[str, object]:
+def arm_action_parameters(targets: Mapping[_wire.ArmJoint, Angle], speed: Optional[Angle],
+                          acceleration: Optional[Angle], tolerance: Angle,
+                          interpolation: Optional[str] = None) -> Dict[str, object]:
     copied = dict(targets)
     converted = iter(_arm_angle_values(list(copied.values()), speed, acceleration))
-    values: Dict[str, object] = {'targets': {joint: next(converted) for joint in copied},
-                                 'duration': duration}
+    values: Dict[str, object] = {'targets': {joint: next(converted) for joint in copied}}
     if speed is not None:
         values['speed'] = next(converted)
     if acceleration is not None:
         values['acceleration'] = next(converted)
+    if interpolation is not None:
+        values['interpolation'] = interpolation
     values['tolerance'] = _degrees([tolerance])[0]
     return values
 

@@ -69,7 +69,7 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                    'commanded_out_of_tolerance']
     reason: Optional[str]
-    duration: float
+    interpolation: Optional[Literal['quintic']]
     requested_targets: Dict[ArmJoint, float]
     acceleration_deg_s2: float
     target_position_deg: Optional[Dict[ArmJoint, float]]
@@ -182,8 +182,8 @@ class ArmOperationRequest(TypedDict):
 
 class _OptionalArmActionRequest(_OptionalArmMotionRequest, total=False):
     speed: float
+    interpolation: Optional[Literal['quintic']]
 
 
 class ArmActionRequest(MotionRequest, _OptionalArmActionRequest):
     targets: Dict[ArmJoint, float]
-    duration: float

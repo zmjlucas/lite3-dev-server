@@ -1,4 +1,4 @@
-"""Run exactly 300 core tests within a five-second process budget."""
+"""Run exactly 306 core tests within a five-second process budget."""
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
@@ -9,10 +9,13 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 300
+TEST_COUNT = 306
 TIME_LIMIT = 5.0
 FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_camera_sessions',
                           'test_camera_frames', 'test_diagnostics'))
+FIRST_WORKER_CASES = frozenset((
+    'test_continuous_managed.ContinuousManagedTests.test_holding_keeps_one_lease_across_actions_until_disabled',
+))
 SECOND_WORKER = frozenset(('test_managed_client', 'test_continuous_managed'))
 THIRD_WORKER_CASES = frozenset((
     'test_continuous_managed.ContinuousManagedTests.test_held_policy_stop_waits_for_fresh_stationary_feedback',
@@ -26,7 +29,7 @@ def partition(suite, worker):
             yield from partition(item, worker)
         else:
             module = item.__class__.__module__.rsplit('.', 1)[-1]
-            owner = (0 if module in FIRST_WORKER else
+            owner = (0 if module in FIRST_WORKER or item.id() in FIRST_WORKER_CASES else
                      1 if module in SECOND_WORKER and item.id() not in THIRD_WORKER_CASES else 2)
             if owner == worker:
                 yield item

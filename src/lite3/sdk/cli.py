@@ -101,9 +101,9 @@ def _parser() -> argparse.ArgumentParser:
                 for full_name, joint in _JOINTS.items():
                     child.add_argument('--' + full_name, dest=joint, type=float,
                                        help='absolute {} target in --unit'.format(full_name))
-                child.add_argument('--duration', type=float, required=True, help='requested duration in seconds')
                 child.add_argument('--speed', type=float, help='controller speed in --unit per second')
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
+                child.add_argument('--interpolation', choices=('quintic',), help='use a smooth joint target trajectory')
             if group == 'arm' and name in ('jog', 'action'):
                 child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
                 child.add_argument('--tolerance', type=float,
@@ -184,12 +184,13 @@ def _validate(args: argparse.Namespace) -> DevClient:
     if args.command == 'arm.action':
         if not args.targets or not all(math.isfinite(value) for value in args.targets.values()):
             raise ValueError('Provide at least one finite arm target')
-        _positive(args.duration, float('inf'), '--duration')
         if args.acceleration is not None:
             _positive(args.acceleration, float('inf'), '--acceleration')
-        parameters: Dict[str, object] = {'targets': args.targets, 'duration': args.duration}
+        parameters: Dict[str, object] = {'targets': args.targets}
         if args.speed is not None:
             parameters['speed'] = args.speed
+        if args.interpolation is not None:
+            parameters['interpolation'] = args.interpolation
         _validate_parameters('arm/action', parameters)
     if args.command == 'arm.operation' and not 1 <= len(args.operation_id) <= 128:
         raise ValueError('operation ID must contain 1 to 128 characters')
@@ -343,9 +344,9 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
 
 def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
     if args.command == 'arm.action':
-        state = cancellation.call(lambda: client.arm_action(args.angle_targets, args.duration,
+        state = cancellation.call(lambda: client.arm_action(args.angle_targets,
                                                            speed=args.angle_speed, acceleration=args.angle_acceleration,
-                                                           tolerance=args.angle_tolerance))
+                                                           tolerance=args.angle_tolerance, interpolation=args.interpolation))
     else:
         state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.angle_delta,
                                                         args.angle_speed, acceleration=args.angle_acceleration,

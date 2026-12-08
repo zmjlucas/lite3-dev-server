@@ -108,12 +108,12 @@ class ArmJog:
 
 @dataclass(frozen=True)
 class ArmAction:
-    """Absolute joint targets and a requested duration in seconds."""
+    """Absolute joint targets with optional quintic interpolation."""
 
     targets: Mapping[ArmJoint, Angle]
-    duration: float
     speed: Optional[Angle] = None
     acceleration: Optional[Angle] = None
+    interpolation: Optional[Literal['quintic']] = None
     tolerance: Angle = field(default_factory=get_default_tolerance)
 
     def __post_init__(self) -> None:
@@ -198,8 +198,8 @@ def _validate(action: ManagedAction) -> None:
 
 def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
     if isinstance(action, ArmAction):
-        return _records.arm_action_parameters(action.targets, action.duration, action.speed,
-                                              action.acceleration, action.tolerance)
+        return _records.arm_action_parameters(action.targets, action.speed, action.acceleration,
+                                              action.tolerance, action.interpolation)
     return _records.arm_jog_parameters(action.joint, action.delta, action.speed,
                                        action.acceleration, action.tolerance)
 
@@ -250,6 +250,7 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
             if isinstance(action, SetAdaptiveElasticity):
                 if 'elasticity_operation' not in arm:
                     raise _Abort('fault', 'Target does not support adaptive elasticity')
+                initialized = False
                 continue
             if isinstance(action, ArmAction):
                 caps = arm.get('capabilities')
@@ -259,6 +260,8 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                     raise _Abort('fault', 'Arm joint is unavailable on this target')
                 if not initialized and set(action.targets) != set('bsewh'):
                     raise _Abort('fault', 'Set all five joint targets with arm/action first')
+                if not initialized and action.interpolation is not None:
+                    raise _Abort('fault', 'Interpolation requires saved five-joint targets')
                 initialized = True
                 continue
             caps = arm.get('capabilities')

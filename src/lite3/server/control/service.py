@@ -417,15 +417,15 @@ class ControlService:
             elif action == 'arm/action':
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'targets', 'duration', 'speed', 'acceleration', 'tolerance'),
-                             ('lease', 'seq', 'targets', 'duration'))
+                self._fields(body, ('lease', 'seq', 'targets', 'speed', 'acceleration', 'tolerance', 'interpolation'),
+                             ('lease', 'seq', 'targets'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets:
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
-                options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance') if key in body}
+                options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance', 'interpolation') if key in body}
                 try:
-                    self._arm_gateway.action(targets, body['duration'], self._lease_deadline,
+                    self._arm_gateway.action(targets, self._lease_deadline,
                                              speed_is_explicit='speed' in body, **options)
                 except ValueError as error:
                     raise ControlError('invalid_request', str(error)) from None

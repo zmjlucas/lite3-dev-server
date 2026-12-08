@@ -102,7 +102,7 @@ class DogTransitionSafetyTests(unittest.TestCase):
         gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=transport)
         self.addCleanup(gateway.close)
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
-            initial = gateway.action(dict.fromkeys('bsewh', 0.), .01, self.clock() + 2)
+            initial = gateway.action(dict.fromkeys('bsewh', 0.), self.clock() + 2)
             deadline = time.monotonic() + 1
             while not transport.targets and time.monotonic() < deadline:
                 time.sleep(.001)

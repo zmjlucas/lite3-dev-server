@@ -194,7 +194,7 @@ def wait_arm_targets(robot: DevClient) -> Optional[ArmOperation]:
     previous_tolerance: Angle = get_default_tolerance()
     set_default_tolerance(Deg(5))
     set_default_tolerance(previous_tolerance)
-    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)), duration=3.,
+    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)),
                                                tolerance=Deg(2.))
     operation = accepted.arm.operation
     assert operation is not None

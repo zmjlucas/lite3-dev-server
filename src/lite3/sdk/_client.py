@@ -553,10 +553,11 @@ class DevClient:
         body: ArmOperationRequest = {'id': operation_id}
         return self._request('arm/operation', validate, body)
 
-    def arm_action(self, targets: Mapping[ArmJoint, Angle], duration: float, *,
+    def arm_action(self, targets: Mapping[ArmJoint, Angle], *,
                    speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
-                   tolerance: Optional[Angle] = None) -> ControlStatus:
-        """Submit absolute targets with an acquired lease and positive duration.
+                   tolerance: Optional[Angle] = None,
+                   interpolation: Optional[Literal['quintic']] = None) -> ControlStatus:
+        """Submit absolute targets with an acquired lease.
 
         The first hardware action must include all five targets. Later actions
         preserve omitted joints' last submitted targets. Hardware completion
@@ -566,7 +567,7 @@ class DevClient:
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
         tolerance = get_default_tolerance() if tolerance is None else tolerance
-        values = _records.arm_action_parameters(targets, duration, speed, acceleration, tolerance)
+        values = _records.arm_action_parameters(targets, speed, acceleration, tolerance, interpolation)
         return self._owned('arm/action', values, motion=True)
 
     def wait_arm_operation(self, operation_id: str, timeout: float = 30.0,

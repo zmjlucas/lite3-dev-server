@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const Lite3DevClient = require('../src/lite3/server/http/web/dev_client.js');
 
-function reply(body, status = 200, protocol = '6') {
+function reply(body, status = 200, protocol = '7') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
@@ -35,9 +35,12 @@ async function main() {
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 7, vx: 0.1, vy: 0, yaw: 0, ttl: 0.4});
   await client.arm_jog('owned', 8, {joint: 'e', delta: 1, speed: 2});
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 8, joint: 'e', delta: 1, speed: 2});
-  await client.arm_action('owned', 9, {targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
+  await client.arm_action('owned', 9, {targets: {h: 45, s: 20}, speed: 12, acceleration: 8, interpolation: 'quintic'});
   assert.equal(calls.at(-1).url, '/api/arm/action');
-  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, duration: 2, speed: 12, acceleration: 8});
+  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, speed: 12, acceleration: 8, interpolation: 'quintic'});
+  const beforeInvalidArmAction = calls.length;
+  assert.throws(() => client.arm_action('owned', 9, {targets: {h: 45}, speeed: 12}), /unexpected/i);
+  assert.equal(calls.length, beforeInvalidArmAction);
   assert.equal(globalThis.Lite3DevClient, Lite3DevClient);
   assert.equal(globalThis.lite3DevClient, undefined);
   for (const name of ['forward', 'backward', 'turn_left', 'turn_right']) {
@@ -68,7 +71,7 @@ async function main() {
 
   const current = new Lite3DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
-  for (const protocol of [null, '1', '2', '3', '4', '5', '6, 6', '', ' 6', '6 ']) {
+  for (const protocol of [null, '1', '2', '3', '4', '5', '6', '7, 7', '', ' 7', '7 ']) {
     const incompatible = new Lite3DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }

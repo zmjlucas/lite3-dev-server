@@ -177,7 +177,7 @@ class ProtocolRecordTests(unittest.TestCase):
     def test_completed_hardware_evidence_ignores_additive_position_fields(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}
         operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets', 'simulated': False,
-                     'phase': 'completed', 'reason': None, 'duration': 1.,
+                     'phase': 'completed', 'reason': None, 'interpolation': None,
                      'requested_targets': {'h': -45}, 'acceleration_deg_s2': 10.,
                      'target_position_deg': dict(target, future_field=123),
                      'commanded_position_deg': dict(target), 'tolerance_deg': 1.,

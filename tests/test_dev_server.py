@@ -134,7 +134,7 @@ class DevHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         lease = acquired['lease']
         for speed in (0, 360):
-            for action, values in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0), 'duration': .01}),
+            for action, values in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0)}),
                                    ('arm/jog', {'joint': 'b', 'delta': 0})):
                 with self.subTest(speed=speed, action=action):
                     body = json.dumps(dict(values, speed=speed, lease=lease, seq=1)).encode()
@@ -142,8 +142,7 @@ class DevHttpTests(unittest.TestCase):
                     self.assertEqual(status, 400)
                     self.assertEqual(response['code'], 'invalid_request')
                     self.assertEqual(transport.targets, [])
-        body = json.dumps({'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0),
-                           'duration': .01}).encode()
+        body = json.dumps({'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0)}).encode()
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             status, response = self.post('arm/action', body, application=app)
             self.assertEqual(status, 200)

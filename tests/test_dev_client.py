@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from lite3.sdk import Deg, DevClient, DevClientError
 
 
-def protocol_headers(versions=('6',)):
+def protocol_headers(versions=('7',)):
     headers = HTTPMessage()
     for version in versions:
         headers.add_header('X-Lite3-Dev-Protocol', version)
@@ -20,7 +20,7 @@ def protocol_headers(versions=('6',)):
 
 
 class HttpResponse(io.BytesIO):
-    def __init__(self, body, versions=('6',)):
+    def __init__(self, body, versions=('7',)):
         super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
         self.headers = protocol_headers(versions)
 
@@ -77,7 +77,7 @@ class Endpoint:
         self.calls = []
         self.failure = None
         self.response = None
-        self.versions = ('6',)
+        self.versions = ('7',)
         self.lease = 'opaque-lease'
 
     def open(self, request, timeout):
@@ -116,7 +116,7 @@ class DevClientTests(unittest.TestCase):
         self.assertFalse(hasattr(state, 'gripper_position_deg'))
 
     def test_control_protocol_rejects_level_based_translation_servers(self):
-        for version in ('4', '5'):
+        for version in ('4', '5', '6'):
             self.endpoint.versions = (version,)
             with self.assertRaises(DevClientError):
                 self.client.status()
@@ -124,13 +124,13 @@ class DevClientTests(unittest.TestCase):
         with self.assertRaises(DevClientError):
             self.client.acquire()
         self.assertEqual([call[0].full_url.split('/api/')[1] for call in self.endpoint.calls], ['status'])
-        self.endpoint.versions = ('6',)
+        self.endpoint.versions = ('7',)
         self.assertEqual(self.client.status().mode, 'hardware')
 
     def test_direct_arm_operation_rejects_inconsistent_completed_feedback(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}
         operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets', 'simulated': False,
-                     'phase': 'completed', 'reason': None, 'duration': 1.,
+                     'phase': 'completed', 'reason': None, 'interpolation': None,
                      'requested_targets': {'h': -45}, 'acceleration_deg_s2': 10.,
                      'target_position_deg': dict(target), 'commanded_position_deg': dict(target),
                      'tolerance_deg': 1., 'observed_position_deg': dict(target, h=-40),
@@ -200,7 +200,7 @@ class DevClientTests(unittest.TestCase):
 
 
     def test_missing_incompatible_and_ambiguous_protocol_fail_without_retry(self):
-        for versions in ((), ('1',), ('2',), ('3',), ('4',), ('5',), ('',), ('6, 6',), ('6', '6'), ('5', '6')):
+        for versions in ((), ('1',), ('2',), ('3',), ('4',), ('5',), ('6',), ('',), ('7, 7',), ('7', '7'), ('6', '7')):
             with self.subTest(versions=versions):
                 self.client.acquire()
                 self.endpoint.versions = versions
@@ -211,7 +211,7 @@ class DevClientTests(unittest.TestCase):
                     self.assertIsNone(self.client.lease)
                     self.assertEqual(len(self.endpoint.calls), requests + 1)
                 finally:
-                    self.endpoint.versions = ('6',)
+                    self.endpoint.versions = ('7',)
                     self.client.release()
 
 if __name__ == '__main__':

@@ -36,10 +36,10 @@ class CliOfflineTests(unittest.TestCase):
 
     def test_arm_motion_validates_and_sends_converted_degrees(self):
         base = ['arm', 'action', '--base', str(math.pi / 180), '--speed', str(math.pi),
-                '--acceleration', str(1000 * math.pi), '--duration', '.02', '--transport', 'real', '--execute']
+                '--acceleration', str(1000 * math.pi), '--transport', 'real', '--execute']
         self.assert_argument_error(base)
         self.assert_argument_error(base + ['--unit', 'rad', '--tolerance', '-1'])
-        self.assert_argument_error(['arm', 'action', '--base', '181', '--unit', 'deg', '--duration', '1',
+        self.assert_argument_error(['arm', 'action', '--base', '181', '--unit', 'deg',
                                     '--transport', 'real', '--execute'])
         self.assert_argument_error(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '361', '--unit', 'deg',
                                     '--transport', 'real', '--execute'])
@@ -67,16 +67,19 @@ class CliOfflineTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             for tolerance in (cli.Deg(5), cli.Rad(math.pi / 60)):
                 set_default_tolerance(tolerance)
-                code, output, _ = self.invoke(base + ['--unit', 'rad'])
+                interpolation = ['--interpolation', 'quintic'] if isinstance(tolerance, cli.Deg) else []
+                code, output, _ = self.invoke(base + ['--unit', 'rad'] + interpolation)
                 self.assertEqual(code, 0, output)
                 expected = 5. if isinstance(tolerance, cli.Deg) else 3.
                 self.assertAlmostEqual(endpoint.bodies('arm/action')[-1]['tolerance'], expected)
+                if interpolation:
+                    self.assertEqual(endpoint.bodies('arm/action')[-1]['interpolation'], 'quintic')
 
         operation = {'operation_id': 'arm-1', 'phase': 'commanded_out_of_tolerance',
                      'reason': 'target outside tolerance'}
         client = SimpleNamespace(arm_action=lambda *args, **kwargs: {
             'arm': {'simulated': False, 'operation': operation}})
-        args = SimpleNamespace(command='arm.action', angle_targets={}, duration=1,
+        args = SimpleNamespace(command='arm.action', angle_targets={}, interpolation=None,
                                angle_speed=None, angle_acceleration=None,
                                angle_tolerance=cli.Deg(1), wait_timeout=1)
         with self.assertRaises(cli._ExecutionError) as error:

@@ -1,7 +1,7 @@
 """Explicit SDK control client."""
 import sys
 from types import TracebackType
-from typing import Optional, Type
+from typing import Literal, Optional, Type
 
 if sys.version_info >= (3, 9):
     from typing import Annotated
@@ -189,9 +189,10 @@ class DevClient:
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
             wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance)))
 
-    def arm_action(self, targets: api.ArmTargets, duration: float, *,
+    def arm_action(self, targets: api.ArmTargets, *,
                    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None,
-                   acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None) -> api.ControlStatus:
+                   acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
+                   interpolation: Optional[Literal['quintic']] = None) -> api.ControlStatus:
         """Submit absolute targets. The first hardware action requires all five joints.
 
         Omitted joints retain their last submitted targets. Hardware completion
@@ -203,7 +204,7 @@ class DevClient:
         """
         values = targets_to_wire(targets)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_action(
-            values, duration, speed=speed, acceleration=acceleration, tolerance=tolerance)))
+            values, speed=speed, acceleration=acceleration, tolerance=tolerance, interpolation=interpolation)))
 
     def arm_operation(self, operation_id: str) -> api.ArmOperation:
         return _arm_operation_record(_call(lambda: self._client.arm_operation(operation_id)))

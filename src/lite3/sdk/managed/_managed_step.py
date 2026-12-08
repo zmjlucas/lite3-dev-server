@@ -237,7 +237,7 @@ class _StepRunner:
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             if operation.get('kind') == 'hardware_targets':
                 hardware = cast(ArmHardwareOperation, operation)
-                if hardware['requested_targets'] != targets or hardware['duration'] != action.duration:
+                if hardware['requested_targets'] != targets or hardware['interpolation'] != action.interpolation:
                     raise _Abort('unknown', 'Arm submission acknowledged different targets')
             else:
                 raise _Abort('unknown', 'Arm submission acknowledged an incompatible operation')
@@ -305,7 +305,8 @@ class _StepRunner:
                     raise _Abort('unknown', 'Arm operation acknowledged a different tolerance')
                 if isinstance(step.action, ArmAction):
                     requested = cast(Dict[ArmJoint, float], parameters['targets'])
-                    if hardware['requested_targets'] != requested or hardware['duration'] != step.action.duration:
+                    if (hardware['requested_targets'] != requested or
+                            hardware['interpolation'] != step.action.interpolation):
                         raise _Abort('unknown', 'Arm operation acknowledged different targets')
                     joints = set(requested)
                 else:

@@ -1,7 +1,7 @@
 """Public motion, result, and error types."""
 from dataclasses import dataclass, field
 import sys
-from typing import Any, Optional, Tuple, Union, cast
+from typing import Any, Literal, Optional, Tuple, Union, cast
 
 if sys.version_info >= (3, 9):
     from typing import Annotated
@@ -88,9 +88,9 @@ class ArmAction:
     """
 
     targets: api.ArmTargets
-    duration: float
     speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None
     acceleration: Optional[Angle] = None
+    interpolation: Optional[Literal['quintic']] = None
     tolerance: Angle = field(default_factory=get_default_tolerance)
 
     def __post_init__(self) -> None:
@@ -134,7 +134,9 @@ def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
     if isinstance(action, ArmJog):
         return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration, action.tolerance)
     if isinstance(action, ArmAction):
-        return _managed.ArmAction(targets_to_wire(action.targets), action.duration, action.speed, action.acceleration, action.tolerance)
+        return _managed.ArmAction(targets_to_wire(action.targets), speed=action.speed,
+                                  acceleration=action.acceleration, interpolation=action.interpolation,
+                                  tolerance=action.tolerance)
     if isinstance(action, (DogAction, StandStill, DogPosture, SetAutonomous, SetAdaptiveElasticity,
                            SetHolding, ToggleCrawl)):
         return action

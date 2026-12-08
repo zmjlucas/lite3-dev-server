@@ -27,7 +27,7 @@ def main():
     assert not {'cv2', 'numpy', 'serial', 'server', 'control'} & set(sys.modules)
     previous_tolerance = sdk.get_default_tolerance()
     sdk.set_default_tolerance(sdk.Deg(2))
-    action = sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)), duration=1)
+    action = sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)))
     sdk.set_default_tolerance(sdk.Deg(3))
     assert action.tolerance == sdk.Deg(2)
     assert sdk.ArmJog('base', sdk.Deg(1)).tolerance == sdk.Deg(3)

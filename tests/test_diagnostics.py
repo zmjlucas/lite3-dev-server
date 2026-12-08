@@ -5,12 +5,49 @@ import subprocess
 import sys
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class DiagnosticOutputTests(unittest.TestCase):
+    def test_remote_probes_accept_the_current_service_protocol(self):
+        from lite3.tools.remote import camera_doctor, ensure_camera, manage_service
+
+        class Response:
+            status = 200
+            headers = {'X-Lite3-Dev-Protocol': '7', 'X-Lite3-Camera-Protocol': '1',
+                       'X-Lite3-Environment': 'dist', 'X-Lite3-Simulated': 'false',
+                       'X-Lite3-Control-Mode': 'hardware', 'X-Lite3-Arm-Diagnostics': 'false'}
+
+            def getheader(self, name):
+                return self.headers.get(name)
+
+            def read(self, size):
+                return json.dumps({'schema': 1, 'control': {'mode': 'hardware', 'dog': {'feedback': {}}, 'arm': {}},
+                                   'camera': {}, 'runtime': None, 'environment': 'dist', 'mode': 'hardware'}).encode()
+
+        class Connection:
+            def request(self, *args):
+                pass
+
+            def getresponse(self):
+                return Response()
+
+            def close(self):
+                pass
+
+        with patch.object(ensure_camera, 'HTTPConnection', return_value=Connection()):
+            try:
+                self.assertTrue(ensure_camera.camera_available(8080))
+            except RuntimeError as error:
+                self.fail('The detached-service probe must accept the current server: {}'.format(error))
+        with patch.object(camera_doctor.http.client, 'HTTPConnection', return_value=Connection()):
+            self.assertEqual(camera_doctor.fetch_diagnostics(8080)['state'], 'observed')
+        with patch.object(manage_service, 'HTTPConnection', return_value=Connection()):
+            self.assertIn('HTTP ready', manage_service.ServiceManager().http_identity()[0])
+
     def run_script(self, source):
         result = subprocess.run([sys.executable, '-B', '-c', textwrap.dedent(source)],
                                 cwd=str(ROOT), capture_output=True, text=True, timeout=3)
