@@ -209,6 +209,8 @@ Posture requests return status immediately. `dog.posture_action` contains `id`, 
 
 Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with a conditional-operation hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing direct `stand()` method and `/api/dog/stand` have strict semantics and reject an already standing dog. Upgrade the server before using these clients. Use `DogPosture('standUpIfNot')` for managed conditional preparation.
 
+The default [startup hook](user/startup-hook.md) sends an adaptive elasticity command when you enter the managed context. This can make the arm move or drop. Prepare the arm before you run the example.
+
 ```python
 import asyncio
 from lite3.sdk import AsyncManagedClient, DogPosture
@@ -416,7 +418,7 @@ Use the installed `lite3-launcher` command for deployment and tunnels. It uses t
 
 ### Managed actions and sequences
 
-Use `AsyncManagedClient` as the default Python interface for robot actions. It provides `await run(action, timeout=30.0)` and `await run_sequence(actions, policy=..., timeout=60.0)`. Each call validates its arguments and target capabilities before acquiring control, then runs within a total monotonic deadline that includes waiting for ownership, preparation, execution and dog stop recovery. Use `async with` or `await robot.aclose()` for cleanup. Run these examples against the robot service:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It provides `await run(action, timeout=30.0)` and `await run_sequence(actions, policy=..., timeout=60.0)`. Each call validates its arguments and target capabilities before acquiring control, then runs within a total monotonic deadline that includes waiting for ownership, preparation, execution and dog stop recovery. Use `async with` or `await robot.aclose()` for cleanup. The [startup hook](user/startup-hook.md) sends an adaptive elasticity command on context entry; this can make the arm move or drop. Prepare the arm before you run these examples against the robot service:
 
 ```python
 import asyncio
@@ -475,7 +477,7 @@ For a dog batch, the status is a shared server snapshot: use `dog.sequence.actio
 
 Use full joint names: `base`, `shoulder`, `elbow`, `wrist`, `hand`. Use `ArmJog(joint, Deg(delta), speed=Deg(speed), tolerance=Deg(1))` to select a 1° completion tolerance; `Rad(...)` is also supported. Targets, speeds, and accelerations in an action use the same unit; tolerance accepts either unit independently and defaults to `Deg(5)`. New actions capture the current SDK default when constructed. Use the [global tolerance functions](user/arm.md#set-completion-tolerance) to change that default, or supply an explicit `tolerance=` for one action. An omitted jog speed retains the 1°/s managed default. Hardware requires a complete initial `ArmAction` with all five targets. The server checks two consecutive feedback samples against the requested joints and returns `completed` when both satisfy the tolerance. If verification expires with stale or out-of-tolerance feedback, the operation reports `commanded_out_of_tolerance`. Physical stopping remains unverified.
 
-The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=0.05`, `heartbeat_interval=0.4` and `lease_policy='fail'`. Timing values must be finite and positive; request timeout is at most 1 second, polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again at step and batch boundaries. One renewal worker serves the shared lease throughout a multi-step sequence. Heartbeats leave raw velocity TTL unchanged.
+The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=0.05`, `heartbeat_interval=0.4`, `lease_policy='fail'` and `startup_hook`. The default [startup hook](user/startup-hook.md) reads status and camera sources, then sends the adaptive elasticity and autonomous mode commands before the context body starts. Pass `startup_hook=None` to skip it, or pass a function to replace it. Timing values must be finite and positive; request timeout is at most 1 second, polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again at step and batch boundaries. One renewal worker serves the shared lease throughout a multi-step sequence. Heartbeats leave raw velocity TTL unchanged.
 
 Cleanup uses the saved token for that run, so a stale token cannot stop or release another owner's session. Joining an in-flight heartbeat and attempting release can extend return time past the execution deadline by up to two request timeouts. A single-action heartbeat HTTP 409 permits a read of the same acknowledged ID to confirm terminal completion. Multi-step sequences treat heartbeat failures as uncertain and halt. Commands are submitted once. Resetting a stop latch, reconnecting an arm session and deciding whether to retry an uncertain action remain explicit caller decisions.
 
@@ -491,14 +493,14 @@ Successful dog runs and completed multi-step sequences include the final stop in
 
 ### Managed observation
 
-Both `AsyncManagedClient` and `ManagedClient` provide awaitable observation methods. They require no control lease and can be used while an action is running:
+Both managed clients provide observation methods. Await them on `AsyncManagedClient`; call them directly on `ManagedClient`. The reads require no control lease and can run while an action is active. This example skips the startup hook:
 
 ```python
 import asyncio
 from lite3.sdk import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
+    async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as robot:
         dog = await robot.get_dog_status()          # includes feedback and action
         arm_status = await robot.get_arm_status()   # metadata and cached feedback
         arm_state = await robot.get_arm_state()     # requests an arm sample
@@ -512,11 +514,11 @@ asyncio.run(main())
 
 Use `get_dog_action_status(action_id)` and `get_arm_operation(operation_id)` to inspect the corresponding operation ID. Unknown IDs and unavailable feedback raise `DevClientError`. Hardware feedback contains the four arm angles and the gripper angle under `hand`.
 
-Observation uses a separate HTTP client with a five-second request timeout so a failed read does not alter the managed action's lease. Requests run in the executor; closing either client waits for accepted reads, and cancellation waits for the read to finish before propagating. Executor queueing and operating-system hostname resolution can extend that time. The arm gateway serializes hardware access, so concurrent live reads can wait behind arm operations. As with other asynchronous methods, `AsyncManagedClient` binds observations to its event loop. For `ManagedClient`, its action methods remain synchronous and its observation methods are awaited inside an event loop.
+Observation uses a separate HTTP client with a five-second request timeout so a failed read does not alter the managed action's lease. Async requests run in the executor; synchronous requests block the calling thread. Closing either client waits for accepted reads, and async cancellation waits for the read to finish before propagating. Executor queueing and operating-system hostname resolution can extend that time. The arm gateway serializes hardware access, so concurrent live reads can wait behind arm operations. `AsyncManagedClient` binds observations to its event loop. Remove `await` from observation calls on `ManagedClient` when updating an existing program.
 
 ### Synchronous compatibility
 
-`ManagedClient` remains available for synchronous applications and existing callers. It accepts the same constructor arguments and action values and returns the same result types. Its `run()` and `run_sequence()` methods block the calling thread. Use `with` or `close()` for cleanup:
+`ManagedClient` accepts the same constructor arguments and action values as the async client. Its actions and observations block the calling thread. Use `with` or `close()` for cleanup:
 
 ```python
 from lite3.sdk import DogAction, ManagedClient

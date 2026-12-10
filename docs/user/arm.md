@@ -16,6 +16,9 @@ Clear the arm's work area and make sure cables can move freely. Use a physical s
 !!! warning "Arm motion"
     The service has no physical stop or hold command known to stop or hold this arm. Check that target values are safe for your arm and its surroundings.
 
+!!! warning "Managed client startup"
+    The default [startup hook](startup-hook.md) sends the adaptive elasticity command when you enter a managed client context. It can affect holding torque and clear saved joint targets. Prepare the arm before you enter the context.
+
 The first arm action after service start must give absolute targets for all five joints. A restart, reconnect, or transport error clears these saved targets. Supply all five again before a jog or partial target action.
 
 Feedback angles can differ from command targets. Find safe command values for your arm before use. A target sent to the controller can reach it after a stop command. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for the current limits and test status.
@@ -54,12 +57,12 @@ Use `SetAdaptiveElasticity` to request the R5 controller's adaptive elasticity m
 ```python
 from lite3.sdk import AsyncManagedClient, SetAdaptiveElasticity
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
     result = await robot.run(SetAdaptiveElasticity(True))
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-Use `False` to request the disabled mode. The action can run before the first five-joint target. After a mode command, send all five joint targets again before a jog or a partial target action.
+This example skips the default startup hook and sends the mode command explicitly. Use `False` to request the disabled mode. The action can run before the first five-joint target. After a mode command, send all five joint targets again before a jog or a partial target action.
 
 !!! warning "Check the arm"
     A mode change can affect holding torque and cause the arm to move or drop. `commanded_unverified` confirms that the service sent the command; it does not confirm the controller mode or physical effect. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md#adaptive-elasticity).
@@ -79,8 +82,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
             elbow = Deg(0.0),
             wrist = Deg(0.0),
             hand = Deg(0.0)
-        ),
-        duration=2.0
+        )
     ))
 
     print(result.phase, result.reason, result.cleanup_error)
@@ -91,7 +93,7 @@ Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and accele
 !!! note "Angle warnings"
     `Deg(0)` and `Deg(0.0)` do not trigger a warning. A nonzero degree value with magnitude below $\frac{\pi}{4}$, such as `Deg(0.5)`, or a radian value with magnitude above $4\pi$ triggers a `UserWarning`. Check that the unit is correct. The warning does not reject the action.
 
-After the first complete target, omitted joints keep their last submitted target. The requested duration is a minimum; speed and acceleration can make the planned duration longer.
+After the first complete target, omitted joints keep their last submitted target. The default sends one complete target. Set `interpolation="quintic"` to request interpolation after the initial target.
 
 ## Set completion tolerance
 
@@ -128,12 +130,12 @@ action = ArmJog("elbow", delta=Deg(1), speed=Deg(1), tolerance=Deg(1))
 
 ## Move one joint
 
-A jog changes one joint relative to its last submitted target. Complete the five-joint action in [Set absolute targets](#set-absolute-targets) first. Make sure the direction and movement are safe for your arm.
+A jog changes one joint relative to its last submitted target. Complete the five-joint action in [Set absolute targets](#set-absolute-targets) first. This example skips startup to keep those saved targets. Make sure the direction and movement are safe for your arm.
 
 ```python
 from lite3.sdk import ArmJog, AsyncManagedClient, Deg
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
     result = await robot.run(ArmJog(
         "elbow",
         delta=Deg(1),
@@ -147,10 +149,12 @@ The example sends a one-degree target change at a speed of one degree per second
 
 ## Read arm feedback
 
+This example skips startup and reads feedback without sending the default mode commands.
+
 ```python
 from lite3.sdk import AsyncManagedClient
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
     state = await robot.get_arm_state()
     print("Observed:", state.observed)
     if state.observed:

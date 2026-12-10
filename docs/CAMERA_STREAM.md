@@ -191,7 +191,7 @@ If a selection fails, read the source error and check the connection, permission
 
 Install the SDK from this checkout with `python -m pip install .` (Python 3.8+). `CameraClient` uses standard-library networking and connects directly to the configured HTTP(S) origin. Redirects and environment proxies are disabled.
 
-The managed clients provide the same named frame call for each camera:
+The managed clients provide the same named frame call for each camera. These read-only examples skip the [startup hook](user/startup-hook.md):
 
 ```python
 import asyncio
@@ -200,7 +200,7 @@ from PIL import Image  # Optional: pip install Pillow
 from lite3.sdk import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
         wide, arm, front = await asyncio.gather(
             robot.get_camera_frame("wide_angle"),
             robot.get_camera_frame("arm"),
@@ -240,7 +240,7 @@ import asyncio
 from lite3.sdk import AsyncManagedClient
 
 async def read_source(source_id):
-    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
         catalog = await robot.camera_sources()
         for source in catalog.sources:
             print(source.id, source.kind, source.available, source.error)

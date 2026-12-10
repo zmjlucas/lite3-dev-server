@@ -4,13 +4,13 @@ The SDK can read the arm, wide-angle, and depth camera sources. A camera must be
 
 ## Read from camera
 
-This example reads one frame from the arm camera and saves the JPEG image. It does not change the shared camera selection.
+This example reads one frame from the arm camera and saves the JPEG image. It keeps the shared camera selection and skips the [default startup hook](startup-hook.md).
 
 ```python
 from pathlib import Path
 from lite3.sdk import AsyncManagedClient, CameraClientError, CameraFrameUnavailable
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
     try:
         frame = await robot.get_camera_frame("arm")
         Path("arm.jpg").write_bytes(frame.image)

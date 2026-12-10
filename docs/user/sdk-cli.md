@@ -5,11 +5,11 @@
 | Interface | Use |
 | --- | --- |
 | `AsyncManagedClient` | Await actions and read state from an asynchronous Python program. |
-| `ManagedClient` | Run actions from synchronous Python code. Its observation methods are awaitable. |
+| `ManagedClient` | Run actions and read state from synchronous Python code. |
 | `DevClient` | Control the lease, requests, and operation polling directly. |
 | `lite3-control` | Read status or send supported commands from a terminal. |
 
-Start with `AsyncManagedClient` for Python actions. It handles control ownership, renewal, and cleanup. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for direct lifecycle control.
+Start with `AsyncManagedClient` for Python actions. It handles control ownership, renewal, and cleanup. Its [startup hook](startup-hook.md) sends the default mode commands when you enter the context. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for direct lifecycle control.
 
 ## Python imports
 
@@ -33,6 +33,9 @@ from lite3.sdk.records.arm import ArmTargets
 !!! note "Managed action migration"
     Managed posture, autonomous mode, adaptive elasticity, standing hold, and crawl-height commands now use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Change `robot.toggle_crawl()` to `robot.run(ToggleCrawl())`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. `DevClient` keeps its direct methods. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
 
+!!! note "Synchronous observation migration"
+    `ManagedClient` observation methods now return their records directly. Remove `await` from these calls. `AsyncManagedClient` observations remain awaitable. See [Startup hooks](startup-hook.md#synchronous-observation-changes).
+
 ## Connect a Python client
 
 ```python
@@ -40,7 +43,7 @@ import asyncio
 from lite3.sdk import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
         status = await robot.get_status()
         print("Environment:", status.environment)
         print("Control mode:", status.mode)
@@ -48,7 +51,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The context closes the client when the block ends. A status read does not take control of the robot. For connection setup, see [Set up an SSH tunnel](index.md#set-up-an-ssh-tunnel).
+The context closes the client when the block ends. This example skips startup and reads status without taking control of the robot. For connection setup, see [Set up an SSH tunnel](index.md#set-up-an-ssh-tunnel).
 
 ## Run actions and read results
 
@@ -111,14 +114,14 @@ Existing action objects keep their tolerance. An explicit `tolerance=` argument 
 
 ## Read state during an action
 
-Observation methods do not take a control lease. They can run while an action is active. This example reads dog and arm state:
+Observation methods do not take a control lease. They can run while an action is active. This example skips startup and reads dog and arm state:
 
 ```python
 import asyncio
 from lite3.sdk import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
         dog, arm = await asyncio.gather(robot.get_dog_status(), robot.get_arm_state())
         print("Dog feedback:", dog.feedback)
         print("Arm observed:", arm.observed)
