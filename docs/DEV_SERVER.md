@@ -122,7 +122,9 @@ R5 is attached by USB to the perception host. Normally the server owns serial lo
 
 Hardware R5 motion uses the same shared control lease as the dog in normal `hardware` mode. Five-axis targets and jogs use local serial or the configured SSH host. The first hardware action must explicitly specify all five joint targets. [R5 hardware control](R5_DIAGNOSTICS.md)
 
-The R5 helper sends `{"T":105}` and validates `T=1051` replies. It converts controller feedback from radians to degrees and reverses the shoulder feedback sign to match the target direction. The magnitude stays unchanged. SDK `position_deg` records expose `base`, `shoulder`, `elbow`, `wrist` and `hand`. Cached feedback and operation `observed_position_deg` use the same converted values.
+The R5 helper sends `{"T":105}` and validates `T=1051` replies. The controller's raw shoulder feedback uses the opposite sign convention to shoulder targets. The helper converts the feedback from radians to degrees and reverses the shoulder sign before use. The magnitude stays unchanged. SDK `position_deg` records expose `base`, `shoulder`, `elbow`, `wrist` and `hand`. Cached feedback and operation `observed_position_deg` use the same converted values.
+
+A positive base target specifies a counterclockwise angle from zero when viewed from above, as observed in a hardware test. The R5 product manual, section 5.2.2, states that a positive value turns clockwise and gives no viewing direction. See [R5 joint names](user/arm.md#joint-names).
 
 ## Speaker switch
 

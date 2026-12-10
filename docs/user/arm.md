@@ -6,6 +6,9 @@
 
 Figure: R5 arm joints and positive command directions[^docs/arm/#model]. [View full size](assets/images/r5-joints-overview.svg).
 
+!!! note "Base rotation direction"
+    A positive `base` target specifies a counterclockwise angle from the zero position, viewed from above. This direction comes from a hardware test. The R5 product manual, section 5.2.2, states that a positive value turns clockwise. The manual gives no viewing direction.
+
 ## Before hardware motion
 
 Clear the arm's work area and make sure cables can move freely. Use a physical stop procedure that works without the service.
@@ -160,7 +163,7 @@ When `observed` is true, `position_deg` contains the feedback angles in degrees.
     Managed clients give observation requests 5 seconds. `DevClient` and the CLI use a 2-second request timeout by default. For a slow arm, use `DevClient("http://192.168.1.103:8080", timeout=5)` or add `--timeout 5` to the CLI command. This gives the client more time to receive the reply.
 
 !!! note "Shoulder feedback"
-    The service reverses the sign of the controller's shoulder feedback so that it follows the target direction. For example, controller feedback of −49.48° becomes +49.48° in `position_deg` and the operation's `observed_position_deg`. The magnitude stays the same and can differ from the target. Check the physical arm before you use feedback to plan a movement.
+    A positive shoulder angle moves the arm forward from its zero position. The controller's raw `T=1051` shoulder feedback uses the opposite sign convention to shoulder targets. The service reverses that sign before it uses or returns the feedback. For example, raw `s = -π/4` radians becomes +45° in `position_deg` and the operation's `observed_position_deg`. The magnitude stays the same and can differ from the target. Check the physical arm before you use feedback to plan a movement.
 
 ## Read the result
 
