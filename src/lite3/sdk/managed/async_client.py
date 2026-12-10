@@ -17,7 +17,7 @@ class AsyncManagedClient(_Observations):
     """Awaitable managed actions with cancellation and scoped lease cleanup."""
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk', request_timeout: float = .5,
-                 poll_interval: float = .05, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
+                 poll_interval: Optional[float] = None, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
                  startup_hook: Optional[Callable[['AsyncManagedClient'], Awaitable[object]]] =
                  default_async_startup_hook) -> None:
         self._managed = _async.AsyncManagedClient(url, owner=owner, request_timeout=request_timeout,

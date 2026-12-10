@@ -23,7 +23,7 @@ class FakeTransport:
         self.read_entered.set()
         if self.read_release:
             self.read_release.wait(2)
-        return {'position_deg': dict(self.position),
+        return {'position_deg': dict(self.position), 'moving': False,
                 'observed': True, 'motion_enabled': True, 'reason': None}
 
     def write_targets(self, targets, speed, acceleration=10):

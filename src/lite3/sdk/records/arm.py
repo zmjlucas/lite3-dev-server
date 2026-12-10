@@ -62,6 +62,7 @@ class ArmSample:
 
 @dataclass(frozen=True)
 class ArmCachedFeedback(ArmSample):
+    moving: bool
     source: Literal['local_serial', 'ssh_serial']
     age_s: float
     fresh: bool
@@ -114,6 +115,7 @@ class ArmHardwareOperation:
     commanded_position_deg: Optional[ArmPosition]
     tolerance_deg: float
     observed_position_deg: Optional[ArmPosition]
+    observed_moving: Optional[bool]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
@@ -173,6 +175,7 @@ class ArmStatus:
 @dataclass(frozen=True)
 class ObservedArmState:
     position_deg: ArmPosition
+    moving: bool
     observed: Literal[True]
     motion_enabled: bool
     reason: Optional[str]

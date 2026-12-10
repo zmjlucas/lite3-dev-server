@@ -181,7 +181,7 @@ class ProtocolRecordTests(unittest.TestCase):
                      'requested_targets': {'h': -45}, 'acceleration_deg_s2': 10.,
                      'target_position_deg': dict(target, future_field=123),
                      'commanded_position_deg': dict(target), 'tolerance_deg': 1.,
-                     'observed_position_deg': dict(target), 'writes': 1,
+                     'observed_position_deg': dict(target), 'observed_moving': False, 'writes': 1,
                      'hold_status': 'unavailable', 'stop_verified': False}
         try:
             accepted = _records.arm_operation(operation)

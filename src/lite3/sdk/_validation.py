@@ -128,8 +128,8 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         'arm/action': ('targets',), 'arm/adaptive-elasticity': ('enabled',),
     }
     required = set(fields[operation])
-    optional = ({'acceleration', 'tolerance'} if operation == 'arm/jog' else
-                {'speed', 'acceleration', 'tolerance', 'interpolation'} if operation == 'arm/action' else
+    optional = ({'acceleration', 'tolerance', 'completion_frequency'} if operation == 'arm/jog' else
+                {'speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency'} if operation == 'arm/action' else
                 {'speed'} if operation == 'dog/action' else set())
     if not required.issubset(parameters) or set(parameters) - required - optional:
         raise ValueError('Unexpected or missing motion parameters')

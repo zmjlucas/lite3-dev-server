@@ -417,13 +417,15 @@ class ControlService:
             elif action == 'arm/action':
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'targets', 'speed', 'acceleration', 'tolerance', 'interpolation'),
+                self._fields(body, ('lease', 'seq', 'targets', 'speed', 'acceleration', 'tolerance',
+                                    'interpolation', 'completion_frequency'),
                              ('lease', 'seq', 'targets'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets:
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
-                options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance', 'interpolation') if key in body}
+                options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance', 'interpolation',
+                                                       'completion_frequency') if key in body}
                 try:
                     self._arm_gateway.action(targets, self._lease_deadline,
                                              speed_is_explicit='speed' in body, **options)
@@ -437,10 +439,11 @@ class ControlService:
                 # Capability check precedes lease handling and any possible IO.
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance'),
+                self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance',
+                                    'completion_frequency'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
-                options = {key: body[key] for key in ('acceleration', 'tolerance') if key in body}
+                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency') if key in body}
                 try:
                     self._arm_gateway.jog(body['joint'], body['delta'], body['speed'], self._lease_deadline,
                                           **options)

@@ -53,7 +53,7 @@ class AsyncManagedClient(ManagedObservations):
     """
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
-                 request_timeout: float = 0.5, poll_interval: float = 0.05,
+                 request_timeout: float = 0.5, poll_interval: Optional[float] = None,
                  heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail') -> None:
         self._managed = ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                       poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,

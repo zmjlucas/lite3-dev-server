@@ -116,7 +116,7 @@ class DevHttpTests(unittest.TestCase):
         self.addCleanup(service.close)
         app = ControlApplication(service, gateway)
         values = {'b': 12., 's': -3., 'e': 5., 'w': 6., 'h': 7.}
-        with patch.object(transport, '_start'), patch.object(transport, '_exchange', return_value=observed_state(values)):
+        with patch.object(transport, '_start'), patch.object(transport, '_exchange', return_value=observed_state(values, False)):
             status, result = self.post('arm/observe', application=app)
         self.assertEqual((status, result), (200, {'observed': True, 'busy': False}))
         cached = app.snapshot()['arm']['cached_feedback']

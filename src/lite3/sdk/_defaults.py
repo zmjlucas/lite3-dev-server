@@ -1,8 +1,29 @@
-"""Process-wide defaults for SDK arm requests."""
+"""Process-wide defaults for SDK completion checks and arm requests."""
+import math
+
 from .angles import Angle, Deg, _degrees
 
 
 _default_tolerance: Angle = Deg(5)
+_default_completion_frequency = 20.0
+
+
+def get_default_completion_frequency() -> float:
+    """Return the default completion-check frequency in hertz."""
+    return _default_completion_frequency
+
+
+def set_default_completion_frequency(hz: float) -> None:
+    """Set the frequency for subsequent SDK executions and direct requests."""
+    valid = isinstance(hz, (int, float)) and not isinstance(hz, bool)
+    try:
+        valid = valid and math.isfinite(hz)
+    except OverflowError:
+        valid = False
+    if not valid or hz <= 0:
+        raise ValueError('completion frequency must be a finite positive number')
+    global _default_completion_frequency
+    _default_completion_frequency = float(hz)
 
 
 def get_default_tolerance() -> Angle:

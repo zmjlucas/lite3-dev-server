@@ -170,7 +170,7 @@ def main():
                         'velocity': {'vx': .2, 'vy': 0, 'yaw': 0}},
                 'arm': {'connected': state['arm_sampled'] and not state['arm_fault'],
                         'reconnect_required': state['arm_fault'],
-                        'cached_feedback': {'observed': True, 'fresh': state['arm_fresh'],
+                        'cached_feedback': {'observed': True, 'moving': False, 'fresh': state['arm_fresh'],
                         'age_s': state['arm_age'] if state['arm_fresh'] else 2.1,
                         'source': 'local_serial', 'position_deg': {'b': 12.5, 's': -3, 'e': 5, 'w': 6, 'h': 7}}
                         if state['arm_sampled'] else None,

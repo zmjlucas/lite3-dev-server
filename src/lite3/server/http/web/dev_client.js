@@ -20,7 +20,7 @@
           keepalive: Boolean(options.keepalive)
         });
         const protocol = response.headers.get('X-Lite3-Dev-Protocol');
-        if (protocol !== '7') throw new Error('Unsupported Lite3 protocol');
+        if (protocol !== '8') throw new Error('Unsupported Lite3 protocol');
         const data = await response.json();
         if (!response.ok) {
           const error = new Error(typeof data?.error === 'string' ? data.error : 'HTTP ' + response.status);
@@ -58,17 +58,17 @@
       return this.request('dog/action', {lease, seq, name, speed, duration});
     }
     stop(lease, options) { return this.request('dog/stop', lease ? {lease} : {}, options); }
-    arm_jog(lease, seq, {joint, delta, speed, acceleration}) {
-      return this.request('arm/jog', {lease, seq, joint, delta, speed, acceleration});
+    arm_jog(lease, seq, {joint, delta, speed, acceleration, tolerance, completion_frequency}) {
+      return this.request('arm/jog', {lease, seq, joint, delta, speed, acceleration, tolerance, completion_frequency});
     }
     arm_action(lease, seq, values) {
       for (const key of Object.keys(values)) {
-        if (!['targets', 'speed', 'acceleration', 'tolerance', 'interpolation'].includes(key)) {
+        if (!['targets', 'speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency'].includes(key)) {
           throw new TypeError('Unexpected arm action parameter: ' + key);
         }
       }
-      const {targets, speed, acceleration, tolerance, interpolation} = values;
-      return this.request('arm/action', {lease, seq, targets, speed, acceleration, tolerance, interpolation});
+      const {targets, speed, acceleration, tolerance, interpolation, completion_frequency} = values;
+      return this.request('arm/action', {lease, seq, targets, speed, acceleration, tolerance, interpolation, completion_frequency});
     }
     arm_state() { return this.request('arm/state', {}, {timeout: 6000}); }
     arm_reconnect() { return this.request('arm/reconnect', {}, {timeout: 6000}); }

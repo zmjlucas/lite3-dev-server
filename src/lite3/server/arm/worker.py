@@ -67,9 +67,10 @@ def motion_targets(targets, speed, acceleration=10.0):
     return result, speed, acceleration
 
 
-def observed_state(position: 'Dict[ArmFeedbackJoint, float]') -> 'ObservedArmState':
+def observed_state(position: 'Dict[ArmFeedbackJoint, float]', moving: bool) -> 'ObservedArmState':
     return {
         "position_deg": position,
+        "moving": moving,
         "observed": True,
         "motion_enabled": False,
         "reason": MOTION_BLOCK_REASON,
@@ -169,9 +170,12 @@ class SerialSession:
                 position[axis] = math.degrees(-radians if axis == "s" else radians)
                 if not math.isfinite(position[axis]):
                     raise ValueError("Invalid arm feedback.")
+            move = value.get("move")
+            if type(move) is not int or move not in (0, 1):
+                raise ValueError("Invalid arm movement feedback.")
             if time.monotonic() >= deadline:
                 raise TimeoutError("Arm feedback timed out.")
-            return observed_state(position)
+            return observed_state(position, bool(move))
         raise TimeoutError("Arm feedback timed out.")
 
     def write_targets(self, targets, speed, acceleration=10.0):

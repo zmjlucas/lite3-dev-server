@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Callable, List, Mapping, Optional, Tuple, Type
 
 from .. import _records
 from .._client import DevClientError
+from .._defaults import get_default_completion_frequency
 from .._logging import flush_diagnostics
 from ._managed_lease import _Lease
 from ._managed_sequence import _SequenceRunner
@@ -33,6 +34,9 @@ class _Execution:
         self.actions = actions
         self.monotonic = monotonic
         self.policy = policy
+        self.completion_frequency = get_default_completion_frequency()
+        self.completion_interval = (1.0 / self.completion_frequency if owner._completion_poll_override is None
+                                    else owner._completion_poll_override)
         self.deadline = self.monotonic() + timeout
         self.cancelled = threading.Event()
         self.token: Optional[str] = None

@@ -18,7 +18,7 @@ class ManagedClient(_SyncObservations):
     """Synchronous bounded actions with scoped lease renewal and cleanup."""
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk', request_timeout: float = .5,
-                 poll_interval: float = .05, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
+                 poll_interval: Optional[float] = None, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
                  startup_hook: Optional[Callable[['ManagedClient'], object]] = default_sync_startup_hook) -> None:
         self._managed = _managed.ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                                poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,

@@ -12,8 +12,8 @@ from lite3.server.arm.worker import command_speed, command_target, finite_number
 
 JOINTS = frozenset('bsewh')
 UPDATE_INTERVAL = 0.05
-VERIFY_INTERVAL = 0.1
-VERIFY_TIMEOUT = 30.0
+VERIFY_INTERVAL = 0.05
+_DEFAULT_COMPLETION_FREQUENCY = object()
 DEFAULT_CONTROLLER_SPEED = 10.0
 MAX_PLANNED_SPEED_DEG_S = 359.0
 PEAK_PROFILE_SPEED = 1.875
@@ -26,6 +26,15 @@ def _number(value, name):
         return finite_number(value)
     except (ValueError, TypeError, OverflowError):
         raise ValueError('{} must be a finite number'.format(name)) from None
+
+
+def _completion_interval(value):
+    if value is _DEFAULT_COMPLETION_FREQUENCY:
+        return VERIFY_INTERVAL
+    frequency = _number(value, 'completion_frequency')
+    if frequency <= 0:
+        raise ValueError('completion_frequency must be greater than zero')
+    return 1.0 / frequency
 
 
 def _largest_distance_log(start, goal):
@@ -92,7 +101,7 @@ class _Cancelled(Exception):
 
 class _Operation:
     def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
-                 acceleration=10.0, tolerance=5.0, interpolation=None):
+                 acceleration=10.0, tolerance=5.0, interpolation=None, completion_interval=VERIFY_INTERVAL):
         self.requested = requested
         self.duration = duration
         self.joint = joint
@@ -101,6 +110,7 @@ class _Operation:
         self.acceleration = acceleration
         self.tolerance = tolerance
         self.interpolation = interpolation
+        self.completion_interval = completion_interval
         self.lease_deadline = lease_deadline
         self.cancel = threading.Event()
         self.writing = False
@@ -110,7 +120,7 @@ class _Operation:
                       'interpolation': interpolation,
                       'acceleration_deg_s2': acceleration, 'target_position_deg': None,
                       'commanded_position_deg': None, 'writes': 0,
-                      'tolerance_deg': tolerance, 'observed_position_deg': None,
+                      'tolerance_deg': tolerance, 'observed_position_deg': None, 'observed_moving': None,
                       'hold_status': 'not_needed', 'stop_verified': False}
         if joint is not None:
             self.state.update(joint=joint, delta_deg=delta, speed_deg_s=speed)
@@ -257,7 +267,7 @@ class ArmMotionGateway:
             return copy.deepcopy(operation.state)
 
     def action(self, targets, lease_deadline, speed=None, acceleration=10.0, tolerance=5.0,
-               *, speed_is_explicit=False, interpolation=None):
+               *, speed_is_explicit=False, interpolation=None, completion_frequency=_DEFAULT_COMPLETION_FREQUENCY):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
         values = {axis: command_target(axis, _number(value, axis)) for axis, value in targets.items()}
@@ -274,16 +284,18 @@ class ArmMotionGateway:
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
+        interval = _completion_interval(completion_frequency)
         return self._start(_Operation(values, 0.0, lease_deadline, speed=speed,
                                       acceleration=acceleration, tolerance=tolerance,
-                                      interpolation=interpolation))
+                                      interpolation=interpolation, completion_interval=interval))
 
     def set_adaptive_elasticity(self, enabled, lease_deadline):
         if type(enabled) is not bool:
             raise ValueError('enabled must be a boolean')
         return self._start(_ElasticityOperation(enabled, lease_deadline))
 
-    def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=5.0):
+    def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=5.0,
+            completion_frequency=_DEFAULT_COMPLETION_FREQUENCY):
         if not isinstance(joint, str) or joint not in JOINTS:
             raise ValueError('Unsupported arm joint')
         delta, speed = _number(delta, 'delta'), command_speed(_number(speed, 'speed'))
@@ -293,11 +305,12 @@ class ArmMotionGateway:
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
+        interval = _completion_interval(completion_frequency)
         duration = abs(delta) / speed
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
         return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance,
-                                      interpolation='quintic'))
+                                      interpolation='quintic', completion_interval=interval))
 
     def _cancel(self, operation, reason):
         if not operation.cancel.is_set():
@@ -359,35 +372,28 @@ class ArmMotionGateway:
             self._check(operation)
 
     def _verify_target(self, operation, goal):
-        deadline = self._clock() + VERIFY_TIMEOUT if operation.interpolation is not None else None
         joints = {operation.joint} if operation.joint is not None else set(operation.requested)
-        previous_in_range = False
         while True:
             with self._gate:
                 self._check(operation)
-                if deadline is not None and self._clock() >= deadline:
-                    return False
             started = self._clock()
             feedback = self._transport.read_state()
             positions = feedback.get('position_deg') if isinstance(feedback, dict) else None
             if (not isinstance(feedback, dict) or feedback.get('observed') is not True or
-                    not isinstance(positions, dict) or set(positions) != JOINTS):
-                raise ValueError('Arm feedback does not contain five observed joint positions')
+                    not isinstance(positions, dict) or set(positions) != JOINTS or
+                    type(feedback.get('moving')) is not bool):
+                raise ValueError('Arm feedback does not contain observed positions and movement')
             positions = {joint: _number(positions[joint], joint) for joint in JOINTS}
             with self._gate:
                 self._check(operation)
                 now = self._clock()
-                if deadline is not None and now >= deadline:
-                    return False
                 if now - started <= FEEDBACK_FRESH_S:
                     operation.state['observed_position_deg'] = dict(positions)
-                    in_range = all(abs(positions[joint] - goal[joint]) <= operation.tolerance for joint in joints)
-                    if in_range and previous_in_range:
-                        return True
-                    previous_in_range = in_range
-                else:
-                    previous_in_range = False
-            operation.cancel.wait(VERIFY_INTERVAL)
+                    operation.state['observed_moving'] = feedback['moving']
+                    if not feedback['moving']:
+                        return all(abs(positions[joint] - goal[joint]) <= operation.tolerance for joint in joints)
+            remaining = max(0.0, operation.completion_interval - (self._clock() - started))
+            operation.cancel.wait(min(remaining, threading.TIMEOUT_MAX))
 
     def _run(self, operation):
         phase, reason = 'commanded_unverified', None
@@ -451,7 +457,7 @@ class ArmMotionGateway:
                 phase = 'completed'
             else:
                 phase = 'commanded_out_of_tolerance'
-                reason = 'Arm feedback did not reach the target within tolerance before verification timed out.'
+                reason = 'Arm stopped outside the target tolerance.'
         except _Cancelled:
             phase = 'cancelled'
         except Exception as error:

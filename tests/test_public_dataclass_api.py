@@ -53,7 +53,8 @@ class PublicDataclassTests(unittest.TestCase):
             body = self.endpoint.bodies('arm/action')[-1]
         self.assertEqual(operation.phase, 'completed')
         self.assertEqual({key: value for key, value in body.items() if key not in ('lease', 'seq')},
-                         {'targets': {'s': -60., 'e': 45.}, 'speed': 10., 'acceleration': 10., 'tolerance': 5.})
+                         {'targets': {'s': -60., 'e': 45.}, 'speed': 10., 'acceleration': 10., 'tolerance': 5.,
+                          'completion_frequency': 20.})
         self.assertEqual(self.transport.targets, [({'b': 0., 's': -60., 'e': 45., 'w': 0., 'h': 0.},
                                                    10., 10.)])
 
@@ -72,10 +73,9 @@ class PublicDataclassTests(unittest.TestCase):
             observed = client.arm_state()
             self.assertEqual(observed.position_deg.elbow, 2)
             self.assertEqual(observed.position_deg.hand, -3)
-            feedback = {'position_deg': dict(self.transport.position), 'observed': True,
+            feedback = {'position_deg': dict(self.transport.position), 'moving': False, 'observed': True,
                         'motion_enabled': True, 'reason': None}
-            with patch.object(self.transport, 'read_state', return_value=feedback), \
-                    patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .02):
+            with patch.object(self.transport, 'read_state', return_value=feedback):
                 status = client.arm_action(sdk.ArmTargets(hand=sdk.Deg(3)),
                                            speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
                                            interpolation='quintic')

@@ -196,7 +196,7 @@ class DevClient:
         """Submit absolute targets. The first hardware action requires all five joints.
 
         Omitted joints retain their last submitted targets. Hardware completion
-        uses controller feedback and the chosen tolerance.
+        checks controller movement and the chosen tolerance.
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
@@ -209,7 +209,7 @@ class DevClient:
     def arm_operation(self, operation_id: str) -> api.ArmOperation:
         return _arm_operation_record(_call(lambda: self._client.arm_operation(operation_id)))
 
-    def wait_arm_operation(self, operation_id: str, timeout: float = 30.0, poll_interval: float = .1,
+    def wait_arm_operation(self, operation_id: str, timeout: float = 30.0, poll_interval: Optional[float] = None,
                            renew_lease: bool = True, heartbeat_interval: float = .5) -> api.ArmOperation:
         """Poll one operation and optionally renew the lease until it terminates.
 

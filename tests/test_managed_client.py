@@ -86,7 +86,7 @@ class ManagedEndpoint:
                 value = self.state
             elif path == 'arm/state':
                 value = {'observed': True, 'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4, 'h': -44.3},
-                         'motion_enabled': True, 'reason': None,
+                         'moving': False, 'motion_enabled': True, 'reason': None,
                          'sample_monotonic': 123.4}
             elif path == 'arm/operation':
                 if body != {'id': 'operation-1'}:

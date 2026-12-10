@@ -118,7 +118,7 @@ class WorkerProtocolTests(unittest.TestCase):
 
         class SerialPort:
             def __init__(self):
-                self.data = io.BytesIO(b'{"T":1051,"b":0,"s":-0.7853981633974483,"e":0,"w":0,"t":0}\n')
+                self.data = io.BytesIO(b'{"T":1051,"b":0,"s":-0.7853981633974483,"e":0,"w":0,"t":0,"move":0}\n')
                 self.delayed = False
 
             def reset_input_buffer(self):
@@ -163,7 +163,7 @@ class WorkerProtocolTests(unittest.TestCase):
                                    (0.5235987755982988, -30), (0, 0)):
             with self.subTest(shoulder=shoulder):
                 frame = {'T': 1051, 'b': 0.5235987755982988, 's': shoulder,
-                         'e': -0.7853981633974483, 'w': 1.0471975511965976, 't': -0.773126317}
+                         'e': -0.7853981633974483, 'w': 1.0471975511965976, 't': -0.773126317, 'move': 0}
                 port = SerialPort((json.dumps(frame) + '\n').encode())
                 session = arm_worker.SerialSession('/dev/testR5')
                 session._port = port
@@ -178,7 +178,7 @@ class WorkerProtocolTests(unittest.TestCase):
     def test_feedback_requires_a_finite_gripper_value(self):
         class SerialPort:
             def __init__(self, value):
-                frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0}
+                frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0, 'move': 0}
                 if value is not None:
                     frame['t'] = value
                 self.data = io.BytesIO((json.dumps(frame) + '\n').encode())

@@ -23,7 +23,7 @@ _ARM_SAMPLE = _shape({'position_deg': _ARM_FEEDBACK, 'sample_monotonic': _number
 
 
 _ARM_CACHED_FEEDBACK = _shape({
-    'position_deg': _ARM_FEEDBACK, 'sample_monotonic': _number,
+    'position_deg': _ARM_FEEDBACK, 'moving': _boolean, 'sample_monotonic': _number,
     'source': _choice('local_serial', 'ssh_serial'), 'age_s': _nonnegative_number,
     'fresh': _boolean, 'observed': _literal(True),
 })
@@ -62,6 +62,7 @@ _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'acceleration_deg_s2': _positive,
     'target_position_deg': _nullable(_ARM_POSITION), 'commanded_position_deg': _nullable(_ARM_POSITION),
     'tolerance_deg': _nonnegative_number, 'observed_position_deg': _nullable(_ARM_FEEDBACK),
+    'observed_moving': _nullable(_boolean),
     'writes': _nonnegative_integer, 'hold_status': _choice('not_needed', 'unavailable'),
     'stop_verified': _literal(False),
 }, {'joint': _choice(*get_args(ArmJoint)), 'delta_deg': _number, 'speed_deg_s': _number,
@@ -85,7 +86,8 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
             (requested and jog_fields) or
             (not requested and jog_fields != {'joint', 'delta_deg', 'speed_deg_s'})):
         raise ValueError(path + ' has invalid arm operation fields')
-    if operation['phase'] != 'completed':
+    phase = operation['phase']
+    if phase not in ('completed', 'commanded_out_of_tolerance'):
         return
     target = operation['target_position_deg']
     commanded = operation['commanded_position_deg']
@@ -93,10 +95,13 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
     joint = operation.get('joint')
     joints = {joint} if joint is not None else set(requested)
     if (not joints or target is None or commanded is None or observed is None or
+            operation['observed_moving'] is not False or
             operation['writes'] < 1 or any(commanded[axis] != target[axis] for axis in get_args(ArmJoint)) or
-            any(target[axis] != value for axis, value in requested.items()) or
-            any(abs(observed[axis] - target[axis]) > operation['tolerance_deg'] for axis in joints)):
-        raise ValueError(path + ' has inconsistent completed feedback')
+            any(target[axis] != value for axis, value in requested.items())):
+        raise ValueError(path + ' has inconsistent terminal feedback')
+    outside = any(abs(observed[axis] - target[axis]) > operation['tolerance_deg'] for axis in joints)
+    if outside != (phase == 'commanded_out_of_tolerance'):
+        raise ValueError(path + ' has inconsistent terminal feedback')
 
 
 def is_hardware_operation(value: object, path: str = 'response') -> bool:
@@ -155,6 +160,7 @@ _ARM_STATUS = _shape(_ARM_FIELDS, _ARM_OPTIONAL)
 _OBSERVED_ARM = _shape({
     'observed': _literal(True),
     'position_deg': _ARM_FEEDBACK,
+    'moving': _boolean,
     'motion_enabled': _boolean,
     'reason': _nullable(_string),
 }, {'sample_monotonic': _number})

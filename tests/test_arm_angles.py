@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 import sys
+import threading
 import time
 import unittest
 import warnings
@@ -313,17 +314,11 @@ class ArmAngleTests(unittest.TestCase):
         self.assertEqual(async_result.operation.observed_position_deg.hand, 4.)
         self.assertEqual(endpoint.bodies('arm/jog')[-1]['tolerance'], 5.)
 
-        class UnverifiedEndpoint(ControlEndpoint):
-            def open(self, request, timeout):
-                response = super().open(request, timeout)
-                if request.full_url.endswith('/api/arm/action'):
-                    data = json.loads(response.read())
-                    data['arm']['hardware_operation']['phase'] = 'commanded_out_of_tolerance'
-                    return HttpResponse(data)
-                return response
-
-        unverified = UnverifiedEndpoint(control)
-        with patch('lite3.sdk._client.build_opener', return_value=unverified):
+        unverified = ControlEndpoint(control)
+        feedback = {'position_deg': dict(transport.position, h=-5.), 'moving': False,
+                    'observed': True, 'motion_enabled': True, 'reason': None}
+        with patch.object(transport, 'read_state', return_value=feedback), \
+                patch('lite3.sdk._client.build_opener', return_value=unverified):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as client:
                 outcome = client.run_sequence([
                     sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5))),
@@ -334,14 +329,13 @@ class ArmAngleTests(unittest.TestCase):
         self.assertEqual(unverified.bodies('arm/jog'), [])
 
     def test_default_sequence_continues_after_out_of_tolerance(self):
-        feedback = {'position_deg': dict.fromkeys('bsewh', 0.), 'observed': True,
+        feedback = {'position_deg': dict.fromkeys('bsewh', 0.), 'moving': False, 'observed': True,
                     'motion_enabled': True, 'reason': None}
         actions = [sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(6)),
                                  speed=sdk.Deg(359), acceleration=sdk.Deg(100000), interpolation='quintic'),
                    sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(0)),
                                  speed=sdk.Deg(359), acceleration=sdk.Deg(100000), interpolation='quintic')]
-        with patch.object(self.transport, 'read_state', return_value=feedback), \
-                patch('lite3.server.arm.motion.VERIFY_TIMEOUT', .02):
+        with patch.object(self.transport, 'read_state', return_value=feedback):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as client:
                 result = client.run_sequence(actions, timeout=2)
                 stopped = client.run_sequence(actions, policy=sdk.Disallow(sdk.COMMANDED_OUT_OF_TOLERANCE),
@@ -371,8 +365,10 @@ class ArmAngleTests(unittest.TestCase):
                         data = json.loads(response.read())
                         if mismatch == 'tolerance' and path == 'arm/action':
                             data['arm']['hardware_operation']['tolerance_deg'] = 50.
-                        if mismatch == 'feedback' and path == 'arm/operation' and data['phase'] == 'completed':
-                            data['observed_position_deg']['h'] = -100.
+                        if mismatch == 'feedback':
+                            operation = data['arm']['hardware_operation'] if path == 'arm/action' else data
+                            if operation['phase'] == 'completed':
+                                operation['observed_position_deg']['h'] = -100.
                         return HttpResponse(data)
 
                 endpoint = MismatchedEndpoint(control)
@@ -399,6 +395,9 @@ class ArmAngleTests(unittest.TestCase):
                 if action_type == 'jog':
                     initial = gateway.action(dict.fromkeys('bsewh', 0.), time.monotonic() + 2)
                     self.assertEqual(finish(gateway, initial)['phase'], 'completed')
+                if stage == 'poll':
+                    transport.read_release = threading.Event()
+                    self.addCleanup(transport.read_release.set)
 
                 class ChangedKindEndpoint(ControlEndpoint):
                     def open(self, request, timeout):
@@ -406,6 +405,8 @@ class ArmAngleTests(unittest.TestCase):
                         path = request.full_url.split('/api/', 1)[1]
                         if path != ('arm/' + action_type if stage == 'submit' else 'arm/operation'):
                             return response
+                        if stage == 'poll':
+                            transport.read_release.set()
                         data = json.loads(response.read())
                         original = data['arm']['hardware_operation'] if stage == 'submit' else data
                         forged = diagnostic_operation()

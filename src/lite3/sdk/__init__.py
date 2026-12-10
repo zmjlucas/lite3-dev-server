@@ -4,7 +4,8 @@ from pathlib import Path as _Path
 from lite3.provenance import BuildInfo, sdk_build_info as _sdk_build_info
 
 from ._logging import configure_logging, flush_logging
-from ._defaults import get_default_tolerance, set_default_tolerance
+from ._defaults import (get_default_completion_frequency, get_default_tolerance,
+                        set_default_completion_frequency, set_default_tolerance)
 from .angles import Angle, Deg, Rad
 from .limits import ValueRange
 from .api import (
@@ -62,7 +63,8 @@ __all__ = [
     'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding', 'ToggleCrawl',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'default_async_startup_hook', 'default_sync_startup_hook',
-    'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
+    'flush_logging', 'get_default_completion_frequency',
+    'get_default_tolerance', 'set_default_completion_frequency', 'set_default_tolerance',
     'validate_arm_jog', 'validate_dog_action',
     'validate_velocity',
 ]

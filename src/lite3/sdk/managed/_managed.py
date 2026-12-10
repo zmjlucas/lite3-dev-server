@@ -51,13 +51,14 @@ class ManagedClient(ManagedCamera, ManagedObservations):
     """
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
-                 request_timeout: float = 0.5, poll_interval: float = 0.05,
+                 request_timeout: float = 0.5, poll_interval: Optional[float] = None,
                  heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail') -> None:
         if (not isinstance(owner, str) or not owner.strip() or len(owner) > 80 or
                 any(ord(char) < 32 for char in owner)):
             raise ValueError('owner must be a short nonempty label')
         _number(request_timeout, 'request_timeout', 1.0)
-        _number(poll_interval, 'poll_interval', 0.5)
+        if poll_interval is not None:
+            _number(poll_interval, 'poll_interval', 0.5)
         _number(heartbeat_interval, 'heartbeat_interval', 0.5)
         if lease_policy not in ('fail', 'wait'):
             raise ValueError('lease_policy must be fail or wait')
@@ -68,7 +69,8 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._camera = CameraClient(url)
         self._owner = owner
         self._request_timeout = request_timeout
-        self._poll_interval = poll_interval
+        self._poll_interval = 0.05 if poll_interval is None else poll_interval
+        self._completion_poll_override = poll_interval
         self._heartbeat_interval = heartbeat_interval
         self._lease_policy = lease_policy
         self._condition = threading.Condition()

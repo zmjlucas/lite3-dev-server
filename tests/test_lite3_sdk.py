@@ -21,6 +21,7 @@ class AsyncManagedClientNamespaceTests(unittest.IsolatedAsyncioTestCase):
         endpoint.response = {
             'observed': True,
             'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4, 'h': -44.3},
+            'moving': False,
             'motion_enabled': True,
             'reason': None,
         }
@@ -31,6 +32,7 @@ class AsyncManagedClientNamespaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(state, ObservedArmState)
         self.assertEqual(state.position_deg.hand, -44.3)
         self.assertEqual(state.position_deg.shoulder, 2)
+        self.assertIs(state.moving, False)
 
 
 class SDKCommandTests(unittest.TestCase):
