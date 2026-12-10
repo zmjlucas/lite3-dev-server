@@ -79,6 +79,18 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._observations_active = 0
         self._closed = False
 
+    def _observe_sync(self, operation: Callable[[], _Response]) -> _Response:
+        with self._condition:
+            if self._closed:
+                raise RuntimeError('Managed client is closed')
+            self._observations_active += 1
+        try:
+            return operation()
+        finally:
+            with self._condition:
+                self._observations_active -= 1
+                self._condition.notify_all()
+
     async def _observe(self, operation: Callable[[], _Response]) -> _Response:
         loop = asyncio.get_running_loop()
         with self._condition:

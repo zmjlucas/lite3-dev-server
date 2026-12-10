@@ -22,7 +22,8 @@ from .api import (
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
 from .managed import (Allow, AsyncManagedClient, CANCELLED, COMMANDED_OUT_OF_TOLERANCE, COMMANDED_UNVERIFIED,
-                      COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus)
+                      COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus,
+                      default_async_startup_hook, default_sync_startup_hook)
 from ._public_types import (
     ActionResult, ArmAction, ArmJog, CameraClientError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
@@ -60,7 +61,8 @@ __all__ = [
     'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
     'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding', 'ToggleCrawl',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
-    'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
+    'check_preflight', 'configure_logging', 'default_async_startup_hook', 'default_sync_startup_hook',
+    'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
     'validate_arm_jog', 'validate_dog_action',
     'validate_velocity',
 ]

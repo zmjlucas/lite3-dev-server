@@ -31,7 +31,7 @@ class NamingApiTests(unittest.TestCase):
         endpoint = ManagedEndpoint()
 
         async def exercise():
-            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as robot:
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as robot:
                 result = await robot.run_sequence(
                     [sdk.DogAction('forward', speed=.65), sdk.DogAction('backward', speed=.25),
                      sdk.DogAction('turn_right')], policy=sdk.Allow(sdk.COMPLETED))

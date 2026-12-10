@@ -21,3 +21,5 @@ from .._public_types import StandStill as StandStill
 from .._public_types import ToggleCrawl as ToggleCrawl
 from .client import ManagedClient as ManagedClient
 from .async_client import AsyncManagedClient as AsyncManagedClient
+from ._startup import default_async_startup_hook as default_async_startup_hook
+from ._startup import default_sync_startup_hook as default_sync_startup_hook

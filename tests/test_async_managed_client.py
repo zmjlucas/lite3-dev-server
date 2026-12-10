@@ -36,7 +36,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         self.patcher.start()
         self.client = sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.05,
-                                             poll_interval=.002, heartbeat_interval=.01)
+                                             poll_interval=.002, heartbeat_interval=.01, startup_hook=None)
 
     async def asyncTearDown(self):
         await self.client.aclose()
@@ -245,7 +245,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                     with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                             patch('lite3.sdk.managed._managed.time', clock):
                         async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                                                          poll_interval=.002, heartbeat_interval=.005) as robot:
+                                                          poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                             deadline = 1
                             operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
                                                             policy=sdk.Allow(sdk.COMPLETED | sdk.CANCELLED),
@@ -305,7 +305,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                 endpoint.open = gated_submission
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                                                      poll_interval=.002, heartbeat_interval=.005) as robot:
+                                                      poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                         operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
                                                         policy=sdk.Allow(sdk.COMPLETED), timeout=1)
                                      if sequence else robot.run(sdk.DogAction('forward'), timeout=1))
@@ -348,7 +348,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                 endpoint.open = lose_release_reply
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                                                      poll_interval=.002, heartbeat_interval=.005) as robot:
+                                                      poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                         operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
                                                         policy=sdk.Allow(sdk.COMPLETED), timeout=1)
                                      if sequence else robot.run(sdk.DogAction('forward'), timeout=1))
@@ -395,7 +395,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                     with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                             patch('lite3.sdk.managed._managed.time', clock):
                         async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                                                          poll_interval=.002, heartbeat_interval=.005) as robot:
+                                                          poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                             timeout = 1
                             operation = (robot.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')],
                                                             policy=sdk.Allow(sdk.COMPLETED), timeout=timeout)
@@ -459,7 +459,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                 patch.object(_Execution, 'release', observe_release):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                                              poll_interval=.002, heartbeat_interval=.005) as robot:
+                                              poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                 pending = asyncio.create_task(robot.run_sequence(
                     [sdk.DogAction('forward'), sdk.DogAction('backward')], policy=sdk.Allow(sdk.COMPLETED), timeout=1))
                 try:
@@ -490,7 +490,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
 
         endpoint.open = fail_initial_status
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
-            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2) as robot:
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2, startup_hook=None) as robot:
                 pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
                 try:
                     await self.wait_event(status_started)
@@ -517,7 +517,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
 
         endpoint.open = gated_acquire
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
-            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as robot:
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as robot:
                 pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
                 try:
                     await self.wait_event(acquired)
@@ -546,7 +546,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         try:
             await self.wait_event(occupied)
             with patch('lite3.sdk._client.build_opener', return_value=endpoint):
-                async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as robot:
+                async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as robot:
                     pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
                     await asyncio.sleep(0)
                     pending.cancel()
@@ -679,7 +679,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
         patcher = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.client = sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002)
+        self.client = sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None)
 
     async def asyncTearDown(self):
         await self.client.aclose()
@@ -709,7 +709,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(service.close)
         endpoint = ControlEndpoint(service)
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
-            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002) as client:
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as client:
                 pending = asyncio.create_task(client.run(sdk.SetAutonomous(True), timeout=2))
                 deadline = asyncio.get_running_loop().time() + 1
                 while service.status()['dog']['autonomous_action'] is None:
@@ -749,7 +749,7 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
             service.start()
             try:
                 with patch('lite3.sdk._client.build_opener', return_value=ControlEndpoint(service)):
-                    async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+                    async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as client:
                         result = await client.run(sdk.SetAutonomous(True), timeout=2)
             finally:
                 service.close()

@@ -98,7 +98,7 @@ class PublicDataclassTests(unittest.TestCase):
     def test_managed_results_and_observations_contain_nested_dataclasses(self):
         self.transport.targets.clear()
         async def exercise():
-            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005) as client:
+            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as client:
                 result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)),
                                                         speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
                                                         interpolation='quintic'), timeout=2)

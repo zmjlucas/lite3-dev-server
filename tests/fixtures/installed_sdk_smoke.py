@@ -74,7 +74,7 @@ def main():
             assert not status.lease_active and not robot.preflight('acquire').ok
 
         async def check_observations():
-            async with AsyncManagedClient(origin) as robot:
+            async with AsyncManagedClient(origin, startup_hook=None) as robot:
                 status = await robot.get_status()
                 assert status.mode == 'disabled' and not status.lease_active
         asyncio.run(check_observations())
