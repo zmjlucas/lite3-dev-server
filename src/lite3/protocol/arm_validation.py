@@ -94,10 +94,13 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
     observed = operation['observed_position_deg']
     joint = operation.get('joint')
     joints = {joint} if joint is not None else set(requested)
-    if (not joints or target is None or commanded is None or observed is None or
-            operation['observed_moving'] is not False or
-            operation['writes'] < 1 or any(commanded[axis] != target[axis] for axis in get_args(ArmJoint)) or
+    if (not joints or target is None or observed is None or operation['observed_moving'] is not False or
             any(target[axis] != value for axis, value in requested.items())):
+        raise ValueError(path + ' has inconsistent terminal feedback')
+    skipped = (phase == 'completed' and bool(requested) and operation['writes'] == 0 and
+               commanded is None and operation['hold_status'] == 'not_needed')
+    if not skipped and (commanded is None or operation['writes'] < 1 or
+                        any(commanded[axis] != target[axis] for axis in get_args(ArmJoint))):
         raise ValueError(path + ' has inconsistent terminal feedback')
     outside = any(abs(observed[axis] - target[axis]) > operation['tolerance_deg'] for axis in joints)
     if outside != (phase == 'commanded_out_of_tolerance'):

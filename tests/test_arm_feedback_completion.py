@@ -63,7 +63,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         operation = gateway.action(pose(-45), time.monotonic() + .2)
         result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'commanded_out_of_tolerance')
-        self.assertEqual(transport.reads, 1)
+        self.assertEqual(transport.reads, 2)
         self.assertIs(result.get('observed_moving'), False)
 
     def test_query_frequency_is_measured_between_request_starts(self):
@@ -206,8 +206,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['tolerance_deg'], 5.)
         self.assertFalse(result['stop_verified'])
         commands = [message for message in port.writes if message['T'] == 122]
-        self.assertEqual(len(commands), 1)
-        self.assertEqual(commands[0]['s'], 45)
+        self.assertEqual(commands, [])
 
     def test_default_tolerance_accepts_boundary_when_stopped(self):
         transport = FeedbackTransport([pose(-40)])
@@ -228,7 +227,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
                 operation = gateway.action(pose(-45), time.monotonic() + 2, tolerance=.5)
                 result = finish(gateway, operation)
                 self.assertEqual(result['phase'], expected)
-                self.assertEqual(transport.reads, 1)
+                self.assertEqual(transport.reads, 1 if expected == 'completed' else 2)
                 self.assertEqual(result['tolerance_deg'], .5)
                 self.assertEqual(result['observed_position_deg']['h'], angle)
 
@@ -285,6 +284,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         result = finish(gateway, operation)
         self.assertEqual((result['phase'], result['reason']), ('cancelled', 'lease_expired'))
         self.assertIsNone(result['observed_position_deg'])
+        self.assertEqual(transport.targets, [])
 
         clock = TestClock()
         transport = DelayedTransport(clock, [2.1, 0])
@@ -370,6 +370,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
                 self.assertEqual(result['phase'], 'fault')
                 self.assertIsNone(result['observed_position_deg'])
                 self.assertTrue(gateway.status()['reconnect_required'])
+                self.assertEqual(transport.targets, [])
 
         transport = FeedbackTransport([pose(-45)], [None])
         gateway = self.gateway(transport)

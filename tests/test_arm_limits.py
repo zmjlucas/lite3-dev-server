@@ -223,10 +223,7 @@ class ArmLimitTests(unittest.TestCase):
             transport.samples.clear()
             transport.targets.clear()
             stationary = gateway.action({'b': 180}, 1000)
-            wait_for_targets(transport, 1)
-            clock.now += .02
-            self.assertEqual(finish(gateway, stationary)['phase'], 'completed')
-            self.assertTrue(all(0 < speed < 360 for _, speed, _ in transport.targets))
+            self.assertEqual(finish(gateway, stationary)['writes'], 0)
             transport.samples.clear()
             transport.targets.clear()
             action = gateway.action({'b': -180}, 1000, speed=359, acceleration=1000000,

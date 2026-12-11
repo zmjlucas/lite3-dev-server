@@ -36,7 +36,7 @@ class CliOfflineTests(unittest.TestCase):
                 self.assert_argument_error(arguments)
 
     def test_arm_motion_validates_and_sends_converted_degrees(self):
-        base = ['arm', 'action', '--base', str(math.pi / 180), '--speed', str(math.pi),
+        base = ['arm', 'action', '--base', str(math.pi / 18), '--speed', str(math.pi),
                 '--acceleration', str(1000 * math.pi), '--transport', 'real', '--execute']
         self.assert_argument_error(base)
         self.assert_argument_error(base + ['--unit', 'rad', '--tolerance', '-1'])
@@ -59,12 +59,12 @@ class CliOfflineTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(json.loads(output)['result']['phase'], 'completed')
         body = endpoint.bodies('arm/action')[-1]
-        self.assertAlmostEqual(body['targets']['b'], 1.)
+        self.assertAlmostEqual(body['targets']['b'], 10.)
         self.assertAlmostEqual(body['speed'], 180.)
         self.assertAlmostEqual(body['acceleration'], 180000.)
         self.assertAlmostEqual(body['tolerance'], 2.)
         self.assertEqual(body['completion_frequency'], 7.5)
-        self.assertAlmostEqual(transport.targets[-1][0]['b'], 1.)
+        self.assertAlmostEqual(transport.targets[-1][0]['b'], 10.)
 
         original = get_default_tolerance()
         self.addCleanup(set_default_tolerance, original)
@@ -72,8 +72,10 @@ class CliOfflineTests(unittest.TestCase):
             for tolerance in (cli.Deg(5), cli.Rad(math.pi / 60)):
                 set_default_tolerance(tolerance)
                 interpolation = ['--interpolation', 'quintic'] if isinstance(tolerance, cli.Deg) else []
-                code, output, _ = self.invoke(base + ['--unit', 'rad'] + interpolation)
+                code, output, diagnostic = self.invoke(base + ['--unit', 'rad'] + interpolation)
                 self.assertEqual(code, 0, output)
+                self.assertIn('INFO', diagnostic)
+                self.assertIn('skipped', diagnostic.lower())
                 expected = 5. if isinstance(tolerance, cli.Deg) else 3.
                 self.assertAlmostEqual(endpoint.bodies('arm/action')[-1]['tolerance'], expected)
                 if interpolation:

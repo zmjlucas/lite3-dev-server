@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Dict, Mapping, Optional, Tuple, cast
 from .. import _records
 from .._client import DevClientError
 from .._completion_poll import CompletionPoll
+from .._diagnostics import report_arm_skip
 from ._managed_lease import _Lease
 from ._managed_types import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase, SetHolding, StandStill, Stall,
@@ -335,6 +336,7 @@ class _StepRunner:
                             (isinstance(step.action, ArmAction) and
                              any(target[joint] != requested[joint] for joint in joints))):
                         raise _Abort('unknown', 'Completed arm operation has inconsistent feedback')
+                    report_arm_skip(hardware)
         if phase in _TERMINAL:
             return step.result(cast(ManagedPhase, phase), reason)
         return None

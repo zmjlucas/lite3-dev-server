@@ -101,7 +101,7 @@ class PublicDataclassTests(unittest.TestCase):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as client:
                 result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)),
                                                         speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
-                                                        interpolation='quintic'), timeout=2)
+                                                        tolerance=sdk.Deg(2), interpolation='quintic'), timeout=2)
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertEqual(result.operation.interpolation, 'quintic')
                 self.assertTrue(is_dataclass(result.status))

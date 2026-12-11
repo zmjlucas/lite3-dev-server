@@ -17,6 +17,8 @@ from lite3._logging import Lite3RichHandler, rich_console
 
 
 _LOGGER = logging.getLogger('lite3.sdk')
+if _LOGGER.level == logging.NOTSET:
+    _LOGGER.setLevel(logging.INFO)
 _CLI_STDERR: ContextVar[bool] = ContextVar('lite3_cli_stderr', default=False)
 _RESET = '\033[0m'
 _SOLUTION = '\n\nPossible Solution:'

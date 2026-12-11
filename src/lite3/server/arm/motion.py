@@ -371,7 +371,7 @@ class ArmMotionGateway:
             operation.state['hold_status'] = 'unavailable'
             self._check(operation)
 
-    def _verify_target(self, operation, goal):
+    def _verify_target(self, operation, goal, preflight=False):
         joints = {operation.joint} if operation.joint is not None else set(operation.requested)
         while True:
             with self._gate:
@@ -390,8 +390,12 @@ class ArmMotionGateway:
                 if now - started <= FEEDBACK_FRESH_S:
                     operation.state['observed_position_deg'] = dict(positions)
                     operation.state['observed_moving'] = feedback['moving']
+                    within_tolerance = all(abs(positions[joint] - goal[joint]) <= operation.tolerance
+                                           for joint in joints)
+                    if preflight and not within_tolerance:
+                        return False
                     if not feedback['moving']:
-                        return all(abs(positions[joint] - goal[joint]) <= operation.tolerance for joint in joints)
+                        return within_tolerance
             remaining = max(0.0, operation.completion_interval - (self._clock() - started))
             operation.cancel.wait(min(remaining, threading.TIMEOUT_MAX))
 
@@ -418,8 +422,7 @@ class ArmMotionGateway:
                 initial = self._targets is None
                 speed = operation.speed if operation.speed is not None else DEFAULT_CONTROLLER_SPEED
                 if initial:
-                    # The controller gives no trustworthy complete starting
-                    # target. Submit the operator's five targets directly.
+                    # The first request supplies a complete target.
                     goal = dict(operation.requested)
                     start = None
                 else:
@@ -435,8 +438,19 @@ class ArmMotionGateway:
                                                       operation.acceleration)
                 if not math.isfinite(speed):
                     raise ValueError('Arm speed must be finite')
-                operation.state.update(phase='moving', target_position_deg=dict(goal), controller_speed=speed,
+                operation.state.update(target_position_deg=dict(goal), controller_speed=speed,
                                        planned_duration=duration if operation.interpolation is not None else None)
+            if operation.joint is None and self._verify_target(operation, goal, preflight=True):
+                with self._gate:
+                    self._check(operation)
+                    if initial:
+                        self._targets = dict(goal)
+                phase = 'completed'
+                reason = 'Arm action skipped: requested targets are within tolerance.'
+                return
+            with self._gate:
+                self._check(operation)
+                operation.state['phase'] = 'moving'
             started = self._clock()
             if operation.interpolation is None:
                 self._write(operation, goal, speed)

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from . import _records
-from ._diagnostics import diagnose_http_error
+from ._diagnostics import diagnose_http_error, report_arm_skip
 from ._logging import safe_log
 from ._transport import DeadlineHttpHandler, DeadlineHttpsHandler
 from .angles import Angle
@@ -631,6 +631,7 @@ class DevClient:
                             if (operation['phase'] == 'cancelled' and epoch == self._epoch
                                     and operation_id == self._arm_operation_id):
                                 self._forget_locked()
+                        report_arm_skip(operation)
                         return operation
                     next_poll = started + poll_interval
                 with self._lock:

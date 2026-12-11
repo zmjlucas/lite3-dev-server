@@ -4,7 +4,7 @@ from http.client import IncompleteRead
 import logging
 import socket
 import ssl
-from typing import Optional
+from typing import Mapping, Optional
 from urllib.error import HTTPError, URLError
 
 from ._logging import safe_log
@@ -19,6 +19,13 @@ _NETWORK_ERRNOS = frozenset(
         )
     ) if value is not None
 )
+
+
+def report_arm_skip(operation: Mapping[str, object]) -> None:
+    """Report an absolute action completed without a target write."""
+    if (operation.get('kind') == 'hardware_targets' and operation.get('phase') == 'completed' and
+            operation.get('writes') == 0 and operation.get('requested_targets')):
+        safe_log(_LOGGER, logging.INFO, 'Arm action skipped: requested targets are within tolerance.')
 
 
 def _connection_failure(error: BaseException) -> bool:
