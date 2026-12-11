@@ -53,6 +53,9 @@ asyncio.run(main())
 
 The context closes the client when the block ends. This example skips startup and reads status without taking control of the robot. For connection setup, see [Set up an SSH tunnel](index.md#set-up-an-ssh-tunnel).
 
+!!! note "Control-read retries"
+    The Python clients retry a control read once after a transport failure. This includes arm state and operation status reads. Set `read_retries=0` to disable retries, or use a higher non-negative integer to permit more retries. Each attempt has its own request timeout. Preparation, action, cleanup, and explicit wait deadlines still apply. Commands and lease requests are sent once. HTTP rejections and invalid responses are returned without a retry. Camera reads use a separate transport.
+
 ## Run actions and read results
 
 Use `await robot.run(action)` for one action. Its result has a `phase`, `reason`, and `cleanup_error`.
