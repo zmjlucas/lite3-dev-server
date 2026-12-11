@@ -16,9 +16,10 @@ Clear the arm's work area and make sure cables can move freely. Use a physical s
 !!! warning "Arm motion"
     The service has no physical stop or hold command known to stop or hold this arm. Check that target values are safe for your arm and its surroundings.
 
-The first arm action after service start must give absolute targets for all five joints. A restart, reconnect, or transport error clears these saved targets. Supply all five again before a jog or partial target action.
+Before every action or jog, the server queries the controller with `T=105` for all five joint angles. You can start with a partial target or a jog, including after reconnect or an adaptive elasticity change.
 
-Feedback angles can differ from command targets. Find safe command values for your arm before use. A target sent to the controller can reach it after a stop command. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for the current limits and test status.
+!!! warning "Movement of omitted joints"
+    Each `T=122` command includes all five joints. The server fills omitted joints from the new feedback sample. If a feedback angle differs from the command angle for the same physical pose, an omitted joint can move. Check clearance for the whole arm. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md).
 
 ## Joint and speed limits
 
@@ -29,12 +30,12 @@ Feedback angles can differ from command targets. Find safe command values for yo
 | `hand` target | $[−45^{\circ}, 45^{\circ}]$ |
 | Speed | $(0^{\circ}/\mathrm{s}, 360^{\circ}/\mathrm{s})$ |
 
-An invalid target or speed rejects the whole request. A jog is checked against its resulting target, using the last target the service submitted. Reported feedback remains available even when it lies outside the command ranges.
+Command limits apply to each explicit target. A jog adds its delta to the observed joint angle. If the result exceeds the command limit, the operation returns `failed` before writing a target. The server logs a warning for a finite feedback angle outside a limit and keeps its value. An omitted joint can therefore receive that same angle in a command.
 
 !!! warning "Speed limit compatibility"
     Arm commands now reject speeds of 0°/s and 360°/s. In radians, use a speed greater than 0 and less than $2\pi$ rad/s. Update existing commands that use either endpoint. Zero-degree joint targets remain valid.
 
-When speed is omitted, a jog uses 1°/s. The first action uses 10°/s, and later actions use a planned speed up to 359°/s.
+The default speed is 1°/s for a jog and 10°/s for an absolute target action.
 
 ### Static checking
 
@@ -59,7 +60,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-This example skips the default startup status output and sends the mode command explicitly. Use `False` to request the disabled mode. The action can run before the first five-joint target. After a mode command, send all five joint targets again before a jog or a partial target action.
+This example skips the default startup status output and sends the mode command explicitly. Use `False` to request the disabled mode. Check the arm after a mode change.
 
 !!! warning "Check the arm"
     A mode change can affect holding torque and cause the arm to move or drop. `commanded_unverified` confirms that the service sent the command; it does not confirm the controller mode or physical effect. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md#adaptive-elasticity).
@@ -69,20 +70,24 @@ This example skips the default startup status output and sends the mode command 
 Use `ArmTargets` along with `ArmAction` to send absolute targets.
 
 ```python
+import asyncio
 from lite3.sdk import ArmAction, ArmTargets, AsyncManagedClient, Deg
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-    result = await robot.run(ArmAction(
-        ArmTargets(
-            base = Deg(0.0),
-            shoulder = Deg(0.0),
-            elbow = Deg(0.0),
-            wrist = Deg(0.0),
-            hand = Deg(0.0)
-        )
-    ))
+async def main():
+    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+        result = await robot.run(ArmAction(
+            ArmTargets(
+                base = Deg(0.0),
+                shoulder = Deg(0.0),
+                elbow = Deg(0.0),
+                wrist = Deg(0.0),
+                hand = Deg(0.0)
+            )
+        ))
 
-    print(result.phase, result.reason, result.cleanup_error)
+        print(result.phase, result.reason, result.cleanup_error)
+
+asyncio.run(main())
 ```
 
 Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and acceleration in one action must use the same unit. Tolerance can use either unit independently. Feedback fields that end in `_deg` use degrees.
@@ -90,13 +95,15 @@ Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and accele
 !!! note "Angle warnings"
     `Deg(0)` and `Deg(0.0)` do not trigger a warning. A nonzero degree value with magnitude below $\frac{\pi}{4}$, such as `Deg(0.5)`, or a radian value with magnitude above $4\pi$ triggers a `UserWarning`. Check that the unit is correct. The warning does not reject the action.
 
-After the first complete target, omitted joints keep their last submitted target. The default sends one complete target. Set `interpolation="quintic"` to request interpolation after the initial target.
+You can specify one or more joints. By default the server sends one complete target when a write is needed. Set `interpolation="quintic"` to stream a smooth trajectory from the measured pose.
 
 ## Set completion tolerance
 
-Tolerance is the allowed difference between a requested target and its feedback angle during the completion check. The default is `Deg(5)`. The tolerance changes this check; commanded targets keep their specified values.
+The server compares each of the five feedback angles with its joint goal. The tolerance is the maximum allowed error for each joint, including omitted joints. The default is `Deg(5)`.
 
-The completion check uses two consecutive feedback reads. Each read must finish within 2 seconds of its request. A completed result does not verify physical stopping.
+The action timeout starts after the first fresh feedback read and defaults to 30 seconds. For example, use `ArmAction(ArmTargets(elbow=Deg(5)), timeout=8)` to allow 8 seconds. An absolute action already within tolerance can finish with zero writes when the controller reports `move=0`. If the controller still reports movement, the gateway keeps polling.
+
+After target writes, the first fresh sample with `move=0` decides the result. At the deadline the server stops sending trajectory targets and starts a fresh feedback query. It checks all five joints even if this sample still reports `move=1`. The read and result can finish after the deadline.
 
 !!! caution "Check the physical arm"
     Feedback age starts at the service's query. The controller values can differ from the physical pose. Check the arm to confirm its position and that it has stopped.
@@ -127,7 +134,7 @@ action = ArmJog("elbow", delta=Deg(1), speed=Deg(1), tolerance=Deg(1))
 
 ## Move one joint
 
-A jog changes one joint relative to its last submitted target. Complete the five-joint action in [Set absolute targets](#set-absolute-targets) first. This example skips startup to keep those saved targets. Make sure the direction and movement are safe for your arm.
+A jog adds a relative angle to the new measurement for one joint. Make sure its direction and the full arm movement are safe.
 
 ```python
 from lite3.sdk import ArmJog, AsyncManagedClient, Deg
@@ -142,7 +149,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-The example sends a one-degree target change at a speed of one degree per second. The saved target can be different from the arm's current physical position.
+For example, an elbow measurement of 12° and a delta of +1° give a goal of 13°.
 
 ## Read arm feedback
 
@@ -170,12 +177,12 @@ When `observed` is true, `position_deg` contains the feedback angles in degrees.
 
 | Result | Meaning |
 | --- | --- |
-| `completed` | Two current controller samples met the target tolerance. |
-| `commanded_out_of_tolerance` | The service sent the targets. Two consecutive fresh feedback samples did not meet the target tolerance within the verification window. |
-| `timed_out` | The client reached its deadline. Examine the available operation data. |
+| `completed` | All five feedback angles were within the selected tolerance, including its boundary. |
+| `failed` | At least one joint missed its goal, or the calculated jog target exceeded a command limit. Read `reason`. |
+| `timed_out` | Managed preparation or another managed stage reached its time limit. Read the reason and the available operation data. |
 | `fault`, `cancelled`, or `unknown` | The action failed, was cancelled, or its outcome is uncertain. Read `reason` and `cleanup_error`. |
 
 !!! caution "After an uncertain result"
-    Examine the arm and the result before you send a new command. For `commanded_out_of_tolerance`, read `reason` and the operation's `observed_position_deg` when available. A completed result does not show that the arm stops.
+    Compare the full goal (`target_position_deg`), the last actual write (`commanded_position_deg`), and the latest feedback (`observed_position_deg`, `observed_moving`). With zero writes the last command is empty. An interrupted trajectory can end with an intermediate last command. Even a completed result can report movement. Check the physical arm before the next command.
 
 [^docs/arm/#model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.

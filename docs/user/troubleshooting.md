@@ -18,7 +18,7 @@ lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
 ```
 
 !!! caution "After a restart"
-    The service clears its saved arm targets. Supply all five targets in the next arm action before a jog.
+    Check the arm and its clearance. The next action or jog uses a new controller measurement for all omitted joints. See [Before hardware motion](arm.md#before-hardware-motion).
 
 ### Invalid service working directory
 

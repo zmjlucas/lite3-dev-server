@@ -28,7 +28,7 @@ from lite3.sdk.records.arm import ArmTargets
 ```
 
 !!! note "Updating an existing program"
-    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK, service, browser assets, and deployment tools together for control protocol 6. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
+    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK, service, browser assets, and deployment tools together for control protocol 10. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
 
 !!! note "Managed action migration"
     Managed posture, autonomous mode, adaptive elasticity, standing hold, and crawl-height commands now use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Change `robot.toggle_crawl()` to `robot.run(ToggleCrawl())`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. `DevClient` keeps its direct methods. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
@@ -67,6 +67,25 @@ Use this fragment inside an `async with AsyncManagedClient(...)` block after you
 
 Use `await robot.run_sequence(actions)` for a sequence. `DogPosture`, `SetAutonomous`, `SetAdaptiveElasticity`, and `ToggleCrawl` can be sequence steps. Use `SetHolding` with `run` to control the lease across actions. See [Keep the dog standing](dog.md#keep-the-dog-standing).
 
+### Action timeouts
+
+Each action, including `SetHolding`, accepts a positive, finite `timeout` in seconds. It defaults to 30. Put this value on the action when you migrate calls that passed a timeout to `run` or `run_sequence`. Sequences have no overall deadline. Both managed clients accept separate `preparation_timeout` and `cleanup_timeout` settings. Each defaults to 30 seconds.
+
+```python
+import asyncio
+from lite3.sdk import AsyncManagedClient, DogAction
+
+async def main():
+    async with AsyncManagedClient(
+        "http://192.168.1.103:8080", preparation_timeout=15, cleanup_timeout=20
+    ) as robot:
+        result = await robot.run(DogAction("forward", duration=1, timeout=3))
+
+asyncio.run(main())
+```
+
+Preparation starts again for each step. It covers waiting for a lease, readiness, and the first arm feedback read. Each release or stop recovery has a cleanup budget. A preparation timeout before submission records `timed_out` with no action ID. When an ID is already known, the client keeps it and the available evidence. A lost submission reply can leave the outcome unknown.
+
 ### Sequence policies
 
 The policy selects which action results let a sequence continue. Import `Allow`, `Disallow`, and these flags from `lite3.sdk`:
@@ -74,14 +93,15 @@ The policy selects which action results let a sequence continue. Import `Allow`,
 | Flag | Action result |
 | --- | --- |
 | `COMPLETED` | `completed` |
-| `COMMANDED_OUT_OF_TOLERANCE` | `commanded_out_of_tolerance` |
+| `FAILED` | `failed` |
+| `TIMED_OUT` | `timed_out` |
 | `COMMANDED_UNVERIFIED` | `commanded_unverified` |
 | `FAULT` | `fault` |
 | `CANCELLED` | `cancelled` |
 
-Combine flags with `|`. For example, `Allow(COMPLETED | COMMANDED_UNVERIFIED)` continues after either selected result. `Disallow(COMMANDED_OUT_OF_TOLERANCE | FAULT)` stops after either selected result. To continue only after `completed`, use `Allow(COMPLETED)`.
+Combine flags with `|`. For example, `Allow(COMPLETED | COMMANDED_UNVERIFIED)` continues after either selected result. `Disallow(FAILED | TIMED_OUT)` stops after either selected result. To continue only after `completed`, use `Allow(COMPLETED)`.
 
-The default is `Disallow(CANCELLED | FAULT)`. It continues after `completed`, `commanded_unverified`, or `commanded_out_of_tolerance`. A sequence timeout, an explicit cancellation, uncertain ownership, or a cleanup failure also stops execution. An allowed action result can be followed by a readiness or ownership failure.
+The default is `Disallow(CANCELLED | FAULT)`. It permits `completed`, `commanded_unverified`, `failed`, and `timed_out`. After a timeout the client completes required stop recovery before it prepares the next step. Cancellation, uncertain ownership, or unresolved cleanup can prevent continuation.
 
 ### Sequence results
 
@@ -92,14 +112,14 @@ The default is `Disallow(CANCELLED | FAULT)`. It continues after `completed`, `c
 | `FINISHED` | Every action result passed the policy and cleanup succeeded. |
 | `STOPPED_BY_POLICY` | An action result stopped the sequence under its policy. |
 | `INTERRUPTED` | The sequence was cancelled. |
-| `TIMED_OUT` | The sequence reached its deadline. |
+| `TIMED_OUT` | A time limit interrupted execution. Check the stage in the reason and the step trace. |
 | `FAILED` | An execution failure stopped the sequence. |
 | `INDETERMINATE` | The sequence outcome is uncertain. |
 
 `SequenceResult.trace` contains one entry for each requested action, in order. An entry is `None` when the client has no result for that action. `results` contains the recorded action results. Each action result has its own `phase`, `reason`, and available evidence. See the [sequence example](dog.md#action-sequences).
 
 !!! caution "Read uncertain results"
-    Examine `timed_out`, `unknown`, `commanded_unverified`, and `commanded_out_of_tolerance` action results. A cleanup error can also make the sequence outcome uncertain. Examine the robot and available result data before a new action.
+    Examine `timed_out`, `unknown`, `commanded_unverified`, and `failed` action results. A cleanup error can also make the sequence outcome uncertain. Examine the robot and available result data before a new action.
 
 ## Arm tolerance settings
 
@@ -152,6 +172,8 @@ lite3-control --url http://192.168.1.103:8080 --transport real dog forward --dur
 The command prints JSON to standard output. Diagnostics go to standard error. Run `lite3-control --help` for more commands. You can also run the CLI with `python -m lite3.sdk`.
 
 For `arm action` and `arm jog`, `--tolerance` uses the unit selected by `--unit deg` or `--unit rad`. For example, `--unit deg --tolerance 2` selects a 2° tolerance. An omitted `--tolerance` uses 5° with either unit setting. See [R5 arm control](arm.md#before-hardware-motion) before sending arm commands.
+
+For arm targets and jogs, `--action-timeout 8` gives the server 8 seconds after its first fresh feedback read. The default is 30 seconds. The CLI normally waits through the server’s final read. Set `--wait-timeout` to cap how long the CLI waits for an operation. A shorter wait can end before a result is available. The CLI then starts lease cleanup. The separate `--timeout` limits each HTTP request and defaults to 2 seconds.
 
 ## Errors and logs
 

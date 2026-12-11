@@ -14,10 +14,10 @@ Time-limited exclusive ownership of robot control, shared by the dog and R5 arm.
 One caller-requested action or ordered sequence coordinated by a managed client, from validation and preparation through its outcome and cleanup.
 
 **Sequence policy**:
-A selection of step outcomes that lets an ordered managed sequence continue. The default stops on cancellation or fault.
+A selection of step outcomes that lets an ordered managed sequence continue after required cleanup. The default permits failed and timed-out steps and stops on cancellation or fault.
 
 **Step outcome**:
-The available evidence for one action attempted in a managed sequence. A step can report completion while the sequence's lease cleanup remains uncertain.
+The phase, reason, and available evidence for one requested action. Preparation can time out before submission. In that case the step has a result without an action ID. A known ID stays with its step through cleanup.
 
 **Sequence outcome**:
 The overall status and ordered step trace of a managed sequence, including its lease cleanup. The status can remain uncertain even when every attempted step reports completion.

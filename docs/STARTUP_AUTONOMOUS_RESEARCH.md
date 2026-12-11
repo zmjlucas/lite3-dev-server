@@ -34,7 +34,7 @@ The `cold` probe exited with an assertion failure because entering the context w
 
 ## Implications
 
-The default hook now reads and prints dog status, arm status, and the camera source catalog. Applications can send adaptive-elasticity and autonomous-mode commands explicitly when needed. Sending adaptive elasticity can change arm holding torque and clears saved targets. [Hook instructions](user/startup-hook.md); [arm mode behavior](COMMAND_VERIFICATION_RESEARCH.md#complete-phase-inventory).
+The default hook now reads and prints dog status, arm status, and the camera source catalog. Applications can send adaptive-elasticity and autonomous-mode commands explicitly when needed. An elasticity change can affect holding torque. The next arm target or jog reads a fresh pose. See [startup hooks](user/startup-hook.md) and [adaptive elasticity](R5_DIAGNOSTICS.md#adaptive-elasticity).
 
 The normal stand preparation path sends autonomous mode after receiving standing feedback; this dispatch does not establish firmware acceptance. [Standing preparation](../src/lite3/server/dog/transitions.py#L405-L435).
 

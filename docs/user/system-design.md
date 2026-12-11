@@ -36,7 +36,7 @@ The control service sends dog commands over UDP. The feedback listener receives 
 
 The arm gateway uses a local serial device or a fixed helper over SSH. The server sends target values and reads controller feedback through that gateway. The motion module checks target and speed values. The SDK exposes five joint names and returns angles in degrees.
 
-The first hardware action must give five absolute targets. The service keeps the last submitted targets for subsequent partial actions and jogs. See [R5 arm control](arm.md).
+Before each action or jog, the gateway requests a fresh five-joint sample. It fills omitted targets from the measured pose and adds a jog delta to the measured angle. The operation records the goal, last target sent, and latest feedback. See [R5 arm control](arm.md).
 
 ## Camera capture
 

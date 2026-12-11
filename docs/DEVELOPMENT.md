@@ -39,7 +39,7 @@ Use `await robot.run(SetAutonomous(True))` or `await robot.run(SetAutonomous(Fal
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-`arm_action(targets, speed=..., acceleration=...)` accepts absolute joint targets. The first hardware action must provide all five joint targets. Later actions can select `interpolation='quintic'`. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. The default is `Deg(5)`; the [tolerance guide](user/arm.md#set-completion-tolerance) describes the global SDK functions and explicit overrides. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#arm-actions-and-waiting).
+Use `arm_action(targets, timeout=30)` for one or more joint targets. Each action or jog starts with a fresh five-joint controller sample. Quintic trajectories start at that pose. The default `wait_arm_operation(id)` renews the caller’s lease through the final feedback check. Inspect the phase and all five feedback angles. See [arm actions and waiting](DEV_SERVER.md#arm-actions-and-waiting) and [completion tolerance](user/arm.md#set-completion-tolerance).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 

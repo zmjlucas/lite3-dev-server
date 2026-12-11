@@ -92,14 +92,20 @@ The managed client releases control after the command unless holding is active. 
 This example sends a command to move forward for 1 second. The managed client prepares the dog and releases control after the action.
 
 ```python
+import asyncio
 from lite3.sdk import AsyncManagedClient, DogAction
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-    result = await robot.run(DogAction("forward", duration=1.0))
-    print(result.phase, result.reason, result.cleanup_error)
+async def main():
+    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+        result = await robot.run(DogAction("forward", duration=1.0))
+        print(result.phase, result.reason, result.cleanup_error)
+
+asyncio.run(main())
 ```
 
 Use `backward`, `turn_left`, or `turn_right` in place of `forward`. For a turn, set `speed` in radians per second, for example `DogAction("turn_left", speed=0.2, duration=1.0)`. The duration must be greater than zero and at most 10 seconds. Turn speed is from 0 to 0.3 rad/s, inclusive.
+
+The action timeout begins with the first movement or zero-velocity output. If the requested duration has elapsed by the deadline, the step is `completed`. Otherwise it is `timed_out`.
 
 ## Speed and mode
 
@@ -118,7 +124,7 @@ Use `await robot.run(SetAutonomous(True))` to send an autonomous-mode command. I
 
 ## Action sequences
 
-A sequence holds one control lease for its steps. This example uses `Allow(COMPLETED)` to continue only after a completed action.
+Successful consecutive dog actions can share one control lease and run continuously. This example uses `Allow(COMPLETED)` to continue only after a completed action.
 
 ```python
 from lite3.sdk import Allow, AsyncManagedClient, COMPLETED, DogAction
@@ -134,5 +140,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
         if step is not None:
             print("Step:", step.action_id, step.phase, step.reason)
 ```
+
+A timeout stops the current batch and starts the server’s stop commands. When policy permits the next step, the client waits for stop recovery, acquires control again, and prepares the next action. The timed-out step stays in the trace and runs only once.
 
 The trace has one entry for each requested action. `None` means the client has no result for that action. A cleanup error can make the sequence result uncertain even if a step completed. See [Sequence policies](sdk-cli.md#sequence-policies) and [Sequence results](sdk-cli.md#sequence-results).
