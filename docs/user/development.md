@@ -40,7 +40,9 @@ The SDK and main robot service require Python 3.8 or later. Clone the repository
 
 ## Robot deployment layout
 
-Deployment copies the full `lite3` package to `/home/ysc/lite3-dev-server/lite3/`, with a build manifest in `/home/ysc/lite3-dev-server/_build.json`. The installed service uses `/home/ysc/lite3-dev-server` as its working directory and starts `python3 -m lite3.server` with its configured options. The arm worker can also run independently on an SSH host.
+Deployment copies the full `lite3` package to `/home/ysc/lite3-dev-server/lite3/`, with a build manifest in `/home/ysc/lite3-dev-server/_build.json`. It also copies the required Python libraries, including Rich, to `/home/ysc/lite3-dev-server/_lite3_dependencies.zip`. The service loads this archive when it starts.
+
+The installed service uses `/home/ysc/lite3-dev-server` as its working directory and starts `python3 -m lite3.server` with its configured options. The arm worker can also run independently on an SSH host.
 
 ## Offline tests
 

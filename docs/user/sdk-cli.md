@@ -182,6 +182,8 @@ For arm targets and jogs, `--action-timeout 8` gives the server 8 seconds after 
 
 A managed result can contain a `reason` and `cleanup_error`. SDK connection and server errors can raise `DevClientError`. Camera reads can raise `CameraClientError` or `CameraFrameUnavailable`.
 
+By default, SDK logs use Rich and go to standard error. The default level is INFO. This includes the [default startup notice](startup-hook.md#default-startup). Set the level to WARNING or higher to filter INFO messages.
+
 To see HTTP request events, configure the SDK logger:
 
 ```python
@@ -191,4 +193,9 @@ from lite3.sdk import configure_logging
 configure_logging(level=logging.DEBUG)
 ```
 
-Warnings and errors go to standard error by default. Set `NO_COLOR=1` to disable terminal colors. For connection errors, see [Encountering problems](troubleshooting.md).
+The default color setting detects terminal support and honors `NO_COLOR=1` and `TERM=dumb`. Pass `color=False` to `configure_logging` to disable colors, or `color=True` to enable them. An explicit `color` setting takes precedence over the environment.
+
+!!! note "Queued logs"
+    SDK logs are delivered in the background. Call `flush_logging(timeout=1.0)` from `lite3.sdk` to wait up to one second for queued records. It returns `True` when processing finishes and `False` when the timeout expires. Delivery is best effort; a full queue can drop records.
+
+For connection errors, see [Encountering problems](troubleshooting.md).

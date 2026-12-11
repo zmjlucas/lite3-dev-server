@@ -13,7 +13,11 @@ The default hook performs these steps in order:
 2. Read and print the arm status.
 3. Read and print the camera source catalog.
 
-The client then prints a notice with a link to this page. The notice names the client in use. An empty camera catalog passes the startup check.
+The status lines go to standard output.
+
+After these checks, the client queues an INFO notice with the client name and a link to this page. The SDK writes the notice to standard error by default. The notice can appear after the context body starts. A logging level of WARNING or higher filters the notice. See [Errors and logs](sdk-cli.md#errors-and-logs) for logging options.
+
+An empty camera catalog passes the startup check.
 
 ```python
 import asyncio
@@ -51,7 +55,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The custom hook replaces the default selection. Call `default_async_startup_hook(robot)` inside it when you want the default steps. The default notice appears only when the client selects the built-in hook directly.
+The custom hook replaces the default selection. Call `default_async_startup_hook(robot)` inside it when you want the default steps. The client queues the default notice only when it selects the built-in hook directly.
 
 For a synchronous client, use a regular function and call the synchronous default hook:
 
