@@ -1,6 +1,6 @@
 # Cameras
 
-The SDK can read the arm, wide-angle, and depth camera sources. A camera must be connected and available to the service. Replace the example URL with your service address.
+The SDK can read the arm, wide-angle, and depth camera sources. A camera must be connected and available to the service.
 
 ## Read from camera
 

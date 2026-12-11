@@ -2,9 +2,6 @@
 
 `AsyncManagedClient` and `ManagedClient` run a startup hook when you enter their context. The hook reads and prints status before the context body starts.
 
-!!! note "Mode commands"
-    The default hook only reads status. To select a mode, send an explicit [adaptive elasticity](arm.md#set-adaptive-elasticity) or [autonomous mode](dog.md#speed-and-mode) command.
-
 ## Default startup
 
 The default hook performs these steps in order:
@@ -34,7 +31,7 @@ Use `with ManagedClient(...)` for a synchronous program. It runs the same checks
 
 Each later action still has its own preflight checks.
 
-## Replace the hook
+## Customize the hook
 
 Pass a callable as `startup_hook`. It receives the client. An asynchronous client requires an `async def` hook. This example runs the default steps, then checks that dog output is available:
 

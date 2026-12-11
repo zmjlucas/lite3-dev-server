@@ -2,7 +2,10 @@
 
 ## About
 
-Lite3 Dev Server provides high level API/SDK warping around hardware communications on the Lite3 robot. It unifies the control and camera interfaces into a single HTTP service. Your Python program sends requests to the service on the robot. The service then sends commands to the devices and returns their state.
+Lite3 Dev Server provides high level API/SDK warping around hardware communications on the Lite3 robot.
+It unifies the control and camera interfaces into a single HTTP service.
+Instead of communicating directly with hardwares, your Python program sends requests to the service on the robot.
+The service then sends commands to the devices and returns their state.
 
 [![System overview showing the client computer, robot service, dog, arm, and cameras](assets/images/system-overview.png)](assets/images/system-overview.png)
 
@@ -62,9 +65,6 @@ The client computer and robot host must have Python 3.8 or later. The client als
     ```
 
     For a direct SSH connection, replace `--jump ysc@192.168.2.1` with `--direct` in both commands.
-
-!!! note "Deployment output"
-    `lite3-deploy` uses Rich for progress and diagnostic logs. When the terminal supports colors, `Robot control is idle` and `Deployment succeeded` appear in green. Set `NO_COLOR=1` to disable colors. Add `--verbose` to show local Git, launcher, SSH, and SCP commands on standard error.
 
 For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
 

@@ -6,8 +6,8 @@
 
 Figure: R5 arm joints and positive command directions[^docs/arm/#model]. [View full size](assets/images/r5-joints-overview.svg).
 
-!!! note "Base rotation direction"
-    A positive `base` target specifies a counterclockwise angle from the zero position, viewed from above. This direction comes from a hardware test. The R5 product manual, section 5.2.2, states that a positive value turns clockwise. The manual gives no viewing direction.
+!!! bug "Base rotation direction"
+    From hardware tests, we discover that a positive `base` target specifies a counterclockwise angle from the zero position, viewed from above. This is different from what the R5 manual states.
 
 ## Before hardware motion
 
@@ -15,11 +15,6 @@ Clear the arm's work area and make sure cables can move freely. Use a physical s
 
 !!! warning "Arm motion"
     The service has no physical stop or hold command known to stop or hold this arm. Check that target values are safe for your arm and its surroundings.
-
-Before every action or jog, the server queries the controller with `T=105` for all five joint angles. You can start with a partial target or a jog, including after reconnect or an adaptive elasticity change.
-
-!!! warning "Movement of omitted joints"
-    Each `T=122` command includes all five joints. The server fills omitted joints from the new feedback sample. If a feedback angle differs from the command angle for the same physical pose, an omitted joint can move. Check clearance for the whole arm. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md).
 
 ## Joint and speed limits
 
