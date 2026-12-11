@@ -109,7 +109,7 @@ class ArmAngleTests(unittest.TestCase):
             nonlocal status_reads
             if request.full_url.endswith('/api/status'):
                 status_reads += 1
-                if status_reads == 3:
+                if status_reads == 4:
                     raise URLError('pre-submission status lost')
             return original(request, timeout)
 
@@ -228,6 +228,7 @@ class ArmAngleTests(unittest.TestCase):
 
     def test_managed_sequences_validate_all_steps_and_convert_each_unit(self):
         with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as client:
+            self.endpoint.calls.clear()
             with self.assertRaises((TypeError, ValueError)):
                 sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(30), shoulder=sdk.Rad(math.pi / 2)))
             with self.assertRaises(ValueError):

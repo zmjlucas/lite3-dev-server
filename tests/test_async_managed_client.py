@@ -488,9 +488,9 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                 raise AssertionError('initial status was not released')
             raise URLError('initial status reply was lost')
 
-        endpoint.open = fail_initial_status
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2, startup_hook=None) as robot:
+                endpoint.open = fail_initial_status
                 pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
                 try:
                     await self.wait_event(status_started)
@@ -542,11 +542,13 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                 raise AssertionError('executor was not released')
 
         loop.set_default_executor(executor)
-        occupied_future = loop.run_in_executor(None, occupy_executor)
+        occupied_future = None
         try:
-            await self.wait_event(occupied)
             with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                 async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as robot:
+                    endpoint.calls.clear()
+                    occupied_future = loop.run_in_executor(None, occupy_executor)
+                    await self.wait_event(occupied)
                     pending = asyncio.create_task(robot.run(sdk.DogAction('forward')))
                     await asyncio.sleep(0)
                     pending.cancel()
@@ -561,7 +563,8 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await robot.run(sdk.DogAction('forward'))).phase, 'completed')
         finally:
             allow_executor.set()
-            await occupied_future
+            if occupied_future is not None:
+                await occupied_future
             executor.shutdown(wait=True)
 
     async def test_observations_are_awaitable_and_preserve_feedback_and_lookup_errors(self):

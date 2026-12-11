@@ -9,13 +9,14 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from lite3.sdk import Deg, DevClient, DevClientError
+from lite3.sdk import Deg, DevClient, DevClientError, __version__
 
 
 def protocol_headers(versions=('9',)):
     headers = HTTPMessage()
     for version in versions:
         headers.add_header('X-Lite3-Dev-Protocol', version)
+    headers.add_header('X-Lite3-Release', __version__)
     return headers
 
 

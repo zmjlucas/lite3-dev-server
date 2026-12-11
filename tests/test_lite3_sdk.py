@@ -9,8 +9,9 @@ from tests.test_dev_client import Endpoint
 
 class AsyncManagedClientNamespaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_closed_client_rejects_new_observation(self):
-        async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as client:
-            pass
+        with patch('lite3.sdk._client.build_opener', return_value=Endpoint()):
+            async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as client:
+                pass
 
         with self.assertRaisesRegex(RuntimeError, 'closed'):
             await client.camera_sources()

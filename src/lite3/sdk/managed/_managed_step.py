@@ -434,6 +434,8 @@ class _StepRunner:
             terminal_observed = False
             result = step.result(error.phase, error.reason)
         except DevClientError as error:
+            if error.code == 'incompatible_version' and execution.token is None:
+                raise
             terminal_observed = False
             try:
                 execution.check()

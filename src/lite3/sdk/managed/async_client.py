@@ -49,8 +49,8 @@ class AsyncManagedClient(_Observations):
         await _await(self._managed.aclose())
 
     async def __aenter__(self) -> 'AsyncManagedClient':
-        await self._managed.__aenter__()
         try:
+            await self._managed.__aenter__()
             if self._startup_hook is not None:
                 await self._startup_hook(self)
             if self._startup_hook is default_async_startup_hook:

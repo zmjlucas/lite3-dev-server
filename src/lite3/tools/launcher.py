@@ -25,6 +25,7 @@ import webbrowser
 import zlib
 
 from lite3._logging import configure_application_logging
+from lite3._compatibility import check_compatibility
 from lite3.bundle import BUNDLE_FILES, bundle_path, write_deployment_manifest
 from lite3.protocol.common import PROTOCOL_VERSION
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
@@ -442,11 +443,15 @@ def wait_for_existing_server(process, url, timeout):
                 if time.monotonic() >= deadline:
                     last_error = "HTTP response exceeded the readiness deadline"
                     break
-                if (response.status not in (200, 503)
-                        or response.getheader("X-Lite3-Camera-Protocol") != "1"
-                        or response.getheader("X-Lite3-Dev-Protocol") != PROTOCOL_VERSION):
-                    raise RuntimeError("The forwarded listener does not advertise compatible camera and development "
-                                       "protocols at /healthz (HTTP {}). Check the target and --remote-port.".format(response.status))
+                if response.status not in (200, 503):
+                    raise RuntimeError("The forwarded listener returned HTTP {} at /healthz. "
+                                       "Check the target and --remote-port.".format(response.status))
+                try:
+                    warning = check_compatibility(response.headers, camera=True)
+                except ValueError as error:
+                    raise RuntimeError(str(error)) from error
+                if warning:
+                    LOG.warning("%s", warning)
                 if process.poll() is None:
                     return
         except (OSError, HTTPException) as error:
@@ -475,7 +480,7 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
             listener.listen(1)
         except OSError as exc:
             raise OSError("Cannot use the local dev server port. Select another port with --local-port: " + str(exc)) from exc
-    if not existing_only:
+    if not existing_only and not native:
         print("Viewer: " + url + "\nKeep this terminal open. To disconnect, press Ctrl+C.", flush=True)
     previous_handlers = {}
 
@@ -489,15 +494,19 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
             signum = getattr(signal, name, None)
             if signum is not None:
                 previous_handlers[signum] = signal.signal(signum, stop_session)
+        if existing_only or native:
+            timeout = wait_timeout if existing_only else 60
+            LOG.info("Checking the dev server through SSH (timeout: %s seconds)...", timeout)
+            wait_for_existing_server(process, url, timeout)
         if existing_only:
-            LOG.info("Checking the existing dev server through SSH (timeout: %s seconds)...", wait_timeout)
-            wait_for_existing_server(process, url, wait_timeout)
             print(url if url_only else "Viewer: " + url, flush=True)
             LOG.info("Keep this terminal open. To disconnect, press Ctrl+C.")
             if open_browser and not url_only and not webbrowser.open(url):
                 LOG.warning("Open the viewer: %s", url)
             opened = True
         else:
+            if native:
+                print("Viewer: " + url + "\nKeep this terminal open. To disconnect, press Ctrl+C.", flush=True)
             # Readiness checks use the loopback tunnel and bypass HTTP proxies.
             opener = build_opener(ProxyHandler({}))
             opened = not open_browser

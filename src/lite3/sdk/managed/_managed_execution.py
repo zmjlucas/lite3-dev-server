@@ -49,6 +49,21 @@ class _Execution:
 
     def run(self) -> SequenceResult:
         try:
+            if (not all(isinstance(action, Stall) for action in self.actions)
+                    and not self.cancelled.is_set() and self.monotonic() < self.deadline):
+                try:
+                    self._owner._check_compatibility(
+                        timeout=min(self._owner._request_timeout, max(.001, self.deadline - self.monotonic())))
+                except DevClientError as error:
+                    if error.code == 'incompatible_version':
+                        raise
+                    try:
+                        self.check()
+                    except _Abort as interrupted:
+                        return SequenceResult(interrupted.phase, (), interrupted.reason)
+                    finally:
+                        flush_diagnostics(0.05)
+                    return SequenceResult('unknown', (), str(error))
             result = self._execute()
             if len(self.actions) == 1 and isinstance(self.actions[0], Stall):
                 stall_result = result.results[-1] if result.results else ActionResult(result.phase, reason=result.reason)
@@ -173,6 +188,8 @@ class _Execution:
         except _Abort as error:
             return SequenceResult(error.phase, tuple(results), error.reason)
         except DevClientError as error:
+            if error.code == 'incompatible_version':
+                raise
             try:
                 self.check()
             except _Abort as interrupted:

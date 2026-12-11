@@ -277,9 +277,9 @@ class CameraFrameIntegrationTests(unittest.TestCase):
             release = threading.Event()
             executor = ThreadPoolExecutor(max_workers=1)
             loop.set_default_executor(executor)
-            busy = loop.run_in_executor(None, release.wait)
             try:
                 async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
+                    busy = loop.run_in_executor(None, release.wait)
                     camera = robot._managed._managed._camera
                     with patch.object(camera, 'get_frame', wraps=camera.get_frame) as get_frame:
                         pending = asyncio.create_task(robot.get_camera_frame('arm', timeout=.03))

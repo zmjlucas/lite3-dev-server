@@ -15,6 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from lite3._compatibility import check_compatibility
 from . import _records
 from ._diagnostics import diagnose_http_error, report_arm_skip
 from ._logging import safe_log
@@ -89,7 +90,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 def _check_protocol(versions: Optional[Sequence[str]]) -> None:
     if versions is None or len(versions) != 1 or versions[0].strip(' \t') != PROTOCOL_VERSION:
-        raise DevClientError('Missing, unsupported or ambiguous Lite3 Dev protocol version')
+        raise DevClientError('Missing, unsupported or ambiguous Lite3 Dev protocol version', code='incompatible_version')
 
 
 def _parse_json_float(value: str) -> float:
@@ -188,7 +189,7 @@ class DevClient:
     def _request(self, action: str, validate: Callable[[object], _Response],
                  body: Optional[Mapping[str, object]] = None, epoch: Optional[int] = None,
                  timeout: Optional[float] = None, deadline: Optional[float] = None,
-                 *, forget_on_error: bool = True) -> _Response:
+                 *, forget_on_error: bool = True, check_version: bool = False) -> _Response:
         with self._lock:
             if epoch is None:
                 epoch = self._epoch
@@ -206,7 +207,15 @@ class DevClient:
             if deadline is not None:
                 setattr(request, '_lite3_deadline', deadline)
             with self._opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
-                _check_protocol(response.headers.get_all(PROTOCOL_HEADER))
+                if check_version:
+                    try:
+                        warning = check_compatibility(response.headers)
+                    except ValueError as error:
+                        raise DevClientError(str(error), code='incompatible_version') from error
+                    if warning:
+                        safe_log(_LOGGER, logging.WARNING, '%s', warning)
+                else:
+                    _check_protocol(response.headers.get_all(PROTOCOL_HEADER))
                 raw = response.read(self.MAX_RESPONSE + 1)
                 remaining = getattr(response, 'length', None)
                 if isinstance(remaining, int) and remaining > 0 and len(raw) <= self.MAX_RESPONSE:
@@ -221,13 +230,22 @@ class DevClient:
             message = 'Control request rejected (HTTP {})'.format(error.code)
             code = None
             try:
-                _check_protocol(error.headers.get_all(PROTOCOL_HEADER) if error.headers is not None else None)
+                if check_version:
+                    try:
+                        warning = check_compatibility(error.headers if error.headers is not None else HTTPMessage())
+                    except ValueError as version_error:
+                        raise DevClientError(str(version_error), code='incompatible_version') from version_error
+                    if warning:
+                        safe_log(_LOGGER, logging.WARNING, '%s', warning)
+                else:
+                    _check_protocol(error.headers.get_all(PROTOCOL_HEADER) if error.headers is not None else None)
                 raw = error.read(self.MAX_RESPONSE + 1)
                 envelope = _records.error_response(self._decode_response(raw))
                 message = envelope['error']
                 code = envelope.get('code') or None
             except DevClientError as protocol_error:
                 message = str(protocol_error)
+                code = protocol_error.code
             except (ValueError, OSError, HTTPException, RecursionError):
                 pass
             finally:

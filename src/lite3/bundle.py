@@ -8,6 +8,7 @@ from . import _DEPENDENCY_ARCHIVE, provenance
 
 BUNDLE_FILES = (
     'lite3/__init__.py',
+    'lite3/_compatibility.py',
     'lite3/_logging.py',
     'lite3/bundle.py',
     'lite3/protocol/__init__.py',

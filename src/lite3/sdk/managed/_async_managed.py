@@ -226,6 +226,9 @@ class AsyncManagedClient(ManagedObservations):
         self._event_loop()
         if self._closed:
             raise RuntimeError('Async managed client is closed')
+        await self._observe(lambda: None)
+        if self._closed:
+            raise RuntimeError('Async managed client is closed')
         return self
 
     async def __aexit__(self, exception_type: Optional[Type[BaseException]],

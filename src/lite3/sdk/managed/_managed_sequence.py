@@ -289,6 +289,8 @@ class _SequenceRunner:
             outcome = self._shared_failure(step, active_batch, results, error.phase, error.reason,
                                            outcome is not None or len(results) == len(actions))
         except DevClientError as error:
+            if error.code == 'incompatible_version' and execution.token is None:
+                raise
             try:
                 execution.check()
             except _Abort as interrupted:

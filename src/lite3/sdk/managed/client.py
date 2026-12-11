@@ -49,8 +49,8 @@ class ManagedClient(_SyncObservations):
         _call(self._managed.close)
 
     def __enter__(self) -> 'ManagedClient':
-        self._managed.__enter__()
         try:
+            self._managed.__enter__()
             if self._startup_hook is not None:
                 result = self._startup_hook(self)
                 if isawaitable(result):

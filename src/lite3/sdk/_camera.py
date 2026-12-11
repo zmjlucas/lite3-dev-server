@@ -61,6 +61,15 @@ def _camera_timeout(timeout: float) -> float:
     return float(timeout)
 
 
+def _camera_selection(kind: Optional[CameraKind], source_id: Optional[str]) -> None:
+    if (kind is None) == (source_id is None):
+        raise ValueError('Choose one camera kind or source ID')
+    if kind is not None and kind not in ('wide_angle', 'arm', 'depth'):
+        raise ValueError('Camera kind must be wide_angle, arm, or depth')
+    if source_id is not None and (not isinstance(source_id, str) or not 1 <= len(source_id) <= 128):
+        raise ValueError('Camera source ID must contain 1 to 128 characters')
+
+
 @dataclass(frozen=True)
 class DepthFrame:
     """Color-aligned little-endian Z16 samples and their scale in meters per unit."""
@@ -423,12 +432,7 @@ class CameraClient:
     def get_frame(self, kind: Optional[CameraKind] = None, *, source_id: Optional[str] = None,
                   timeout: float = 10.0) -> CameraFrame:
         """Read the latest frame by kind or source ID without changing the viewer."""
-        if (kind is None) == (source_id is None):
-            raise ValueError('Choose one camera kind or source ID')
-        if kind is not None and kind not in ('wide_angle', 'arm', 'depth'):
-            raise ValueError('Camera kind must be wide_angle, arm, or depth')
-        if source_id is not None and (not isinstance(source_id, str) or not 1 <= len(source_id) <= 128):
-            raise ValueError('Camera source ID must contain 1 to 128 characters')
+        _camera_selection(kind, source_id)
         timeout = _camera_timeout(timeout)
         deadline = time.monotonic() + timeout
         try:

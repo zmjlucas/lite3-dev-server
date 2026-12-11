@@ -75,6 +75,8 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._heartbeat_interval = heartbeat_interval
         self._lease_policy = lease_policy
         self._condition = threading.Condition()
+        self._version_lock = threading.Lock()
+        self._version_checked = False
         self._active: Optional[_Execution] = None
         self._holding: Optional[_Holding] = None
         self._holding_release_cancel: Optional[threading.Event] = None
@@ -82,12 +84,30 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._observations_active = 0
         self._closed = False
 
+    def _check_compatibility(self, timeout: Optional[float] = None) -> None:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        if timeout is None:
+            self._version_lock.acquire()
+        elif not self._version_lock.acquire(timeout=timeout):
+            raise DevClientError('Timed out checking server compatibility', code='transport_error')
+        try:
+            if not self._version_checked:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    raise DevClientError('Timed out checking server compatibility', code='transport_error')
+                request_timeout = None if remaining is None else min(self._request_timeout, remaining)
+                self._client._request('status', lambda _: None, timeout=request_timeout, check_version=True)
+                self._version_checked = True
+        finally:
+            self._version_lock.release()
+
     def _observe_sync(self, operation: Callable[[], _Response]) -> _Response:
         with self._condition:
             if self._closed:
                 raise RuntimeError('Managed client is closed')
             self._observations_active += 1
         try:
+            self._check_compatibility()
             return operation()
         finally:
             with self._condition:
@@ -108,6 +128,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
 
         def read() -> _Response:
             try:
+                self._check_compatibility()
                 return operation()
             finally:
                 finished()
@@ -240,6 +261,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             self._release_holding()
 
     def __enter__(self) -> 'ManagedClient':
+        self._observe_sync(lambda: None)
         with self._condition:
             if self._closed:
                 raise RuntimeError('Managed client is closed')

@@ -71,7 +71,7 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
             self.assertIn('[notice]', output.getvalue())
             self.events.append('body')
             self.assertIs(robot, client)
-        self.assertEqual(self.events, ['status', 'status', 'camera', 'body'])
+        self.assertEqual(self.events, ['status', 'status', 'status', 'camera', 'body'])
         self.assert_default_output(output.getvalue(), 'ManagedClient')
 
     def test_each_entry_runs_the_hook(self):
@@ -79,7 +79,7 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
         with redirect_stdout(output), self.client() as robot:
             with robot:
                 pass
-        self.assertEqual(self.events, ['status', 'status', 'camera', 'status', 'status', 'camera'])
+        self.assertEqual(self.events, ['status', 'status', 'status', 'camera', 'status', 'status', 'camera'])
         self.assertEqual(output.getvalue().count('[notice]'), 2)
 
     def test_none_and_custom_hooks_replace_default(self):
@@ -89,7 +89,7 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
                 output = StringIO()
                 with redirect_stdout(output), self.client(startup_hook=hook):
                     self.events.append('body')
-                self.assertEqual(self.events, ['body'] if hook is None else ['custom', 'body'])
+                self.assertEqual(self.events, ['status', 'body'] if hook is None else ['status', 'custom', 'body'])
                 self.assertNotIn('[notice]', output.getvalue())
 
     def test_builtin_can_be_passed_or_called_by_custom_hook(self):
@@ -103,14 +103,14 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output), self.client(startup_hook=lambda robot: builtin(robot)):
             pass
-        self.assertEqual(self.events, ['status', 'status', 'camera'])
+        self.assertEqual(self.events, ['status', 'status', 'status', 'camera'])
         self.assertNotIn('[notice]', output.getvalue())
 
     def test_failed_query_closes_client_before_body(self):
         for failure in ('first status', 'second status', 'camera'):
             with self.subTest(failure=failure):
                 self.events.clear()
-                self.status_failure = {'first status': 1, 'second status': 2}.get(failure)
+                self.status_failure = {'first status': 2, 'second status': 3}.get(failure)
                 self.camera_failure = failure == 'camera'
                 client = self.client()
                 with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, 'unavailable'):
@@ -144,7 +144,7 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
                 with client:
                     self.fail('body must not run')
         self.assertFalse(any(isinstance(item.message, RuntimeWarning) for item in caught))
-        self.assertEqual(self.events, [])
+        self.assertEqual(self.events, ['status'])
         with self.assertRaisesRegex(RuntimeError, 'closed'):
             client.get_status()
 
@@ -161,7 +161,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
                 self.assertIn('[notice]', output.getvalue())
                 self.events.append('body')
                 self.assertIs(robot, client)
-        self.assertEqual(self.events, ['status', 'status', 'camera', 'body'])
+        self.assertEqual(self.events, ['status', 'status', 'status', 'camera', 'body'])
         self.assert_default_output(output.getvalue(), 'AsyncManagedClient')
 
     async def test_none_and_custom_hooks_replace_default(self):
@@ -176,7 +176,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
                 with redirect_stdout(output):
                     async with self.client(startup_hook=hook):
                         self.events.append('body')
-                self.assertEqual(self.events, ['body'] if hook is None else ['custom', 'body'])
+                self.assertEqual(self.events, ['status', 'body'] if hook is None else ['status', 'custom', 'body'])
                 self.assertNotIn('[notice]', output.getvalue())
 
     async def test_builtin_can_be_passed_or_called_by_custom_hook(self):
@@ -195,14 +195,14 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
         with redirect_stdout(output):
             async with self.client(startup_hook=custom):
                 pass
-        self.assertEqual(self.events, ['status', 'status', 'camera'])
+        self.assertEqual(self.events, ['status', 'status', 'status', 'camera'])
         self.assertNotIn('[notice]', output.getvalue())
 
     async def test_failed_query_closes_client_before_body(self):
         for failure in ('first status', 'second status', 'camera'):
             with self.subTest(failure=failure):
                 self.events.clear()
-                self.status_failure = {'first status': 1, 'second status': 2}.get(failure)
+                self.status_failure = {'first status': 2, 'second status': 3}.get(failure)
                 self.camera_failure = failure == 'camera'
                 client = self.client()
                 with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, 'unavailable'):
