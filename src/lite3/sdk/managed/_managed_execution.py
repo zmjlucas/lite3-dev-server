@@ -136,24 +136,36 @@ class _Execution:
             raise _Abort('timed_out', 'Managed {} timeout elapsed'.format(self.stage))
         return remaining
 
+    def retry_budget(self, *, reconcile: bool = False) -> float:
+        if self.stage == 'cleanup':
+            return self.remaining_time()
+        self.check()
+        error = self.lease.error if self.lease is not None else None
+        if error is not None and not reconcile:
+            raise _HeartbeatFailure(error)
+        return self.remaining_time()
+
     def pause(self, interval: float) -> None:
         self.check()
         self.cancelled.wait(min(interval, max(0.0, self.deadline - self.monotonic())))
         self.check()
 
     def request(self, path: str, validate: Callable[[object], _Response],
-                 body: Optional[Mapping[str, object]] = None) -> _Response:
+                 body: Optional[Mapping[str, object]] = None, *, reconcile: bool = False) -> _Response:
         self.check()
         remaining = self.deadline - self.monotonic()
         return bounded_request(self._owner._client, path, validate, body,
-                               timeout=min(self._owner._request_timeout, max(.001, remaining)))
+                               timeout=min(self._owner._request_timeout, max(.001, remaining)),
+                               retry_budget=(lambda: self.retry_budget(reconcile=True))
+                               if reconcile else self.retry_budget)
 
     def poll_cleanup(self, path: str, validate: Callable[[object], _Response],
                      body: Optional[Mapping[str, object]] = None) -> _Response:
         """Keep observing a required stop after the caller cancels the action."""
         time.sleep(min(self._owner._poll_interval, self.remaining_time()))
         result = bounded_request(self._owner._client, path, validate, body,
-                                 timeout=min(self._owner._request_timeout, self.remaining_time()))
+                                 timeout=min(self._owner._request_timeout, self.remaining_time()),
+                                 retry_budget=self.remaining_time)
         self.remaining_time()
         return result
 
@@ -199,7 +211,7 @@ class _Execution:
                         return SequenceResult(result.phase, tuple(results), result.reason, _stopped_by_policy=True)
                 return SequenceResult('completed', tuple(results))
             self.check()
-            self._owner._check_compatibility(timeout=min(self._owner._request_timeout, self.remaining_time()))
+            self._owner._check_compatibility(timeout=self.remaining_time())
             self.check()
             state = self.request('status', _records.control_status)
             self.check()

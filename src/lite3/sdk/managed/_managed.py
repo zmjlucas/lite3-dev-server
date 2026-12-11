@@ -15,7 +15,7 @@ from typing import Callable, Literal, Optional, Sequence, Type, TypeVar
 from ._async_utils import drain
 from .._camera import CameraClient
 from .. import _records
-from .._client import DevClient, DevClientError
+from .._client import DevClient, DevClientError, _WaitDeadlineExpired
 from ._managed_camera import ManagedCamera
 from ._managed_execution import _Execution as _Execution
 from ._managed_holding import _Holding
@@ -54,7 +54,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
                  request_timeout: float = 0.5, poll_interval: Optional[float] = None,
                  heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail',
-                 preparation_timeout: float = 30., cleanup_timeout: float = 30.) -> None:
+                 preparation_timeout: float = 30., cleanup_timeout: float = 30., read_retries: int = 1) -> None:
         if (not isinstance(owner, str) or not owner.strip() or len(owner) > 80 or
                 any(ord(char) < 32 for char in owner)):
             raise ValueError('owner must be a short nonempty label')
@@ -64,10 +64,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         _number(heartbeat_interval, 'heartbeat_interval', 0.5)
         if lease_policy not in ('fail', 'wait'):
             raise ValueError('lease_policy must be fail or wait')
-        self._client = DevClient(url, timeout=request_timeout)
+        self._client = DevClient(url, timeout=request_timeout, read_retries=read_retries)
         # Serial observations can take longer than the motion heartbeat budget.
         # A separate observer cannot alter the action client's ownership state.
-        self._observer = DevClient(url, timeout=5.0)
+        self._observer = DevClient(url, timeout=5.0, read_retries=read_retries)
         self._camera = CameraClient(url)
         _number(preparation_timeout, 'preparation_timeout')
         _number(cleanup_timeout, 'cleanup_timeout')
@@ -101,7 +101,11 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 if remaining is not None and remaining <= 0:
                     raise DevClientError('Timed out checking server compatibility', code='transport_error')
                 request_timeout = None if remaining is None else min(self._request_timeout, remaining)
-                self._client._request('status', lambda _: None, timeout=request_timeout, check_version=True)
+                try:
+                    self._client._request('status', lambda _: None, timeout=request_timeout,
+                                          deadline=deadline, check_version=True)
+                except _WaitDeadlineExpired as error:
+                    raise DevClientError('Timed out checking server compatibility', code='transport_error') from error
                 self._version_checked = True
         finally:
             self._version_lock.release()
@@ -225,9 +229,14 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 return ActionResult('timed_out' if action_expired else 'completed', status=status,
                                     reason='Managed action timeout elapsed' if action_expired else None)
             time.sleep(min(self._poll_interval, remaining))
-            status = bounded_request(self._client, 'status', _records.control_status,
-                                     timeout=min(self._request_timeout,
-                                                 max(.001, cleanup_deadline - time.monotonic())))
+            try:
+                status = bounded_request(self._client, 'status', _records.control_status,
+                                         timeout=min(self._request_timeout,
+                                                     max(.001, cleanup_deadline - time.monotonic())),
+                                         deadline=cleanup_deadline)
+            except DevClientError as error:
+                if error.status is not None or error.code != 'transport_error' or time.monotonic() < cleanup_deadline:
+                    raise
 
     def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
         """Validate every step first; advance when the policy allows its result."""

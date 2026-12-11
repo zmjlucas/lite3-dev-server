@@ -427,13 +427,13 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_holding_status_failure_preserves_one_crawl_step(self):
         original = self.endpoint.open
         dispatched = False
-        failed = False
+        failed = 0
 
         def fail_holding_status(request, timeout):
             nonlocal dispatched, failed
             path = request.full_url.split('/api/', 1)[1]
-            if path == 'status' and dispatched and not failed:
-                failed = True
+            if path == 'status' and dispatched and failed < 2:
+                failed += 1
                 raise URLError('holding status response lost')
             response = original(request, timeout)
             if path in ('status', 'dog/toggle-crawl'):
@@ -449,7 +449,7 @@ class ContinuousManagedTests(unittest.TestCase):
             self.endpoint.open = fail_holding_status
             sequence = client.run_sequence([sdk.ToggleCrawl(timeout=3), sdk.DogPosture('lieDown', timeout=3)],
                                            policy=sdk.Allow(sdk.COMPLETED))
-        self.assertTrue(failed)
+        self.assertEqual(failed, 2)
         self.assertEqual(sequence.status, sdk.SequenceStatus.INDETERMINATE)
         self.assertIn('holding status response lost', sequence.reason)
         self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])

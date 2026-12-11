@@ -109,7 +109,7 @@ class ArmAngleTests(unittest.TestCase):
             nonlocal status_reads
             if request.full_url.endswith('/api/status'):
                 status_reads += 1
-                if status_reads == 4:
+                if status_reads in (4, 5):
                     raise URLError('pre-submission status lost')
             return original(request, timeout)
 

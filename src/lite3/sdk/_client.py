@@ -1,7 +1,8 @@
 """Small synchronous Lite3 Dev Server SDK (Python 3.8+, standard library only).
 
-No operation retries or acquires ownership automatically. Explicit operation waits
-can renew an existing lease. Velocity TTL is independent of that lease heartbeat.
+Control reads retry transport failures. Commands do not retry or acquire ownership
+automatically. Explicit operation waits can renew an existing lease. Velocity TTL
+is independent of that lease heartbeat.
 """
 from http.client import HTTPException, HTTPMessage, IncompleteRead
 import json
@@ -35,6 +36,7 @@ from ._validation import _validate_parameters, validate_dog_action
 
 _Response = TypeVar('_Response')
 _LOGGER = logging.getLogger('lite3.sdk.http')
+_CONTROL_READS = frozenset(('status', 'speaker/status', 'dog/action/status', 'arm/operation', 'arm/state'))
 
 
 class _WaitDeadlineExpired(TimeoutError):
@@ -123,7 +125,7 @@ class DevClient:
     MAX_RESPONSE = 65536
 
     def __init__(self, url: str, timeout: float = 2.0, *,
-                 target: Optional[TargetTransport] = None) -> None:
+                 target: Optional[TargetTransport] = None, read_retries: int = 1) -> None:
         parsed = urlsplit(url)
         if (parsed.scheme not in ('http', 'https') or not parsed.hostname or
                 parsed.username is not None or parsed.password is not None or
@@ -134,8 +136,11 @@ class DevClient:
             raise ValueError('timeout must be finite, positive and at most 10 seconds')
         if target is not None and target != 'hardware':
             raise ValueError('target must be hardware')
+        if type(read_retries) is not int or read_retries < 0:
+            raise ValueError('read_retries must be a non-negative integer')
         self.url = url.rstrip('/')
         self.timeout = float(timeout)
+        self.read_retries = read_retries
         self._target = target
         self._lease: Optional[str] = None
         self._dog_action_id: Optional[str] = None
@@ -189,10 +194,38 @@ class DevClient:
     def _request(self, action: str, validate: Callable[[object], _Response],
                  body: Optional[Mapping[str, object]] = None, epoch: Optional[int] = None,
                  timeout: Optional[float] = None, deadline: Optional[float] = None,
-                 *, forget_on_error: bool = True, check_version: bool = False) -> _Response:
+                 *, forget_on_error: bool = True, check_version: bool = False,
+                 bounded: bool = False, retry_budget: Optional[Callable[[], float]] = None) -> _Response:
         with self._lock:
             if epoch is None:
                 epoch = self._epoch
+        retries = self.read_retries if action in _CONTROL_READS else 0
+        for attempt in range(retries + 1):
+            attempt_timeout = self.timeout if timeout is None else timeout
+            if attempt and retry_budget is not None:
+                attempt_timeout = min(attempt_timeout, retry_budget())
+            attempt_deadline = deadline
+            if bounded:
+                attempt_deadline = time.monotonic() + attempt_timeout
+                if deadline is not None:
+                    attempt_deadline = min(attempt_deadline, deadline)
+            try:
+                return self._request_once(action, validate, body, attempt_timeout, attempt_deadline,
+                                          check_version=check_version, report_error=attempt == retries)
+            except _WaitDeadlineExpired:
+                if attempt == retries or (deadline is not None and time.monotonic() >= deadline):
+                    raise
+            except DevClientError as error:
+                if error.status is None and error.code == 'transport_error' and attempt < retries:
+                    continue
+                if forget_on_error:
+                    self._forget(epoch)
+                raise
+        raise AssertionError('Request retry loop ended without a result')
+
+    def _request_once(self, action: str, validate: Callable[[object], _Response],
+                      body: Optional[Mapping[str, object]], timeout: float, deadline: Optional[float], *,
+                      check_version: bool, report_error: bool) -> _Response:
         # Never hold the ownership mutex during network I/O: even an arm read
         # within its timeout can outlast the server's control lease.
         try:
@@ -204,7 +237,7 @@ class DevClient:
                 data = json.dumps(body, allow_nan=False).encode('utf-8')
                 headers['Content-Type'] = 'application/json'
             request = Request(self.url + '/api/' + action, data=data, headers=headers)
-            request_timeout = self.timeout if timeout is None else timeout
+            request_timeout = timeout
             if deadline is not None:
                 remaining_s = deadline - time.monotonic()
                 if remaining_s <= 0:
@@ -230,8 +263,6 @@ class DevClient:
             return result
         except HTTPError as error:
             safe_log(_LOGGER, logging.DEBUG, 'Control request /api/%s rejected with HTTP %s', action, error.code)
-            if forget_on_error:
-                self._forget(epoch)
             message = 'Control request rejected (HTTP {})'.format(error.code)
             code = None
             try:
@@ -258,13 +289,13 @@ class DevClient:
             raise DevClientError(message, error.code, code) from None
         except (URLError, OSError, HTTPException, ValueError, RecursionError, DevClientError) as error:
             if deadline is not None and isinstance(error, OSError) and time.monotonic() >= deadline:
-                diagnose_http_error(self.url, error)
+                if report_error:
+                    diagnose_http_error(self.url, error)
                 raise _WaitDeadlineExpired() from None
-            if forget_on_error:
-                self._forget(epoch)
             if isinstance(error, DevClientError):
                 raise
-            diagnose_http_error(self.url, error)
+            if report_error:
+                diagnose_http_error(self.url, error)
             code = 'transport_error' if isinstance(error, (URLError, OSError, HTTPException)) else None
             raise DevClientError('Control request failed: ' + str(error), code=code) from None
 
@@ -636,14 +667,41 @@ class DevClient:
                 raise DevClientTimeout(operation_id, operation)
             return min(self.timeout, seconds)
 
+        def renew(force: bool = False) -> None:
+            nonlocal lease, next_poll, next_heartbeat
+            with self._lock:
+                if epoch != self._epoch or lease != self._lease:
+                    lease = None
+            if lease is None or (not force and time.monotonic() < next_heartbeat):
+                return
+            heartbeat: LeaseRequest = {'lease': lease}
+            try:
+                result = self._request('control/heartbeat', _records.control_status,
+                                       heartbeat, epoch, timeout=remaining(), deadline=deadline)
+            except DevClientError as error:
+                if error.status != 409:
+                    raise
+                lease = None
+                next_poll = time.monotonic()
+                return
+            self._observe_status(result, epoch, lease)
+            remaining()
+            next_heartbeat = time.monotonic() + heartbeat_interval
+
+        def retry_budget() -> float:
+            renew(force=True)
+            return min(remaining(), heartbeat_interval) if lease is not None else remaining()
+
         try:
             while True:
                 remaining()
                 if time.monotonic() >= next_poll:
                     started = time.monotonic()
                     body: ArmOperationRequest = {'id': operation_id}
+                    poll_timeout = min(remaining(), heartbeat_interval) if lease is not None else remaining()
                     candidate = self._request('arm/operation', _records.arm_operation, body,
-                                              epoch, timeout=remaining(), deadline=deadline)
+                                              epoch, timeout=poll_timeout, deadline=deadline,
+                                              retry_budget=retry_budget)
                     if candidate['operation_id'] != operation_id:
                         self._forget(epoch)
                         raise DevClientError('Arm operation response identified a different operation')
@@ -661,25 +719,7 @@ class DevClient:
                         report_arm_skip(operation)
                         return operation
                     next_poll = started + poll_interval
-                with self._lock:
-                    if epoch != self._epoch or lease != self._lease:
-                        lease = None
-                if lease is not None and time.monotonic() >= next_heartbeat:
-                    heartbeat: LeaseRequest = {'lease': lease}
-                    try:
-                        result = self._request('control/heartbeat', _records.control_status,
-                                               heartbeat, epoch, timeout=remaining(), deadline=deadline)
-                    except DevClientError as error:
-                        if error.status != 409:
-                            raise
-                        # Ownership can be revoked between a poll and heartbeat.
-                        # Observe the same operation without further renewal.
-                        lease = None
-                        next_poll = time.monotonic()
-                        continue
-                    self._observe_status(result, epoch, lease)
-                    remaining()
-                    next_heartbeat = time.monotonic() + heartbeat_interval
+                renew()
                 wake = min(deadline, next_poll, next_heartbeat if lease is not None else deadline)
                 time.sleep(max(0.0, wake - time.monotonic()))
         except _WaitDeadlineExpired:

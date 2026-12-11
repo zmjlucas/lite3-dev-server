@@ -15,16 +15,17 @@ from .._records import from_wire
 
 
 class ManagedClient(_SyncObservations):
-    """Synchronous bounded actions with scoped lease renewal and cleanup."""
+    """Synchronous actions, scoped lease cleanup, and configurable control-read retries."""
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk', request_timeout: float = .5,
                  poll_interval: Optional[float] = None, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
                  preparation_timeout: float = 30., cleanup_timeout: float = 30.,
+                 read_retries: int = 1,
                  startup_hook: Optional[Callable[['ManagedClient'], object]] = default_sync_startup_hook) -> None:
         self._managed = _managed.ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                                poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,
                                                lease_policy=lease_policy, preparation_timeout=preparation_timeout,
-                                               cleanup_timeout=cleanup_timeout)
+                                               cleanup_timeout=cleanup_timeout, read_retries=read_retries)
         self._observer = self._managed
         self._startup_hook = startup_hook
 

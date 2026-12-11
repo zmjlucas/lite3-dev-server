@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from typing import Callable, Mapping, Optional, Protocol, TypeVar
 
 from .. import _records
@@ -13,10 +12,13 @@ _Response = TypeVar('_Response')
 
 
 def bounded_request(client: DevClient, path: str, validate: Callable[[object], _Response],
-                    body: Optional[Mapping[str, object]] = None, *, timeout: float) -> _Response:
+                    body: Optional[Mapping[str, object]] = None, *, timeout: float,
+                    deadline: Optional[float] = None,
+                    retry_budget: Optional[Callable[[], float]] = None) -> _Response:
     """Bound the entire HTTP read, including a response delivered in small chunks."""
     try:
-        return client._request(path, validate, body, timeout=timeout, deadline=time.monotonic() + timeout)
+        return client._request(path, validate, body, timeout=timeout, deadline=deadline,
+                               bounded=True, retry_budget=retry_budget)
     except _WaitDeadlineExpired as error:
         raise DevClientError('Control request timed out: ' + path, code='transport_error') from error
 

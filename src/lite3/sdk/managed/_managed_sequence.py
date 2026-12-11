@@ -355,7 +355,8 @@ class _SequenceRunner:
                                     if observed is None:
                                         observed = bounded_request(self._client, 'status', _records.control_status,
                                                                timeout=min(self._request_timeout, max(.001,
-                                                                   execution.deadline - execution.monotonic())))
+                                                                   execution.deadline - execution.monotonic())),
+                                                               retry_budget=execution.remaining_time)
                                     self._reconcile_shared_batch(step, active_batch, observed, results,
                                                                  batch_offset, outcome)
                                     outcome = SequenceResult(outcome.phase, tuple(results), outcome.reason)
@@ -406,7 +407,8 @@ class _SequenceRunner:
         try:
             if released is None:
                 released = bounded_request(self._client, 'status', _records.control_status,
-                                           timeout=min(self._request_timeout, execution.remaining_time()))
+                                           timeout=min(self._request_timeout, execution.remaining_time()),
+                                           retry_budget=execution.remaining_time)
                 execution.remaining_time()
             if outcome.phase == 'completed':
                 stopped = wait_for_stop(released, execution, sequence_id, sequence_ids, zeroed_at)

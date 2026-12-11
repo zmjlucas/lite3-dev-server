@@ -67,11 +67,11 @@ class AsyncManagedClient(ManagedObservations):
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
                  request_timeout: float = 0.5, poll_interval: Optional[float] = None,
                  heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail',
-                 preparation_timeout: float = 30., cleanup_timeout: float = 30.) -> None:
+                 preparation_timeout: float = 30., cleanup_timeout: float = 30., read_retries: int = 1) -> None:
         self._managed = ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                       poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,
                                       lease_policy=lease_policy, preparation_timeout=preparation_timeout,
-                                      cleanup_timeout=cleanup_timeout)
+                                      cleanup_timeout=cleanup_timeout, read_retries=read_retries)
         self._observer = self._managed._observer
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._pending: Optional['asyncio.Future[SequenceResult]'] = None

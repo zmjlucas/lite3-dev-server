@@ -358,17 +358,17 @@ class _StepRunner:
             return step.result(cast(ManagedPhase, phase), reason)
         return None
 
-    def _read(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
+    def _read(self, step: _Step, execution: _Execution, *, reconcile: bool = False) -> Optional[ActionResult]:
         if isinstance(step.action, (DogAction, DogPosture, SetAutonomous, ToggleCrawl)):
-            step.status = execution.request('status', _records.control_status)
+            step.status = execution.request('status', _records.control_status, reconcile=reconcile)
         else:
             step.operation = execution.request('arm/operation', _records.arm_operation,
-                                           {'id': step.action_id})
+                                               {'id': step.action_id}, reconcile=reconcile)
         return self._observed(step, execution)
 
     def _reconcile(self, step: _Step, execution: _Execution, error: DevClientError) -> ActionResult:
         if error.status == 409 and step.action_id is not None:
-            result = self._read(step, execution)
+            result = self._read(step, execution, reconcile=True)
             if result is not None:
                 return result
         raise _Abort('unknown', 'Lease renewal failed: {}'.format(error))

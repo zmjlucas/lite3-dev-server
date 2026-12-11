@@ -20,11 +20,12 @@ from .limits import ValueRange as _Ranged
 
 
 class DevClient:
-    """Explicit synchronous control client with dataclass inputs and results."""
+    """Explicit synchronous control client with configurable control-read retries."""
     MAX_RESPONSE = _client.DevClient.MAX_RESPONSE
 
-    def __init__(self, url: str, timeout: float = 2.0, *, target: Optional[api.TargetTransport] = None) -> None:
-        self._client = _client.DevClient(url, timeout, target=target)
+    def __init__(self, url: str, timeout: float = 2.0, *, target: Optional[api.TargetTransport] = None,
+                 read_retries: int = 1) -> None:
+        self._client = _client.DevClient(url, timeout, target=target, read_retries=read_retries)
 
     @property
     def url(self) -> str:

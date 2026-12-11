@@ -100,7 +100,7 @@ class ManagedVersionTests(unittest.TestCase):
             finally:
                 client.close()
         self.assertEqual(result.phase, 'unknown')
-        self.assertEqual(len(server.requests), 1)
+        self.assertEqual(len(server.requests), 2)
 
     def test_direct_camera_read_checks_control_protocol_first(self):
         with endpoint(sdk.__version__, '8') as server, \

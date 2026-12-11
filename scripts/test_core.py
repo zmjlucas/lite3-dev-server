@@ -10,9 +10,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 434
+TEST_COUNT = 451
 TIME_LIMIT = 5.0
-WORKERS = 5
+WORKERS = 6
 
 
 def test_cases(suite):
