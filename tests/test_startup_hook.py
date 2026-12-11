@@ -24,7 +24,6 @@ class CameraResponse(BytesIO):
 class StartupEnvironment:
     def setUp(self):
         self.events = []
-        self.results = []
         self.status_failure = None
         self.camera_failure = False
         environment = self
@@ -51,17 +50,10 @@ class StartupEnvironment:
         self.addCleanup(control.stop)
         self.addCleanup(camera.stop)
 
-    def action(self, action, timeout=30.0):
-        self.events.append((type(action).__name__, action.enabled))
-        if self.results:
-            return self.results.pop(0)
-        return sdk.ActionResult('commanded_unverified')
-
     def assert_default_output(self, output, client_name):
         self.assertIn('DogStatus(', output)
         self.assertIn('ArmStatus(', output)
         self.assertIn('CameraSourceCatalog(sources=[], selected=None)', output)
-        self.assertGreaterEqual(output.lower().count('unverified'), 2)
         self.assertIn('[notice]', output)
         self.assertIn(client_name, output)
         self.assertIn('/startup-hook/', output)
@@ -69,11 +61,7 @@ class StartupEnvironment:
 
 class SyncStartupTests(StartupEnvironment, unittest.TestCase):
     def client(self, **kwargs):
-        client = sdk.ManagedClient('http://127.0.0.1:8080', **kwargs)
-        action = patch.object(client._managed, 'run', side_effect=self.action)
-        action.start()
-        self.addCleanup(action.stop)
-        return client
+        return sdk.ManagedClient('http://127.0.0.1:8080', **kwargs)
 
     def test_default_runs_before_body_in_order(self):
         client = self.client()
@@ -83,20 +71,16 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
             self.assertIn('[notice]', output.getvalue())
             self.events.append('body')
             self.assertIs(robot, client)
-        self.assertEqual(self.events, ['status', 'status', 'camera',
-                                      ('SetAdaptiveElasticity', True), ('SetAutonomous', True), 'body'])
+        self.assertEqual(self.events, ['status', 'status', 'camera', 'body'])
         self.assert_default_output(output.getvalue(), 'ManagedClient')
 
-    def test_completed_results_pass_and_each_entry_runs_the_hook(self):
-        self.results = [sdk.ActionResult('completed') for _ in range(4)]
+    def test_each_entry_runs_the_hook(self):
         output = StringIO()
         with redirect_stdout(output), self.client() as robot:
             with robot:
                 pass
-        self.assertEqual(self.events.count(('SetAdaptiveElasticity', True)), 2)
-        self.assertEqual(self.events.count(('SetAutonomous', True)), 2)
+        self.assertEqual(self.events, ['status', 'status', 'camera', 'status', 'status', 'camera'])
         self.assertEqual(output.getvalue().count('[notice]'), 2)
-        self.assertIn('command completed', output.getvalue())
 
     def test_none_and_custom_hooks_replace_default(self):
         for hook in (None, lambda robot: self.events.append('custom')):
@@ -119,7 +103,7 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output), self.client(startup_hook=lambda robot: builtin(robot)):
             pass
-        self.assertEqual(self.events[-2:], [('SetAdaptiveElasticity', True), ('SetAutonomous', True)])
+        self.assertEqual(self.events, ['status', 'status', 'camera'])
         self.assertNotIn('[notice]', output.getvalue())
 
     def test_failed_query_closes_client_before_body(self):
@@ -132,25 +116,6 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
                 with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, 'unavailable'):
                     with client:
                         self.fail('body must not run')
-                self.assertFalse(any(isinstance(event, tuple) for event in self.events))
-                with self.assertRaisesRegex(RuntimeError, 'closed'):
-                    client.get_status()
-
-    def test_unsuccessful_action_results_stop_and_close(self):
-        failures = [sdk.ActionResult(phase, reason='failed')
-                    for phase in ('fault', 'timed_out', 'unknown', 'cancelled', 'commanded_out_of_tolerance')]
-        failures.append(sdk.ActionResult('commanded_unverified', cleanup_error='release failed'))
-        for result in failures:
-            with self.subTest(result=result):
-                self.events.clear()
-                self.results = [result]
-                client = self.client()
-                output = StringIO()
-                with redirect_stdout(output), self.assertRaises(RuntimeError):
-                    with client:
-                        self.fail('body must not run')
-                self.assertEqual(self.events[-1], ('SetAdaptiveElasticity', True))
-                self.assertNotIn('[notice]', output.getvalue())
                 with self.assertRaisesRegex(RuntimeError, 'closed'):
                     client.get_status()
 
@@ -183,28 +148,9 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'closed'):
             client.get_status()
 
-    def test_second_command_failure_reports_reason_and_closes(self):
-        self.results = [sdk.ActionResult('commanded_unverified'), sdk.ActionResult('fault', reason='mode denied')]
-        client = self.client()
-        with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, 'mode denied'):
-            with client:
-                self.fail('body must not run')
-        self.assertEqual(self.events[-2:], [('SetAdaptiveElasticity', True), ('SetAutonomous', True)])
-        with self.assertRaisesRegex(RuntimeError, 'closed'):
-            client.get_status()
-
-
 class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
     def client(self, **kwargs):
-        client = sdk.AsyncManagedClient('http://127.0.0.1:8080', **kwargs)
-
-        async def run_action(action, timeout=30.0):
-            return self.action(action, timeout)
-
-        action = patch.object(client._managed, 'run', side_effect=run_action)
-        action.start()
-        self.addCleanup(action.stop)
-        return client
+        return sdk.AsyncManagedClient('http://127.0.0.1:8080', **kwargs)
 
     async def test_default_runs_before_body_in_order(self):
         client = self.client()
@@ -215,8 +161,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
                 self.assertIn('[notice]', output.getvalue())
                 self.events.append('body')
                 self.assertIs(robot, client)
-        self.assertEqual(self.events, ['status', 'status', 'camera',
-                                      ('SetAdaptiveElasticity', True), ('SetAutonomous', True), 'body'])
+        self.assertEqual(self.events, ['status', 'status', 'camera', 'body'])
         self.assert_default_output(output.getvalue(), 'AsyncManagedClient')
 
     async def test_none_and_custom_hooks_replace_default(self):
@@ -250,7 +195,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
         with redirect_stdout(output):
             async with self.client(startup_hook=custom):
                 pass
-        self.assertEqual(self.events[-2:], [('SetAdaptiveElasticity', True), ('SetAutonomous', True)])
+        self.assertEqual(self.events, ['status', 'status', 'camera'])
         self.assertNotIn('[notice]', output.getvalue())
 
     async def test_failed_query_closes_client_before_body(self):
@@ -263,25 +208,6 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
                 with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, 'unavailable'):
                     async with client:
                         self.fail('body must not run')
-                self.assertFalse(any(isinstance(event, tuple) for event in self.events))
-                with self.assertRaisesRegex(RuntimeError, 'closed'):
-                    await client.get_status()
-
-    async def test_unsuccessful_action_results_stop_and_close(self):
-        failures = [sdk.ActionResult(phase, reason='failed')
-                    for phase in ('fault', 'timed_out', 'unknown', 'cancelled', 'commanded_out_of_tolerance')]
-        failures.append(sdk.ActionResult('commanded_unverified', cleanup_error='release failed'))
-        for result in failures:
-            with self.subTest(result=result):
-                self.events.clear()
-                self.results = [result]
-                client = self.client()
-                output = StringIO()
-                with redirect_stdout(output), self.assertRaises(RuntimeError):
-                    async with client:
-                        self.fail('body must not run')
-                self.assertEqual(self.events[-1], ('SetAdaptiveElasticity', True))
-                self.assertNotIn('[notice]', output.getvalue())
                 with self.assertRaisesRegex(RuntimeError, 'closed'):
                     await client.get_status()
 
@@ -302,16 +228,6 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
                     self.fail('body must not run')
         self.assertIsInstance(error.exception.__cause__, RuntimeError)
 
-    async def test_second_command_failure_reports_reason_and_closes(self):
-        self.results = [sdk.ActionResult('commanded_unverified'), sdk.ActionResult('fault', reason='mode denied')]
-        client = self.client()
-        with redirect_stdout(StringIO()), self.assertRaisesRegex(RuntimeError, 'mode denied'):
-            async with client:
-                self.fail('body must not run')
-        self.assertEqual(self.events[-2:], [('SetAdaptiveElasticity', True), ('SetAutonomous', True)])
-        with self.assertRaisesRegex(RuntimeError, 'closed'):
-            await client.get_status()
-
     async def test_cancelled_hook_closes_client(self):
         async def cancel(robot):
             raise asyncio.CancelledError()
@@ -325,7 +241,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
 
 
 class StartupControlIntegrationTests(unittest.TestCase):
-    def test_both_clients_send_the_default_commands_through_managed_control(self):
+    def test_both_clients_enter_with_captured_cold_start_feedback(self):
         import socket
         import time
         from types import SimpleNamespace
@@ -333,17 +249,17 @@ class StartupControlIntegrationTests(unittest.TestCase):
         from lite3.server.arm.motion import ArmMotionGateway
         from lite3.server.control.service import ControlService
         from lite3.server.dog.state import DogStateReceiver
+        from tests.dog_hardware_fixture import captured_startup
         from tests.test_adaptive_elasticity import ElasticTransport
         from tests.test_continuous_managed import ControlEndpoint
         from tests.test_control import DatagramSink
-        from tests.test_dog_state import state_packet
 
         clock = lambda: time.monotonic() * 12
         receiver = DogStateReceiver('127.0.0.1', clock=clock)
         snapshot = receiver.snapshot
 
         def fresh_feedback():
-            receiver._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+            receiver._accept_datagram(captured_startup(), ('127.0.0.1', 50000))
             return snapshot()
 
         sink = DatagramSink()
@@ -365,21 +281,27 @@ class StartupControlIntegrationTests(unittest.TestCase):
             service.start()
             try:
                 endpoint = ControlEndpoint(service)
+                entered, errors = [], []
+                output = StringIO()
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
-                        patch('lite3.sdk._camera.build_opener', return_value=camera), redirect_stdout(StringIO()):
-                    with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005, heartbeat_interval=.02):
-                        pass
+                        patch('lite3.sdk._camera.build_opener', return_value=camera), redirect_stdout(output):
+                    try:
+                        with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                                               heartbeat_interval=.02):
+                            entered.append('sync')
+                    except RuntimeError as error:
+                        errors.append(str(error))
 
                     async def enter_async():
-                        async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
-                                                          heartbeat_interval=.02):
-                            pass
+                        try:
+                            async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
+                                                              heartbeat_interval=.02):
+                                entered.append('async')
+                        except RuntimeError as error:
+                            errors.append(str(error))
 
                     asyncio.run(enter_async())
-                self.assertEqual([body['enabled'] for body in endpoint.bodies('arm/adaptive-elasticity')],
-                                 [True, True])
-                self.assertEqual([body['enabled'] for body in endpoint.bodies('dog/set-autonomous')], [True, True])
-                self.assertEqual([write['mode'] for write in transport.port.writes], [1, 1])
-                self.assertFalse(service.status()['lease_active'])
+                self.assertEqual(entered, ['sync', 'async'], errors)
+                self.assertEqual(output.getvalue().count("initialization='awaiting_first_stand'"), 2)
             finally:
                 service.close()

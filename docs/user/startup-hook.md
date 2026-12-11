@@ -1,9 +1,9 @@
 # Managed client startup hooks
 
-`AsyncManagedClient` and `ManagedClient` run a startup hook when you enter their context. The hook finishes before the context body starts. It checks the service and sends the default mode commands.
+`AsyncManagedClient` and `ManagedClient` run a startup hook when you enter their context. The hook reads and prints status before the context body starts.
 
-!!! warning "Prepare the arm"
-    The default hook sends the adaptive elasticity command. This command can change holding torque and cause the arm to move or drop. Clear the work area and prepare an independent physical stop before you enter the context. The command also clears the saved arm targets. Send all five targets again before a jog or a partial target action.
+!!! note "Mode commands"
+    The default hook only reads status. To select a mode, send an explicit [adaptive elasticity](arm.md#set-adaptive-elasticity) or [autonomous mode](dog.md#speed-and-mode) command.
 
 ## Default startup
 
@@ -12,8 +12,6 @@ The default hook performs these steps in order:
 1. Read and print the dog status.
 2. Read and print the arm status.
 3. Read and print the camera source catalog.
-4. Send `SetAdaptiveElasticity(True)` and report the result.
-5. Send `SetAutonomous(True)` and report the result.
 
 The client then prints a notice with a link to this page. The notice names the client in use. An empty camera catalog passes the startup check.
 
@@ -30,8 +28,7 @@ asyncio.run(main())
 
 Use `with ManagedClient(...)` for a synchronous program. It runs the same checks before the body starts. Creating a client without entering its context does not run the hook.
 
-!!! note "Check the mode"
-    A successful mode command usually returns `commanded_unverified`. This confirms that the service sent the command. The available feedback cannot confirm the selected physical mode. The hook prints this result and continues. Each later action still has its own preflight checks.
+Each later action still has its own preflight checks.
 
 ## Replace the hook
 
@@ -73,11 +70,11 @@ with ManagedClient("http://192.168.1.103:8080", startup_hook=startup) as robot:
 
 A synchronous client rejects a hook that returns an awaitable. Use a regular function for `ManagedClient`.
 
-A hook passes when it returns. Raise an exception to stop startup. The client closes and passes the exception to the caller. The default hook also stops on a failed query, a failed command result, or a cleanup error. Commands already sent to the robot remain in effect.
+A hook passes when it returns. Raise an exception to stop startup. The client closes and passes the exception to the caller. The default hook stops if a status or camera query fails. Commands sent by a custom hook remain in effect.
 
 ## Skip startup
 
-Pass `startup_hook=None` when your program must enter the context without the default commands. For example, this reads dog state without taking control:
+Pass `startup_hook=None` when your program must enter the context without the default status output. For example, this reads dog state without taking control:
 
 ```python
 import asyncio
@@ -98,7 +95,7 @@ The same argument works with `ManagedClient`. If you skip startup, prepare the r
 
 ## Default hook source
 
-The SDK module below contains the two default hooks and their shared reporting code. The context manager calls the notice function when it selects a default hook directly. Use the examples above to customize startup in your program.
+The SDK module below contains the two default hooks and the startup notice. The context manager calls the notice function when it selects a default hook directly. Use the examples above to customize startup in your program.
 
 ```python
 --8<-- "src/lite3/sdk/managed/_startup.py"

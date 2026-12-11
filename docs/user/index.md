@@ -94,8 +94,6 @@ This example sends five initial arm targets, moves the elbow, and reads feedback
 !!! warning "This will move the arm"
     Use target values that are safe for your arm. Make sure a physical stop works without the service.
 
-The default [startup hook](startup-hook.md) sends an adaptive elasticity command before this example sends targets. That command can also make the arm move or drop.
-
 ```python
 import asyncio
 from lite3.sdk import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg

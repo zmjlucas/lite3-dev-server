@@ -9,7 +9,7 @@
 | `DevClient` | Control the lease, requests, and operation polling directly. |
 | `lite3-control` | Read status or send supported commands from a terminal. |
 
-Start with `AsyncManagedClient` for Python actions. It handles control ownership, renewal, and cleanup. Its [startup hook](startup-hook.md) sends the default mode commands when you enter the context. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for direct lifecycle control.
+Start with `AsyncManagedClient` for Python actions. It handles control ownership, renewal, and cleanup. Its [startup hook](startup-hook.md) prints dog status, arm status, and camera sources when you enter the context. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for direct lifecycle control.
 
 ## Python imports
 

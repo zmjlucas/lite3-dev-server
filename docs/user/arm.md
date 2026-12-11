@@ -16,9 +16,6 @@ Clear the arm's work area and make sure cables can move freely. Use a physical s
 !!! warning "Arm motion"
     The service has no physical stop or hold command known to stop or hold this arm. Check that target values are safe for your arm and its surroundings.
 
-!!! warning "Managed client startup"
-    The default [startup hook](startup-hook.md) sends the adaptive elasticity command when you enter a managed client context. It can affect holding torque and clear saved joint targets. Prepare the arm before you enter the context.
-
 The first arm action after service start must give absolute targets for all five joints. A restart, reconnect, or transport error clears these saved targets. Supply all five again before a jog or partial target action.
 
 Feedback angles can differ from command targets. Find safe command values for your arm before use. A target sent to the controller can reach it after a stop command. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md) for the current limits and test status.
@@ -62,7 +59,7 @@ async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as
     print(result.phase, result.reason, result.cleanup_error)
 ```
 
-This example skips the default startup hook and sends the mode command explicitly. Use `False` to request the disabled mode. The action can run before the first five-joint target. After a mode command, send all five joint targets again before a jog or a partial target action.
+This example skips the default startup status output and sends the mode command explicitly. Use `False` to request the disabled mode. The action can run before the first five-joint target. After a mode command, send all five joint targets again before a jog or a partial target action.
 
 !!! warning "Check the arm"
     A mode change can affect holding torque and cause the arm to move or drop. `commanded_unverified` confirms that the service sent the command; it does not confirm the controller mode or physical effect. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md#adaptive-elasticity).
@@ -149,7 +146,7 @@ The example sends a one-degree target change at a speed of one degree per second
 
 ## Read arm feedback
 
-This example skips startup and reads feedback without sending the default mode commands.
+This example skips the default startup status output and reads arm feedback.
 
 ```python
 from lite3.sdk import AsyncManagedClient

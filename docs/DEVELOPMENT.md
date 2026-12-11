@@ -8,7 +8,7 @@ Install or upgrade the Python SDK from this checkout with `python -m pip install
 
 Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
-Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. The default [startup hook](user/startup-hook.md) sends an adaptive elasticity command when you enter the context; this can make the arm move or drop. Prepare the arm before you run this example:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. The default [startup hook](user/startup-hook.md) prints dog status, arm status, and camera sources before the context body starts:
 
 ```python
 import asyncio
