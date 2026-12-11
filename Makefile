@@ -5,7 +5,7 @@ BROWSER ?=
 
 help:
 	@echo "make check         Run syntax checks and offline tests"
-	@echo "make test          Run unit tests with the Python standard library"
+	@echo "make test          Run the local unit tests"
 	@echo "make browser-test  Run the Chrome playback test (set BROWSER to select a browser)"
 	@echo "make sdk-check     Build and validate the installed SDK (install .[dev] first)"
 

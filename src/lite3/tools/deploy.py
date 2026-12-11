@@ -1,6 +1,7 @@
 """Deploy the Lite3 development server over SSH."""
 import argparse
 import codecs
+import io
 import json
 import logging
 import os
@@ -12,6 +13,11 @@ import subprocess
 import sys
 import tempfile
 
+from rich.console import Console
+from rich.text import Text
+
+from lite3._logging import Lite3RichHandler, rich_console
+
 
 LOG = logging.getLogger('lite3.deploy')
 REMOTE_HELPER = Path(__file__).resolve().parent / 'remote' / 'deploy_helper.py'
@@ -21,6 +27,12 @@ SSH_WRAPPER = '''\
 import os
 import shlex
 import sys
+from rich.console import Console
+from rich.text import Text
+
+class TraceConsole(Console):
+    def on_broken_pipe(self):
+        self.quiet = True
 
 name = os.path.basename(sys.argv[0]).upper()
 binary = os.environ['LITE3_DEPLOY_' + name + '_BIN']
@@ -29,9 +41,8 @@ options = ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60',
 command = [binary] + options + sys.argv[1:]
 if os.environ.get('LITE3_DEPLOY_VERBOSE') == '1':
     message = '[command] ' + ' '.join(shlex.quote(part) for part in command)
-    if sys.stderr.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
-        message = '\\x1b[90m' + message + '\\x1b[0m'
-    print(message, file=sys.stderr, flush=True)
+    TraceConsole(stderr=True, force_terminal=False if os.environ.get('NO_COLOR') or
+                 os.environ.get('TERM') == 'dumb' else None).print(Text(message, style='dim'), soft_wrap=True)
 os.execv(binary, command)
 '''
 LAUNCHER_TRACER = '''\
@@ -40,6 +51,12 @@ import runpy
 import shlex
 import subprocess
 import sys
+from rich.console import Console
+from rich.text import Text
+
+class TraceConsole(Console):
+    def on_broken_pipe(self):
+        self.quiet = True
 
 sys.argv = sys.argv[1:]
 sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))
@@ -51,9 +68,8 @@ class TracedPopen(subprocess.Popen):
         else:
             text = ' '.join(shlex.quote(os.fsdecode(part)) for part in args)
         message = '[command] ' + text
-        if sys.stderr.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
-            message = '\\x1b[90m' + message + '\\x1b[0m'
-        print(message, file=sys.stderr, flush=True)
+        TraceConsole(stderr=True, force_terminal=False if os.environ.get('NO_COLOR') or
+                     os.environ.get('TERM') == 'dumb' else None).print(Text(message, style='dim'), soft_wrap=True)
         super().__init__(args, *popen_args, **kwargs)
 
 subprocess.Popen = TracedPopen
@@ -62,9 +78,14 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
 
 def color_text(text, color, stream):
-    if stream.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
-        return '\x1b[{}m{}\x1b[0m'.format(color, text)
-    return text
+    terminal = rich_console(stream)
+    buffer = io.StringIO()
+    console = Console(file=buffer, force_terminal=terminal.is_terminal,
+                      color_system=terminal.color_system, no_color=terminal.no_color)
+    styles = {'31': 'red', '32': 'green', '33': 'yellow', '35': 'magenta',
+              '36': 'cyan', '90': 'bright_black'}
+    console.print(Text(text, style=styles.get(color, 'default')), end='', soft_wrap=True)
+    return buffer.getvalue()
 
 
 def level_prefix(level, stream):
@@ -73,23 +94,10 @@ def level_prefix(level, stream):
     return color_text(label, colors.get(level, '0'), stream)
 
 
-class LogFormatter(logging.Formatter):
-    def __init__(self, stream):
-        super().__init__()
-        self.stream = stream
-
-    def format(self, record):
-        level = getattr(record, 'label', record.levelname.lower())
-        color = getattr(record, 'color', None)
-        if color:
-            return color_text('[{}] {}'.format(level, record.getMessage()), color, self.stream)
-        return '{} {}'.format(level_prefix(level, self.stream), record.getMessage())
-
-
 def log_command(command, verbose):
     if verbose:
         text = '[command] ' + ' '.join(shlex.quote(str(part)) for part in command)
-        print(color_text(text, '90', sys.stderr), file=sys.stderr, flush=True)
+        rich_console(sys.stderr).print(Text(text, style='dim'), soft_wrap=True)
 
 
 SUPPRESSED_LAUNCHER_LINES = (
@@ -236,7 +244,8 @@ def deploy(args):
             wrappers.mkdir()
             for name in ('ssh', 'scp'):
                 wrapper = wrappers / name
-                wrapper.write_text(SSH_WRAPPER, encoding='utf-8')
+                wrapper.write_text(SSH_WRAPPER.replace('#!/usr/bin/env python3', '#!' + sys.executable, 1),
+                                   encoding='utf-8')
                 wrapper.chmod(0o755)
             tracer = work / 'trace_launcher.py'
             tracer.write_text(LAUNCHER_TRACER, encoding='utf-8')
@@ -256,7 +265,7 @@ def deploy(args):
             else:
                 branch = args.branch if args.branch is not None else 'main'
                 source = work / 'source'
-                LOG.info('Cloning %s%s...', repository, color_text('@' + branch, '36', sys.stdout))
+                LOG.info('Cloning %s@%s...', repository, branch)
                 clone = [git, 'clone', '--quiet', '--depth', '1', '--branch', branch,
                          '--', repository, str(source)]
                 log_command(clone, args.verbose)
@@ -286,7 +295,7 @@ def deploy(args):
                      ' through ' + args.jump if args.jump else ' directly')
             LOG.info('Checking robot control before deployment...')
             idle = remote_action(args.target, ssh_route, 'idle', helper, env)
-            LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
+            LOG.info('%s', idle)
             LOG.info('Saving the previous deployment...')
             backup = json.loads(remote_action(args.target, ssh_route, 'backup', helper, env))
             if backup:
@@ -306,7 +315,7 @@ def deploy(args):
                 raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
             LOG.info('Checking robot control before restart...')
             idle = remote_action(args.target, ssh_route, 'idle', helper, env)
-            LOG.info('%s', idle, extra={'color': '32' if idle == 'Robot control is idle.' else None})
+            LOG.info('%s', idle)
             legacy = subprocess.run(['ssh'] + ssh_route + [args.target,
                                     'systemctl show --property=ActiveState --value '
                                     'lite3-camera-server.service 2>/dev/null || true'],
@@ -350,17 +359,18 @@ def deploy(args):
                 except (OSError, subprocess.TimeoutExpired):
                     pass
             if code == 0:
-                LOG.info('✔ Deployment succeeded.', extra={'color': '32'})
+                LOG.info('✔ Deployment succeeded.')
             else:
                 LOG.error('❌ Deployment failed (exit %s).', code)
             if code == 0 and running == 'unknown':
                 LOG.warning('The running dev-server commit could not be verified.')
-            LOG.info('Running dev-server commit: %s\n', running)
+            LOG.info('Running dev-server commit: %s', running)
             tunnel = ['lite3-launcher', 'view', args.target] + launcher_route + [
                 '--existing-only', '--url-only', '--local-port', '18080']
             LOG.info('If you are using a USB connection for Hotspot Wi-fi, use the following command '
-                     'to open a SSH tunnel:', extra={'label': 'notice'})
-            LOG.info('%s', ' '.join(shlex.quote(part) for part in tunnel), extra={'color': '32'})
+                     'to open a SSH tunnel:')
+            rich_console(sys.stdout).print(Text(' '.join(shlex.quote(part) for part in tunnel), style='green'),
+                                           soft_wrap=True)
             if ssh:
                 try:
                     close = [ssh, '-o', 'ControlPath=' + control_path] + ssh_route + ['-O', 'exit', args.target]
@@ -390,8 +400,7 @@ def main(argv=None):
     LOG.propagate = False
     LOG.handlers.clear()
     for stream in (sys.stdout, sys.stderr):
-        handler = logging.StreamHandler(stream)
-        handler.setFormatter(LogFormatter(stream))
+        handler = Lite3RichHandler(stream)
         if stream is sys.stdout:
             handler.addFilter(lambda record: record.levelno < logging.WARNING)
         else:

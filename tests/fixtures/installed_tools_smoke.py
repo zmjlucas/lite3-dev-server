@@ -73,14 +73,20 @@ def main():
             assert 'python3 - backup' in ssh_log.read_text()
 
             # Run the installed launcher and its complete bundle with Git unavailable.
-            from lite3.bundle import server_build_info
-            from lite3.tools.launcher import BUNDLE_ROOT
+            from lite3.bundle import read_bundle, write_deployment_manifest
+            from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
+            from lite3.tools.launcher import BUNDLE_ROOT, read_deploy_source
             git_log = root / 'git.log'
             result = subprocess.run([str(deployer), '--target', 'robot@example.test', '--direct',
                                      '--offline', '--verbose'],
                                     env=dict(env, FAIL_GIT='1', FAKE_GIT_LOG=str(git_log)), check=True,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
-            build = server_build_info(BUNDLE_ROOT).build_id
+            files, missing = read_bundle(BUNDLE_ROOT)
+            assert not missing, missing
+            dependency_archive = root / ARCHIVE_NAME
+            write_dependency_archive(dependency_archive, read_deploy_source)
+            files.append((ARCHIVE_NAME, dependency_archive.read_bytes()))
+            build = write_deployment_manifest(BUNDLE_ROOT, root / 'expected-manifest.json', files).build_id
             assert build.startswith('sha256:'), build
             assert 'Deployed build: ' + build in result.stdout, result.stdout
             assert 'Deployment succeeded.' in result.stdout, result.stdout
@@ -98,7 +104,8 @@ def main():
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
 
     # Read the installed bundle and run it with site packages hidden, as on a device.
-    from lite3.tools.launcher import BUNDLE_ROOT, SERVER_BUNDLE
+    from lite3.tools.launcher import BUNDLE_ROOT, SERVER_BUNDLE, read_deploy_source
+    from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
     from lite3.bundle import write_deployment_manifest
     from lite3.provenance import source_files
     with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-') as directory:
@@ -112,6 +119,8 @@ def main():
             shutil.copy2(str(source), str(destination))
         package_files = {'lite3/' + name for name, _ in source_files(BUNDLE_ROOT / 'lite3')}
         assert {name for name, _ in captured} == package_files, 'Deployment bundle omits package files'
+        write_dependency_archive(deployed / ARCHIVE_NAME, read_deploy_source)
+        captured.append((ARCHIVE_NAME, (deployed / ARCHIVE_NAME).read_bytes()))
         write_deployment_manifest(BUNDLE_ROOT, deployed / '_build.json', captured)
         subprocess.run([sys.executable, '-I', '-B',
                         str(Path(__file__).with_name('installed_sdk_smoke.py')),

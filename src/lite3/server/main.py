@@ -2,11 +2,13 @@
 """Lite3 development server: shared cameras and bounded robot communications."""
 import argparse
 from contextlib import ExitStack
+import logging
 import re
 import signal
 import sys
 
 from lite3.server.camera import wide_angle
+from lite3.server._logging import configure_logging
 from lite3.server.camera.controller import CaptureController
 from lite3.server.camera.sessions import LatestFrame
 from lite3.server.dog.state_capture import validate_interface
@@ -14,6 +16,7 @@ from lite3.server.http.server import DEFAULT_BIND, CameraHttpServer
 from lite3.server.runtime_info import runtime_identity
 
 STARTUP_SOURCES = ("realsense", "v4l2", "none")
+LOG = logging.getLogger('lite3.server')
 
 
 def parse_args(argv):
@@ -95,12 +98,13 @@ def development_services(options):
 
 
 def main(argv=None):
+    configure_logging()
     options = parse_args(argv)
     identity = runtime_identity(options)
     try:
         control, arm_gateway = development_services(options)
     except (OSError, ValueError) as error:
-        print("Invalid development server configuration: {}".format(error), file=sys.stderr)
+        LOG.error("Invalid development server configuration: %s", error)
         return 2
     controller = None
     stopping = False
@@ -128,7 +132,7 @@ def main(argv=None):
                                               control=control, arm_gateway=arm_gateway,
                                               runtime_info=identity)
                 except OSError as error:
-                    print("Cannot listen on {}:{}: {}".format(options.bind, options.port, error), file=sys.stderr)
+                    LOG.error("Cannot listen on %s:%s: %s", options.bind, options.port, error)
                     return 1
 
                 listener.enter_context(server)
@@ -141,7 +145,7 @@ def main(argv=None):
         finally:
             stopped = controller.shutdown() if controller else True
     if not stopped:
-        print("Camera shutdown timed out", file=sys.stderr)
+        LOG.error("Camera shutdown timed out")
         return 1
     return 0
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 import atexit
 from contextlib import contextmanager
 from contextvars import Context, ContextVar, copy_context
-import copy
 import logging
 import math
 import os
@@ -14,16 +13,11 @@ import threading
 import time
 from typing import IO, Iterator, Optional, Tuple, Union
 
+from lite3._logging import Lite3RichHandler, rich_console
+
 
 _LOGGER = logging.getLogger('lite3.sdk')
 _CLI_STDERR: ContextVar[bool] = ContextVar('lite3_cli_stderr', default=False)
-_COLORS = {
-    logging.DEBUG: '\033[90m',
-    logging.INFO: '\033[36m',
-    logging.WARNING: '\033[33m',
-    logging.ERROR: '\033[31m',
-    logging.CRITICAL: '\033[1;31m',
-}
 _RESET = '\033[0m'
 _SOLUTION = '\n\nPossible Solution:'
 
@@ -49,32 +43,13 @@ def _color_diagnostic(text: str) -> str:
             solution + _RESET + ending)
 
 
-class _Formatter(logging.Formatter):
-    def __init__(self, color: bool) -> None:
-        super().__init__('%(asctime)s %(levelname)-8s %(name)s: %(message)s', datefmt='%H:%M:%S')
-        self._color = color
-
-    def format(self, record: logging.LogRecord) -> str:
-        formatted = copy.copy(record)
-        formatted.name = formatted.name.replace('lite3.sdk', 'lite3', 1)
-        if (self._color and record.levelno == logging.WARNING and
-                record.name.endswith('lite3.sdk.diagnostics') and
-                _SOLUTION in record.getMessage()):
-            return _color_diagnostic(super().format(formatted))
-        if self._color:
-            color = _COLORS.get(record.levelno, '')
-            if color:
-                formatted.levelname = color + record.levelname + _RESET
-        return super().format(formatted)
-
-
-class _DefaultHandler(logging.Handler):
+class _DefaultHandler(Lite3RichHandler):
     """Write to stderr unless the application has configured a handler."""
 
     _lite3_default_handler = True
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(sys.stderr)
         self.color: Optional[bool] = None
         self.fallback = True
         self._thread_context = threading.local()
@@ -100,9 +75,11 @@ class _DefaultHandler(logging.Handler):
             return
         try:
             stream = getattr(self._thread_context, 'stream', sys.stderr)
-            color = _supports_color(stream) if self.color is None else self.color
-            stream.write(_Formatter(color).format(record) + '\n')
-            stream.flush()
+            self.console = rich_console(stream, self.color)
+            if record.name == 'lite3.sdk.diagnostics':
+                self.console.width = max(200, self.console.width)
+                self.console.height = 25
+            super().emit(record)
         except Exception:
             self.handleError(record)
 

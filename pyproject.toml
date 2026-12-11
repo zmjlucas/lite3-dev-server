@@ -8,7 +8,13 @@ dynamic = ["version"]
 description = "Typed Lite3 SDK and robot deployment tools"
 readme = "README.md"
 requires-python = ">=3.8"
-dependencies = ["typing-extensions>=4.1; python_version < '3.9'"]
+# The deployed dependencies must also run on the robot's Python 3.8 interpreter.
+dependencies = [
+    "rich>=13.9.4,<15",
+    "markdown-it-py>=2.2,<4",
+    "pygments>=2.13,<2.20",
+    "typing-extensions>=4.6,<4.14",
+]
 
 [project.optional-dependencies]
 tools = []

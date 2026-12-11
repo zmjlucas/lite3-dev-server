@@ -93,7 +93,8 @@ class PackageDeploymentTests(unittest.TestCase):
             def capture(command):
                 if command[0] == 'scp':
                     files = [Path(value) for value in command[1:-1] if Path(value).is_file()]
-                    copied.append((command[-1], [(path.name, path.read_text(encoding='utf-8'))
+                    copied.append((command[-1], [(path.name, path.read_bytes() if path.suffix == '.zip'
+                                                  else path.read_text(encoding='utf-8'))
                                                   for path in files]))
                 return 0
 

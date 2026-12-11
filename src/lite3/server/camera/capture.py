@@ -1,16 +1,18 @@
 """Camera capture adapters for RealSense, V4L2, and RTSP."""
 import contextlib
+import logging
 import math
-import sys
 import time
 
 from lite3.server.camera import wide_angle
 from lite3.server.camera.sources import physical_port_matches as _physical_port_matches
 
+LOG = logging.getLogger(__name__)
+
 
 def _report_capture_error(frames, message):
     if frames.fail(message):
-        print(message, file=sys.stderr, flush=True)
+        LOG.error('%s', message)
 
 
 def encode_jpeg(cv2, image, quality):
@@ -89,7 +91,7 @@ def realsense_frames(options, frames, stop):
                 "{}".format(fallback_error)
             ) from fallback_error
         depth_enabled = False
-        print("RealSense depth unavailable; using RGB only: {}".format(error), file=sys.stderr, flush=True)
+        LOG.warning("RealSense depth unavailable; using RGB only: %s", error)
     try:
         if depth_enabled:
             depth_scale = profile.get_device().first_depth_sensor().get_depth_scale()

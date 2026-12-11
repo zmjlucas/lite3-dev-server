@@ -4,6 +4,7 @@ Run separately: python3 -B tests/fixtures/deploy_output_smoke.py
 """
 import errno
 import os
+import re
 from pathlib import Path
 import select
 import subprocess
@@ -176,15 +177,16 @@ class DeployOutputTests(unittest.TestCase):
         self.assertIn('Upstream revision: 8d91c3\n', output)
         self.assertNotIn('8d91c3c708d35c9b8bf331fd5543cd8fb7f52cac', output)
         self.assertIn('Connecting to ysc@192.168.1.103 through ysc@192.168.2.1.\n', output)
-        self.assertIn('[info] Robot control is idle.', output)
+        self.assertIn('lite3.deploy: Robot control is idle.', output)
         self.assertIn('Enabled lite3-dev-server.service for every boot.', output)
         self.assertIn('[sudo] password for ysc: ', output)
         self.assertIn('Deployed build: ' + BUILD, output)
         self.assertIn('HTTP ready on port 8080:\n       environment=dist\n'
                       '       mode=hardware\n       build=' + BUILD, output)
-        self.assertIn('[info] ✔ Deployment succeeded.', output)
-        self.assertIn('Running dev-server commit: 8d91c3\n\n[notice] If you are using a USB '
-                      'connection for Hotspot Wi-fi, use the following command to open a SSH tunnel:', output)
+        self.assertIn('lite3.deploy: ✔ Deployment succeeded.', output)
+        self.assertIn('Running dev-server commit: 8d91c3', output)
+        self.assertIn('If you are using a USB connection for Hotspot Wi-fi, '
+                      'use the following command to open a SSH tunnel:', output)
         self.assertIn('lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 '
                       '--existing-only --url-only --local-port 18080', output)
         for removed in ('SSH and sudo can ask for passwords', 'Profile:',
@@ -229,13 +231,13 @@ class DeployOutputTests(unittest.TestCase):
     def test_tty_colors_highlight_requested_information(self):
         code, output = self.run_in_terminal('--verbose')
         self.assertEqual(code, 0, output)
-        for expected in ('\x1b[36m@dev\x1b[0m',
-                         '\x1b[32m[info] Robot control is idle.\x1b[0m',
+        for expected in ('\x1b[34mINFO',
                          '\x1b[32m[info] Enabled lite3-dev-server.service for every boot.\x1b[0m',
-                         '\x1b[32m[info] lite3-launcher view ',
-                         '\x1b[35m[notice]\x1b[0m',
-                         '\x1b[90m[command] '):
+                         '\x1b[2m[command] '):
             self.assertIn(expected, output)
+        plain = re.sub(r'\x1b\[[0-9;]*m', '', output)
+        self.assertIn('lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 '
+                      '--existing-only --url-only --local-port 18080', plain)
 
     def test_no_color_and_dumb_terminal_disable_ansi(self):
         for override in ({'NO_COLOR': '1'}, {'TERM': 'dumb'}):

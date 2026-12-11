@@ -4,10 +4,11 @@ from pathlib import Path
 import stat
 from typing import Iterable, List, Optional, Tuple
 
-from . import provenance
+from . import _DEPENDENCY_ARCHIVE, provenance
 
 BUNDLE_FILES = (
     'lite3/__init__.py',
+    'lite3/_logging.py',
     'lite3/bundle.py',
     'lite3/protocol/__init__.py',
     'lite3/protocol/_fields.py',
@@ -75,6 +76,7 @@ BUNDLE_FILES = (
     'lite3/sdk/records/dog.py',
     'lite3/sdk/validation.py',
     'lite3/server/__init__.py',
+    'lite3/server/_logging.py',
     'lite3/server/arm/__init__.py',
     'lite3/server/arm/gateway.py',
     'lite3/server/arm/motion.py',
@@ -103,6 +105,7 @@ BUNDLE_FILES = (
     'lite3/server/main.py',
     'lite3/server/runtime_info.py',
     'lite3/tools/__init__.py',
+    'lite3/tools/_dependencies.py',
     'lite3/tools/deploy.py',
     'lite3/tools/launcher.py',
     'lite3/tools/remote/__init__.py',
@@ -151,6 +154,12 @@ def read_bundle(directory: Path) -> Tuple[List[Tuple[str, bytes]], List[str]]:
         except OSError:
             pass
         unavailable.append(name)
+    dependencies = Path(directory) / _DEPENDENCY_ARCHIVE
+    try:
+        if dependencies.is_file():
+            files.append((_DEPENDENCY_ARCHIVE, dependencies.read_bytes()))
+    except OSError:
+        unavailable.append(_DEPENDENCY_ARCHIVE)
     return files, unavailable
 
 
@@ -158,7 +167,7 @@ def _recorded_build(directory: Path, files: List[Tuple[str, bytes]]) -> Optional
     directory = Path(directory)
     manifest = provenance.read_manifest(directory / '_build.json', files)
     if manifest is None:
-        package_files = [(name[len('lite3/'):], data) for name, data in files]
+        package_files = [(name[len('lite3/'):], data) for name, data in files if name.startswith('lite3/')]
         manifest = provenance.read_manifest(directory / 'lite3' / '_build.json', package_files)
         if manifest is not None:
             manifest = provenance.with_files(manifest, files)
@@ -180,5 +189,7 @@ def write_deployment_manifest(directory: Path, path: Path, files: List[Tuple[str
     build = _recorded_build(directory, files)
     if build is None:
         build = provenance.capture_build(directory.parent, files)
+    else:
+        build = provenance.with_files(build, files)
     provenance.write_manifest(path, build, files)
     return build

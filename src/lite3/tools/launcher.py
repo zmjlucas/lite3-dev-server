@@ -6,6 +6,7 @@ from http.client import HTTPConnection, HTTPException
 import ipaddress
 from itertools import groupby
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -23,10 +24,12 @@ from urllib.request import ProxyHandler, build_opener
 import webbrowser
 import zlib
 
+from lite3._logging import configure_application_logging
 from lite3.bundle import BUNDLE_FILES, bundle_path, write_deployment_manifest
 from lite3.protocol.common import PROTOCOL_VERSION
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
 from lite3.server.dog.state_capture import validate_interface
+from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
 
 
 BUNDLE_ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +43,7 @@ SSH_OPTIONS = ["-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
                "-o", "ServerAliveCountMax=3"]
 ROBOT_NETWORK = ipaddress.IPv4Network("192.168.1.0/24")
 ROBOT_GATEWAY = "192.168.2.1"
+LOG = logging.getLogger('lite3.launcher')
 
 
 def target(value):
@@ -161,16 +165,16 @@ def resolve_jump(args):
         if direct_link or (robot_link and
                 destination.get("gateway") == ROBOT_GATEWAY and
                 destination["interface"] == gateway["interface"]):
-            print("Route: direct to {} ({})".format(host, path), file=sys.stderr)
+            LOG.info("Route: direct to %s (%s)", host, path)
             return None
     if robot_link:
         jump = (username + separator if separator else "") + ROBOT_GATEWAY
-        print("Route: {} ({}). SSH jump host: {} on {}".format(
-            host, path, jump, gateway["interface"]), file=sys.stderr)
+        LOG.info("Route: %s (%s). SSH jump host: %s on %s",
+                 host, path, jump, gateway["interface"])
         return jump
-    print("Route: direct to {} ({}). The launcher did not find a robot gateway on a local Wi-Fi link. "
-          "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.".format(host, path),
-          file=sys.stderr)
+    LOG.warning("Route: direct to %s (%s). The launcher did not find a robot gateway on a local Wi-Fi link. "
+                "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.",
+                host, path)
     return None
 
 
@@ -365,7 +369,11 @@ def deploy(args, jump):
                 staged.chmod(0o600)
             sources.append((staged, destination))
         manifest = Path(directory) / '_build.json'
+        dependencies = Path(directory) / ARCHIVE_NAME
+        write_dependency_archive(dependencies, read_deploy_source)
+        captured.append((ARCHIVE_NAME, dependencies.read_bytes()))
         build = write_deployment_manifest(BUNDLE_ROOT, manifest, captured)
+        sources.insert(0, (dependencies, 'lite3-dev-server/'))
         # Install provenance immediately before replacing the entry point.
         sources.insert(len(sources) - 1, (manifest, 'lite3-dev-server/'))
         folders = sorted({Path(destination).relative_to('lite3-dev-server').as_posix()
@@ -482,13 +490,12 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
             if signum is not None:
                 previous_handlers[signum] = signal.signal(signum, stop_session)
         if existing_only:
-            print("Checking the existing dev server through SSH (timeout: {} seconds)...".format(wait_timeout),
-                  file=sys.stderr, flush=True)
+            LOG.info("Checking the existing dev server through SSH (timeout: %s seconds)...", wait_timeout)
             wait_for_existing_server(process, url, wait_timeout)
             print(url if url_only else "Viewer: " + url, flush=True)
-            print("Keep this terminal open. To disconnect, press Ctrl+C.", file=sys.stderr, flush=True)
+            LOG.info("Keep this terminal open. To disconnect, press Ctrl+C.")
             if open_browser and not url_only and not webbrowser.open(url):
-                print("Open the viewer: " + url, file=sys.stderr, flush=True)
+                LOG.warning("Open the viewer: %s", url)
             opened = True
         else:
             # Readiness checks use the loopback tunnel and bypass HTTP proxies.
@@ -611,6 +618,7 @@ def parser():
 
 
 def main(argv=None):
+    configure_application_logging('lite3.launcher', sys.stderr)
     cli = parser()
     args = cli.parse_args(argv)
     if args.command == "service" and args.expect_build is not None and args.service_action != "restart":
@@ -688,7 +696,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 130
     except (OSError, RuntimeError) as exc:
-        print("Launcher command failed: " + str(exc), file=sys.stderr)
+        LOG.error("Launcher command failed: %s", exc)
         return 1
 
 
