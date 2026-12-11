@@ -3,7 +3,7 @@ from typing import Optional, Tuple
 from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
-    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, ToggleCrawl, ManagedClient, ManagedPhase, SequenceResult,
+    Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, Stall, ToggleCrawl, ManagedClient, ManagedPhase, SequenceResult,
     Allow, Disallow, SequenceStatus, COMPLETED, COMMANDED_OUT_OF_TOLERANCE, CANCELLED, FAULT,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
@@ -12,6 +12,16 @@ from lite3.sdk import (
     ArmState, ArmStatus, DogStatus, Angle, get_default_tolerance, set_default_tolerance,
 )
 
+
+
+def stall_actions(robot: ManagedClient) -> SequenceResult:
+    robot.run(Stall(.01))
+    return robot.run_sequence([Stall(.01), DogAction('forward')])
+
+
+async def async_stall_actions(robot: AsyncManagedClient) -> SequenceResult:
+    await robot.run(Stall(.01))
+    return await robot.run_sequence([Stall(.01), DogAction('forward')])
 
 
 def status_phase(url: str) -> Optional[DogPhase]:

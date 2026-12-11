@@ -24,7 +24,8 @@ from ._managed_step import _Step as _Step
 from ._policy import Allow, Disallow, COMPLETED, _DEFAULT_POLICY
 from ._managed_types import (
     ActionResult as ActionResult, ArmAction as ArmAction, ArmJog as ArmJog,
-    DogAction as DogAction, DogPosture as DogPosture, StandStill as StandStill, LeasePolicy as LeasePolicy,
+    DogAction as DogAction, DogPosture as DogPosture, StandStill as StandStill, Stall as Stall,
+    LeasePolicy as LeasePolicy,
     SetHolding as SetHolding,
     ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
     SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,

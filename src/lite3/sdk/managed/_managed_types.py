@@ -55,6 +55,16 @@ class StandStill:
 
 
 @dataclass(frozen=True)
+class Stall:
+    """Wait for a duration in seconds without commanding the robot."""
+
+    duration: float
+
+    def __post_init__(self) -> None:
+        _number(self.duration, 'duration')
+
+
+@dataclass(frozen=True)
 class _EnableHolding:
     """Prepare a standing dog and retain its lease."""
 
@@ -120,7 +130,7 @@ class ArmAction:
         _validate(self)
 
 
-ManagedAction = Union[DogAction, StandStill, DogPosture, SetHolding, _EnableHolding, SetAutonomous, ToggleCrawl,
+ManagedAction = Union[DogAction, StandStill, Stall, DogPosture, SetHolding, _EnableHolding, SetAutonomous, ToggleCrawl,
                       SetAdaptiveElasticity, ArmJog, ArmAction]
 
 
@@ -172,7 +182,7 @@ def _number(value: float, name: str, maximum: Optional[float] = None) -> None:
 def _validate(action: ManagedAction) -> None:
     if isinstance(action, DogAction):
         validate_dog_action(action.name, action.speed, action.duration)
-    elif isinstance(action, StandStill):
+    elif isinstance(action, (StandStill, Stall)):
         _number(action.duration, 'duration')
     elif isinstance(action, _EnableHolding):
         pass
@@ -218,6 +228,8 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     initialized = state['arm'].get('targets_initialized') is not False
     for action in actions:
         assert not isinstance(action, SetHolding)  # Holding is handled before execution.
+        if isinstance(action, Stall):
+            continue
         if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, SetAutonomous, ToggleCrawl)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')

@@ -29,7 +29,7 @@ from ._public_types import (
     ActionResult, ArmAction, ArmJog, CameraClientError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
-    ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequencePolicy, SequenceResult, StandStill,
+    ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequencePolicy, SequenceResult, StandStill, Stall,
     SetAdaptiveElasticity, SetAutonomous, SetHolding, ToggleCrawl,
 )
 
@@ -59,7 +59,7 @@ __all__ = [
     'Environment', 'ErrorResponse', 'EulerAngles', 'LeasePolicy', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
-    'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
+    'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill', 'Stall',
     'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding', 'ToggleCrawl',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'default_async_startup_hook', 'default_sync_startup_hook',

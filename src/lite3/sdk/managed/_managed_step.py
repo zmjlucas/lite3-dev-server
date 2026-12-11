@@ -9,7 +9,7 @@ from .._client import DevClientError
 from .._completion_poll import CompletionPoll
 from ._managed_lease import _Lease
 from ._managed_types import (
-    ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase, SetHolding, StandStill,
+    ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase, SetHolding, StandStill, Stall,
     _Abort, SetAdaptiveElasticity, _EnableHolding, _HeartbeatFailure, _POSTURE_PATHS, SetAutonomous, ToggleCrawl,
     _TERMINAL, _arm_parameters, _capabilities,
 )
@@ -140,7 +140,16 @@ class _StepRunner:
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
         assert not isinstance(action, SetHolding)  # Holding is handled before execution.
-        if isinstance(action, _EnableHolding):
+        if isinstance(action, Stall):
+            step.attempted = True
+            until = execution.monotonic() + action.duration
+            while True:
+                step.check(execution)
+                remaining = until - execution.monotonic()
+                if remaining <= 0:
+                    return step.result('completed')
+                execution.pause(min(self._poll_interval, remaining))
+        elif isinstance(action, _EnableHolding):
             step.attempted = True
             self._prepare_dog(step, execution)
             return step.result('completed')

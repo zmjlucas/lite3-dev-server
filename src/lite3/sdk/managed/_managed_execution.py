@@ -11,10 +11,11 @@ from .._defaults import get_default_completion_frequency
 from .._logging import flush_diagnostics
 from ._managed_lease import _Lease
 from ._managed_sequence import _SequenceRunner
-from ._managed_step import _StepRunner
+from ._managed_step import _Step, _StepRunner
 from ._policy import _Policy
 from ._managed_types import (
-    ActionResult, ManagedAction, SequenceResult, StandStill, _Abort, _capabilities, _EnableHolding,
+    ActionResult, ManagedAction, SequenceResult, StandStill, Stall, _Abort, _capabilities, _EnableHolding,
+    _HeartbeatFailure,
 )
 from lite3.protocol.wire import ControlStatus
 
@@ -35,20 +36,23 @@ class _Execution:
         self.monotonic = monotonic
         self.policy = policy
         self.completion_frequency = get_default_completion_frequency()
-        self.completion_interval = (1.0 / self.completion_frequency if owner._completion_poll_override is None
-                                    else owner._completion_poll_override)
-        self.deadline = self.monotonic() + timeout
+        self.completion_interval: float = (1.0 / self.completion_frequency if owner._completion_poll_override is None
+                                           else owner._completion_poll_override)
+        self.deadline: float = self.monotonic() + timeout
         self.cancelled = threading.Event()
         self.token: Optional[str] = None
         self.lease: Optional['_Lease'] = None
         self.holding: Optional['_Holding'] = owner._holding
-        self.retain_lease = self.holding is not None or isinstance(actions[0], _EnableHolding)
+        self.retain_lease: bool = self.holding is not None or isinstance(actions[0], _EnableHolding)
         self._steps = _StepRunner(self)
         self._sequences = _SequenceRunner(self, self._steps)
 
     def run(self) -> SequenceResult:
         try:
             result = self._execute()
+            if len(self.actions) == 1 and isinstance(self.actions[0], Stall):
+                stall_result = result.results[-1] if result.results else ActionResult(result.phase, reason=result.reason)
+                result = replace(result, _single_result=stall_result)
             if self.holding is not None and result.phase not in ('completed', 'commanded_unverified',
                                                                   'commanded_out_of_tolerance'):
                 with self._owner._condition:
@@ -126,6 +130,27 @@ class _Execution:
         steps = self.actions
         results: List[ActionResult] = []
         try:
+            if all(isinstance(action, Stall) for action in steps):
+                if self.holding is not None:
+                    self.lease = self.holding.lease
+                for action in steps:
+                    self.check()
+                    step = _Step(action)
+                    try:
+                        result = self._steps._submit(step, self)
+                    except _Abort as error:
+                        if step.attempted:
+                            results.append(step.result(error.phase, error.reason))
+                        raise
+                    except _HeartbeatFailure as failure:
+                        reason = 'Lease renewal failed: {}'.format(failure.error)
+                        results.append(step.result('unknown', reason))
+                        return SequenceResult('unknown', tuple(results), reason)
+                    assert result is not None
+                    results.append(result)
+                    if not self.policy.allows(result.phase):
+                        return SequenceResult(result.phase, tuple(results), result.reason, _stopped_by_policy=True)
+                return SequenceResult('completed', tuple(results))
             state = self.request('status', _records.control_status)
             self.check()
             _capabilities(steps, state)

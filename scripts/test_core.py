@@ -1,4 +1,4 @@
-"""Run exactly 345 core tests within a five-second process budget."""
+"""Run exactly 356 core tests within a five-second process budget."""
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
@@ -9,10 +9,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 345
+TEST_COUNT = 356
 TIME_LIMIT = 5.0
 FIRST_WORKER = frozenset(('test_async_managed_client', 'test_arm_angles', 'test_camera_sessions',
-                          'test_camera_frames', 'test_diagnostics'))
+                          'test_camera_frames', 'test_diagnostics', 'test_stall'))
 FIRST_WORKER_CASES = frozenset((
     'test_continuous_managed.ContinuousManagedTests.test_holding_keeps_one_lease_across_actions_until_disabled',
 ))
