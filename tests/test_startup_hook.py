@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from email.message import Message
 from io import BytesIO, StringIO
 import json
+import logging
 import unittest
 import warnings
 from unittest.mock import patch
@@ -26,6 +27,13 @@ class StartupEnvironment:
         self.events = []
         self.status_failure = None
         self.camera_failure = False
+        self.notices = StringIO()
+        notice_logger = logging.getLogger('lite3.sdk.startup')
+        for name, value in (('handlers', [logging.StreamHandler(self.notices)]),
+                            ('level', logging.INFO), ('propagate', False)):
+            setting = patch.object(notice_logger, name, value)
+            setting.start()
+            self.addCleanup(setting.stop)
         environment = self
 
         class Endpoint(ManagedEndpoint):
@@ -50,13 +58,18 @@ class StartupEnvironment:
         self.addCleanup(control.stop)
         self.addCleanup(camera.stop)
 
+    def notice_text(self):
+        self.assertTrue(sdk.flush_logging(timeout=1))
+        return self.notices.getvalue()
+
     def assert_default_output(self, output, client_name):
         self.assertIn('DogStatus(', output)
         self.assertIn('ArmStatus(', output)
         self.assertIn('CameraSourceCatalog(sources=[], selected=None)', output)
-        self.assertIn('[notice]', output)
-        self.assertIn(client_name, output)
-        self.assertIn('/startup-hook/', output)
+        notice = self.notice_text()
+        self.assertIn('default startup hook', notice)
+        self.assertIn(client_name, notice)
+        self.assertIn('/startup-hook/', notice)
 
 
 class SyncStartupTests(StartupEnvironment, unittest.TestCase):
@@ -68,7 +81,7 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
         self.assertEqual(self.events, [])
         output = StringIO()
         with redirect_stdout(output), client as robot:
-            self.assertIn('[notice]', output.getvalue())
+            self.assertIn('default startup hook', self.notice_text())
             self.events.append('body')
             self.assertIs(robot, client)
         self.assertEqual(self.events, ['status', 'status', 'status', 'camera', 'body'])
@@ -80,7 +93,7 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
             with robot:
                 pass
         self.assertEqual(self.events, ['status', 'status', 'status', 'camera', 'status', 'status', 'camera'])
-        self.assertEqual(output.getvalue().count('[notice]'), 2)
+        self.assertEqual(self.notice_text().count('default startup hook'), 2)
 
     def test_none_and_custom_hooks_replace_default(self):
         for hook in (None, lambda robot: self.events.append('custom')):
@@ -90,21 +103,23 @@ class SyncStartupTests(StartupEnvironment, unittest.TestCase):
                 with redirect_stdout(output), self.client(startup_hook=hook):
                     self.events.append('body')
                 self.assertEqual(self.events, ['status', 'body'] if hook is None else ['status', 'custom', 'body'])
-                self.assertNotIn('[notice]', output.getvalue())
+                self.assertNotIn('default startup hook', self.notice_text())
 
     def test_builtin_can_be_passed_or_called_by_custom_hook(self):
         builtin = sdk.default_sync_startup_hook
         output = StringIO()
         with redirect_stdout(output), self.client(startup_hook=builtin):
             pass
-        self.assertIn('[notice]', output.getvalue())
+        self.assertIn('default startup hook', self.notice_text())
+        self.notices.seek(0)
+        self.notices.truncate()
 
         self.events.clear()
         output = StringIO()
         with redirect_stdout(output), self.client(startup_hook=lambda robot: builtin(robot)):
             pass
         self.assertEqual(self.events, ['status', 'status', 'status', 'camera'])
-        self.assertNotIn('[notice]', output.getvalue())
+        self.assertNotIn('default startup hook', self.notice_text())
 
     def test_failed_query_closes_client_before_body(self):
         for failure in ('first status', 'second status', 'camera'):
@@ -158,7 +173,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
         output = StringIO()
         with redirect_stdout(output):
             async with client as robot:
-                self.assertIn('[notice]', output.getvalue())
+                self.assertIn('default startup hook', self.notice_text())
                 self.events.append('body')
                 self.assertIs(robot, client)
         self.assertEqual(self.events, ['status', 'status', 'status', 'camera', 'body'])
@@ -177,7 +192,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
                     async with self.client(startup_hook=hook):
                         self.events.append('body')
                 self.assertEqual(self.events, ['status', 'body'] if hook is None else ['status', 'custom', 'body'])
-                self.assertNotIn('[notice]', output.getvalue())
+                self.assertNotIn('default startup hook', self.notice_text())
 
     async def test_builtin_can_be_passed_or_called_by_custom_hook(self):
         builtin = sdk.default_async_startup_hook
@@ -185,7 +200,9 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
         with redirect_stdout(output):
             async with self.client(startup_hook=builtin):
                 pass
-        self.assertIn('[notice]', output.getvalue())
+        self.assertIn('default startup hook', self.notice_text())
+        self.notices.seek(0)
+        self.notices.truncate()
 
         async def custom(robot):
             await builtin(robot)
@@ -196,7 +213,7 @@ class AsyncStartupTests(StartupEnvironment, unittest.IsolatedAsyncioTestCase):
             async with self.client(startup_hook=custom):
                 pass
         self.assertEqual(self.events, ['status', 'status', 'status', 'camera'])
-        self.assertNotIn('[notice]', output.getvalue())
+        self.assertNotIn('default startup hook', self.notice_text())
 
     async def test_failed_query_closes_client_before_body(self):
         for failure in ('first status', 'second status', 'camera'):

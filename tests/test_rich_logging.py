@@ -15,6 +15,21 @@ from rich.text import Text
 
 
 class RichLoggingTests(unittest.TestCase):
+    def test_startup_notice_uses_sdk_logging(self):
+        from lite3.sdk import flush_logging
+        from lite3.sdk.managed._startup import _print_default_notice
+
+        output, messages = io.StringIO(), io.StringIO()
+        logger = logging.getLogger('lite3.sdk.startup')
+        with patch.object(logger, 'handlers', [logging.StreamHandler(messages)]), \
+                patch.object(logger, 'level', logging.INFO), patch.object(logger, 'propagate', False), \
+                redirect_stdout(output):
+            _print_default_notice('ManagedClient')
+            self.assertTrue(flush_logging(timeout=1))
+        self.assertEqual(output.getvalue(), '')
+        self.assertIn('default startup hook', messages.getvalue())
+        self.assertIn('ManagedClient', messages.getvalue())
+
     def test_message_colors_keep_records_plain_for_other_handlers(self):
         from lite3._logging import Lite3RichHandler
 
