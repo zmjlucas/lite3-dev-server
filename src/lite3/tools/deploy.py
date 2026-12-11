@@ -1,9 +1,6 @@
 """Deploy the Lite3 development server over SSH."""
 import argparse
-import codecs
-import io
 import json
-import logging
 import os
 from pathlib import Path
 import re
@@ -13,210 +10,88 @@ import subprocess
 import sys
 import tempfile
 
-from rich.console import Console
 from rich.text import Text
 
-from lite3._logging import Lite3RichHandler, rich_console
+from lite3._logging import rich_console
+from lite3.tools._deploy_output import (LOG, configure_deploy_logging, log_command,
+                                        run_with_logged_stderr, stream_launcher)
 
 
-LOG = logging.getLogger('lite3.deploy')
 REMOTE_HELPER = Path(__file__).resolve().parent / 'remote' / 'deploy_helper.py'
 DEFAULT_REPOSITORY = 'https://github.com/zmjlucas/lite3-dev-server.git'
-SSH_WRAPPER = '''\
-#!/usr/bin/env python3
+TRACE_SETUP = r'''
+import logging
 import os
-import shlex
 import sys
 from rich.console import Console
-from rich.text import Text
+from rich.logging import RichHandler
+from rich.table import Table
+
+def quote_arg(part):
+    value = os.fsdecode(part)
+    if '\n' in value or '\r' in value or '\t' in value:
+        escaped = value.replace('\\', '\\\\').replace("'", "\\'")
+        escaped = escaped.replace('\n', '\\n').replace('\r', '\\r').replace('\t', '\\t')
+        return "$'" + escaped + "'"
+    return shlex.quote(value)
 
 class TraceConsole(Console):
     def on_broken_pipe(self):
         self.quiet = True
 
+class TraceHandler(RichHandler):
+    def render(self, *, record, traceback, message_renderable):
+        result = super().render(record=record, traceback=traceback, message_renderable=message_renderable)
+        if isinstance(result, Table):
+            result.expand = False
+        return result
+
+console = TraceConsole(stderr=True, force_jupyter=False, width=1000000, height=25,
+                       force_terminal=False if os.environ.get('NO_COLOR') or
+                       os.environ.get('TERM') == 'dumb' else None)
+handler = TraceHandler(console=console, show_path=False, omit_repeated_times=False, log_time_format='%H:%M:%S')
+handler.setFormatter(logging.Formatter('%(name)s: %(message)s'))
+trace_log = logging.getLogger('lite3.deploy.command')
+trace_log.setLevel(logging.DEBUG)
+trace_log.propagate = False
+trace_log.handlers = [handler]
+'''
+SSH_WRAPPER = '''\
+#!/usr/bin/env python3
+import shlex
+''' + TRACE_SETUP + '''\
 name = os.path.basename(sys.argv[0]).upper()
 binary = os.environ['LITE3_DEPLOY_' + name + '_BIN']
 options = ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60',
            '-o', 'ControlPath=' + os.environ['LITE3_DEPLOY_CONTROL_PATH']]
 command = [binary] + options + sys.argv[1:]
 if os.environ.get('LITE3_DEPLOY_VERBOSE') == '1':
-    message = '[command] ' + ' '.join(shlex.quote(part) for part in command)
-    TraceConsole(stderr=True, force_terminal=False if os.environ.get('NO_COLOR') or
-                 os.environ.get('TERM') == 'dumb' else None).print(Text(message, style='dim'), soft_wrap=True)
+    trace_log.debug('[command] %s', ' '.join(quote_arg(part) for part in command))
 os.execv(binary, command)
 '''
 LAUNCHER_TRACER = '''\
-import os
 import runpy
 import shlex
 import subprocess
-import sys
-from rich.console import Console
-from rich.text import Text
-
-class TraceConsole(Console):
-    def on_broken_pipe(self):
-        self.quiet = True
-
+''' + TRACE_SETUP + '''\
 sys.argv = sys.argv[1:]
 sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))
 
 class TracedPopen(subprocess.Popen):
     def __init__(self, args, *popen_args, **kwargs):
         if isinstance(args, (str, bytes, os.PathLike)):
-            text = os.fsdecode(args)
+            text = quote_arg(args)
         else:
-            text = ' '.join(shlex.quote(os.fsdecode(part)) for part in args)
-        message = '[command] ' + text
-        TraceConsole(stderr=True, force_terminal=False if os.environ.get('NO_COLOR') or
-                     os.environ.get('TERM') == 'dumb' else None).print(Text(message, style='dim'), soft_wrap=True)
+            text = ' '.join(quote_arg(part) for part in args)
+        trace_log.debug('[command] %s', text)
         super().__init__(args, *popen_args, **kwargs)
 
 subprocess.Popen = TracedPopen
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
-
-
-def color_text(text, color, stream):
-    terminal = rich_console(stream)
-    buffer = io.StringIO()
-    console = Console(file=buffer, force_terminal=terminal.is_terminal,
-                      color_system=terminal.color_system, no_color=terminal.no_color)
-    styles = {'31': 'red', '32': 'green', '33': 'yellow', '35': 'magenta',
-              '36': 'cyan', '90': 'bright_black'}
-    console.print(Text(text, style=styles.get(color, 'default')), end='', soft_wrap=True)
-    return buffer.getvalue()
-
-
-def level_prefix(level, stream):
-    label = '[{}]'.format(level)
-    colors = {'info': '36', 'notice': '35', 'warning': '33', 'error': '31'}
-    return color_text(label, colors.get(level, '0'), stream)
-
-
-def log_command(command, verbose):
-    if verbose:
-        text = '[command] ' + ' '.join(shlex.quote(str(part)) for part in command)
-        rich_console(sys.stderr).print(Text(text, style='dim'), soft_wrap=True)
-
-
-SUPPRESSED_LAUNCHER_LINES = (
-    "Use the same launcher with 'service status <SSH-target>' to inspect the service.",
-    "Run 'service restart <SSH-target>' to apply the deployment now. Use the deployed --remote-port.",
-    'The launcher reports conflicting processes for you to resolve.',
-    "Run 'service logs <SSH-target>' to view recent logs.",
-    'Service management uses sudo to inspect all listener owners and the journal.',
-)
-ENABLED_LINE = 'Enabled lite3-dev-server.service for every boot.'
-RESTART_PREFIX = 'Restarted lite3-dev-server.service (PID '
-
-
-def wait_for_launcher_line(text):
-    """Buffer only lines needing formatting; let interactive prompts through."""
-    return (any(line.startswith(text) for line in SUPPRESSED_LAUNCHER_LINES + (ENABLED_LINE,))
-            or RESTART_PREFIX.startswith(text) or text.startswith(RESTART_PREFIX))
-
-
-def format_launcher_line(line, stream):
-    if line in SUPPRESSED_LAUNCHER_LINES:
-        return None
-    if line == ENABLED_LINE:
-        return color_text('[info] ' + line, '32', stream)
-    restart = re.fullmatch(
-        r'(Restarted lite3-dev-server\.service \(PID \d+\)\. HTTP ready on port \d+:) '
-        r'environment=([^,]+), mode=([^,]+), build=(\S+)', line)
-    if restart:
-        header, environment, mode, build = restart.groups()
-        return '{} {}\n       environment={}\n       mode={}\n       build={}'.format(
-            level_prefix('info', stream), header, environment, mode, build)
-    return level_prefix('info', stream) + ' ' + line
-
-
-def write_launcher_output(text, previous=''):
-    """Keep line feeds at the left margin when SSH puts the terminal in raw mode."""
-    if text == '\n' and previous == '\r' and os.name == 'nt' and hasattr(sys.stdout, 'buffer'):
-        # The text stream would add a second carriage return on Windows.
-        sys.stdout.flush()
-        encoder = codecs.getincrementalencoder(sys.stdout.encoding or 'utf-8')(sys.stdout.errors or 'strict')
-        encoder.encode('')  # The text stream already wrote any byte order mark.
-        sys.stdout.buffer.write(encoder.encode('\n'))
-        return
-    if '\n' in text and os.name == 'posix' and sys.stdout.isatty():
-        import termios
-        flags = termios.tcgetattr(sys.stdout.fileno())[1]
-        if not (flags & termios.OPOST and flags & termios.ONLCR):
-            text = text.replace('\n', '\r\n')
-            if previous == '\r' and text.startswith('\r\n'):
-                text = text[1:]
-    sys.stdout.write(text)
-
-
-def stream_launcher(command, env, verbose=False):
-    """Show child output immediately and capture the deployed build identifier."""
-    if verbose:
-        command = command[:2] + [env['LITE3_DEPLOY_TRACER']] + command[2:]
-        env = dict(env, LITE3_DEPLOY_VERBOSE='0')
-    log_command(command, verbose)
-    process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE)
-    decoder = codecs.getincrementaldecoder('utf-8')('replace')
-    pending = ''
-    emitted = False
-    build = None
-    try:
-        while True:
-            chunk = os.read(process.stdout.fileno(), 4096)
-            parts = decoder.decode(chunk, final=not chunk).split('\n')
-            for index, part in enumerate(parts):
-                pending += part
-                if emitted:
-                    sys.stdout.write(part)
-                if index < len(parts) - 1:
-                    line = pending.rstrip('\r')
-                    if emitted:
-                        write_launcher_output('\n', pending[-1:])
-                    else:
-                        formatted = format_launcher_line(line, sys.stdout) if line else ''
-                        if formatted is not None:
-                            write_launcher_output(formatted + '\n')
-                    match = re.fullmatch(r'Deployed build: (sha256:[0-9a-f]{64})', line)
-                    if match:
-                        build = match.group(1)
-                    pending = ''
-                    emitted = False
-                elif pending and not emitted and not wait_for_launcher_line(pending.rstrip('\r')):
-                    sys.stdout.write(level_prefix('info', sys.stdout) + ' ' + pending)
-                    emitted = True
-            sys.stdout.flush()
-            if not chunk:
-                break
-        if pending:
-            if emitted:
-                write_launcher_output('\n', pending[-1:])
-            else:
-                formatted = format_launcher_line(pending.rstrip('\r'), sys.stdout)
-                if formatted is not None:
-                    write_launcher_output(formatted + '\n')
-            sys.stdout.flush()
-        returncode = process.wait()
-    except BaseException:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        raise
-    finally:
-        process.stdout.close()
-    if returncode:
-        raise subprocess.CalledProcessError(returncode, command)
-    return build
-
-
 def remote_action(target, route, action, helper, env):
-    result = subprocess.run(['ssh'] + route + [target, 'python3 - ' + action], input=helper,
-                            stdout=subprocess.PIPE, text=True, env=env, check=True)
+    result = run_with_logged_stderr(['ssh'] + route + [target, 'python3 - ' + action], input=helper,
+                                    stdout=subprocess.PIPE, text=True, env=env, check=True)
     return result.stdout.strip()
 
 
@@ -270,14 +145,15 @@ def deploy(args):
                          '--', repository, str(source)]
                 log_command(clone, args.verbose)
                 try:
-                    subprocess.run(clone, env=env, check=True)
+                    run_with_logged_stderr(clone, env=env, check=True)
                 except subprocess.CalledProcessError:
                     LOG.warning('If the repository is unreachable, add --offline to deploy '
                                 'the installed package.')
                     raise
                 rev_parse = [git, '-C', str(source), 'rev-parse', 'HEAD']
                 log_command(rev_parse, args.verbose)
-                revision = subprocess.check_output(rev_parse, text=True, env=env).strip()
+                revision = run_with_logged_stderr(rev_parse, stdout=subprocess.PIPE,
+                                                  text=True, env=env, check=True).stdout.strip()
                 LOG.info('Upstream revision: %s', revision[:6])
                 source_path = str(source / 'src')
                 launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
@@ -295,7 +171,7 @@ def deploy(args):
                      ' through ' + args.jump if args.jump else ' directly')
             LOG.info('Checking robot control before deployment...')
             idle = remote_action(args.target, ssh_route, 'idle', helper, env)
-            LOG.info('%s', idle)
+            LOG.info('%s', idle, extra={'rich_style': 'green' if idle == 'Robot control is idle.' else None})
             LOG.info('Saving the previous deployment...')
             backup = json.loads(remote_action(args.target, ssh_route, 'backup', helper, env))
             if backup:
@@ -315,16 +191,15 @@ def deploy(args):
                 raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
             LOG.info('Checking robot control before restart...')
             idle = remote_action(args.target, ssh_route, 'idle', helper, env)
-            LOG.info('%s', idle)
-            legacy = subprocess.run(['ssh'] + ssh_route + [args.target,
-                                    'systemctl show --property=ActiveState --value '
-                                    'lite3-camera-server.service 2>/dev/null || true'],
-                                    stdout=subprocess.PIPE, text=True, env=env, check=True).stdout.strip()
+            LOG.info('%s', idle, extra={'rich_style': 'green' if idle == 'Robot control is idle.' else None})
+            legacy = run_with_logged_stderr(['ssh'] + ssh_route + [args.target,
+                                            'systemctl show --property=ActiveState --value '
+                                            'lite3-camera-server.service 2>/dev/null || true'],
+                                            stdout=subprocess.PIPE, text=True, env=env, check=True).stdout.strip()
             if legacy in ('active', 'activating', 'deactivating', 'reloading'):
                 LOG.warning('Stopping the legacy camera service before starting the dev-server.')
-                subprocess.run(['ssh', '-tt'] + ssh_route + [args.target,
-                               'sudo -v && sudo -n systemctl stop lite3-camera-server.service'],
-                               env=env, check=True)
+                stream_launcher(['ssh', '-tt'] + ssh_route + [args.target,
+                                'sudo -v && sudo -n systemctl stop lite3-camera-server.service'], env)
             elif legacy not in ('inactive', 'failed'):
                 raise RuntimeError('Cannot determine the legacy camera service state: ' + legacy)
             LOG.info('Restarting the service and checking build %s...', build)
@@ -359,7 +234,7 @@ def deploy(args):
                 except (OSError, subprocess.TimeoutExpired):
                     pass
             if code == 0:
-                LOG.info('✔ Deployment succeeded.')
+                LOG.info('✔ Deployment succeeded.', extra={'rich_style': 'green'})
             else:
                 LOG.error('❌ Deployment failed (exit %s).', code)
             if code == 0 and running == 'unknown':
@@ -396,16 +271,7 @@ def main(argv=None):
     parser.add_argument('--verbose', action='store_true', help='show executed commands')
     args = parser.parse_args(argv)
 
-    LOG.setLevel(logging.INFO)
-    LOG.propagate = False
-    LOG.handlers.clear()
-    for stream in (sys.stdout, sys.stderr):
-        handler = Lite3RichHandler(stream)
-        if stream is sys.stdout:
-            handler.addFilter(lambda record: record.levelno < logging.WARNING)
-        else:
-            handler.setLevel(logging.WARNING)
-        LOG.addHandler(handler)
+    configure_deploy_logging()
     return deploy(args)
 
 

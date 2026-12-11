@@ -48,7 +48,7 @@ lite3-deploy --offline --direct
 
 This option does not need Git or an internet connection. It still needs SSH and SCP access to the robot. If you also supply `--branch`, the command ignores that option and deploys the installed package.
 
-Add `--verbose` to display executed local Git, launcher, SSH and SCP commands on standard error with a `[command]` prefix. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
+Add `--verbose` to display executed local Git, launcher, SSH and SCP commands as log records on standard error. Each command has a `[command]` marker. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
 To deploy code from a checkout, install the package from that checkout first. The launcher uploads files from the installed package:
 

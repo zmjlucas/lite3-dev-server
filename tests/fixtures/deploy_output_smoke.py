@@ -14,6 +14,9 @@ import textwrap
 import time
 import unittest
 
+from rich.console import Console
+from rich.text import Text
+
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'src' / 'lite3' / 'tools' / 'deploy.py'
 BUILD = 'sha256:' + 'a' * 64
@@ -38,6 +41,9 @@ class DeployOutputTests(unittest.TestCase):
             if sys.argv[1] == 'deploy':
                 subprocess.run(['ssh', 'robot', 'example-remote'], check=True)
                 subprocess.run(['scp', 'local file', 'robot:destination'], check=True)
+                if os.environ.get('FAIL_INSTALL'):
+                    print('Dev server boot service installation failed: access denied.', flush=True)
+                    sys.exit(1)
                 print('Installing the dev server boot service requires sudo on the perception host.', flush=True)
                 sys.stdout.write('[sudo] pass')
                 sys.stdout.flush()
@@ -62,6 +68,11 @@ class DeployOutputTests(unittest.TestCase):
                 if os.environ.get('FAIL_RESTART'):
                     print('Listener conflict: port 8080 is occupied.', flush=True)
                     print('Restart refused: listener conflict', file=sys.stderr, flush=True)
+                    # SSH uses a remote PTY, so its stdout contains remote stderr.
+                    sys.stdout.write('Service restart fa')
+                    sys.stdout.flush()
+                    time.sleep(0.05)
+                    print('iled: listener conflict', flush=True)
                     sys.exit(7)
                 print('Restarted lite3-dev-server.service (PID 5179). HTTP ready on port 8080: '
                       'environment=dist, mode=hardware, build=' + build, flush=True)
@@ -72,6 +83,9 @@ class DeployOutputTests(unittest.TestCase):
             import shutil
             import sys
             if sys.argv[1] == 'clone':
+                if os.environ.get('FAIL_CLONE'):
+                    print('fatal: unable to access repository', file=sys.stderr, flush=True)
+                    sys.exit(1)
                 source = Path(sys.argv[-1]) / 'src'
                 if os.environ.get('FAKE_REAL_SOURCE'):
                     shutil.copytree(os.environ['FAKE_REAL_SOURCE'], str(source))
@@ -95,6 +109,9 @@ class DeployOutputTests(unittest.TestCase):
                 sys.exit(0)
             command = sys.argv[-1]
             if command == 'python3 - idle':
+                if os.environ.get('ACTIVE_CONTROL'):
+                    print('Deployment stopped: robot control is active or not disarmed.', file=sys.stderr)
+                    sys.exit(1)
                 print('Robot control is idle.')
             elif command == 'python3 - backup':
                 print(json.dumps({'path': '/home/ysc/backup.tar.gz', 'size': 137100}))
@@ -181,8 +198,8 @@ class DeployOutputTests(unittest.TestCase):
         self.assertIn('Enabled lite3-dev-server.service for every boot.', output)
         self.assertIn('[sudo] password for ysc: ', output)
         self.assertIn('Deployed build: ' + BUILD, output)
-        self.assertIn('HTTP ready on port 8080:\n       environment=dist\n'
-                      '       mode=hardware\n       build=' + BUILD, output)
+        for field in ('HTTP ready on port 8080:', 'environment=dist', 'mode=hardware', 'build=' + BUILD):
+            self.assertIn(field, output)
         self.assertIn('lite3.deploy: ✔ Deployment succeeded.', output)
         self.assertIn('Running dev-server commit: 8d91c3', output)
         self.assertIn('If you are using a USB connection for Hotspot Wi-fi, '
@@ -218,8 +235,12 @@ class DeployOutputTests(unittest.TestCase):
         self.assertIn('rev-parse --show-toplevel', result.stderr)
         self.assertIn('rev-parse --verify HEAD', result.stderr)
         self.assertIn('status --porcelain --untracked-files=normal', result.stderr)
+        for line in result.stderr.splitlines():
+            self.assertRegex(line, r'^\d\d:\d\d:\d\d DEBUG\s+lite3\.deploy\.command: \[command\] ')
+        self.assertIn(r'\n', result.stderr)
         self.assertIn('Deployed build: sha256:', result.stdout)
-        self.assertIn('HTTP ready on port 8080:\n       environment=dist\n', result.stdout)
+        self.assertIn('HTTP ready on port 8080:', result.stdout)
+        self.assertIn('environment=dist', result.stdout)
         self.assertIn('Deployment succeeded.', result.stdout)
 
     def test_verbose_includes_legacy_service_stop_when_needed(self):
@@ -231,11 +252,21 @@ class DeployOutputTests(unittest.TestCase):
     def test_tty_colors_highlight_requested_information(self):
         code, output = self.run_in_terminal('--verbose')
         self.assertEqual(code, 0, output)
-        for expected in ('\x1b[34mINFO',
-                         '\x1b[32m[info] Enabled lite3-dev-server.service for every boot.\x1b[0m',
-                         '\x1b[2m[command] '):
-            self.assertIn(expected, output)
+        self.assertIn('\x1b[34mINFO', output)
+        rendered = Text.from_ansi(output)
+        for message in ('Robot control is idle.', 'Enabled lite3-dev-server.service for every boot.',
+                        '✔ Deployment succeeded.'):
+            with self.subTest(message=message):
+                position = rendered.plain.find(message)
+                self.assertGreaterEqual(position, 0)
+                color = rendered.get_style_at_offset(Console(), position).color
+                self.assertIsNotNone(color)
+                self.assertIn(color.number, (2, 10))
         plain = re.sub(r'\x1b\[[0-9;]*m', '', output)
+        self.assertNotIn('[info]', plain)
+        for line in plain.splitlines():
+            if '[command]' in line:
+                self.assertRegex(line, r'^\d\d:\d\d:\d\d DEBUG\s+lite3\.deploy\.command: \[command\] ')
         self.assertIn('lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 '
                       '--existing-only --url-only --local-port 18080', plain)
 
@@ -249,10 +280,21 @@ class DeployOutputTests(unittest.TestCase):
     def test_restart_failure_keeps_real_conflict_details(self):
         result = self.run_deploy(env=dict(self.env, FAIL_RESTART='1'))
         self.assertEqual(result.returncode, 7)
-        self.assertIn('Listener conflict: port 8080 is occupied.', result.stdout)
+        self.assertRegex(result.stderr, r'WARNING\s+lite3\.deploy: Listener conflict: port 8080 is occupied\.')
         self.assertIn('Restart refused: listener conflict', result.stderr)
+        self.assertRegex(result.stderr, r'ERROR\s+lite3\.deploy: Restart refused: listener conflict')
+        self.assertRegex(result.stderr, r'ERROR\s+lite3\.deploy: Service restart failed: listener conflict')
         self.assertIn('Deployment failed (exit 7)', result.stderr)
         self.assertNotIn('Deployment succeeded', result.stdout)
+
+    def test_deployment_failures_use_rich_logging(self):
+        for override, message in (({'FAIL_CLONE': '1'}, 'fatal: unable to access repository'),
+                                  ({'ACTIVE_CONTROL': '1'}, 'Deployment stopped: robot control is active'),
+                                  ({'FAIL_INSTALL': '1'}, 'Dev server boot service installation failed:')):
+            with self.subTest(override=override):
+                result = self.run_deploy(env=dict(self.env, **override))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertRegex(result.stderr, r'ERROR\s+lite3\.deploy: ' + re.escape(message))
 
     def test_password_prompt_is_visible_before_child_waits_for_input(self):
         for arguments in ([], ['--verbose']):

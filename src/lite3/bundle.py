@@ -108,6 +108,7 @@ BUNDLE_FILES = (
     'lite3/server/runtime_info.py',
     'lite3/tools/__init__.py',
     'lite3/tools/_dependencies.py',
+    'lite3/tools/_deploy_output.py',
     'lite3/tools/deploy.py',
     'lite3/tools/launcher.py',
     'lite3/tools/remote/__init__.py',
