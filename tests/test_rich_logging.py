@@ -10,9 +10,32 @@ import unittest
 from unittest.mock import patch
 
 from rich.logging import RichHandler
+from rich.console import Console
+from rich.text import Text
 
 
 class RichLoggingTests(unittest.TestCase):
+    def test_message_colors_keep_records_plain_for_other_handlers(self):
+        from lite3._logging import Lite3RichHandler
+
+        colored, plain = io.StringIO(), io.StringIO()
+        logger = logging.getLogger('lite3.test.colors')
+        with patch.object(logger, 'handlers', [Lite3RichHandler(colored, color=True), logging.StreamHandler(plain)]), \
+                patch.object(logger, 'level', logging.DEBUG), patch.object(logger, 'propagate', False):
+            logger.info('Operation completed.', extra={'rich_style': 'green'})
+            logger.warning('Check the camera.')
+            logger.error('Deployment failed.')
+        rendered = Text.from_ansi(colored.getvalue())
+        for message, expected in (('Operation completed.', 2), ('Check the camera.', 3),
+                                  ('Deployment failed.', 1)):
+            with self.subTest(message=message):
+                position = rendered.plain.find(message)
+                self.assertGreaterEqual(position, 0)
+                color = rendered.get_style_at_offset(Console(), position).color
+                self.assertIsNotNone(color)
+                self.assertEqual(color.number, expected)
+        self.assertEqual(plain.getvalue(), 'Operation completed.\nCheck the camera.\nDeployment failed.\n')
+
     def test_sdk_imports_without_stderr(self):
         source = ('import sys; sys.path.insert(0, "src"); sys.stderr = None; '
                   'import lite3.sdk; print("loaded")')

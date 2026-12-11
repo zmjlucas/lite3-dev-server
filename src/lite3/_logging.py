@@ -8,6 +8,7 @@ from typing import IO, Optional, TYPE_CHECKING
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.table import Table
+from rich.text import Text
 
 if TYPE_CHECKING:
     from rich.console import ConsoleRenderable
@@ -45,6 +46,18 @@ class Lite3RichHandler(RichHandler):
                          omit_repeated_times=False, rich_tracebacks=True,
                          log_time_format='%H:%M:%S')
         self.setFormatter(logging.Formatter('%(name)s: %(message)s'))
+
+    def render_message(self, record: logging.LogRecord, message: str) -> ConsoleRenderable:
+        rendered = super().render_message(record, message)
+        style = getattr(record, 'rich_style', None)
+        if style is None and record.levelno >= logging.ERROR:
+            style = 'red'
+        elif style is None and record.levelno >= logging.WARNING:
+            style = 'yellow'
+        if style and isinstance(rendered, Text):
+            start = max(0, len(rendered.plain) - len(record.getMessage()))
+            rendered.stylize(style, start)
+        return rendered
 
     def render(self, *, record: logging.LogRecord, traceback: Optional[Traceback],
                message_renderable: ConsoleRenderable) -> ConsoleRenderable:
