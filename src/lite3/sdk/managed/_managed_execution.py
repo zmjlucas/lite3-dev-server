@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 import threading
+import time
 from typing import TYPE_CHECKING, Callable, List, Mapping, Optional, Tuple, TypeVar
 
 from .. import _records
 from .._client import DevClientError
 from .._defaults import get_default_completion_frequency
 from .._logging import flush_diagnostics
-from ._managed_lease import _Lease
+from ._managed_lease import _Lease, bounded_request
 from ._managed_sequence import _SequenceRunner
 from ._managed_step import _Step, _StepRunner
 from ._policy import _Policy
@@ -29,7 +30,7 @@ _Response = TypeVar('_Response')
 class _Execution:
     """Own one reserved execution and the lease and workers created for it."""
 
-    def __init__(self, owner: 'ManagedClient', actions: Tuple[ManagedAction, ...], timeout: float,
+    def __init__(self, owner: 'ManagedClient', actions: Tuple[ManagedAction, ...],
                  monotonic: Callable[[], float], policy: _Policy) -> None:
         self._owner = owner
         self.actions = actions
@@ -38,8 +39,9 @@ class _Execution:
         self.completion_frequency = get_default_completion_frequency()
         self.completion_interval: float = (1.0 / self.completion_frequency if owner._completion_poll_override is None
                                            else owner._completion_poll_override)
-        self.deadline: float = self.monotonic() + timeout
-        self.cancelled = threading.Event()
+        self.deadline: float = self.monotonic() + owner._preparation_timeout
+        self.stage: str = 'preparation'
+        self.cancelled: threading.Event = threading.Event()
         self.token: Optional[str] = None
         self.lease: Optional['_Lease'] = None
         self.holding: Optional['_Holding'] = owner._holding
@@ -49,31 +51,18 @@ class _Execution:
 
     def run(self) -> SequenceResult:
         try:
-            if (not all(isinstance(action, Stall) for action in self.actions)
-                    and not self.cancelled.is_set() and self.monotonic() < self.deadline):
-                try:
-                    self._owner._check_compatibility(
-                        timeout=min(self._owner._request_timeout, max(.001, self.deadline - self.monotonic())))
-                except DevClientError as error:
-                    if error.code == 'incompatible_version':
-                        raise
-                    try:
-                        self.check()
-                    except _Abort as interrupted:
-                        return SequenceResult(interrupted.phase, (), interrupted.reason)
-                    finally:
-                        flush_diagnostics(0.05)
-                    return SequenceResult('unknown', (), str(error))
             result = self._execute()
             if len(self.actions) == 1 and isinstance(self.actions[0], Stall):
                 stall_result = result.results[-1] if result.results else ActionResult(result.phase, reason=result.reason)
                 result = replace(result, _single_result=stall_result)
             if self.holding is not None and result.phase not in ('completed', 'commanded_unverified',
-                                                                  'commanded_out_of_tolerance'):
+                                                                  'failed'):
                 with self._owner._condition:
                     if self._owner._holding is self.holding:
                         try:
-                            self._owner._release_holding()
+                            cleanup = self._owner._release_holding()
+                            if cleanup.cleanup_error:
+                                raise DevClientError(cleanup.cleanup_error)
                         except DevClientError as error:
                             if error.status != 409:
                                 single = result._single_result
@@ -83,6 +72,18 @@ class _Execution:
             return result
         finally:
             self.abandon()
+
+    def prepare(self) -> None:
+        self.stage = 'preparation'
+        self.deadline = self.monotonic() + self._owner._preparation_timeout
+
+    def start_action(self, timeout: float = float('inf')) -> None:
+        self.stage = 'action'
+        self.deadline = self.monotonic() + timeout
+
+    def start_cleanup(self) -> None:
+        self.stage = 'cleanup'
+        self.deadline = self.monotonic() + self._owner._cleanup_timeout
 
     def cancel(self) -> None:
         self.cancelled.set()
@@ -111,8 +112,9 @@ class _Execution:
                 return self.lease.interrupt_status
             interrupt_error = self.lease.interrupt_error
         try:
-            return self._owner._client._request('control/release', _records.control_status,
-                                               {'lease': self.token}, timeout=self._owner._request_timeout)
+            remaining = max(.001, self.deadline - self.monotonic())
+            return bounded_request(self._owner._client, 'control/release', _records.control_status,
+                                   {'lease': self.token}, timeout=min(self._owner._request_timeout, remaining))
         except DevClientError as error:
             if (error.status == 409 and interrupt_error is not None
                     and interrupt_error.status != 409):
@@ -126,8 +128,13 @@ class _Execution:
     def check(self) -> None:
         if self.cancelled.is_set():
             raise _Abort('cancelled', 'Managed execution was cancelled')
-        if self.monotonic() >= self.deadline:
-            raise _Abort('timed_out', 'Managed execution deadline elapsed')
+        self.remaining_time()
+
+    def remaining_time(self) -> float:
+        remaining = self.deadline - self.monotonic()
+        if remaining <= 0:
+            raise _Abort('timed_out', 'Managed {} timeout elapsed'.format(self.stage))
+        return remaining
 
     def pause(self, interval: float) -> None:
         self.check()
@@ -138,11 +145,36 @@ class _Execution:
                  body: Optional[Mapping[str, object]] = None) -> _Response:
         self.check()
         remaining = self.deadline - self.monotonic()
-        return self._owner._client._request(path, validate, body,
-                                            timeout=min(self._owner._request_timeout, max(0.001, remaining)))
+        return bounded_request(self._owner._client, path, validate, body,
+                               timeout=min(self._owner._request_timeout, max(.001, remaining)))
+
+    def poll_cleanup(self, path: str, validate: Callable[[object], _Response],
+                     body: Optional[Mapping[str, object]] = None) -> _Response:
+        """Keep observing a required stop after the caller cancels the action."""
+        time.sleep(min(self._owner._poll_interval, self.remaining_time()))
+        result = bounded_request(self._owner._client, path, validate, body,
+                                 timeout=min(self._owner._request_timeout, self.remaining_time()))
+        self.remaining_time()
+        return result
 
     def _execute(self) -> SequenceResult:
-        steps = self.actions
+        results: List[ActionResult] = []
+        while len(results) < len(self.actions):
+            steps = self.actions[len(results):]
+            outcome = self._segment(steps)
+            results.extend(outcome.results)
+            if (outcome.phase != 'timed_out' or outcome.cleanup_error or not outcome.results
+                    or outcome.results[-1].phase != 'timed_out' or self.cancelled.is_set()):
+                return replace(outcome, results=tuple(results))
+            if not self.policy.allows('timed_out'):
+                return replace(outcome, results=tuple(results), _stopped_by_policy=True)
+            self.token = None
+            self.lease = None
+            self.holding = self._owner._holding
+            self.prepare()
+        return SequenceResult('completed', tuple(results))
+
+    def _segment(self, steps: Tuple[ManagedAction, ...]) -> SequenceResult:
         results: List[ActionResult] = []
         try:
             if all(isinstance(action, Stall) for action in steps):
@@ -166,10 +198,13 @@ class _Execution:
                     if not self.policy.allows(result.phase):
                         return SequenceResult(result.phase, tuple(results), result.reason, _stopped_by_policy=True)
                 return SequenceResult('completed', tuple(results))
+            self.check()
+            self._owner._check_compatibility(timeout=min(self._owner._request_timeout, self.remaining_time()))
+            self.check()
             state = self.request('status', _records.control_status)
             self.check()
             _capabilities(steps, state)
-            if len(steps) > 1 or isinstance(steps[0], StandStill) or self.retain_lease:
+            if len(self.actions) > 1 or isinstance(steps[0], StandStill) or self.retain_lease:
                 return self._sequences._execute_shared(steps, self, state)
             for action in steps:
                 self.check()
@@ -186,6 +221,8 @@ class _Execution:
                                                               result.phase not in ('unknown', 'timed_out')))
             return SequenceResult('completed', tuple(results))
         except _Abort as error:
+            if error.phase == 'timed_out' and not results:
+                results.append(ActionResult('timed_out', reason=error.reason))
             return SequenceResult(error.phase, tuple(results), error.reason)
         except DevClientError as error:
             if error.code == 'incompatible_version':
@@ -193,6 +230,8 @@ class _Execution:
             try:
                 self.check()
             except _Abort as interrupted:
+                if interrupted.phase == 'timed_out' and not results:
+                    results.append(ActionResult('timed_out', reason=interrupted.reason))
                 return SequenceResult(interrupted.phase, tuple(results), interrupted.reason)
             return SequenceResult('unknown', tuple(results), str(error))
         finally:

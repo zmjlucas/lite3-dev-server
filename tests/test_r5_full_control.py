@@ -47,7 +47,7 @@ def finish(gateway, operation, timeout=3):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         result = gateway.operation(operation['operation_id'])
-        if result['phase'] in ('completed', 'commanded_unverified', 'commanded_out_of_tolerance', 'fault', 'cancelled'):
+        if result['phase'] in ('completed', 'commanded_unverified', 'failed', 'fault', 'cancelled'):
             return result
         time.sleep(.005)
     raise AssertionError('operation did not finish')
@@ -88,23 +88,14 @@ class R5HardwareTests(unittest.TestCase):
         self.assertEqual(self.transport.targets, [({'b': 0., 's': -60., 'e': 45., 'w': 0., 'h': 0.},
                                                    10., 10.)])
 
-    def test_interpolation_without_saved_targets_sends_no_command(self):
-        try:
-            self.gateway.action(dict.fromkeys('bsewh', 0.), lease_deadline=time.monotonic() + 2,
-                                interpolation='quintic')
-        except ArmGatewayError:
-            pass
-        except TypeError as error:
-            self.fail('An arm action must accept optional interpolation: {}'.format(error))
-        else:
-            self.fail('Interpolation requires a saved starting target')
-        self.assertEqual(self.transport.targets, [])
+    def test_first_interpolation_uses_the_observed_start(self):
+        operation = self.gateway.action({'h': 10}, time.monotonic() + 2,
+                                        interpolation='quintic', speed=359, acceleration=100000)
+        self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
+        self.assertAlmostEqual(self.transport.targets[0][0]['h'], 0, places=3)
+        self.assertEqual(self.transport.targets[-1][0]['h'], 10)
 
-    def test_first_absolute_action_enables_all_joints_and_verifies_feedback(self):
-        with self.assertRaisesRegex(ArmGatewayError, 'five'):
-            self.gateway.jog('s', 25, 25, time.monotonic() + 2)
-        with self.assertRaisesRegex(ArmGatewayError, 'five'):
-            self.gateway.action({'h': -30}, time.monotonic() + 2)
+    def test_first_absolute_action_verifies_feedback_and_jog_reads_the_updated_pose(self):
         operation = self.gateway.action({'b': 170, 's': -80, 'e': 80, 'w': -80, 'h': -30}, time.monotonic() + 2, speed=55, acceleration=23)
         final = finish(self.gateway, operation)
         self.assertEqual(final['phase'], 'completed')
@@ -116,22 +107,25 @@ class R5HardwareTests(unittest.TestCase):
         self.assertEqual(len(self.transport.targets), 1)
         self.assertEqual(self.transport.targets[0][1:], (55, 23))
         self.transport.position.update(b=165, s=-96, e=124, w=-118)
-        self.assertEqual(self.gateway.read_state()['position_deg']['h'], -30)
-        operation = self.gateway.jog('s', 25, 359, time.monotonic() + 2, acceleration=100000)
-        self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
-        self.assertEqual(self.transport.targets[-1][0]['s'], -55)
+        with self.assertLogs('lite3.server.arm', level='WARNING'):
+            self.assertEqual(self.gateway.read_state()['position_deg']['h'], -30)
+            operation = self.gateway.jog('s', 25, 359, time.monotonic() + 2, acceleration=100000)
+            self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
+        self.assertEqual(self.transport.targets[-1][0]['s'], -71)
         self.assertEqual(self.transport.targets[-1][0]['h'], -30)
-        self.assertEqual(self.transport.targets[-1][0]['e'], 80)
-        self.assertEqual(self.transport.targets[-1][0]['b'], 170)
+        self.assertEqual(self.transport.targets[-1][0]['e'], 124)
+        self.assertEqual(self.transport.targets[-1][0]['b'], 165)
 
 
-    def test_failed_write_requires_reconnect_and_new_gripper_target(self):
+    def test_failed_write_requires_reconnect_before_next_jog(self):
         self.transport.failed = True
         operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=15), time.monotonic() + 2)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'fault')
-        self.gateway.reconnect()
-        with self.assertRaisesRegex(ArmGatewayError, 'five'):
-            self.gateway.jog('b', 1, 1, time.monotonic() + 2)
+        with self.assertRaises(ArmGatewayError):
+            self.gateway.jog('b', 0, 1, time.monotonic() + 2)
+        self.assertTrue(self.gateway.reconnect()['motion_enabled'])
+        jog = self.gateway.jog('b', 0, 1, time.monotonic() + 2)
+        self.assertEqual(finish(self.gateway, jog)['phase'], 'completed')
 
     def test_control_action_waits_for_an_inflight_observation(self):
         self.transport.read_release = threading.Event()

@@ -128,14 +128,14 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         'arm/action': ('targets',), 'arm/adaptive-elasticity': ('enabled',),
     }
     required = set(fields[operation])
-    optional = ({'acceleration', 'tolerance', 'completion_frequency'} if operation == 'arm/jog' else
-                {'speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency'} if operation == 'arm/action' else
-                {'speed'} if operation == 'dog/action' else set())
+    optional = ({'acceleration', 'tolerance', 'completion_frequency', 'timeout'} if operation == 'arm/jog' else
+                {'speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency', 'timeout'} if operation == 'arm/action' else
+                {'speed', 'timeout', 'preparation_timeout'} if operation == 'dog/action' else set())
     if not required.issubset(parameters) or set(parameters) - required - optional:
         raise ValueError('Unexpected or missing motion parameters')
     for field in optional - {'tolerance', 'interpolation'}:
         if field in parameters:
-            if operation == 'dog/action':
+            if operation == 'dog/action' and field == 'speed':
                 continue
             if field == 'speed' and operation == 'arm/action':
                 check_range(_finite(parameters[field], field), SPEED_RANGE, field)
@@ -163,8 +163,7 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
     elif operation == 'arm/jog':
         validate_arm_jog(cast(ArmJoint, parameters['joint']), cast(float, parameters['delta']),
                          cast(float, parameters['speed']),
-                         capabilities=status['arm'].get('capabilities') if status else None,
-                         position_deg=status['arm']['position_deg'] if status else None)
+                         capabilities=status['arm'].get('capabilities') if status else None)
     elif operation == 'arm/action':
         targets = parameters['targets']
         if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_RANGES):

@@ -39,7 +39,7 @@ class DogTransitionSafetyTests(unittest.TestCase):
         self.sink.packets.clear()
 
     def start_sequence(self, seq=2, continue_from=None):
-        body = {'lease': self.lease, 'seq': seq, 'deadline_monotonic': self.clock() + 10,
+        body = {'lease': self.lease, 'seq': seq,
                 'actions': [{'name': 'turn_left', 'speed': .2, 'duration': .2}]}
         if continue_from is not None:
             body['continue_from'] = continue_from
@@ -131,11 +131,11 @@ class DogTransitionSafetyTests(unittest.TestCase):
         self.assertEqual(status['dog']['sequence']['phase'], 'fault')
         self.assertIsNone(status['dog']['sequence']['zeroed_at'])
 
-    def test_sequence_deadline_during_final_zero_writes_prevents_completion(self):
+    def test_duration_completion_survives_slow_final_zero_writes(self):
         self.ready()
         self.service.dispatch('dog/action/sequence', {
-            'lease': self.lease, 'seq': 2, 'deadline_monotonic': self.clock() + .3,
-            'actions': [{'name': 'turn_left', 'speed': .2, 'duration': .2}],
+            'lease': self.lease, 'seq': 2,
+            'actions': [{'name': 'turn_left', 'speed': .2, 'duration': .2, 'timeout': .25}],
         })
         self.service._tick()
         self.clock.advance(.21)
@@ -150,11 +150,11 @@ class DogTransitionSafetyTests(unittest.TestCase):
         self.service._tick()
         self.sink.after_send = None
         status = self.service.status()
-        self.assertFalse(status['lease_active'])
-        self.assertEqual(status['dog']['sequence']['phase'], 'fault')
-        self.assertEqual(status['dog']['action']['reason'], 'sequence_deadline_elapsed')
-        self.assertIsNone(status['dog']['sequence']['zeroed_at'])
-        self.assertFalse(any(code == 0x21010131 for code, _, _, _ in self.sink.packets))
+        self.assertTrue(status['lease_active'])
+        self.assertEqual(status['dog']['sequence']['phase'], 'completed')
+        self.assertEqual(status['dog']['action']['reason'], 'duration_elapsed')
+        self.assertIsNotNone(status['dog']['sequence']['zeroed_at'])
+        self.assertTrue(any(code == 0x21010131 for code, _, _, _ in self.sink.packets))
 
     def test_stop_during_one_output_prevents_later_nonzero_outputs(self):
         self.ready()

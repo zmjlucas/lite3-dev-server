@@ -97,7 +97,7 @@ class ManagedCrawlClientTests(unittest.IsolatedAsyncioTestCase):
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.003,
                                                       heartbeat_interval=.02, startup_hook=None) as client:
-                        results = [await client.run(sdk.ToggleCrawl(), timeout=2) for _ in range(2)]
+                        results = [await client.run(sdk.ToggleCrawl(timeout=2)) for _ in range(2)]
                 for result in results:
                     self.assertEqual(result.phase, 'commanded_unverified', result)
                     self.assertFalse(result.status.dog.crawl_action.verified)

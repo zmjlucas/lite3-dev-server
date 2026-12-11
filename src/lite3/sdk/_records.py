@@ -140,10 +140,16 @@ def targets_to_wire(targets: api.ArmTargets) -> Dict[_wire.ArmJoint, Angle]:
 
 
 def dog_action_parameters(name: _wire.DogActionName, speed: Optional[float],
-                          duration: float) -> Dict[str, object]:
+                          duration: float, *, timeout: Optional[float] = None,
+                          preparation_timeout: Optional[float] = None) -> Dict[str, object]:
     """Normalize one dog action for preflight, submission, or a batch."""
     default = DEFAULT_TRANSLATION_SPEED if name in ('forward', 'backward') else DEFAULT_TURN_SPEED
-    return {'name': name, 'duration': duration, 'speed': default if speed is None else speed}
+    values: Dict[str, object] = {'name': name, 'duration': duration, 'speed': default if speed is None else speed}
+    if timeout is not None:
+        values['timeout'] = timeout
+    if preparation_timeout is not None:
+        values['preparation_timeout'] = preparation_timeout
+    return values
 
 
 def _arm_angle_values(angles: Sequence[Angle], speed: Optional[Angle],
@@ -153,19 +159,20 @@ def _arm_angle_values(angles: Sequence[Angle], speed: Optional[Angle],
 
 
 def arm_jog_parameters(joint: _wire.ArmJoint, delta: Angle, speed: Optional[Angle],
-                       acceleration: Optional[Angle], tolerance: Angle) -> Dict[str, object]:
+                       acceleration: Optional[Angle], tolerance: Angle, timeout: float = 30.0) -> Dict[str, object]:
     converted = iter(_arm_angle_values([delta], speed, acceleration))
     values: Dict[str, object] = {'joint': joint, 'delta': next(converted),
                                  'speed': next(converted) if speed is not None else DEFAULT_JOG_SPEED}
     if acceleration is not None:
         values['acceleration'] = next(converted)
     values['tolerance'] = _degrees([tolerance])[0]
+    values['timeout'] = timeout
     return values
 
 
 def arm_action_parameters(targets: Mapping[_wire.ArmJoint, Angle], speed: Optional[Angle],
                           acceleration: Optional[Angle], tolerance: Angle,
-                          interpolation: Optional[str] = None) -> Dict[str, object]:
+                          interpolation: Optional[str] = None, timeout: float = 30.0) -> Dict[str, object]:
     copied = dict(targets)
     converted = iter(_arm_angle_values(list(copied.values()), speed, acceleration))
     values: Dict[str, object] = {'targets': {joint: next(converted) for joint in copied}}
@@ -176,6 +183,7 @@ def arm_action_parameters(targets: Mapping[_wire.ArmJoint, Angle], speed: Option
     if interpolation is not None:
         values['interpolation'] = interpolation
     values['tolerance'] = _degrees([tolerance])[0]
+    values['timeout'] = timeout
     return values
 
 

@@ -116,13 +116,6 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
             if (not arm['motion_enabled'] or arm_caps is None
                     or (arm_caps is not None and not arm_caps['joints'])):
                 block('capability_unavailable', arm['reason'] or 'Arm jog capability is unavailable')
-        if operation in ('arm/action', 'arm/jog') and arm.get('targets_initialized') is False:
-            targets = parameters.get('targets') if parameters is not None else None
-            if operation == 'arm/jog' or (parameters is not None and
-                    (not isinstance(targets, dict) or set(targets) != set('bsewh'))):
-                block('initial_targets_required', 'Set all five joint targets with arm/action first')
-            if operation == 'arm/action' and parameters is not None and parameters.get('interpolation') is not None:
-                block('initial_targets_required', 'Interpolation requires saved five-joint targets')
         if arm_busy:
             block('arm_busy', 'An arm operation is still active')
 

@@ -99,7 +99,7 @@
     set('arm-detail', armDetail);
     const phases = {preflight: 'Preparing', moving: 'Moving', stopping: 'Stopping', completed: 'Completed',
       cancelled: 'Cancelled', fault: 'Fault', commanded_unverified: 'Completion unverified',
-      commanded_out_of_tolerance: 'Out of tolerance'};
+      failed: 'Failed', timed_out: 'Timed out'};
     set('arm-operation', phases[operation.phase] ? 'Last operation: ' + phases[operation.phase] : 'No recent arm operation.');
   }
 

@@ -54,7 +54,7 @@ class PublicDataclassTests(unittest.TestCase):
         self.assertEqual(operation.phase, 'completed')
         self.assertEqual({key: value for key, value in body.items() if key not in ('lease', 'seq')},
                          {'targets': {'s': -60., 'e': 45.}, 'speed': 10., 'acceleration': 10., 'tolerance': 5.,
-                          'completion_frequency': 20.})
+                          'timeout': 30., 'completion_frequency': 20.})
         self.assertEqual(self.transport.targets, [({'b': 0., 's': -60., 'e': 45., 'w': 0., 'h': 0.},
                                                    10., 10.)])
 
@@ -80,7 +80,7 @@ class PublicDataclassTests(unittest.TestCase):
                                            speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
                                            interpolation='quintic')
                 result = client.wait_arm_operation(status.arm.operation.operation_id, timeout=1, poll_interval=.005)
-            self.assertEqual(result.phase, 'commanded_out_of_tolerance')
+            self.assertEqual(result.phase, 'failed')
             self.assertEqual(result.observed_position_deg.hand, -3)
 
     def test_legacy_joint_and_mapping_targets_are_rejected_before_request(self):
@@ -101,7 +101,7 @@ class PublicDataclassTests(unittest.TestCase):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as client:
                 result = await client.run(sdk.ArmAction(sdk.ArmTargets(shoulder=sdk.Deg(5)),
                                                         speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
-                                                        tolerance=sdk.Deg(2), interpolation='quintic'), timeout=2)
+                                                        tolerance=sdk.Deg(2), interpolation='quintic', timeout=2))
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertEqual(result.operation.interpolation, 'quintic')
                 self.assertTrue(is_dataclass(result.status))

@@ -7,10 +7,11 @@ from typing import Union
 
 class SequenceOutcome(IntFlag):
     COMPLETED = 1
-    COMMANDED_OUT_OF_TOLERANCE = 2
+    FAILED = 2
     COMMANDED_UNVERIFIED = 4
     FAULT = 8
     CANCELLED = 16
+    TIMED_OUT = 32
 
 
 class SequenceStatus(str, Enum):
@@ -25,19 +26,21 @@ class SequenceStatus(str, Enum):
 
 
 COMPLETED = SequenceOutcome.COMPLETED
-COMMANDED_OUT_OF_TOLERANCE = SequenceOutcome.COMMANDED_OUT_OF_TOLERANCE
+FAILED = SequenceOutcome.FAILED
 COMMANDED_UNVERIFIED = SequenceOutcome.COMMANDED_UNVERIFIED
 FAULT = SequenceOutcome.FAULT
 CANCELLED = SequenceOutcome.CANCELLED
+TIMED_OUT = SequenceOutcome.TIMED_OUT
 
 _OUTCOMES = {
     'completed': COMPLETED,
-    'commanded_out_of_tolerance': COMMANDED_OUT_OF_TOLERANCE,
+    'failed': FAILED,
     'commanded_unverified': COMMANDED_UNVERIFIED,
     'fault': FAULT,
     'cancelled': CANCELLED,
+    'timed_out': TIMED_OUT,
 }
-_ALL_OUTCOMES = COMPLETED | COMMANDED_OUT_OF_TOLERANCE | COMMANDED_UNVERIFIED | FAULT | CANCELLED
+_ALL_OUTCOMES = COMPLETED | FAILED | COMMANDED_UNVERIFIED | FAULT | CANCELLED | TIMED_OUT
 
 
 @dataclass(frozen=True)

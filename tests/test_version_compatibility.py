@@ -14,12 +14,14 @@ from urllib.error import HTTPError, URLError
 
 import lite3.sdk as sdk
 from lite3 import _compatibility
+from lite3.protocol.common import PROTOCOL_VERSION
+from lite3.sdk._client import DevClientError as WireDevClientError
 from lite3.tools import launcher
 from tests.test_managed_client import ManagedEndpoint
 
 
 class Response(BytesIO):
-    def __init__(self, release, control_protocol='9'):
+    def __init__(self, release, control_protocol=PROTOCOL_VERSION):
         super().__init__(b'{}')
         self.headers = Message()
         if control_protocol is not None:
@@ -29,7 +31,7 @@ class Response(BytesIO):
 
 
 class Endpoint:
-    def __init__(self, release, control_protocol='9'):
+    def __init__(self, release, control_protocol=PROTOCOL_VERSION):
         self.release = release
         self.control_protocol = control_protocol
         self.requests = []
@@ -40,7 +42,7 @@ class Endpoint:
 
 
 @contextmanager
-def endpoint(release, control_protocol='9'):
+def endpoint(release, control_protocol=PROTOCOL_VERSION):
     server = Endpoint(release, control_protocol)
     with patch('lite3.sdk._client.build_opener', return_value=server):
         yield server
@@ -249,7 +251,7 @@ class ManagedVersionTests(unittest.TestCase):
                     pass
 
             server.open = delayed
-            client = sdk.ManagedClient('http://192.168.1.103:8080', startup_hook=None)
+            client = sdk.ManagedClient('http://192.168.1.103:8080', startup_hook=None, preparation_timeout=.03)
             worker = threading.Thread(target=observe)
             timer = threading.Timer(.25, release.set)
             worker.start()
@@ -257,10 +259,18 @@ class ManagedVersionTests(unittest.TestCase):
             try:
                 self.assertTrue(started.wait(1))
                 before = time.monotonic()
-                result = client.run(sdk.DogAction('forward'), timeout=.03)
+                result = client.run(sdk.DogAction('forward'))
                 elapsed = time.monotonic() - before
                 self.assertEqual(result.phase, 'timed_out')
                 self.assertLess(elapsed, .15)
+                sequence = client.run_sequence([sdk.DogAction('forward'), sdk.Stall(.001)])
+                self.assertEqual(sequence.status, sdk.SequenceStatus.FINISHED)
+                self.assertEqual([step.phase for step in sequence.results], ['timed_out', 'completed'])
+                stopped = client.run_sequence([sdk.DogAction('forward'), sdk.Stall(.001)],
+                                              policy=sdk.Disallow(sdk.TIMED_OUT))
+                self.assertEqual(stopped.status, sdk.SequenceStatus.STOPPED_BY_POLICY)
+                self.assertEqual(stopped.trace[0].phase, 'timed_out')
+                self.assertIsNone(stopped.trace[1])
             finally:
                 release.set()
                 worker.join(1)
@@ -278,6 +288,51 @@ class ManagedVersionTests(unittest.TestCase):
                 with sdk.ManagedClient('http://192.168.1.103:8080', startup_hook=None):
                     pass
                 sdk.flush_logging(timeout=1)
+
+    def test_policy_rechecks_compatibility_before_the_next_motion(self):
+        server = ManagedEndpoint()
+        started, release = threading.Event(), threading.Event()
+        original_open = server.open
+
+        def delayed(request, timeout):
+            if not started.is_set():
+                started.set()
+                release.wait(1)
+            return original_open(request, timeout)
+
+        server.open = delayed
+        with patch('lite3.sdk._client.build_opener', return_value=server):
+            client = sdk.ManagedClient('http://192.168.1.103:8080', startup_hook=None,
+                                       preparation_timeout=.03, poll_interval=.001)
+            original_check = client._managed._check_compatibility
+
+            def check(timeout=None):
+                try:
+                    return original_check(timeout)
+                except WireDevClientError as error:
+                    if error.code == 'transport_error':
+                        release.set()
+                    raise
+
+            def observe():
+                try:
+                    client.get_status()
+                except sdk.DevClientError:
+                    pass
+
+            with patch.object(client._managed, '_check_compatibility', side_effect=check):
+                worker = threading.Thread(target=observe)
+                worker.start()
+                try:
+                    self.assertTrue(started.wait(1))
+                    result = client.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')])
+                finally:
+                    release.set()
+                    worker.join(1)
+                    client.close()
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
+        self.assertEqual([step.phase for step in result.results], ['timed_out', 'completed'])
+        self.assertEqual([item['name'] for item in server.bodies('dog/action/sequence')[0]['actions']], ['backward'])
 
 
 class AsyncManagedVersionTests(unittest.IsolatedAsyncioTestCase):
@@ -347,7 +402,7 @@ class AsyncManagedVersionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LauncherResponse(Response):
-    def __init__(self, release, control_protocol='9', camera_protocol='1'):
+    def __init__(self, release, control_protocol=PROTOCOL_VERSION, camera_protocol='1'):
         super().__init__(release, control_protocol)
         self.status = 200
         self.headers.add_header('X-Lite3-Camera-Protocol', camera_protocol)
@@ -360,7 +415,7 @@ class LauncherResponse(Response):
 
 
 @contextmanager
-def launcher_transport(release, control_protocol='9', camera_protocol='1'):
+def launcher_transport(release, control_protocol=PROTOCOL_VERSION, camera_protocol='1'):
     response = LauncherResponse(release, control_protocol, camera_protocol)
     connection = MagicMock()
     connection.getresponse.return_value = response

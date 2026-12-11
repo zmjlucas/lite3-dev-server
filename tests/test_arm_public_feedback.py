@@ -12,6 +12,7 @@ from lite3.server.arm.worker import SerialSession
 from lite3.server.control.application import ControlApplication
 from lite3.server.control.service import ControlService
 from tests.test_continuous_managed import ControlEndpoint
+from tests.test_r5_full_control import FakeTransport
 
 
 class ArmPublicFeedbackTests(unittest.TestCase):
@@ -67,6 +68,26 @@ class ArmPublicFeedbackTests(unittest.TestCase):
                         self.assertAlmostEqual(cached.position_deg.shoulder, expected)
                         self.assertAlmostEqual(state.position_deg.base, 30)
                         self.assertAlmostEqual(cached.position_deg.base, 30)
+
+    def test_explicit_and_readonly_reads_warn_once_and_preserve_the_position(self):
+        sample = FakeTransport()
+        sample.position['e'] = 97.25
+        raw = ArmGateway('/dev/testR5')
+        self.addCleanup(raw.close)
+        with patch.object(raw, '_start'), patch.object(raw, '_exchange', side_effect=lambda _: sample.read_state()):
+            for mode, transport in (('readonly', raw), ('hardware', raw), ('hardware', sample)):
+                with self.subTest(mode=mode, transport=type(transport).__name__):
+                    gateway = ArmMotionGateway('/dev/testR5', transport=transport) if mode == 'hardware' else raw
+                    service = ControlService(mode=mode, dog_enabled=False,
+                                             arm_gateway=gateway if mode == 'hardware' else None)
+                    self.addCleanup(service.close)
+                    app = ControlApplication(service, gateway)
+                    with self.assertLogs('lite3.server.arm', level='WARNING') as log:
+                        state = app.dispatch('arm/state', {})
+                    self.assertEqual(len(log.records), 1)
+                    self.assertRegex(log.records[0].getMessage(), r'joint e .*97\.25')
+                    self.assertEqual(state['position_deg']['e'], 97.25)
+                    self.assertTrue(state['observed'])
 
     def test_invalid_or_missing_move_faults_the_serial_session(self):
         class SerialPort:

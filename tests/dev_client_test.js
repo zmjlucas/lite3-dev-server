@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const Lite3DevClient = require('../src/lite3/server/http/web/dev_client.js');
 
-function reply(body, status = 200, protocol = '9') {
+function reply(body, status = 200, protocol = '10') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
@@ -33,11 +33,11 @@ async function main() {
   }
   await client.velocity('owned', 7, {vx: 0.1, ttl: 0.4});
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 7, vx: 0.1, vy: 0, yaw: 0, ttl: 0.4});
-  await client.arm_jog('owned', 8, {joint: 'e', delta: 1, speed: 2, completion_frequency: 15});
-  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 8, joint: 'e', delta: 1, speed: 2, completion_frequency: 15});
-  await client.arm_action('owned', 9, {targets: {h: 45, s: 20}, speed: 12, acceleration: 8, interpolation: 'quintic', completion_frequency: 10});
+  await client.arm_jog('owned', 8, {joint: 'e', delta: 1, speed: 2, completion_frequency: 15, timeout: 3.5});
+  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 8, joint: 'e', delta: 1, speed: 2, completion_frequency: 15, timeout: 3.5});
+  await client.arm_action('owned', 9, {targets: {h: 45, s: 20}, speed: 12, acceleration: 8, interpolation: 'quintic', completion_frequency: 10, timeout: 6});
   assert.equal(calls.at(-1).url, '/api/arm/action');
-  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, speed: 12, acceleration: 8, interpolation: 'quintic', completion_frequency: 10});
+  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 9, targets: {h: 45, s: 20}, speed: 12, acceleration: 8, interpolation: 'quintic', completion_frequency: 10, timeout: 6});
   const beforeInvalidArmAction = calls.length;
   assert.throws(() => client.arm_action('owned', 9, {targets: {h: 45}, speeed: 12}), /unexpected/i);
   assert.equal(calls.length, beforeInvalidArmAction);
@@ -52,6 +52,12 @@ async function main() {
   }
   await client.dog_action('owned', 11, {name: 'forward', duration: 1});
   assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 11, name: 'forward', duration: 1});
+  for (const motion of [{name: 'forward', duration: 5}, {name: 'backward', speed: .3, duration: 5}]) {
+    for (const budgets of [{timeout: .2}, {preparation_timeout: .5}, {timeout: .2, preparation_timeout: .5}]) {
+      await client.dog_action('owned', 12, {...motion, ...budgets});
+      assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 12, ...motion, ...budgets});
+    }
+  }
   await client.stop(null, {keepalive: true});
   assert.equal(calls.at(-1).url, '/api/dog/stop');
   assert.deepEqual(calls.at(-1).body, {});
@@ -71,7 +77,7 @@ async function main() {
 
   const current = new Lite3DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
-  for (const protocol of [null, '1', '2', '3', '4', '5', '6', '7', '8', '9, 9', '', ' 9', '9 ']) {
+  for (const protocol of [null, '1', '2', '3', '4', '5', '6', '7', '8', '9', '10, 10', '', ' 10', '10 ']) {
     const incompatible = new Lite3DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }

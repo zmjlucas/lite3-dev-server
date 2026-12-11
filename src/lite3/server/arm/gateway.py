@@ -1,5 +1,6 @@
 """Serialized local/SSH access to the R5 serial worker."""
 import json
+import logging
 import math
 import os
 import re
@@ -28,6 +29,13 @@ class ArmGatewayError(RuntimeError):
 
 
 FEEDBACK_FRESH_S = 2.0
+LOG = logging.getLogger(__name__)
+
+
+def warn_observed_limits(positions):
+    for joint, value in positions.items():
+        if abs(value) > LIMITS_DEG[joint]:
+            LOG.warning('Observed arm joint %s at %s degrees exceeds its command limit.', joint, value)
 
 
 def cached_feedback(sample: 'Optional[_CachedArmSample]', source: 'Literal["local_serial", "ssh_serial"]',
@@ -181,6 +189,7 @@ class ArmGateway:
                 if self._process is None:
                     self._start()
                 state = self._exchange(deadline)
+                warn_observed_limits(state['position_deg'])
                 with self._state_lock:
                     self._sample = {"position_deg": dict(state["position_deg"]), "moving": state["moving"],
                                     "sample_monotonic": started}

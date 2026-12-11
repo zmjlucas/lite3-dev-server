@@ -59,7 +59,9 @@ def command_speed(value):
 def motion_targets(targets, speed, acceleration=10.0):
     if not isinstance(targets, dict) or set(targets) != set("bsewh"):
         raise ValueError("A complete five-joint target is required.")
-    result = {axis: command_target(axis, value) for axis, value in targets.items()}
+    # Explicit goals are checked by the motion owner. A full serial command
+    # also contains measured joint positions, which can exceed those limits.
+    result = {axis: finite_number(value) for axis, value in targets.items()}
     speed = command_speed(speed)
     acceleration = finite_number(acceleration)
     if acceleration <= 0:

@@ -31,8 +31,8 @@ _LEASE_REQUEST = _RequestShape(('lease',))
 _STOP_REQUEST = _RequestShape(optional=('lease',))
 _MOTION_REQUEST = _RequestShape(('lease', 'seq'))
 _IDENTIFIER_REQUEST = _RequestShape(('id',))
-_DOG_ACTION_REQUEST = _RequestShape(('lease', 'seq', 'name', 'duration'), ('speed',))
-_DOG_ACTION_ITEM = _RequestShape(('name', 'duration'), ('speed',))
+_DOG_ACTION_REQUEST = _RequestShape(('lease', 'seq', 'name', 'duration'), ('speed', 'timeout', 'preparation_timeout'))
+_DOG_ACTION_ITEM = _RequestShape(('name', 'duration'), ('speed', 'timeout', 'preparation_timeout'))
 _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'status': _GET,
     'speaker/status': _GET,
@@ -52,13 +52,13 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'dog/toggle-crawl': _MOTION_REQUEST,
     'dog/action': _DOG_ACTION_REQUEST,
     'dog/action/status': _IDENTIFIER_REQUEST,
-    'dog/action/sequence': _RequestShape(('lease', 'seq', 'actions', 'deadline_monotonic'), ('continue_from',)),
+    'dog/action/sequence': _RequestShape(('lease', 'seq', 'actions'), ('continue_from',)),
     'dog/velocity': _RequestShape(('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl')),
     'dog/stop': _STOP_REQUEST,
     'arm/jog': _RequestShape(('lease', 'seq', 'joint', 'delta', 'speed'),
-                             ('acceleration', 'tolerance', 'completion_frequency')),
+                             ('acceleration', 'tolerance', 'completion_frequency', 'timeout')),
     'arm/action': _RequestShape(('lease', 'seq', 'targets'),
-                                ('speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency')),
+                                ('speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency', 'timeout')),
     'arm/adaptive-elasticity': _RequestShape(('lease', 'seq', 'enabled')),
     'arm/operation': _IDENTIFIER_REQUEST,
     'arm/state': _EMPTY,

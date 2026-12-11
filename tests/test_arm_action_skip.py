@@ -60,7 +60,7 @@ class ArmActionSkipTests(unittest.TestCase):
         self.assertEqual(result['hold_status'], 'not_needed')
         self.assertEqual(result['observed_position_deg']['h'], -40)
         self.assertEqual(_records.arm_operation(result)['phase'], 'completed')
-        for field, value in (('observed_moving', True), ('writes', 1),
+        for field, value in (('writes', 1),
                              ('commanded_position_deg', dict.fromkeys('bsewh', 0.))):
             invalid = copy.deepcopy(result)
             invalid[field] = value
@@ -81,7 +81,7 @@ class ArmActionSkipTests(unittest.TestCase):
         self.assertEqual([command['T'] for command in port.commands], [105, 122, 105])
         self.assertEqual(port.commands[1]['h'], -45)
 
-    def test_partial_skip_checks_requested_joints_and_keeps_saved_targets(self):
+    def test_partial_action_after_skip_uses_the_current_elbow(self):
         transport = FakeTransport()
         transport.position = dict.fromkeys('bsewh', 0.)
         gateway = ArmMotionGateway('/dev/testR5', transport=transport)
@@ -94,7 +94,7 @@ class ArmActionSkipTests(unittest.TestCase):
         self.assertEqual(transport.targets, [])
         action = gateway.action({'h': -20}, time.monotonic() + 2, tolerance=1)
         self.assertEqual(finish(gateway, action)['phase'], 'completed')
-        self.assertEqual(transport.targets[-1][0], dict(b=0, s=0, e=0, w=0, h=-20))
+        self.assertEqual(transport.targets[-1][0], dict(b=0, s=0, e=30, w=0, h=-20))
 
     def test_at_target_moving_feedback_waits_without_sending(self):
         entered, release = threading.Event(), threading.Event()
@@ -134,11 +134,11 @@ class ArmActionSkipTests(unittest.TestCase):
         async def run_async():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.001,
                                                startup_hook=None) as client:
-                return await client.run(sdk.ArmAction(targets), timeout=2)
+                return await client.run(sdk.ArmAction(targets, timeout=2))
 
         with patch('lite3.sdk._client.build_opener', return_value=endpoint), patch('sys.stderr', stream):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as client:
-                result = client.run(sdk.ArmAction(targets), timeout=2)
+                result = client.run(sdk.ArmAction(targets, timeout=2))
             async_result = asyncio.run(run_async())
             with sdk.DevClient('http://127.0.0.1:8080') as client:
                 client.acquire()

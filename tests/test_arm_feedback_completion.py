@@ -62,12 +62,12 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         gateway = self.gateway(transport)
         operation = gateway.action(pose(-45), time.monotonic() + .2)
         result = finish(gateway, operation)
-        self.assertEqual(result['phase'], 'commanded_out_of_tolerance')
+        self.assertEqual(result['phase'], 'failed')
         self.assertEqual(transport.reads, 2)
         self.assertIs(result.get('observed_moving'), False)
 
     def test_query_frequency_is_measured_between_request_starts(self):
-        for response_time, expected_gap in ((.03, .05), (.07, .07)):
+        for response_time, frequency, expected_gap in ((.03, 20, .05), (.07, 20, .07), (2.1, .25, 4.0)):
             with self.subTest(response_time=response_time):
                 clock = [100.]
                 entered, release = threading.Event(), threading.Event()
@@ -90,7 +90,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
                 self.addCleanup(gateway.close)
                 self.addCleanup(release.set)
                 try:
-                    operation = gateway.action(pose(0), 200, completion_frequency=20)
+                    operation = gateway.action(pose(0), 200, completion_frequency=frequency)
                 except TypeError as error:
                     self.fail('An arm operation must accept a completion frequency: {}'.format(error))
                 self.assertTrue(entered.wait(.5))
@@ -129,9 +129,11 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.addCleanup(release.set)
         lease = service.dispatch('control/acquire', {'owner': 'test'})['lease']
         status = service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': pose(0),
-                                                 'completion_frequency': 10})
+                                                 'completion_frequency': 10, 'timeout': 2.5})
         operation = status['arm']['hardware_operation']
+        self.assertEqual(operation['timeout_s'], 2.5)
         self.assertTrue(entered.wait(.5))
+        self.assertFalse(gateway.operation(operation['operation_id'])['action_started'])
         cancel = gateway._active.cancel
 
         def advance(interval):
@@ -220,7 +222,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertFalse(result['stop_verified'])
 
     def test_custom_tolerance_must_be_met_before_completion(self):
-        for angle, expected in ((-44.6, 'completed'), (-44.4, 'commanded_out_of_tolerance')):
+        for angle, expected in ((-44.6, 'completed'), (-44.4, 'failed')):
             with self.subTest(angle=angle):
                 transport = FeedbackTransport([pose(angle)])
                 gateway = self.gateway(transport)
@@ -294,7 +296,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(finish(gateway, operation)['phase'], 'completed')
         self.assertEqual(transport.reads, 2)
 
-    def test_partial_action_checks_the_requested_joint(self):
+    def test_partial_action_uses_a_new_sample_for_the_omitted_joint(self):
         transport = FeedbackTransport([pose(0), pose(-44.296875, e=2.285156)])
         gateway = self.gateway(transport)
         initial = gateway.action(pose(0), time.monotonic() + 2)
@@ -303,6 +305,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
                                    speed=359, acceleration=1000000, tolerance=1)
         result = finish(gateway, operation)
         self.assertEqual(result['phase'], 'completed')
+        self.assertEqual(result['target_position_deg']['e'], 2.285156)
         self.assertEqual(result['observed_position_deg']['e'], 2.285156)
         self.assertEqual(result['observed_position_deg']['h'], -44.296875)
 
@@ -330,16 +333,16 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['phase'], 'completed', result)
         self.assertGreaterEqual(transport.reads, 2)
 
-    def test_out_of_tolerance_keeps_the_last_commanded_target_for_a_jog(self):
+    def test_jog_after_failure_uses_its_own_observation(self):
         transport = FeedbackTransport([pose(0), pose(0), pose(0)])
         gateway = self.gateway(transport)
         initial = gateway.action(pose(0), time.monotonic() + 2)
         self.assertEqual(finish(gateway, initial)['phase'], 'completed')
         operation = gateway.action({'h': -1}, time.monotonic() + 2, tolerance=.1)
-        self.assertEqual(finish(gateway, operation)['phase'], 'commanded_out_of_tolerance')
+        self.assertEqual(finish(gateway, operation)['phase'], 'failed')
         jog = gateway.jog('h', .5, 359, time.monotonic() + 2, acceleration=1000000, tolerance=.1)
-        self.assertEqual(finish(gateway, jog)['phase'], 'commanded_out_of_tolerance')
-        self.assertEqual(transport.targets[-1][0]['h'], -.5)
+        self.assertEqual(finish(gateway, jog)['phase'], 'failed')
+        self.assertEqual(transport.targets[-1][0]['h'], .5)
 
     def test_stop_during_feedback_read_never_reports_completed(self):
         entered, release = threading.Event(), threading.Event()

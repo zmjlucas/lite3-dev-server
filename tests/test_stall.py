@@ -57,8 +57,8 @@ class StallTests(unittest.TestCase):
 
         self.endpoint.open = record_submissions
         result = self.client().run_sequence([
-            sdk.DogAction('forward'), sdk.Stall(.04), sdk.DogAction('backward')
-        ], timeout=1)
+            sdk.DogAction('forward', timeout=1), sdk.Stall(.04, timeout=1), sdk.DogAction('backward', timeout=1)
+        ])
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
         self.assertEqual([step.phase for step in result.results], ['completed'] * 3)
         self.assertEqual(len(submitted), 2)
@@ -68,8 +68,9 @@ class StallTests(unittest.TestCase):
         self.assertGreater(self.endpoint.count('control/heartbeat'), 0)
 
     def test_timeout_records_the_active_wait(self):
-        result = self.client().run_sequence([sdk.Stall(.2), sdk.Stall(.01)], timeout=.02)
-        self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT)
+        result = self.client().run_sequence([sdk.Stall(.2, timeout=.02), sdk.Stall(.01)],
+                                            policy=sdk.Disallow(sdk.TIMED_OUT))
+        self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY)
         self.assertEqual(result.trace[0].phase, 'timed_out')
         self.assertIsNone(result.trace[1])
         self.assertEqual(self.endpoint.calls, [])
@@ -78,7 +79,7 @@ class StallTests(unittest.TestCase):
         client = self.client()
         self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
         self.endpoint.state['dog']['feedback']['fresh'] = False
-        self.assertEqual(client.run(sdk.Stall(.02), timeout=.08).phase, 'completed')
+        self.assertEqual(client.run(sdk.Stall(.02, timeout=.08)).phase, 'completed')
         self.assertIsNotNone(self.endpoint.lease)
         self.assertEqual(self.endpoint.count('dog/stand-up-if-not'), 1)
         self.assertEqual(self.endpoint.count('control/release'), 0)
@@ -94,7 +95,7 @@ class StallTests(unittest.TestCase):
             return original_open(request, timeout)
 
         self.endpoint.open = fail_heartbeat
-        result = client.run(sdk.Stall(.2), timeout=.5)
+        result = client.run(sdk.Stall(.2, timeout=.5))
         self.assertEqual(result.phase, 'unknown', result)
         self.assertIn('Lease renewal failed', result.reason)
         self.assertIsNone(self.endpoint.lease)
@@ -111,7 +112,7 @@ class StallTests(unittest.TestCase):
             return response
 
         self.endpoint.open = lose_release_reply
-        result = client.run(sdk.Stall(.2), timeout=.02)
+        result = client.run(sdk.Stall(.2, timeout=.02))
         self.assertEqual(result.phase, 'timed_out')
         self.assertIsNotNone(result.cleanup_error)
         self.assertIn('release reply was lost', result.cleanup_error)

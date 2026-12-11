@@ -115,14 +115,16 @@ class DevClient:
 
     def dog_action(self, name: api.DogActionName,
                    speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None,
-                   duration: float = 1.0) -> api.ControlStatus:
+                   duration: float = 1.0, *, timeout: Optional[float] = None,
+                   preparation_timeout: Optional[float] = None) -> api.ControlStatus:
         """Start an action with its requested speed.
 
         Args:
             speed: Translation speed is 0 to 1 m/s, inclusive. Turn speed is
                 0 to 0.3 rad/s. Defaults are 0.1 m/s and 0.2 rad/s.
         """
-        return from_wire(api.ControlStatus, _call(lambda: self._client.dog_action(name, speed, duration)))
+        return from_wire(api.ControlStatus, _call(lambda: self._client.dog_action(
+            name, speed, duration, timeout=timeout, preparation_timeout=preparation_timeout)))
 
     def dog_action_status(self, action_id: str) -> api.DogActionStatus:
         return from_wire(api.DogActionStatus, _call(lambda: self._client.dog_action_status(action_id)))
@@ -178,42 +180,45 @@ class DevClient:
 
     def arm_jog(self, joint: api.ArmJoint, delta: Angle,
                 speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None, *,
-                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None) -> api.ControlStatus:
+                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
+                timeout: float = 30.0) -> api.ControlStatus:
         """Submit a relative joint motion with explicit angular units.
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
             tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
+            timeout: Server action time limit in seconds after the first feedback read.
         """
         wire_joint = joint_to_wire(joint)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
-            wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance)))
+            wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance, timeout=timeout)))
 
     def arm_action(self, targets: api.ArmTargets, *,
                    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None,
                    acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
-                   interpolation: Optional[Literal['quintic']] = None) -> api.ControlStatus:
-        """Submit absolute targets. The first hardware action requires all five joints.
+                   interpolation: Optional[Literal['quintic']] = None, timeout: float = 30.0) -> api.ControlStatus:
+        """Submit absolute targets. Omitted joints use their measured starting positions.
 
-        Omitted joints retain their last submitted targets. Hardware completion
-        checks controller movement and the chosen tolerance.
+        The server checks all five joints against the selected angular tolerance.
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
             tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
+            timeout: Server action time limit in seconds after the first feedback read.
         """
         values = targets_to_wire(targets)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_action(
-            values, speed=speed, acceleration=acceleration, tolerance=tolerance, interpolation=interpolation)))
+            values, speed=speed, acceleration=acceleration, tolerance=tolerance, interpolation=interpolation, timeout=timeout)))
 
     def arm_operation(self, operation_id: str) -> api.ArmOperation:
         return _arm_operation_record(_call(lambda: self._client.arm_operation(operation_id)))
 
-    def wait_arm_operation(self, operation_id: str, timeout: float = 30.0, poll_interval: Optional[float] = None,
+    def wait_arm_operation(self, operation_id: str, timeout: Optional[float] = None, poll_interval: Optional[float] = None,
                            renew_lease: bool = True, heartbeat_interval: float = .5) -> api.ArmOperation:
         """Poll one operation and optionally renew the lease until it terminates.
 
-        A timeout raises DevClientTimeout with the latest available snapshot.
+        The default wait follows a hardware target operation through its final feedback read.
+        An explicit wait timeout raises DevClientTimeout with the latest available snapshot.
         """
         return _arm_operation_record(_call(lambda: self._client.wait_arm_operation(
             operation_id, timeout, poll_interval, renew_lease, heartbeat_interval)))

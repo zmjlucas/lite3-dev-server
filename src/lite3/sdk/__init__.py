@@ -22,7 +22,7 @@ from .api import (
     PROTOCOL_VERSION, SpeakerStatus, TargetTransport,
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
-from .managed import (Allow, AsyncManagedClient, CANCELLED, COMMANDED_OUT_OF_TOLERANCE, COMMANDED_UNVERIFIED,
+from .managed import (Allow, AsyncManagedClient, CANCELLED, FAILED, TIMED_OUT, COMMANDED_UNVERIFIED,
                       COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus,
                       default_async_startup_hook, default_sync_startup_hook)
 from ._public_types import (
@@ -43,7 +43,7 @@ __version__ = BUILD_INFO.version
 
 __all__ = [
     'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad', 'Allow', 'Disallow',
-    'SequenceOutcome', 'SequenceStatus', 'COMPLETED', 'COMMANDED_OUT_OF_TOLERANCE', 'COMMANDED_UNVERIFIED', 'FAULT', 'CANCELLED',
+    'SequenceOutcome', 'SequenceStatus', 'COMPLETED', 'FAILED', 'TIMED_OUT', 'COMMANDED_UNVERIFIED', 'FAULT', 'CANCELLED',
     'ValueRange',
     'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmCachedFeedback',
     'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmElasticityOperation', 'ArmFeedbackJoint',

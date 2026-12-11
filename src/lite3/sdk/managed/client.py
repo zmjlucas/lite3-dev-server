@@ -19,20 +19,21 @@ class ManagedClient(_SyncObservations):
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk', request_timeout: float = .5,
                  poll_interval: Optional[float] = None, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
+                 preparation_timeout: float = 30., cleanup_timeout: float = 30.,
                  startup_hook: Optional[Callable[['ManagedClient'], object]] = default_sync_startup_hook) -> None:
         self._managed = _managed.ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                                poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,
-                                               lease_policy=lease_policy)
+                                               lease_policy=lease_policy, preparation_timeout=preparation_timeout,
+                                               cleanup_timeout=cleanup_timeout)
         self._observer = self._managed
         self._startup_hook = startup_hook
 
-    def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
-        return _action_result(_call(lambda: self._managed.run(_wire_action(action), timeout=timeout)))
+    def run(self, action: ManagedAction) -> ActionResult:
+        return _action_result(_call(lambda: self._managed.run(_wire_action(action))))
 
-    def run_sequence(self, actions: Sequence[SequenceAction], *, policy: SequencePolicy = _DEFAULT_POLICY,
-                     timeout: float = 60.0) -> SequenceResult:
+    def run_sequence(self, actions: Sequence[SequenceAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
         steps = tuple(_wire_action(action) for action in actions)
-        return _sequence_result(_call(lambda: self._managed.run_sequence(steps, policy=policy, timeout=timeout)),
+        return _sequence_result(_call(lambda: self._managed.run_sequence(steps, policy=policy)),
                                 len(steps))
 
     def get_camera_frame(self, kind: Optional[api.CameraKind] = None, *, source_id: Optional[str] = None,

@@ -100,6 +100,10 @@ class ArmLimitTests(unittest.TestCase):
                     with self.assertRaises(ControlError):
                         service.dispatch(action, dict(values, lease=lease, seq=1, speed=speed))
         invalid_requests = (
+            ('arm/jog', {'joint': 'b', 'delta': 1, 'speed': 1, 'timeout': 0}),
+            ('arm/jog', {'joint': 'b', 'delta': 1, 'speed': 1, 'timeout': math.inf}),
+            ('arm/action', {'targets': {'b': 0}, 'timeout': 0}),
+            ('arm/action', {'targets': {'b': 0}, 'timeout': math.inf}),
             ('arm/action', {'targets': {'b': 0}, 'speed': None}),
             ('arm/action', {'targets': {'b': 10 ** 1000}}),
             ('arm/action', {'targets': {'b': 0}, 'acceleration': 0}),
@@ -121,9 +125,9 @@ class ArmLimitTests(unittest.TestCase):
                 'targets': dict(b=180, s=0, e=0, w=0, h=0), 'speed': 180})
             operation = status['arm']['hardware_operation']
             self.assertEqual(finish(gateway, operation)['phase'], 'completed')
-            with self.assertRaises(ControlError):
-                service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b', 'delta': 1, 'speed': 180})
-            status = service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b',
+            status = service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b', 'delta': 1, 'speed': 180})
+            self.assertEqual(finish(gateway, status['arm']['hardware_operation'])['phase'], 'failed')
+            status = service.dispatch('arm/jog', {'lease': lease, 'seq': 3, 'joint': 'b',
                                                    'delta': -1, 'speed': 180, 'acceleration': 100000})
             self.assertEqual(finish(gateway, status['arm']['hardware_operation'])['phase'], 'completed')
         self.assertEqual(transport.targets[-1][0]['b'], 179)
@@ -136,8 +140,8 @@ class ArmLimitTests(unittest.TestCase):
                 motion_targets(targets, 1)
                 motion_targets(targets, 359)
                 targets[joint] = sign * (bound + .01)
-                with self.assertRaises(ValueError):
-                    motion_targets(targets, 10)
+                payload, _, _ = motion_targets(targets, 10)
+                self.assertEqual(payload[joint], targets[joint])
         for speed in (-.01, 0, 360, 360.01, True, math.inf, math.nan):
             with self.assertRaises(ValueError):
                 motion_targets(dict(b=0, s=0, e=0, w=0, h=0), speed)
@@ -175,7 +179,7 @@ class ArmLimitTests(unittest.TestCase):
                     codes = [reason['code'] for reason in decision['reasons']]
                     self.assertEqual('invalid_parameters' in codes, speed in (0, 360))
 
-    def test_gateway_rejects_jog_beyond_last_commanded_target_before_write(self):
+    def test_gateway_fails_a_jog_beyond_the_measured_limit_before_write(self):
         transport = FakeTransport()
         gateway = ArmMotionGateway('/dev/testR5', transport=transport)
         self.addCleanup(gateway.close)
@@ -186,8 +190,8 @@ class ArmLimitTests(unittest.TestCase):
         self.assertEqual(transport.targets[0][1], 180)
         writes = len(transport.targets)
         for joint in ('s', 'h'):
-            with self.assertRaises(ValueError):
-                gateway.jog(joint, 1, 180, time.monotonic() + 3)
+            jog = gateway.jog(joint, 1, 180, time.monotonic() + 3)
+            self.assertEqual(finish(gateway, jog)['phase'], 'failed')
         self.assertEqual(len(transport.targets), writes)
         self.assertTrue(gateway.status()['motion_enabled'])
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005):

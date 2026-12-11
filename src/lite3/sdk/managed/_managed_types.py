@@ -20,15 +20,24 @@ from ._policy import SequencePolicy as SequencePolicy
 from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName
 
 ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified',
-                       'commanded_out_of_tolerance']
+                       'failed']
 LeasePolicy = Literal['fail', 'wait']
-_TERMINAL = ('completed', 'cancelled', 'fault', 'commanded_unverified', 'commanded_out_of_tolerance')
+_TERMINAL = ('completed', 'cancelled', 'fault', 'timed_out', 'commanded_unverified', 'failed')
 _POSTURE_PATHS = {'standUp': 'dog/stand-up', 'standUpIfNot': 'dog/stand-up-if-not',
                   'lieDown': 'dog/lie-down', 'lieDownIfNot': 'dog/lie-down-if-not'}
 
 
+class _TimedAction:
+    """Validate the action deadline during dataclass construction."""
+
+    timeout: float
+
+    def __post_init__(self) -> None:
+        _number(self.timeout, 'timeout')
+
+
 @dataclass(frozen=True)
-class DogAction:
+class DogAction(_TimedAction):
     """A timed dog translation or turn.
 
     Args:
@@ -39,67 +48,81 @@ class DogAction:
     name: DogActionName
     speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None
     duration: float = 1.0
+    timeout: float = 30.0
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         validate_dog_action(self.name, self.speed, self.duration)
 
 
 @dataclass(frozen=True)
-class StandStill:
+class StandStill(_TimedAction):
     """Keep the dog standing in place for a duration in seconds."""
 
     duration: float
+    timeout: float = 30.0
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         _number(self.duration, 'duration')
 
 
 @dataclass(frozen=True)
-class Stall:
+class Stall(_TimedAction):
     """Wait for a duration in seconds without commanding the robot."""
 
     duration: float
+    timeout: float = 30.0
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         _number(self.duration, 'duration')
 
 
 @dataclass(frozen=True)
-class _EnableHolding:
+class _EnableHolding(_TimedAction):
     """Prepare a standing dog and retain its lease."""
+
+    timeout: float = 30.0
 
 
 @dataclass(frozen=True)
-class SetHolding:
+class SetHolding(_TimedAction):
     """Enable or release the client's standing hold across actions."""
 
     enabled: bool
+    timeout: float = 30.0
 
 
 @dataclass(frozen=True)
-class SetAutonomous:
+class SetAutonomous(_TimedAction):
     """Select autonomous or manual dog control."""
 
     enabled: bool
+    timeout: float = 30.0
 
 
 @dataclass(frozen=True)
-class ToggleCrawl:
+class ToggleCrawl(_TimedAction):
     """Request one vendor crawl-height toggle."""
 
+    timeout: float = 30.0
+
 
 @dataclass(frozen=True)
-class SetAdaptiveElasticity:
+class SetAdaptiveElasticity(_TimedAction):
     """Select the arm's adaptive elasticity mode."""
 
     enabled: bool
+    timeout: float = 30.0
 
 
 @dataclass(frozen=True)
-class DogPosture:
+class DogPosture(_TimedAction):
     """Strict or conditional posture operation, also usable in run_sequence."""
 
     name: DogPostureName
+    timeout: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -111,6 +134,7 @@ class ArmJog:
     speed: Optional[Angle] = None
     acceleration: Optional[Angle] = None
     tolerance: Angle = field(default_factory=get_default_tolerance)
+    timeout: float = 30.0
 
     def __post_init__(self) -> None:
         _validate(self)
@@ -125,6 +149,7 @@ class ArmAction:
     acceleration: Optional[Angle] = None
     interpolation: Optional[Literal['quintic']] = None
     tolerance: Angle = field(default_factory=get_default_tolerance)
+    timeout: float = 30.0
 
     def __post_init__(self) -> None:
         _validate(self)
@@ -209,9 +234,9 @@ def _validate(action: ManagedAction) -> None:
 def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
     if isinstance(action, ArmAction):
         return _records.arm_action_parameters(action.targets, action.speed, action.acceleration,
-                                              action.tolerance, action.interpolation)
+                                              action.tolerance, action.interpolation, action.timeout)
     return _records.arm_jog_parameters(action.joint, action.delta, action.speed,
-                                       action.acceleration, action.tolerance)
+                                       action.acceleration, action.tolerance, action.timeout)
 
 
 def _available(state: ControlStatus) -> None:
@@ -225,7 +250,6 @@ def _available(state: ControlStatus) -> None:
 
 def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> None:
     _available(state)
-    initialized = state['arm'].get('targets_initialized') is not False
     for action in actions:
         assert not isinstance(action, SetHolding)  # Holding is handled before execution.
         if isinstance(action, Stall):
@@ -262,7 +286,6 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
             if isinstance(action, SetAdaptiveElasticity):
                 if 'elasticity_operation' not in arm:
                     raise _Abort('fault', 'Target does not support adaptive elasticity')
-                initialized = False
                 continue
             if isinstance(action, ArmAction):
                 caps = arm.get('capabilities')
@@ -270,17 +293,10 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
                     raise _Abort('fault', 'Arm target actions are unavailable on this target')
                 if any(joint not in caps['joints'] for joint in action.targets):
                     raise _Abort('fault', 'Arm joint is unavailable on this target')
-                if not initialized and set(action.targets) != set('bsewh'):
-                    raise _Abort('fault', 'Set all five joint targets with arm/action first')
-                if not initialized and action.interpolation is not None:
-                    raise _Abort('fault', 'Interpolation requires saved five-joint targets')
-                initialized = True
                 continue
             caps = arm.get('capabilities')
             if caps is None:
                 raise _Abort('fault', 'Arm capabilities are unavailable')
-            if not initialized:
-                raise _Abort('fault', 'Set all five joint targets with arm/action first')
             try:
                 parameters = _arm_parameters(action)
                 validate_arm_jog(action.joint, cast(float, parameters['delta']),

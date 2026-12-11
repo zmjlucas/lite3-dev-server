@@ -52,10 +52,10 @@ class CompletionFrequencyTests(unittest.TestCase):
         endpoint, _ = self.control_endpoint(ChangingEndpoint)
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as robot:
-                result = robot.run_sequence([sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5))),
-                                             sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(6)))], timeout=2)
+                result = robot.run_sequence([sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5)), timeout=2),
+                                             sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(6)), timeout=2)])
                 self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
-                result = robot.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(7))), timeout=2)
+                result = robot.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(7)), timeout=2))
                 self.assertEqual(result.phase, 'completed', result)
         self.assertEqual([body.get('completion_frequency') for body in endpoint.bodies('arm/action')],
                          [10, 10, 250])
@@ -73,7 +73,7 @@ class CompletionFrequencyTests(unittest.TestCase):
 
             async def run():
                 async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as client:
-                    return await client.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(7))), timeout=1)
+                    return await client.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(7)), timeout=1))
 
             self.assertEqual(asyncio.run(run()).phase, 'completed')
         self.assertEqual([body.get('completion_frequency') for body in endpoint.bodies('arm/action')], [12.5, 12.5])
@@ -104,7 +104,7 @@ class CompletionFrequencyTests(unittest.TestCase):
         with patch.object(transport, 'read_state', side_effect=feedback), \
                 patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                result = robot.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5))), timeout=2)
+                result = robot.run(sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(5)), timeout=2))
         self.assertEqual(result.phase, 'completed', result)
         starts = [at for path, _, at in endpoint.calls if path == 'arm/operation']
         self.assertGreaterEqual(len(starts), 3)

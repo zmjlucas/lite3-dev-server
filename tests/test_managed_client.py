@@ -217,8 +217,8 @@ class ManagedClientTests(unittest.TestCase):
         def run():
             try:
                 outcome.append(client.run_sequence(
-                    [DogAction('forward'), DogAction('backward')],
-                    policy=sdk.Allow(sdk.COMPLETED), timeout=.5))
+                    [DogAction('forward', timeout=.5), DogAction('backward', timeout=.5)],
+                    policy=sdk.Allow(sdk.COMPLETED)))
             except BaseException as error:
                 outcome.append(error)
 
@@ -311,9 +311,9 @@ class ManagedClientTests(unittest.TestCase):
             client.run_sequence([DogAction('forward')], policy='continue')
         self.assertEqual(self.endpoint.calls, [])
         result = client.run_sequence(
-            [DogAction('forward', speed=.75), DogAction('backward', speed=.25),
-             DogAction('turn_left'), DogAction('forward')],
-            policy=sdk.Allow(sdk.COMPLETED), timeout=1)
+            [DogAction('forward', speed=.75, timeout=1), DogAction('backward', speed=.25, timeout=1),
+             DogAction('turn_left', timeout=1), DogAction('forward', timeout=1)],
+            policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
         self.assertEqual([step.phase for step in result.results], ['completed'] * 4)
         self.assertEqual([step.action_id for step in result.results],
@@ -322,7 +322,10 @@ class ManagedClientTests(unittest.TestCase):
                          [.75, .25, .2, .1])
         self.assertEqual(self.endpoint.count('dog/stand-up-if-not'), 1)
         self.assertEqual(self.endpoint.acquisitions, 1)
-        self.assertEqual(self.endpoint.bodies('dog/action/sequence')[0]['actions'], [
+        entries = self.endpoint.bodies('dog/action/sequence')[0]['actions']
+        self.assertTrue(all(0 < entry['preparation_timeout'] <= 30. for entry in entries))
+        self.assertTrue(all(entry['timeout'] == 1. for entry in entries))
+        self.assertEqual([{k: entry[k] for k in ('name', 'speed', 'duration')} for entry in entries], [
             {'name': 'forward', 'speed': .75, 'duration': 1.},
             {'name': 'backward', 'speed': .25, 'duration': 1.},
             {'name': 'turn_left', 'speed': .2, 'duration': 1.},
@@ -379,17 +382,15 @@ class ManagedClientTests(unittest.TestCase):
                 endpoint = ManagedEndpoint()
                 endpoint.terminal_phase = phase
                 endpoint.lose_reply = phase == 'unknown'
-                endpoint.complete = phase != 'timed_out'
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as client:
-                        outcome = client.run_sequence([DogAction('forward'), DogAction('backward', speed=.8)],
-                                                      policy=sdk.Allow(sdk.COMPLETED),
-                                                      timeout=.03 if phase == 'timed_out' else 1)
+                        outcome = client.run_sequence([DogAction('forward', timeout=.03 if phase == 'timed_out' else 1), DogAction('backward', speed=.8, timeout=.03 if phase == 'timed_out' else 1)],
+                                                      policy=sdk.Allow(sdk.COMPLETED))
                 expected = {'fault': sdk.SequenceStatus.STOPPED_BY_POLICY,
                             'cancelled': sdk.SequenceStatus.STOPPED_BY_POLICY,
                             'unknown': sdk.SequenceStatus.INDETERMINATE,
-                            'timed_out': sdk.SequenceStatus.TIMED_OUT}[phase]
+                            'timed_out': sdk.SequenceStatus.STOPPED_BY_POLICY}[phase]
                 self.assertEqual(outcome.status, expected)
                 self.assertEqual(len(outcome.results), 1)
                 self.assertEqual(endpoint.submissions, 1)
@@ -397,8 +398,8 @@ class ManagedClientTests(unittest.TestCase):
 
     def test_sequence_preserves_evidence_for_lost_reply_and_cleanup_failures(self):
         self.endpoint.lose_reply = True
-        result = self.client().run_sequence([DogAction('forward'), DogAction('backward')],
-                                            policy=sdk.Allow(sdk.COMPLETED), timeout=.3)
+        result = self.client().run_sequence([DogAction('forward', timeout=.3), DogAction('backward', timeout=.3)],
+                                            policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE)
         self.assertEqual(len(result.results), 1)
         self.assertEqual(self.endpoint.count('dog/action/sequence'), 1)
@@ -428,8 +429,8 @@ class ManagedClientTests(unittest.TestCase):
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
                                        poll_interval=.002, heartbeat_interval=.01, startup_hook=None) as client:
-                        outcome = client.run_sequence([DogAction('forward'), DogAction('backward')],
-                                                      policy=sdk.Allow(sdk.COMPLETED), timeout=1)
+                        outcome = client.run_sequence([DogAction('forward', timeout=1), DogAction('backward', timeout=1)],
+                                                      policy=sdk.Allow(sdk.COMPLETED))
                 self.assertEqual(outcome.status, sdk.SequenceStatus.INDETERMINATE)
                 self.assertIsNotNone(getattr(outcome, 'cleanup_error', None))
                 self.assertIn('cleanup reply was lost', outcome.cleanup_error)
@@ -488,8 +489,8 @@ class ManagedClientTests(unittest.TestCase):
                 client = self.client()
                 outcomes = []
                 def run_during_stop():
-                    outcomes.append(client.run_sequence([DogAction('forward')], policy=sdk.Allow(sdk.COMPLETED), timeout=1)
-                                    if sequence else client.run(DogAction('forward'), timeout=1))
+                    outcomes.append(client.run_sequence([DogAction('forward', timeout=1)], policy=sdk.Allow(sdk.COMPLETED))
+                                    if sequence else client.run(DogAction('forward', timeout=1)))
                 worker = threading.Thread(target=run_during_stop)
                 worker.start()
                 try:
@@ -594,7 +595,7 @@ class ManagedClientTests(unittest.TestCase):
                                        poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as client:
                         actions = [DogAction('forward')] * length
                         worker = threading.Thread(target=lambda: outcomes.append(
-                            client.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED), timeout=2)))
+                            client.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))))
                         worker.start()
                         try:
                             self.assertTrue(joining.wait(1))
@@ -685,7 +686,7 @@ class ManagedClientTests(unittest.TestCase):
     def test_stop_failure_cannot_report_completed(self):
         _, stopped = self.stop_endpoint(error='Dog UDP send failed')
         stopped.set()
-        result = self.client().run(DogAction('forward'), timeout=.2)
+        result = self.client().run(DogAction('forward', timeout=.2))
         self.assertEqual(result.phase, 'fault')
         self.assertIn('Dog UDP send failed', result.reason)
 
@@ -701,7 +702,7 @@ class ManagedClientTests(unittest.TestCase):
             return reply
 
         self.endpoint.open = fail_after_stopping
-        result = self.client().run(DogAction('forward'), timeout=.2)
+        result = self.client().run(DogAction('forward', timeout=.2))
         self.assertEqual(result.phase, 'fault')
         self.assertEqual(result.status.dog.phase, 'error')
         self.assertEqual(result.status.dog.error, 'Dog UDP send failed')
@@ -710,7 +711,7 @@ class ManagedClientTests(unittest.TestCase):
         self.endpoint.__init__()
         _, stopped = self.stop_endpoint(error='Dog UDP send failed')
         stopped.set()
-        sequence = self.client().run_sequence([DogAction('forward')], policy=sdk.Allow(sdk.COMPLETED), timeout=.2)
+        sequence = self.client().run_sequence([DogAction('forward', timeout=.2)], policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(sequence.status, sdk.SequenceStatus.FAILED)
         self.assertIsNotNone(sequence.cleanup_error)
         self.assertIn('Dog UDP send failed', sequence.cleanup_error)
@@ -730,8 +731,8 @@ class ManagedClientTests(unittest.TestCase):
 
                 self.endpoint.open = lose_stop_status
                 client = self.client()
-                outcome = (client.run_sequence([DogAction('forward')], policy=sdk.Allow(sdk.COMPLETED), timeout=.2)
-                           if sequence else client.run(DogAction('forward'), timeout=.2))
+                outcome = (client.run_sequence([DogAction('forward', timeout=.2)], policy=sdk.Allow(sdk.COMPLETED))
+                           if sequence else client.run(DogAction('forward', timeout=.2)))
                 if sequence:
                     self.assertEqual(outcome.status, sdk.SequenceStatus.INDETERMINATE)
                 else:

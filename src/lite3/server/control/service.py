@@ -100,8 +100,8 @@ class _DogControlContext:
     def stop(self, reason, action_phase='cancelled'):
         self._owner._stop_locked(reason, action_phase)
 
-    def send(self, packet, generation=None, posture=None, *, mode=False):
-        return self._owner._send(packet, generation, posture, mode=mode)
+    def send(self, packet, generation=None, posture=None, *, mode=False, on_dispatch=None):
+        return self._owner._send(packet, generation, posture, mode=mode, on_dispatch=on_dispatch)
 
 
 class ControlService:
@@ -274,8 +274,6 @@ class ControlService:
                 'connected': arm['connected'],
                 'reconnect_required': arm['reconnect_required'],
                 'cached_feedback': arm['cached_feedback'],
-                'targets_initialized': arm.get('targets_initialized', False),
-                'gripper_initialized': arm.get('gripper_initialized', False),
                 'hardware_operation': operation if operation and operation.get('kind') == 'hardware_targets' else None,
                 'elasticity_operation': operation if operation and operation.get('kind') == 'adaptive_elasticity' else None,
                 'hardware_capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
@@ -418,14 +416,14 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'targets', 'speed', 'acceleration', 'tolerance',
-                                    'interpolation', 'completion_frequency'),
+                                    'interpolation', 'completion_frequency', 'timeout'),
                              ('lease', 'seq', 'targets'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets:
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
                 options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance', 'interpolation',
-                                                       'completion_frequency') if key in body}
+                                                       'completion_frequency', 'timeout') if key in body}
                 try:
                     self._arm_gateway.action(targets, self._lease_deadline,
                                              speed_is_explicit='speed' in body, **options)
@@ -440,10 +438,11 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance',
-                                    'completion_frequency'),
+                                    'completion_frequency', 'timeout'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
-                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency') if key in body}
+                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency', 'timeout')
+                           if key in body}
                 try:
                     self._arm_gateway.jog(body['joint'], body['delta'], body['speed'], self._lease_deadline,
                                           **options)
@@ -490,7 +489,7 @@ class ControlService:
         if not self._stop_remaining:
             self._stop_locked('Dog UDP send failed', 'fault')
 
-    def _send(self, packet, generation=None, posture=None, *, mode=False):
+    def _send(self, packet, generation=None, posture=None, *, mode=False, on_dispatch=None):
         """Only the writer calls this; guarded writes cannot outlive their lease."""
         with self._lock:
             if generation is not None:
@@ -536,6 +535,8 @@ class ControlService:
                             self._stop_locked(reason, 'fault')
                         return False
                 else:
+                    if on_dispatch is not None:
+                        on_dispatch()
                     sent = self._socket.sendto(packet, self._target)
                 if sent != len(packet):
                     raise OSError('Incomplete UDP datagram')

@@ -67,6 +67,7 @@ class ArmJog:
     Args:
         speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
         tolerance: Uses the current SDK default at construction, initially ``Deg(5)``.
+        timeout: Server action time limit in seconds after the first feedback read.
     """
 
     joint: api.ArmJoint
@@ -74,6 +75,7 @@ class ArmJog:
     speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None
     acceleration: Optional[Angle] = None
     tolerance: Angle = field(default_factory=get_default_tolerance)
+    timeout: float = 30.0
 
     def __post_init__(self) -> None:
         _wire_action(self)
@@ -81,11 +83,12 @@ class ArmJog:
 
 @dataclass(frozen=True)
 class ArmAction:
-    """Absolute joint targets; omitted targets retain their last commanded value.
+    """Absolute joint targets. Omitted joints use their measured starting positions.
 
     Args:
         speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
         tolerance: Uses the current SDK default at construction, initially ``Deg(5)``.
+        timeout: Server action time limit in seconds after the first feedback read.
     """
 
     targets: api.ArmTargets
@@ -93,6 +96,7 @@ class ArmAction:
     acceleration: Optional[Angle] = None
     interpolation: Optional[Literal['quintic']] = None
     tolerance: Angle = field(default_factory=get_default_tolerance)
+    timeout: float = 30.0
 
     def __post_init__(self) -> None:
         _wire_action(self)
@@ -133,11 +137,12 @@ class SequenceResult:
 
 def _wire_action(action: ManagedAction) -> _managed.ManagedAction:
     if isinstance(action, ArmJog):
-        return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration, action.tolerance)
+        return _managed.ArmJog(joint_to_wire(action.joint), action.delta, action.speed, action.acceleration,
+                               action.tolerance, action.timeout)
     if isinstance(action, ArmAction):
         return _managed.ArmAction(targets_to_wire(action.targets), speed=action.speed,
                                   acceleration=action.acceleration, interpolation=action.interpolation,
-                                  tolerance=action.tolerance)
+                                  tolerance=action.tolerance, timeout=action.timeout)
     if isinstance(action, (DogAction, StandStill, Stall, DogPosture, SetAutonomous, SetAdaptiveElasticity,
                            SetHolding, ToggleCrawl)):
         return action
@@ -150,7 +155,7 @@ def _parameters(value: Optional[MotionParameters]) -> Optional[Any]:
     if isinstance(value, (ArmAction, ArmJog)):
         return _managed._arm_parameters(cast(Any, _wire_action(value)))
     if isinstance(value, DogAction):
-        return dog_action_parameters(value.name, value.speed, value.duration)
+        return dog_action_parameters(value.name, value.speed, value.duration, timeout=value.timeout)
     if isinstance(value, api.VelocityParameters):
         return to_wire(value)
     raise TypeError('parameters must be a motion parameter dataclass')

@@ -71,7 +71,9 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                   'commanded_out_of_tolerance']
+                   'failed']
+    action_started: bool
+    timeout_s: float
     reason: Optional[str]
     interpolation: Optional[Literal['quintic']]
     requested_targets: Dict[ArmJoint, float]
@@ -124,8 +126,6 @@ class _OptionalArmStatus(TypedDict, total=False):
     hardware_capabilities: ArmCapabilities
     hardware_operation: Optional[ArmHardwareOperation]
     elasticity_operation: Optional[ArmElasticityOperation]
-    targets_initialized: bool
-    gripper_initialized: bool
 
 
 class ArmStatus(_OptionalArmStatus):
@@ -164,8 +164,8 @@ class ArmGatewayReconnect(TypedDict):
 
     connected: Literal[False]
     reconnect_required: Literal[False]
-    motion_enabled: Literal[False]
-    reason: str
+    motion_enabled: bool
+    reason: Optional[str]
 
 
 ArmReconnectResponse = Union[ArmGatewayReconnect, UnobservedArmState]
@@ -175,6 +175,7 @@ class _OptionalArmMotionRequest(TypedDict, total=False):
     acceleration: float
     tolerance: float
     completion_frequency: float
+    timeout: float
 
 
 class ArmJogRequest(MotionRequest, _OptionalArmMotionRequest):

@@ -91,7 +91,7 @@ class DogActionTests(unittest.TestCase):
         lease = self.ready()
         self.sink.packets.clear()
         self.service.dispatch('dog/action/sequence', {
-            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
+            'lease': lease, 'seq': 2,
             'actions': [{'name': 'forward', 'speed': 0., 'duration': .2},
                         {'name': 'backward', 'speed': .7, 'duration': .2}],
         })
@@ -191,7 +191,7 @@ class DogActionTests(unittest.TestCase):
     def test_sequence_transitions_between_actions_with_one_lease(self):
         lease = self.ready()
         state = self.service.dispatch('dog/action/sequence', {
-            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 20, 'actions': [
+            'lease': lease, 'seq': 2, 'actions': [
                 {'name': 'forward', 'duration': .3},
                 {'name': 'turn_left', 'speed': .2, 'duration': .4},
             ],
@@ -229,7 +229,7 @@ class DogActionTests(unittest.TestCase):
         lease = self.ready()
         self.sink.packets.clear()
         self.service.dispatch('dog/action/sequence', {
-            'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
+            'lease': lease, 'seq': 2,
             'actions': [{'name': 'forward', 'speed': .7, 'duration': .1},
                         {'name': 'turn_left', 'speed': .2, 'duration': .1},
                         {'name': 'backward', 'speed': .4, 'duration': .1}],
@@ -261,7 +261,7 @@ class DogActionTests(unittest.TestCase):
             with self.subTest(interruption=interruption):
                 lease = self.ready()
                 self.service.dispatch('dog/action/sequence', {
-                    'lease': lease, 'seq': 2, 'deadline_monotonic': self.clock() + 10,
+                    'lease': lease, 'seq': 2,
                     'actions': [{'name': 'backward', 'duration': 5},
                                 {'name': 'turn_right', 'speed': .2, 'duration': 1}],
                 })

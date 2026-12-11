@@ -56,7 +56,8 @@ _ARM_DIAGNOSTIC_OPERATION = _shape({
 _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
     'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                     'commanded_out_of_tolerance'),
+                     'failed'),
+    'action_started': _boolean, 'timeout_s': _positive,
     'reason': _nullable(_string), 'interpolation': _nullable(_choice('quintic')),
     'requested_targets': _ARM_PARTIAL_POSITION,
     'acceleration_deg_s2': _positive,
@@ -87,23 +88,23 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
             (not requested and jog_fields != {'joint', 'delta_deg', 'speed_deg_s'})):
         raise ValueError(path + ' has invalid arm operation fields')
     phase = operation['phase']
-    if phase not in ('completed', 'commanded_out_of_tolerance'):
+    if phase not in ('completed', 'failed'):
         return
     target = operation['target_position_deg']
-    commanded = operation['commanded_position_deg']
     observed = operation['observed_position_deg']
-    joint = operation.get('joint')
-    joints = {joint} if joint is not None else set(requested)
-    if (not joints or target is None or observed is None or operation['observed_moving'] is not False or
-            any(target[axis] != value for axis, value in requested.items())):
+    if (not operation['action_started'] or observed is None or operation['observed_moving'] is None or
+            (operation['writes'] == 0) != (operation['commanded_position_deg'] is None)):
         raise ValueError(path + ' has inconsistent terminal feedback')
-    skipped = (phase == 'completed' and bool(requested) and operation['writes'] == 0 and
-               commanded is None and operation['hold_status'] == 'not_needed')
-    if not skipped and (commanded is None or operation['writes'] < 1 or
-                        any(commanded[axis] != target[axis] for axis in get_args(ArmJoint))):
-        raise ValueError(path + ' has inconsistent terminal feedback')
-    outside = any(abs(observed[axis] - target[axis]) > operation['tolerance_deg'] for axis in joints)
-    if outside != (phase == 'commanded_out_of_tolerance'):
+    if phase == 'failed' and not operation['reason']:
+        raise ValueError(path + ' is missing the failure reason')
+    if target is None:
+        if phase == 'failed' and jog_fields and operation['writes'] == 0:
+            return
+        raise ValueError(path + ' is missing the final goal')
+    if any(target[axis] != value for axis, value in requested.items()):
+        raise ValueError(path + ' has inconsistent requested targets')
+    outside = any(abs(observed[axis] - target[axis]) > operation['tolerance_deg'] for axis in get_args(ArmJoint))
+    if outside != (phase == 'failed'):
         raise ValueError(path + ' has inconsistent terminal feedback')
 
 
@@ -152,8 +153,6 @@ _ARM_OPTIONAL: _Fields = {
     'hardware_capabilities': _ARM_CAPABILITIES,
     'hardware_operation': _nullable(_validate_hardware_arm_operation),
     'elasticity_operation': _nullable(_ARM_ELASTICITY_OPERATION_FIELDS),
-    'targets_initialized': _boolean,
-    'gripper_initialized': _boolean,
 }
 
 
@@ -175,8 +174,8 @@ _UNOBSERVED_ARM = _shape(dict(_ARM_FIELDS, observed=_literal(False)), _ARM_OPTIO
 _GATEWAY_RECONNECT = _shape({
     'connected': _literal(False),
     'reconnect_required': _literal(False),
-    'motion_enabled': _literal(False),
-    'reason': _string,
+    'motion_enabled': _boolean,
+    'reason': _nullable(_string),
 })
 
 
@@ -203,6 +202,9 @@ def arm_state(value: object) -> ArmState:
 def arm_reconnect(value: object) -> ArmReconnectResponse:
     check = _UNOBSERVED_ARM if is_unobserved_reconnect(value) else _GATEWAY_RECONNECT
     check(value, 'response')
+    fields = _object(value, 'response')
+    if check is _GATEWAY_RECONNECT and fields['motion_enabled'] != (fields['reason'] is None):
+        raise ValueError('response has inconsistent reconnect status')
     return cast(ArmReconnectResponse, value)
 
 

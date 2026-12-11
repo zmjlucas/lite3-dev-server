@@ -176,7 +176,7 @@ class DevClient:
     def _observe_status(self, result: ControlStatus, epoch: int,
                         lease: Optional[str]) -> None:
         action = result['dog']['action']
-        terminal = action is not None and action['phase'] in ('completed', 'cancelled', 'fault')
+        terminal = action is not None and action['phase'] in ('completed', 'cancelled', 'fault', 'timed_out')
         if lease is not None:
             with self._lock:
                 owns_action = (action is not None and self._dog_action_id is not None
@@ -204,9 +204,14 @@ class DevClient:
                 data = json.dumps(body, allow_nan=False).encode('utf-8')
                 headers['Content-Type'] = 'application/json'
             request = Request(self.url + '/api/' + action, data=data, headers=headers)
+            request_timeout = self.timeout if timeout is None else timeout
             if deadline is not None:
+                remaining_s = deadline - time.monotonic()
+                if remaining_s <= 0:
+                    raise _WaitDeadlineExpired()
+                request_timeout = min(request_timeout, remaining_s)
                 setattr(request, '_lite3_deadline', deadline)
-            with self._opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
+            with self._opener.open(request, timeout=request_timeout) as response:
                 if check_version:
                     try:
                         warning = check_compatibility(response.headers)
@@ -271,7 +276,7 @@ class DevClient:
                           parse_float=_parse_json_float)
 
     def _owned(self, action: str, values: Optional[Mapping[str, object]] = None,
-               motion: bool = False) -> ControlStatus:
+               motion: bool = False, *, deadline: Optional[float] = None) -> ControlStatus:
         with self._lock:
             if self._lease is None:
                 raise DevClientError('Acquire control explicitly before this operation')
@@ -282,17 +287,17 @@ class DevClient:
             except ValueError as error:
                 raise DevClientError(str(error)) from None
             with self._motion_lock:
-                return self._owned_request(action, values, epoch, motion=True)
-        return self._owned_request(action, values, epoch)
+                return self._owned_request(action, values, epoch, motion=True, deadline=deadline)
+        return self._owned_request(action, values, epoch, deadline=deadline)
 
     def _owned_request(self, action: str, values: Optional[Mapping[str, object]],
-                       epoch: int, motion: bool = False) -> ControlStatus:
+                       epoch: int, motion: bool = False, *, deadline: Optional[float] = None) -> ControlStatus:
         with self._lock:
             if epoch != self._epoch or self._lease is None:
                 raise DevClientError('Control operation was superseded by a session change')
             lease = self._lease
         if motion and (self._target is not None or action in ('dog/action', 'dog/toggle-crawl')):
-            status = self._request('status', _records.control_status, epoch=epoch)
+            status = self._request('status', _records.control_status, epoch=epoch, deadline=deadline)
             if self._target is None:
                 try:
                     _validate_parameters(cast(MotionOperation, action), values or {}, status)
@@ -318,7 +323,7 @@ class DevClient:
                 raise DevClientError(str(error)) from None
             if sequence is not None:
                 self._sequence = sequence
-        result = self._request(action, _records.control_status, body, epoch)
+        result = self._request(action, _records.control_status, body, epoch, deadline=deadline)
         with self._lock:
             if epoch != self._epoch:
                 raise DevClientError('Control operation was superseded by a session change')
@@ -433,8 +438,8 @@ class DevClient:
             self._forget(epoch)
             raise
 
-    def heartbeat(self) -> ControlStatus:
-        return self._owned('control/heartbeat')
+    def heartbeat(self, *, deadline: Optional[float] = None) -> ControlStatus:
+        return self._owned('control/heartbeat', deadline=deadline)
 
     def stand(self) -> ControlStatus:
         """Compatibility alias for strict stand_up; already standing is a conflict."""
@@ -470,13 +475,15 @@ class DevClient:
         return self._owned('dog/velocity', {'vx': vx, 'vy': vy, 'yaw': yaw, 'ttl': ttl}, motion=True)
 
     def dog_action(self, name: DogActionName, speed: Optional[float] = None,
-                   duration: float = 1.0) -> ControlStatus:
+                   duration: float = 1.0, *, timeout: Optional[float] = None,
+                   preparation_timeout: Optional[float] = None) -> ControlStatus:
         """Start a translation or turn with its requested speed."""
         try:
             validate_dog_action(name, speed, duration)
         except ValueError as error:
             raise DevClientError(str(error)) from None
-        values = _records.dog_action_parameters(name, speed, duration)
+        values = _records.dog_action_parameters(name, speed, duration, timeout=timeout,
+                                                preparation_timeout=preparation_timeout)
         return self._owned('dog/action', values, motion=True)
 
     def dog_action_status(self, action_id: str) -> DogActionStatus:
@@ -555,15 +562,15 @@ class DevClient:
 
     def arm_jog(self, joint: ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
                 acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
-                completion_frequency: Optional[float] = None) -> ControlStatus:
+                completion_frequency: Optional[float] = None, timeout: float = 30.0) -> ControlStatus:
         """Move a joint with explicit, consistent angular units."""
         tolerance = get_default_tolerance() if tolerance is None else tolerance
-        values = _records.arm_jog_parameters(joint, delta, speed, acceleration, tolerance)
+        values = _records.arm_jog_parameters(joint, delta, speed, acceleration, tolerance, timeout)
         values['completion_frequency'] = (get_default_completion_frequency() if completion_frequency is None
                                           else _positive_seconds('completion_frequency', completion_frequency))
         return self._owned('arm/jog', values, motion=True)
 
-    def arm_operation(self, operation_id: str) -> ArmOperation:
+    def arm_operation(self, operation_id: str, *, deadline: Optional[float] = None) -> ArmOperation:
         """Read an active/last operation; this never resubmits its target."""
         def validate(value: object) -> ArmOperation:
             operation = _records.arm_operation(value)
@@ -572,29 +579,27 @@ class DevClient:
             return operation
 
         body: ArmOperationRequest = {'id': operation_id}
-        return self._request('arm/operation', validate, body)
+        return self._request('arm/operation', validate, body, deadline=deadline)
 
     def arm_action(self, targets: Mapping[ArmJoint, Angle], *,
                    speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
                    tolerance: Optional[Angle] = None,
                    interpolation: Optional[Literal['quintic']] = None,
-                   completion_frequency: Optional[float] = None) -> ControlStatus:
+                   completion_frequency: Optional[float] = None, timeout: float = 30.0) -> ControlStatus:
         """Submit absolute targets with an acquired lease.
 
-        The first hardware action must include all five targets. Later actions
-        preserve omitted joints' last submitted targets. Hardware completion
-        checks controller movement and the selected angular tolerance. The
-        shoulder feedback sign follows the target direction.
+        Omitted joints use fresh feedback from the start of this action.
+        The server checks all five measured positions against the final goal.
         """
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
         tolerance = get_default_tolerance() if tolerance is None else tolerance
-        values = _records.arm_action_parameters(targets, speed, acceleration, tolerance, interpolation)
+        values = _records.arm_action_parameters(targets, speed, acceleration, tolerance, interpolation, timeout)
         values['completion_frequency'] = (get_default_completion_frequency() if completion_frequency is None
                                           else _positive_seconds('completion_frequency', completion_frequency))
         return self._owned('arm/action', values, motion=True)
 
-    def wait_arm_operation(self, operation_id: str, timeout: float = 30.0,
+    def wait_arm_operation(self, operation_id: str, timeout: Optional[float] = None,
                            poll_interval: Optional[float] = None, renew_lease: bool = True,
                            heartbeat_interval: float = .5) -> ArmOperation:
         """Poll one ID, optionally renewing the lease held at entry.
@@ -608,7 +613,8 @@ class DevClient:
         """
         if not isinstance(operation_id, str) or not 1 <= len(operation_id) <= 128:
             raise ValueError('operation_id must identify an arm operation')
-        timeout = _positive_seconds('timeout', timeout)
+        if timeout is not None:
+            timeout = _positive_seconds('timeout', timeout)
         poll_interval = (1.0 / get_default_completion_frequency() if poll_interval is None
                          else _positive_seconds('poll_interval', poll_interval))
         heartbeat_interval = _positive_seconds('heartbeat_interval', heartbeat_interval)
@@ -620,7 +626,7 @@ class DevClient:
             epoch = self._epoch
             lease = self._lease if renew_lease else None
         now = time.monotonic()
-        deadline = now + timeout
+        deadline = now + (30.0 if timeout is None else timeout)
         next_poll = next_heartbeat = now
         operation: Optional[ArmOperation] = None
 
@@ -642,9 +648,12 @@ class DevClient:
                         self._forget(epoch)
                         raise DevClientError('Arm operation response identified a different operation')
                     operation = candidate
+                    if timeout is None and operation.get('kind') == 'hardware_targets':
+                        # The gateway owns preparation, action timing, and the final feedback read.
+                        deadline = float('inf')
                     remaining()
                     if operation['phase'] in ('completed', 'cancelled', 'fault', 'commanded_unverified',
-                                              'commanded_out_of_tolerance'):
+                                              'failed'):
                         with self._lock:
                             if (operation['phase'] == 'cancelled' and epoch == self._epoch
                                     and operation_id == self._arm_operation_id):
@@ -688,7 +697,7 @@ class DevClient:
         return self._request('arm/state', _records.arm_state, {})
 
     def arm_reconnect(self) -> ArmReconnectResponse:
-        """Clear a transport failure; the next hardware action must specify all five targets."""
+        """Clear a transport failure. The next hardware action reads fresh feedback."""
         return self._request('arm/reconnect', _records.arm_reconnect, {})
 
     def close(self) -> None:

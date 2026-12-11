@@ -69,7 +69,7 @@ class DogActionStatus:
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
 
@@ -80,7 +80,7 @@ class DogSequenceActionStatus:
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault']
+    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
 
@@ -88,7 +88,7 @@ class DogSequenceActionStatus:
 @dataclass(frozen=True)
 class DogSequenceStatus:
     id: str
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     actions: List[DogSequenceActionStatus]
     zeroed_at: Optional[float]
 

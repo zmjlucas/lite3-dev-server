@@ -61,7 +61,7 @@ class DogActionStatus(TypedDict):
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
 
@@ -71,14 +71,14 @@ class DogSequenceActionStatus(TypedDict):
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault']
+    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
 
 
 class DogSequenceStatus(TypedDict):
     id: str
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     actions: List[DogSequenceActionStatus]
     zeroed_at: Optional[float]
 
@@ -153,6 +153,8 @@ class VelocityRequest(MotionRequest):
 
 class _OptionalDogActionRequest(MotionRequest, total=False):
     speed: float
+    timeout: float
+    preparation_timeout: float
 
 
 class DogActionRequest(_OptionalDogActionRequest):

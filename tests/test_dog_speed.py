@@ -200,6 +200,32 @@ class DogSpeedTests(unittest.TestCase):
         self.assertLess(codes.index(0x21010C03), first_motion)
         self.assertTrue(any(p[0:2] == (0x0140, .1) for p in self.nonzero()))
 
+    def test_drive_readiness_guard_stops_before_late_gait_feedback(self):
+        self.ready()
+        self.feedback(gait=4)
+        self.move(preparation_timeout=30)
+        self.service._tick()
+        for _ in range(3):
+            self.tick(elapsed=1, gait=4)
+        self.tick(elapsed=.25, gait=0)
+        state = self.service.status()
+        self.assertEqual(state['dog']['action']['phase'], 'fault')
+        self.assertIn('preparation', state['dog']['action']['reason'])
+        self.assertFalse(state['lease_active'])
+        self.assertEqual(self.nonzero(), [])
+
+    def test_shorter_preparation_budget_expires_before_drive_readiness_guard(self):
+        self.ready()
+        self.feedback(gait=4)
+        self.move(preparation_timeout=.125)
+        self.service._tick()
+        self.tick(elapsed=.125, gait=4)
+        state = self.service.status()
+        self.assertEqual(state['dog']['action']['phase'], 'timed_out')
+        self.assertEqual(state['dog']['action']['reason'], 'preparation_timeout')
+        self.assertFalse(state['lease_active'])
+        self.assertEqual(self.nonzero(), [])
+
     def test_cancel_and_expiry_during_preparation_prevent_late_motion(self):
         for stop in ('dog/stop', 'expiry'):
             with self.subTest(stop=stop):

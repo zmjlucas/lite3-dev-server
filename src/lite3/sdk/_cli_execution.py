@@ -5,7 +5,7 @@ from types import FrameType
 from typing import Callable, Iterator, Optional, TypeVar, cast
 
 from lite3.protocol.wire import ArmJoint, ControlStatus, DogActionName
-from ._client import DevClient, DevClientError
+from ._client import DevClient, DevClientError, _WaitDeadlineExpired
 from ._diagnostics import report_arm_skip
 from ._validation import validate_arm_jog
 
@@ -30,9 +30,9 @@ class _Cancellation:
         if self.number is not None:
             raise _Interrupted()
 
-    def call(self, function: Callable[..., _Result], *args: object) -> _Result:
+    def call(self, function: Callable[..., _Result], *args: object, **kwargs: object) -> _Result:
         self.check()
-        result = function(*args)
+        result = function(*args, **kwargs)
         self.check()
         return result
 
@@ -70,8 +70,6 @@ def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
         capabilities = arm.get('capabilities')
         if capabilities is None:
             raise DevClientError('Arm capabilities are unavailable')
-        if arm.get('targets_initialized') is False and (args.command != 'arm.action' or set(args.targets) != set('bsewh')):
-            raise DevClientError('Set all five joint targets with arm action first')
         if args.command == 'arm.jog':
             try:
                 validate_arm_jog(cast(ArmJoint, args.joint), args.delta, args.speed, capabilities=capabilities)
@@ -162,20 +160,22 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
 
 def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
     if args.command == 'arm.action':
-        state = cancellation.call(lambda: client.arm_action(args.angle_targets,
-                                                           speed=args.angle_speed, acceleration=args.angle_acceleration,
-                                                           tolerance=args.angle_tolerance, interpolation=args.interpolation,
-                                                           completion_frequency=args.completion_frequency))
+        state = cancellation.call(lambda: client.arm_action(
+            args.angle_targets, speed=args.angle_speed, acceleration=args.angle_acceleration,
+            tolerance=args.angle_tolerance, interpolation=args.interpolation,
+            completion_frequency=args.completion_frequency, timeout=args.action_timeout))
     else:
-        state = cancellation.call(lambda: client.arm_jog(cast(ArmJoint, args.joint), args.angle_delta,
-                                                        args.angle_speed, acceleration=args.angle_acceleration,
-                                                        tolerance=args.angle_tolerance,
-                                                        completion_frequency=args.completion_frequency))
+        state = cancellation.call(lambda: client.arm_jog(
+            cast(ArmJoint, args.joint), args.angle_delta, args.angle_speed, acceleration=args.angle_acceleration,
+            tolerance=args.angle_tolerance, completion_frequency=args.completion_frequency, timeout=args.action_timeout))
     operation = state['arm'].get('operation')
     if operation is None:
         raise DevClientError('Service did not acknowledge an arm operation')
     operation_id = operation['operation_id']
-    deadline = time.monotonic() + args.wait_timeout
+    wait_timeout = args.wait_timeout
+    if wait_timeout is None and operation.get('kind') != 'hardware_targets':
+        wait_timeout = 15.0
+    deadline = float('inf') if wait_timeout is None else time.monotonic() + wait_timeout
     revoked: Optional[DevClientError] = None
     try:
         if operation['phase'] in ('preflight', 'moving', 'stopping'):
@@ -184,7 +184,7 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                     if revoked is not None:
                         continue
                     try:
-                        cancellation.call(client.heartbeat)
+                        cancellation.call(client.heartbeat, deadline=deadline)
                     except DevClientError as error:
                         cancellation.check()
                         if error.status != 409:
@@ -193,7 +193,7 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                     else:
                         continue
                 try:
-                    observed = cancellation.call(client.arm_operation, operation_id)
+                    observed = cancellation.call(client.arm_operation, operation_id, deadline=deadline)
                 except DevClientError:
                     if revoked is not None:
                         raise revoked
@@ -206,6 +206,9 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                 _check_deadline(cancellation, deadline, 'Arm operation')
                 if operation['phase'] not in ('preflight', 'moving', 'stopping'):
                     break
+    except _WaitDeadlineExpired:
+        cancellation.check()
+        raise _ExecutionError('Arm operation timed out', operation) from None
     except DevClientError as error:
         raise _ExecutionError(str(error), operation, error.status) from None
     if operation['phase'] != 'completed':

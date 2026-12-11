@@ -44,7 +44,8 @@ class NamingApiTests(unittest.TestCase):
 
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             asyncio.run(exercise())
-        self.assertEqual(endpoint.bodies('dog/action/sequence')[0]['actions'], [
+        actions = endpoint.bodies('dog/action/sequence')[0]['actions']
+        self.assertEqual([{k: action[k] for k in ('name', 'speed', 'duration')} for action in actions], [
             {'name': 'forward', 'speed': .65, 'duration': 1.},
             {'name': 'backward', 'speed': .25, 'duration': 1.},
             {'name': 'turn_right', 'speed': .2, 'duration': 1.},

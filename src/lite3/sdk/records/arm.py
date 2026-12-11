@@ -17,7 +17,7 @@ ArmFeedbackJoint = ArmJoint
 
 @dataclass(frozen=True)
 class ArmTargets:
-    """Absolute joint targets. Omit a joint to keep its previous target.
+    """Absolute joint targets. Omitted joints use their measured starting positions.
 
     Bounds are inclusive and expressed in degrees. Use ``Deg`` or ``Rad``.
 
@@ -106,7 +106,9 @@ class ArmHardwareOperation:
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                   'commanded_out_of_tolerance']
+                   'failed']
+    action_started: bool
+    timeout_s: float
     reason: Optional[str]
     interpolation: Optional[Literal['quintic']]
     requested_targets: ArmJointValues
@@ -168,8 +170,6 @@ class ArmStatus:
     hardware_capabilities: Optional[ArmCapabilities] = None
     hardware_operation: Optional[ArmHardwareOperation] = None
     elasticity_operation: Optional[ArmElasticityOperation] = None
-    targets_initialized: Optional[bool] = None
-    gripper_initialized: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -194,8 +194,8 @@ ArmState = Union[ObservedArmState, UnobservedArmState]
 class ArmGatewayReconnect:
     connected: Literal[False]
     reconnect_required: Literal[False]
-    motion_enabled: Literal[False]
-    reason: str
+    motion_enabled: bool
+    reason: Optional[str]
 
 
 ArmReconnectResponse = Union[ArmGatewayReconnect, UnobservedArmState]

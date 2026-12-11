@@ -92,7 +92,6 @@ class AdaptiveElasticityTests(unittest.TestCase):
             {'T': 112, 'mode': 1, 'b': 60, 's': 100, 'e': 35, 'w': 35, 'h': 35},
             {'T': 112, 'mode': 0, 'b': 1000, 's': 1000, 'e': 1000, 'w': 1000, 'h': 1000},
         ])
-        self.assertFalse(self.gateway.status()['targets_initialized'])
 
     def test_explicit_client_uses_lease_and_exposes_operation(self):
         with patch('lite3.sdk._client.build_opener', return_value=self):
@@ -224,7 +223,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
                 patch.object(_Execution, 'wait_for_renewal', observe_join):
             with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, heartbeat_interval=.005, startup_hook=None) as robot:
                 thread = threading.Thread(target=lambda: results.append(
-                    robot.run_sequence([sdk.SetAdaptiveElasticity(True)], timeout=2)))
+                    robot.run_sequence([sdk.SetAdaptiveElasticity(True, timeout=2)])))
                 thread.start()
                 try:
                     self.assertTrue(joining.wait(1))
@@ -308,18 +307,18 @@ class AdaptiveElasticityTests(unittest.TestCase):
         reader.join(1)
         self.assertEqual(self.transport.port.writes, [])
 
-    def test_mode_change_requires_fresh_full_joint_targets_before_a_jog(self):
+    def test_jog_after_mode_change_uses_current_elbow(self):
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             action = self.gateway.action(dict.fromkeys('bsewh', 0), time.monotonic() + 2)
             self.assertEqual(finish(self.gateway, action)['phase'], 'completed')
         operation = self.gateway.set_adaptive_elasticity(True, time.monotonic() + 2)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
         self.transport.position['e'] = 30
-        with self.assertRaises(ArmGatewayError):
-            self.gateway.jog('b', 1, 1, time.monotonic() + 2)
-        self.assertEqual(len(self.transport.targets), 1)
+        jog = self.gateway.jog('b', 1, 359, time.monotonic() + 2, acceleration=100000)
+        self.assertEqual(finish(self.gateway, jog)['phase'], 'completed')
+        self.assertEqual(self.transport.targets[-1][0], dict(b=1, s=0, e=30, w=0, h=0))
 
-    def test_sequence_rejects_interpolation_after_mode_change_before_writing(self):
+    def test_sequence_can_interpolate_after_mode_change(self):
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             initial = self.gateway.action(dict.fromkeys('bsewh', 0), time.monotonic() + 2)
             self.assertEqual(finish(self.gateway, initial)['phase'], 'completed')
@@ -330,8 +329,8 @@ class AdaptiveElasticityTests(unittest.TestCase):
                 result = robot.run_sequence([sdk.SetAdaptiveElasticity(True),
                                              sdk.ArmAction(targets, interpolation='quintic')],
                                             policy=sdk.Allow(sdk.COMPLETED | sdk.COMMANDED_UNVERIFIED))
-        self.assertEqual(result.status, sdk.SequenceStatus.FAILED)
-        self.assertEqual(self.transport.port.writes, [])
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED)
+        self.assertEqual([command['T'] for command in self.transport.port.writes], [112])
 
     def test_remote_worker_accepts_mode_requests_and_writes_to_serial(self):
         requests = [{'id': 1, 'action': 'set_adaptive_elasticity', 'enabled': True},

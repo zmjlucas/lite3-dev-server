@@ -1,7 +1,7 @@
 """Managed execution clients and action types."""
 from ._policy import (Allow as Allow, Disallow as Disallow, SequenceOutcome as SequenceOutcome,
                       SequenceStatus as SequenceStatus,
-                      COMPLETED as COMPLETED, COMMANDED_OUT_OF_TOLERANCE as COMMANDED_OUT_OF_TOLERANCE,
+                      COMPLETED as COMPLETED, FAILED as FAILED, TIMED_OUT as TIMED_OUT,
                       COMMANDED_UNVERIFIED as COMMANDED_UNVERIFIED, FAULT as FAULT, CANCELLED as CANCELLED)
 from .._public_types import ActionResult as ActionResult
 from .._public_types import ArmAction as ArmAction

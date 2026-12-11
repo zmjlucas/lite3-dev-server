@@ -58,7 +58,7 @@ _DOG_ACTION_FIELDS = _shape({
     'name': _choice(*get_args(DogActionName)),
     'speed': _nonnegative_number,
     'duration': _number,
-    'phase': _choice('running', 'completed', 'cancelled', 'fault'),
+    'phase': _choice('running', 'completed', 'cancelled', 'fault', 'timed_out'),
     'reason': _nullable(_string),
     'remaining_s': _number,
 })
@@ -67,7 +67,7 @@ _DOG_ACTION_FIELDS = _shape({
 _DOG_SEQUENCE_ACTION = _shape({
     'id': _lease, 'name': _choice(*get_args(DogActionName)),
     'speed': _nonnegative_number, 'duration': _positive,
-    'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault'),
+    'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault', 'timed_out'),
     'reason': _nullable(_string), 'remaining_s': _nonnegative_number,
 })
 
@@ -79,7 +79,7 @@ def _dog_sequence_actions(value: object, path: str) -> None:
 
 
 _DOG_SEQUENCE = _shape({
-    'id': _lease, 'phase': _choice('running', 'completed', 'cancelled', 'fault'),
+    'id': _lease, 'phase': _choice('running', 'completed', 'cancelled', 'fault', 'timed_out'),
     'actions': _dog_sequence_actions, 'zeroed_at': _nullable(_number),
 })
 

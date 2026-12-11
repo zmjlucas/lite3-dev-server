@@ -37,8 +37,8 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
                         default=None if root else argparse.SUPPRESS, help='required transport for control changes')
     parser.add_argument('--timeout', type=float, metavar='SECONDS', default=2. if root else argparse.SUPPRESS,
                         help='per-request timeout, at most 10 s (default: 2)')
-    parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=15. if root else argparse.SUPPRESS,
-                        help='per-stage wait limit in seconds (default: 15)')
+    parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=None if root else argparse.SUPPRESS,
+                        help='wait limit in seconds (default: arm operation result, 15 for dog commands)')
     parser.add_argument('--completion-frequency', type=float, metavar='HZ',
                         default=None if root else argparse.SUPPRESS,
                         help='completion checks per second (default: 20 Hz)')
@@ -107,6 +107,8 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
                 child.add_argument('--interpolation', choices=('quintic',), help='use a smooth joint target trajectory')
             if group == 'arm' and name in ('jog', 'action'):
+                child.add_argument('--action-timeout', type=float, default=30., metavar='SECONDS',
+                                   help='server arm action timeout in seconds (default: 30)')
                 child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
                 child.add_argument('--tolerance', type=float,
                                    help='allowed target error in --unit (default: SDK setting, initially 5 degrees)')
@@ -140,7 +142,10 @@ def _validate(args: argparse.Namespace) -> DevClient:
     if port is not None and not 1 <= port <= 65535:
         raise ValueError('--url port must be between 1 and 65535')
     client = DevClient(args.url, timeout=args.timeout)
-    _positive(args.wait_timeout, float('inf'), '--wait-timeout')
+    if args.wait_timeout is not None:
+        _positive(args.wait_timeout, float('inf'), '--wait-timeout')
+    elif args.command.startswith('dog.'):
+        args.wait_timeout = 15.
     if args.completion_frequency is None:
         args.completion_frequency = get_default_completion_frequency()
     _positive(args.completion_frequency, float('inf'), '--completion-frequency')
@@ -152,6 +157,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
     if args.command in ('arm.jog', 'arm.action'):
+        _positive(args.action_timeout, float('inf'), '--action-timeout')
         if args.unit is None:
             raise ValueError('Arm motion requires --unit deg or rad')
         factory = Deg if args.unit == 'deg' else Rad

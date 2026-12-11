@@ -8,6 +8,7 @@ from .. import _records
 from .._client import DevClientError
 from .._completion_poll import CompletionPoll
 from .._diagnostics import report_arm_skip
+from ._managed_recovery import wait_for_stop
 from ._managed_lease import _Lease
 from ._managed_types import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase, SetHolding, StandStill, Stall,
@@ -55,9 +56,9 @@ class _StepRunner:
         owner = execution._owner
         self._client = owner._client
         self._owner = owner._owner
-        self._request_timeout = owner._request_timeout
         self._poll_interval = owner._poll_interval
         self._heartbeat_interval = owner._heartbeat_interval
+        self._renewal_timeout = min(owner._request_timeout, owner._cleanup_timeout)
         self._lease_policy = owner._lease_policy
 
     def _acquire(self, step: _Step, execution: _Execution, interrupt_release: bool = False,
@@ -74,7 +75,7 @@ class _StepRunner:
             if not step.status['lease_active']:
                 raise _Abort('fault', 'Holding lost its control lease')
             execution.lease = _Lease(self._client, holding.token, execution, self._heartbeat_interval,
-                                     self._request_timeout, interrupt_release, release_on_failure)
+                                     self._renewal_timeout, interrupt_release, release_on_failure)
             execution.lease.sequence = holding.sequence
             execution.lease.start()
             return
@@ -104,7 +105,7 @@ class _StepRunner:
                     execution.check()
                     _capabilities((step.action,), step.status)
                     execution.lease = _Lease(self._client, execution.token, execution,
-                                        self._heartbeat_interval, self._request_timeout,
+                                        self._heartbeat_interval, self._renewal_timeout,
                                         interrupt_release, release_on_failure)
                     execution.lease.start()
                     return
@@ -120,7 +121,13 @@ class _StepRunner:
         except (TypeError, ValueError) as error:
             raise _Abort('fault', str(error)) from None
         execution.lease.sequence = sequence
-        return execution.request(path, _records.control_status, body)
+        try:
+            return execution.request(path, _records.control_status, body)
+        except DevClientError as error:
+            uncertain_ack = error.status is None or 500 <= error.status < 600
+            if step.attempted and uncertain_ack and not execution.cancelled.is_set():
+                raise _Abort('unknown', str(error)) from error
+            raise
 
     def _prepare_dog(self, step: _Step, execution: _Execution) -> None:
         step.status = self._motion(step, execution, 'dog/stand-up-if-not')
@@ -141,37 +148,39 @@ class _StepRunner:
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
         assert not isinstance(action, SetHolding)  # Holding is handled before execution.
-        if isinstance(action, Stall):
+        if isinstance(action, (Stall, StandStill)):
+            if isinstance(action, StandStill):
+                self._prepare_dog(step, execution)
+            step.check(execution)
             step.attempted = True
-            until = execution.monotonic() + action.duration
+            execution.start_action()
+            end = execution.monotonic() + min(action.duration, action.timeout)
             while True:
                 step.check(execution)
-                remaining = until - execution.monotonic()
+                if isinstance(action, StandStill):
+                    assert step.status is not None
+                    dog = step.status['dog']
+                    if (not step.status['lease_active'] or dog['phase'] != 'ready'
+                            or not dog['feedback']['fresh'] or not dog['feedback']['standing']):
+                        raise _Abort('fault', 'Dog lost standing readiness or ownership')
+                remaining = end - execution.monotonic()
                 if remaining <= 0:
+                    if action.duration > action.timeout:
+                        return step.result('timed_out', 'Managed action timeout elapsed')
                     return step.result('completed')
                 execution.pause(min(self._poll_interval, remaining))
+                if isinstance(action, StandStill):
+                    step.status = execution.request('status', _records.control_status)
         elif isinstance(action, _EnableHolding):
+            step.check(execution)
             step.attempted = True
+            execution.start_action(action.timeout)
             self._prepare_dog(step, execution)
             return step.result('completed')
-        elif isinstance(action, StandStill):
-            self._prepare_dog(step, execution)
-            step.attempted = True
-            until = execution.monotonic() + action.duration
-            while True:
-                step.check(execution)
-                assert step.status is not None
-                dog = step.status['dog']
-                if (not step.status['lease_active'] or dog['phase'] != 'ready'
-                        or not dog['feedback']['fresh'] or not dog['feedback']['standing']):
-                    raise _Abort('fault', 'Dog lost standing readiness or ownership')
-                remaining = until - execution.monotonic()
-                if remaining <= 0:
-                    return step.result('completed')
-                execution.pause(min(self._poll_interval, remaining))
-                step.status = execution.request('status', _records.control_status)
         elif isinstance(action, ToggleCrawl):
             assert step.status is not None
+            execution.check()
+            execution.start_action(action.timeout)
             previous_crawl = step.status['dog'].get('crawl_action')
             step.attempted = True
             step.status = self._motion(step, execution, 'dog/toggle-crawl')
@@ -182,6 +191,8 @@ class _StepRunner:
             step.action_id = accepted_crawl['id']
         elif isinstance(action, SetAutonomous):
             assert step.status is not None
+            execution.check()
+            execution.start_action(action.timeout)
             previous_mode = step.status['dog'].get('autonomous_action')
             step.attempted = True
             step.status = self._motion(step, execution, 'dog/set-autonomous', {'enabled': action.enabled})
@@ -192,6 +203,8 @@ class _StepRunner:
             step.action_id = accepted_mode['id']
         elif isinstance(action, DogPosture):
             assert step.status is not None
+            execution.check()
+            execution.start_action(action.timeout)
             previous_posture = step.status['dog'].get('posture_action')
             step.attempted = True
             step.status = self._motion(step, execution, _POSTURE_PATHS[action.name])
@@ -206,7 +219,8 @@ class _StepRunner:
             step.status = execution.request('status', _records.control_status)
             _capabilities((action,), step.status)
             previous = step.status['dog']['action']
-            values = _records.dog_action_parameters(action.name, action.speed, action.duration)
+            values = _records.dog_action_parameters(action.name, action.speed, action.duration, timeout=action.timeout,
+                                                    preparation_timeout=execution.deadline - execution.monotonic())
             step.attempted = True
             step.status = self._motion(step, execution, 'dog/action', values)
             accepted = step.status['dog']['action']
@@ -216,8 +230,11 @@ class _StepRunner:
                     (action.name, values['speed'], action.duration)):
                 raise _Abort('unknown', 'Dog submission did not acknowledge a new matching action')
             step.action_id = accepted['id']
+            execution.start_action()  # The server times preparation and the first dog output.
         elif isinstance(action, SetAdaptiveElasticity):
             assert step.status is not None
+            execution.check()
+            execution.start_action(action.timeout)
             previous_elasticity = step.status['arm'].get('elasticity_operation')
             step.arm_operation_kind = 'adaptive_elasticity'
             step.attempted = True
@@ -276,7 +293,16 @@ class _StepRunner:
                     (action.joint, delta, speed)):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             step.action_id = operation['operation_id']
-        step.check(execution)
+        return self._observed(step, execution)
+
+    def _observed(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
+        execution.check()
+        if isinstance(step.action, (ArmAction, ArmJog)) and step.operation is not None:
+            hardware = cast(ArmHardwareOperation, step.operation)
+            if hardware.get('timeout_s') != step.action.timeout:
+                raise _Abort('unknown', 'Arm operation acknowledged a different timeout')
+            if hardware.get('action_started') and execution.stage == 'preparation':
+                execution.start_action()  # The gateway owns the deadline and its final T105 read.
         return self._terminal(step)
 
     @staticmethod
@@ -321,21 +347,12 @@ class _StepRunner:
                     if (hardware['requested_targets'] != requested or
                             hardware['interpolation'] != step.action.interpolation):
                         raise _Abort('unknown', 'Arm operation acknowledged different targets')
-                    joints = set(requested)
                 else:
                     if ((hardware.get('joint'), hardware.get('delta_deg'), hardware.get('speed_deg_s')) !=
                             (step.action.joint, parameters['delta'], parameters['speed'])):
                         raise _Abort('unknown', 'Arm operation acknowledged a different jog')
-                    joints = {step.action.joint}
                 if phase == 'completed':
-                    target = hardware['target_position_deg']
-                    observed = hardware['observed_position_deg']
-                    if (target is None or observed is None or hardware['observed_moving'] is not False or
-                            any(abs(observed[joint] - target[joint]) > hardware['tolerance_deg']
-                                for joint in joints) or
-                            (isinstance(step.action, ArmAction) and
-                             any(target[joint] != requested[joint] for joint in joints))):
-                        raise _Abort('unknown', 'Completed arm operation has inconsistent feedback')
+                    # Protocol validation checks all five joints against the recorded final goal.
                     report_arm_skip(hardware)
         if phase in _TERMINAL:
             return step.result(cast(ManagedPhase, phase), reason)
@@ -347,8 +364,7 @@ class _StepRunner:
         else:
             step.operation = execution.request('arm/operation', _records.arm_operation,
                                            {'id': step.action_id})
-        execution.check()
-        return self._terminal(step)
+        return self._observed(step, execution)
 
     def _reconcile(self, step: _Step, execution: _Execution, error: DevClientError) -> ActionResult:
         if error.status == 409 and step.action_id is not None:
@@ -359,19 +375,40 @@ class _StepRunner:
 
     def _perform(self, step: _Step, execution: _Execution) -> ActionResult:
         self._acquire(step, execution, interrupt_release=True, release_on_failure=False)
+        return self._await_step(step, execution)
+
+    def _await_step(self, step: _Step, execution: _Execution) -> ActionResult:
         result = self._submit(step, execution)
         poll = CompletionPoll(execution.completion_interval)
         while result is None:
+            poll.interval = (min(self._poll_interval, execution.completion_interval,
+                                 execution._owner._preparation_timeout / 4)
+                             if execution.stage == 'preparation' else execution.completion_interval)
             poll.wait(execution)
             step.check(execution)
             result = self._read(step, execution)
-            step.check(execution)
         return result
+
+    def _wait_for_arm_stop(self, step: _Step, execution: _Execution, released: ControlStatus) -> None:
+        """Retain each matching observation through the terminal operation or cleanup failure."""
+        operation: Optional[ArmOperation] = (released['arm'].get('elasticity_operation')
+                                             if isinstance(step.action, SetAdaptiveElasticity)
+                                             else released['arm'].get('operation'))
+        while True:
+            if operation is not None and operation['operation_id'] == step.action_id:
+                if operation.get('kind') != step.arm_operation_kind:
+                    raise _Abort('unknown', 'Arm stop recovery observed a different operation kind')
+                step.operation = operation
+                if operation['phase'] in _TERMINAL:
+                    return
+            operation = execution.poll_cleanup('arm/operation', _records.arm_operation, {'id': step.action_id})
+            if operation['operation_id'] != step.action_id:
+                raise _Abort('unknown', 'Arm stop recovery lost the acknowledged operation')
 
     def _wait_dog_stop(self, step: _Step, execution: _Execution,
                        result: ActionResult) -> ActionResult:
         """A timed terminal record can precede the server's stop writer."""
-        while result.phase == 'completed':
+        while result.phase in ('completed', 'timed_out'):
             execution.check()
             assert step.status is not None
             if isinstance(step.action, (DogPosture, SetAutonomous, ToggleCrawl)):
@@ -407,16 +444,17 @@ class _StepRunner:
                 result = self._reconcile(step, execution, failure.error)
             observed = result
             terminal_observed = True
+            execution.start_cleanup()
             # Join before accepting completion, so a late renewal failure cannot
             # leak into another step or silently permit continuation.
             execution.stop_renewal()
             error = execution.wait_for_renewal()
             if error is not None:
-                if result.phase == 'completed':
+                if result.phase in ('completed', 'timed_out'):
                     result = self._reconcile(step, execution, error)
                 else:
                     raise _Abort('unknown', 'Lease renewal failed: {}'.format(error))
-            if isinstance(action, DogAction) and result.phase == 'completed':
+            if isinstance(action, DogAction) and result.phase in ('completed', 'timed_out'):
                 try:
                     result = self._wait_dog_stop(step, execution, result)
                 except _Abort as error:
@@ -445,13 +483,25 @@ class _StepRunner:
                 phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
                 result = step.result(phase, str(error))
         finally:
-            if observed is None and step.attempted:
+            if execution.stage != 'cleanup':
+                execution.start_cleanup()
+            if observed is None and (step.attempted or (result and result.phase == 'timed_out')):
                 observed = result
             execution.stop_renewal()
             try:
                 if execution.token is not None and not step.dog_terminal():
                     try:
                         released = execution.release(reuse_interrupt=True)
+                        released_operation = (released['arm'].get('elasticity_operation')
+                                              if isinstance(action, SetAdaptiveElasticity)
+                                              else released['arm'].get('operation'))
+                        if (result is not None and observed is not None and released_operation is not None
+                                and step.arm_operation_kind == released_operation.get('kind')
+                                and step.action_id == released_operation['operation_id']
+                                and released_operation['phase'] in _TERMINAL):
+                            # Keep the acknowledged terminal evidence even if the following dog stop fails.
+                            result = replace(result, status=released, operation=released_operation)
+                            observed = replace(observed, status=released, operation=released_operation)
                         if isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl)):
                             step.status = released
                         if (result is not None and result.phase == 'completed'
@@ -462,12 +512,27 @@ class _StepRunner:
                                 result = self._wait_dog_stop(step, execution, result)
                             except _Abort as error:
                                 result = replace(step.result(error.phase, error.reason), cleanup_error=error.reason)
+                        if result is not None and (result.phase == 'timed_out' or
+                                                   isinstance(action, (ArmAction, ArmJog, SetAdaptiveElasticity))):
+                            try:
+                                released = wait_for_stop(released, execution)
+                                result = replace(result, status=released)
+                            except _Abort as error:
+                                result = replace(result, phase=error.phase, reason=error.reason, cleanup_error=error.reason)
                         if result is not None and result.phase in ('cancelled', 'timed_out', 'fault', 'unknown'):
                             operation = released['arm'].get('operation')
                             if operation is None or operation['operation_id'] != step.action_id:
                                 operation = result.operation
                             evidence = step.status if isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl)) else released
                             result = replace(result, status=evidence, operation=operation)
+                            if (result.phase in ('timed_out', 'cancelled') and step.operation is not None and step.action_id
+                                    and not result.cleanup_error):
+                                try:
+                                    self._wait_for_arm_stop(step, execution, released)
+                                except _Abort as aborted:
+                                    result = replace(result, cleanup_error=aborted.reason)
+                                finally:
+                                    result = replace(result, status=released, operation=step.operation)
                     except DevClientError as error:
                         cleanup_interruption: Optional[_Abort] = None
                         if result is not None:
@@ -477,7 +542,8 @@ class _StepRunner:
                                 cleanup_interruption = failure
                         if cleanup_interruption is not None and result is not None:
                             result = replace(result, phase=cleanup_interruption.phase, reason=cleanup_interruption.reason,
-                                             cleanup_error=None if error.status == 409 else str(error))
+                                             cleanup_error=(None if error.status == 409 and
+                                                            cleanup_interruption.phase == 'cancelled' else str(error)))
                         elif (result is not None and result.phase == 'completed' and
                                 isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl)) and error.status == 409):
                             # The lease may have expired or been superseded during cleanup.
@@ -493,7 +559,7 @@ class _StepRunner:
                         elif result is not None:
                             result = replace(result, cleanup_error=str(error),
                                              phase='unknown' if result.phase in ('completed', 'commanded_unverified',
-                                                                                 'commanded_out_of_tolerance')
+                                                                                 'failed')
                                              else result.phase)
             finally:
                 execution.join_workers()
@@ -502,7 +568,8 @@ class _StepRunner:
             execution.check()
         except _Abort as error:
             terminal_observed = False
-            result = replace(result, phase=error.phase, reason=error.reason)
+            cleanup_error = result.cleanup_error or (error.reason if error.phase == 'timed_out' else None)
+            result = replace(result, phase=error.phase, reason=error.reason, cleanup_error=cleanup_error)
         if (result.phase == 'completed' and isinstance(action, (SetAutonomous, ToggleCrawl))
                 and result.status is not None):
             result = replace(result, phase='commanded_unverified',

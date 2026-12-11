@@ -38,6 +38,7 @@ MANUAL = 0x21010C02
 MANUAL_AXES = (('vx', 0x21010130), ('vy', 0x21010131), ('yaw', 0x21010135))
 MANUAL_PERIOD = 0.04
 DRIVE_PREPARE_TIMEOUT = 3.0
+ACTION_FIELDS = ('name', 'speed', 'duration', 'timeout', 'preparation_timeout')
 AXES: 'Tuple[Tuple[VelocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
 LIMITS: 'Dict[VelocityLimit, float]' = {'vx': 1.0, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
 
@@ -99,7 +100,8 @@ class DogTransitions:
         return self._posture_deadline is not None and now < self._posture_deadline
 
     def deadlines(self):
-        return self._actions.deadline, self._actions.sequence_deadline
+        drive_deadline = self._drive_deadline if self._drive_stage is not None else self._actions.duration_deadline
+        return drive_deadline, self._actions.timeout_deadline
 
     def lookup(self, action_id):
         return self._actions.lookup(action_id)
@@ -237,16 +239,25 @@ class DogTransitions:
         self._phase = 'preparing'
         self._context.schedule(self._clock())
 
-    def _request_action(self, body):
-        translation = body.get('name') in ('forward', 'backward')
-        self._context.fields(body, ('lease', 'seq', 'name', 'speed', 'duration'),
-                             ('lease', 'seq', 'name', 'duration'))
-        sequence = self._context.motion(body)
-        speed = body.get('speed', DEFAULT_TRANSLATION_SPEED if translation else DEFAULT_TURN_SPEED)
+    def _action_parameters(self, item):
+        translation = item['name'] in ('forward', 'backward')
+        speed = item.get('speed', DEFAULT_TRANSLATION_SPEED if translation else DEFAULT_TURN_SPEED)
         try:
-            values = action_velocity(body['name'], speed, body['duration'], LIMITS)
+            velocity = action_velocity(item['name'], speed, item['duration'], LIMITS)
         except ValueError as error:
             raise self._context.error_type('invalid_request', str(error)) from None
+        action = dict(name=item['name'], speed=float(speed), duration=float(item['duration']))
+        for field in ('timeout', 'preparation_timeout'):
+            limit = self._context.number(item, field, 0, float('inf')) if field in item else 30.0
+            if limit == 0:
+                raise self._context.error_type('invalid_request', '{} must be positive'.format(field))
+            action[field] = limit
+        return action, velocity
+
+    def _request_action(self, body):
+        self._context.fields(body, ('lease', 'seq') + ACTION_FIELDS, ('lease', 'seq', 'name', 'duration'))
+        sequence = self._context.motion(body)
+        action, values = self._action_parameters(body)
         if self._phase != 'ready' or self._actions.running:
             raise self._context.error_type('conflict', 'Prepare the dog and wait for idle readiness before an action')
         feedback = self._feedback_locked()
@@ -254,37 +265,26 @@ class DogTransitions:
             raise self._context.error_type('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
         self._context.accept(sequence, invalidate=True)
         self._velocity_deadline = None
-        self._actions.start(body['name'], speed, body['duration'])
+        self._actions.start(action)
         self._activate_drive(values)
         self._phase = 'moving'
         self._context.schedule(self._clock())
 
     def _request_sequence(self, body):
-        self._context.fields(body, ('lease', 'seq', 'actions', 'deadline_monotonic', 'continue_from'),
-                             ('lease', 'seq', 'actions', 'deadline_monotonic'))
+        self._context.fields(body, ('lease', 'seq', 'actions', 'continue_from'), ('lease', 'seq', 'actions'))
         sequence = self._context.motion(body)
-        now = self._clock()
-        deadline = self._context.number(body, 'deadline_monotonic', now, now + 3600.0)
-        if deadline <= now:
-            raise self._context.error_type('conflict', 'Dog sequence deadline elapsed')
         actions = body['actions']
         if not isinstance(actions, list) or not 1 <= len(actions) <= MAX_SEQUENCE_ACTIONS:
             raise self._context.error_type('invalid_request', 'Dog sequence must contain 1 to {} actions'.format(MAX_SEQUENCE_ACTIONS))
         velocities, normalized = [], []
         for item in actions:
-            translation = isinstance(item, dict) and item.get('name') in ('forward', 'backward')
-            self._context.fields(item, ('name', 'speed', 'duration'), ('name', 'duration'))
-            speed = item.get('speed', DEFAULT_TRANSLATION_SPEED if translation else DEFAULT_TURN_SPEED)
-            try:
-                velocities.append(action_velocity(item['name'], speed, item['duration'], LIMITS))
-            except ValueError as error:
-                raise self._context.error_type('invalid_request', str(error)) from None
-            normalized.append(dict(item, speed=speed))
+            self._context.fields(item, ACTION_FIELDS, ('name', 'duration'))
+            action, velocity = self._action_parameters(item)
+            normalized.append(action)
+            velocities.append(velocity)
         self._context.expire()
         self._context.motion(body)
         now = self._clock()
-        if deadline <= now:
-            raise self._context.error_type('conflict', 'Dog sequence deadline elapsed')
         if self._phase != 'ready' or self._actions.running:
             raise self._context.error_type('conflict', 'Prepare the dog and wait for idle readiness before an action')
         feedback = self._feedback_locked()
@@ -298,7 +298,7 @@ class DogTransitions:
             raise self._context.error_type('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
         self._context.accept(sequence, invalidate=True)
         self._velocity_deadline = None
-        self._actions.start_sequence(normalized, self._context.lease, deadline)
+        self._actions.start_sequence(normalized, self._context.lease)
         self._activate_drive(velocities[0])
         self._phase = 'moving'
         self._context.schedule(self._clock())
@@ -328,18 +328,19 @@ class DogTransitions:
     def expire(self, now):
         if self._velocity_deadline is not None and now >= self._velocity_deadline:
             self._context.stop('expired')
-        elif (self._actions.sequence_running and self._actions.sequence_deadline is not None
-              and now >= self._actions.sequence_deadline):
-            self._context.stop('sequence_deadline_elapsed', 'fault')
         elif self._actions.running:
+            timeout_reason = self._actions.timeout_reason(now)
             feedback = self._feedback_locked()
-            if self._drive_deadline is not None and now >= self._drive_deadline:
+            if (self._drive_deadline is not None and now >= self._drive_deadline
+                    and self._drive_deadline < self._actions.timeout_deadline):
                 self._context.stop('Dog speed preparation timed out', 'fault')
+            elif timeout_reason:
+                self._context.stop(timeout_reason, 'timed_out')
             elif not feedback['motion_ready']:
                 self._context.stop(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
             elif self._drive_stage is None and feedback['gait_state'] != 0:
                 self._context.stop('Dog gait changed during the action', 'fault')
-            elif self._actions.deadline is not None and now >= self._actions.deadline:
+            elif self._actions.duration_deadline is not None and now >= self._actions.duration_deadline:
                 if self._actions.sequence_running:
                     if self._actions.sequence_finishing:
                         return
@@ -524,6 +525,8 @@ class DogTransitions:
                 return
             values = dict(self._velocity)
             finishing = self._actions.sequence_finishing
+            first_output = self._actions.running and self._actions.duration_deadline is None
+            zero_action = not any(values.values())
         # Clear unused axes before starting the next axis. Batch completion also
         # requires zero writes on both command families.
         packets = ([(packet, False) for packet in self.zero_packets()] if finishing else [
@@ -531,15 +534,13 @@ class DogTransitions:
              if manual else _velocity(code, values[name]), values[name] != 0)
             for name, code in sorted(MANUAL_AXES if manual else AXES, key=lambda axis: values[axis[0]] != 0)])
         for packet, nonzero in packets:
-            if not self._context.send(packet, generation):
+            start_action = first_output and (nonzero or zero_action)
+            if not self._context.send(packet, generation,
+                                      on_dispatch=self._actions.mark_started if start_action else None):
                 return
-            if nonzero:
-                with self._context.lock:
-                    if generation == self._context.generation:
-                        self._actions.mark_started()
+            if start_action:
+                first_output = False
         with self._context.lock:
-            if generation == self._context.generation and not finishing and not any(values.values()):
-                self._actions.mark_started()
             if generation == self._context.generation and self._actions.sequence_finishing:
                 self._context.expire()
                 if generation == self._context.generation and self._actions.sequence_finishing:

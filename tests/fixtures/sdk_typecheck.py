@@ -4,7 +4,7 @@ from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, Stall, ToggleCrawl, ManagedClient, ManagedPhase, SequenceResult,
-    Allow, Disallow, SequenceStatus, COMPLETED, COMMANDED_OUT_OF_TOLERANCE, CANCELLED, FAULT,
+    Allow, Disallow, SequenceStatus, COMPLETED, FAILED, CANCELLED, FAULT,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
@@ -34,7 +34,7 @@ def status_phase(url: str) -> Optional[DogPhase]:
 
 def jog_in_hardware(robot: DevClient, joint: ArmJoint) -> Optional[ControlStatus]:
     state = robot.status()
-    if state.mode != 'hardware' or state.arm.targets_initialized is not True:
+    if state.mode != 'hardware' or not state.arm.motion_enabled:
         return None
     current_environment: Environment = state.environment
     if current_environment not in ('dev', 'dist'):
@@ -102,28 +102,28 @@ def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
 
 def managed_dog_action(url: str, name: DogActionName) -> ActionResult:
     with ManagedClient(url, owner='typed-managed-client', lease_policy='wait', startup_hook=None) as robot:
-        result: ActionResult = robot.run(DogAction(name, duration=0.5), timeout=15)
+        result: ActionResult = robot.run(DogAction(name, duration=0.5, timeout=15))
         return result
 
 
 async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult:
     async with AsyncManagedClient(url, lease_policy='wait', startup_hook=None) as robot:
-        result: ActionResult = await robot.run(DogAction(name), timeout=15)
+        result: ActionResult = await robot.run(DogAction(name, timeout=15))
         if result.phase != 'completed':
             robot.cancel()
             await robot.aclose()
             return SequenceResult(SequenceStatus.STOPPED_BY_POLICY, (result,), result.reason)
         sequence: SequenceResult = await robot.run_sequence(
-            [ArmJog('elbow', Deg(.5)), ArmJog('elbow', Deg(-.5))],
-            policy=Allow(COMPLETED | COMMANDED_OUT_OF_TOLERANCE), timeout=15)
+            [ArmJog('elbow', Deg(.5), timeout=15), ArmJog('elbow', Deg(-.5), timeout=15)],
+            policy=Allow(COMPLETED | FAILED))
         return sequence
 
 
 def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[SequenceStatus, Tuple[Optional[ActionResult], ...]]:
     with ManagedClient(url, startup_hook=None) as robot:
         sequence: SequenceResult = robot.run_sequence(
-            [ArmJog(joint, delta=Deg(0.5)), ArmJog(joint, delta=Deg(-0.5))],
-            policy=Disallow(CANCELLED | FAULT), timeout=10,
+            [ArmJog(joint, delta=Deg(0.5), timeout=10), ArmJog(joint, delta=Deg(-0.5), timeout=10)],
+            policy=Disallow(CANCELLED | FAULT),
         )
         status: SequenceStatus = sequence.status
         trace: Tuple[Optional[ActionResult], ...] = sequence.trace

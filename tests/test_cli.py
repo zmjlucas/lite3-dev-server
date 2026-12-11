@@ -14,6 +14,7 @@ from lite3.sdk import _cli_execution
 from lite3.sdk import get_default_tolerance, set_default_tolerance
 from tests.test_continuous_managed import ControlEndpoint
 from tests.test_r5_full_control import initialized_gateway
+from tests.test_dev_client import HttpResponse, arm_operation, control_status
 
 
 class CliOfflineTests(unittest.TestCase):
@@ -55,7 +56,8 @@ class CliOfflineTests(unittest.TestCase):
         endpoint = ControlEndpoint(ControlApplication(control, gateway))
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             code, output, _ = self.invoke(base + ['--unit', 'rad', '--tolerance', str(math.pi / 90),
-                                                  '--completion-frequency', '7.5'])
+                                                  '--completion-frequency', '7.5', '--action-timeout', '3.2',
+                                                  '--wait-timeout', '2.1', '--timeout', '.7'])
         self.assertEqual(code, 0, output)
         self.assertEqual(json.loads(output)['result']['phase'], 'completed')
         body = endpoint.bodies('arm/action')[-1]
@@ -64,6 +66,7 @@ class CliOfflineTests(unittest.TestCase):
         self.assertAlmostEqual(body['acceleration'], 180000.)
         self.assertAlmostEqual(body['tolerance'], 2.)
         self.assertEqual(body['completion_frequency'], 7.5)
+        self.assertEqual(body['timeout'], 3.2)
         self.assertAlmostEqual(transport.targets[-1][0]['b'], 10.)
 
         original = get_default_tolerance()
@@ -81,16 +84,57 @@ class CliOfflineTests(unittest.TestCase):
                 if interpolation:
                     self.assertEqual(endpoint.bodies('arm/action')[-1]['interpolation'], 'quintic')
 
-        operation = {'operation_id': 'arm-1', 'phase': 'commanded_out_of_tolerance',
+        operation = {'operation_id': 'arm-1', 'phase': 'failed',
                      'reason': 'target outside tolerance'}
         client = SimpleNamespace(arm_action=lambda *args, **kwargs: {
             'arm': {'simulated': False, 'operation': operation}})
-        args = SimpleNamespace(command='arm.action', angle_targets={}, interpolation=None,
+        args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
                                angle_speed=None, angle_acceleration=None,
                                angle_tolerance=cli.Deg(1), wait_timeout=1, completion_frequency=20)
         with self.assertRaises(cli._ExecutionError) as error:
             cli._arm_jog(args, client, cli._Cancellation())
         self.assertIs(error.exception.result, operation)
+
+    def test_arm_wait_bounds_http_observation_and_starts_cleanup_at_deadline(self):
+        for slow_route in ('arm/operation', 'control/heartbeat'):
+            with self.subTest(route=slow_route):
+                clock = [10.]
+                calls = []
+                operation = arm_operation()
+                state = control_status(lease_active=True)
+                state['arm'].update(operation=operation, capabilities=dict(
+                    joints=['e'], asynchronous=True, stop_verified=False, gripper_feedback=True))
+
+                def respond(request, timeout):
+                    route = request.full_url.split('/api/')[1]
+                    calls.append((route, clock[0], timeout))
+                    if route == slow_route:
+                        clock[0] += timeout
+                        raise TimeoutError('socket read timed out')
+                    if route == 'control/acquire':
+                        return HttpResponse(dict(lease='owned', status=state))
+                    if route == 'arm/operation':
+                        return HttpResponse(operation)
+                    return HttpResponse(state)
+
+                def sleep(seconds):
+                    clock[0] += seconds
+
+                with patch('lite3.sdk._client.build_opener', return_value=SimpleNamespace(open=respond)), \
+                        patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
+                        patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
+                    code, output, _ = self.invoke(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1',
+                                                   '--unit', 'deg', '--transport', 'real', '--execute',
+                                                   '--timeout', '2', '--wait-timeout', '.15',
+                                                   '--completion-frequency', '2'])
+                self.assertEqual(code, 1, output)
+                result = json.loads(output)
+                self.assertEqual(result['result']['operation_id'], operation['operation_id'])
+                _, started, timeout = next(call for call in calls if call[0] == slow_route)
+                self.assertAlmostEqual(started + timeout, 10.15)
+                self.assertEqual(calls[-1][0], 'control/release')
+                self.assertAlmostEqual(calls[-1][1], 10.15)
+                self.assertEqual(calls[-1][2], 2.)
 
     def test_slow_completion_checks_do_not_delay_heartbeats(self):
         clock = [100.]
@@ -100,15 +144,15 @@ class CliOfflineTests(unittest.TestCase):
             def arm_action(self, *args, **kwargs):
                 return {'arm': {'operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
 
-            def heartbeat(self):
+            def heartbeat(self, *, deadline):
                 heartbeats.append(clock[0])
 
-            def arm_operation(self, operation_id):
+            def arm_operation(self, operation_id, *, deadline):
                 polls.append(clock[0])
                 return {'operation_id': operation_id, 'phase': 'completed' if len(polls) == 2 else 'moving',
                         'reason': None}
 
-        args = SimpleNamespace(command='arm.action', angle_targets={}, interpolation=None,
+        args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
                                angle_speed=None, angle_acceleration=None, angle_tolerance=cli.Deg(1),
                                wait_timeout=3, completion_frequency=.5)
 
@@ -132,16 +176,16 @@ class CliOfflineTests(unittest.TestCase):
             def arm_action(self, *args, **kwargs):
                 return {'arm': {'operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
 
-            def heartbeat(self):
+            def heartbeat(self, *, deadline):
                 heartbeats.append(clock[0])
                 clock[0] += .15
 
-            def arm_operation(self, operation_id):
+            def arm_operation(self, operation_id, *, deadline):
                 polls.append(clock[0])
                 return {'operation_id': operation_id, 'phase': 'completed' if heartbeats else 'moving',
                         'reason': None}
 
-        args = SimpleNamespace(command='arm.action', angle_targets={}, interpolation=None,
+        args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
                                angle_speed=None, angle_acceleration=None, angle_tolerance=cli.Deg(1),
                                wait_timeout=1, completion_frequency=20)
 
@@ -166,15 +210,15 @@ class CliOfflineTests(unittest.TestCase):
             def arm_action(self, *args, **kwargs):
                 return {'arm': {'operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
 
-            def heartbeat(self):
+            def heartbeat(self, *, deadline):
                 raise cli.DevClientError('Lease revoked', 409)
 
-            def arm_operation(self, operation_id):
+            def arm_operation(self, operation_id, *, deadline):
                 polls.append(clock[0])
                 return {'operation_id': operation_id, 'phase': 'cancelled' if len(polls) == 2 else 'moving',
                         'reason': 'lease revoked'}
 
-        args = SimpleNamespace(command='arm.action', angle_targets={}, interpolation=None,
+        args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
                                angle_speed=None, angle_acceleration=None, angle_tolerance=cli.Deg(1),
                                wait_timeout=2, completion_frequency=.2)
 

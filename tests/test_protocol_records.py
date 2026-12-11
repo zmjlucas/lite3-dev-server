@@ -177,6 +177,7 @@ class ProtocolRecordTests(unittest.TestCase):
     def test_completed_hardware_evidence_ignores_additive_position_fields(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}
         operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets', 'simulated': False,
+                     'action_started': True, 'timeout_s': 30.,
                      'phase': 'completed', 'reason': None, 'interpolation': None,
                      'requested_targets': {'h': -45}, 'acceleration_deg_s2': 10.,
                      'target_position_deg': dict(target, future_field=123),
@@ -189,6 +190,8 @@ class ProtocolRecordTests(unittest.TestCase):
             self.fail('additive position fields must be accepted: {}'.format(error))
         self.assertEqual(accepted['phase'], 'completed')
         operation['commanded_position_deg']['h'] = -40
+        self.assertEqual(_records.arm_operation(operation)['commanded_position_deg']['h'], -40)
+        operation['observed_position_deg']['e'] = 10
         with self.assertRaises(ValueError):
             _records.arm_operation(operation)
 

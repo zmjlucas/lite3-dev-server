@@ -97,20 +97,36 @@ class ContinuousManagedTests(unittest.TestCase):
         self.assertFalse(self.control.status()['lease_active'])
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
 
+    def test_dog_timeout_recovers_before_the_next_batch(self):
+        actions = [DogAction('forward', duration=.5, timeout=.05),
+                   DogAction('backward', duration=.05, timeout=.5)]
+        with ManagedClient('http://127.0.0.1:8080', poll_interval=.003,
+                           heartbeat_interval=.005, startup_hook=None) as client:
+            result = client.run_sequence(actions)
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
+        self.assertEqual([step.phase for step in result.results], ['timed_out', 'completed'])
+        self.assertEqual(result.results[0].reason, 'action_timeout')
+        self.assertEqual(len(self.endpoint.bodies('control/acquire')), 2)
+        batches = self.endpoint.bodies('dog/action/sequence')
+        self.assertEqual([[item['name'] for item in batch['actions']] for batch in batches],
+                         [['forward', 'backward'], ['backward']])
+        self.assertNotEqual(batches[0]['lease'], batches[1]['lease'])
+        self.assertEqual(len(self.endpoint.bodies('dog/stand-up-if-not')), 2)
+
     def test_sync_sequence_uses_one_lease_and_one_preparation(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run_sequence([DogAction('forward', duration=.05),
-                                          DogAction('backward', duration=.05)],
-                                         policy=sdk.Allow(sdk.COMPLETED), timeout=5)
+            result = client.run_sequence([DogAction('forward', duration=.05, timeout=5),
+                                          DogAction('backward', duration=.05, timeout=5)],
+                                         policy=sdk.Allow(sdk.COMPLETED))
         self.assert_shared_dog_sequence(result)
 
     def test_policy_rejecting_completed_stops_before_the_next_dog_action(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run_sequence([DogAction('forward', duration=.05),
-                                          DogAction('backward', duration=.05)],
-                                         policy=sdk.Disallow(sdk.COMPLETED), timeout=3)
+            result = client.run_sequence([DogAction('forward', duration=.05, timeout=3),
+                                          DogAction('backward', duration=.05, timeout=3)],
+                                         policy=sdk.Disallow(sdk.COMPLETED))
         self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY, result)
         self.assertEqual([step.phase for step in result.results], ['completed'])
         self.assertIsNone(result.trace[1])
@@ -139,8 +155,8 @@ class ContinuousManagedTests(unittest.TestCase):
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.endpoint.open = delayed_feedback
             thread = threading.Thread(target=lambda: results.append(client.run_sequence(
-                [DogAction('forward', duration=.05), DogAction('backward', duration=.05)],
-                policy=sdk.Disallow(sdk.COMPLETED), timeout=3)))
+                [DogAction('forward', duration=.05, timeout=3), DogAction('backward', duration=.05, timeout=3)],
+                policy=sdk.Disallow(sdk.COMPLETED))))
             thread.start()
             try:
                 self.assertTrue(terminal_seen.wait(1))
@@ -171,8 +187,8 @@ class ContinuousManagedTests(unittest.TestCase):
                         actions = [sdk.SetAdaptiveElasticity(True)]
                         if not single:
                             actions.append(sdk.SetAutonomous(True))
-                        result = (client.run_sequence(actions, timeout=3) if policy is None else
-                                  client.run_sequence(actions, policy=policy, timeout=3))
+                        result = (client.run_sequence(actions) if policy is None else
+                                  client.run_sequence(actions, policy=policy))
                     self.assertEqual(result.status, expected, result)
                     self.assertEqual(result.trace[0].phase, 'fault')
                     if not single:
@@ -189,7 +205,7 @@ class ContinuousManagedTests(unittest.TestCase):
         results = []
         started = time.monotonic()
         action = sdk.StandStill(.12)
-        worker = threading.Thread(target=lambda: results.append(client.run(action, timeout=3)))
+        worker = threading.Thread(target=lambda: results.append(client.run(action)))
         worker.start()
         self.addCleanup(worker.join, 1)
         deadline = time.monotonic() + 2
@@ -211,9 +227,9 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_stand_still_can_run_between_dog_actions(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run_sequence([DogAction('forward', duration=.05), sdk.StandStill(.03),
-                                          DogAction('backward', duration=.05)],
-                                         policy=sdk.Allow(sdk.COMPLETED), timeout=5)
+            result = client.run_sequence([DogAction('forward', duration=.05, timeout=5), sdk.StandStill(.03, timeout=5),
+                                          DogAction('backward', duration=.05, timeout=5)],
+                                         policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
         self.assertEqual([item.phase for item in result.results], ['completed'] * 3)
         self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
@@ -237,7 +253,7 @@ class ContinuousManagedTests(unittest.TestCase):
         self.endpoint.open = lose_release
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run(sdk.StandStill(.03), timeout=3)
+            result = client.run(sdk.StandStill(.03, timeout=3))
         self.assertEqual(result.phase, 'unknown', result)
         self.assertIn('release response was lost', result.cleanup_error)
 
@@ -248,13 +264,13 @@ class ContinuousManagedTests(unittest.TestCase):
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             time.sleep(.19)  # The service clock advances more than two seconds here.
             self.assertTrue(self.control.status()['lease_active'])
-            self.assertEqual(client.run(DogAction('forward', duration=.05), timeout=3).phase, 'completed')
-            sequence = client.run_sequence([DogAction('backward', duration=.02), sdk.StandStill(.01)],
-                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            self.assertEqual(client.run(DogAction('forward', duration=.05, timeout=3)).phase, 'completed')
+            sequence = client.run_sequence([DogAction('backward', duration=.02, timeout=3), sdk.StandStill(.01, timeout=3)],
+                                           policy=sdk.Allow(sdk.COMPLETED))
             self.assertEqual(sequence.status, sdk.SequenceStatus.FINISHED, sequence)
-            self.assertEqual(client.run(sdk.ToggleCrawl(), timeout=3).phase, 'commanded_unverified')
-            crawl_sequence = client.run_sequence([sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
-                                                 policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            self.assertEqual(client.run(sdk.ToggleCrawl(timeout=3)).phase, 'commanded_unverified')
+            crawl_sequence = client.run_sequence([sdk.ToggleCrawl(timeout=3), sdk.DogPosture('lieDown', timeout=3)],
+                                                 policy=sdk.Allow(sdk.COMPLETED))
             self.assertEqual(crawl_sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, crawl_sequence)
             self.assertEqual([step.phase for step in crawl_sequence.results], ['commanded_unverified'])
             self.assertEqual(self.endpoint.bodies('dog/lie-down'), [])
@@ -278,8 +294,8 @@ class ContinuousManagedTests(unittest.TestCase):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                               heartbeat_interval=.02, startup_hook=None) as client:
                 self.assertEqual((await client.run(sdk.SetHolding(True))).phase, 'completed')
-                self.assertEqual((await client.run(sdk.StandStill(.03), timeout=3)).phase, 'completed')
-                self.assertEqual((await client.run(DogAction('backward', duration=.05), timeout=3)).phase,
+                self.assertEqual((await client.run(sdk.StandStill(.03, timeout=3))).phase, 'completed')
+                self.assertEqual((await client.run(DogAction('backward', duration=.05, timeout=3))).phase,
                                  'completed')
                 self.assertTrue(self.control.status()['lease_active'])
                 self.assertEqual(self.endpoint.bodies('control/release'), [])
@@ -297,7 +313,7 @@ class ContinuousManagedTests(unittest.TestCase):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
-            result = client.run(sdk.DogPosture('lieDown'), timeout=3)
+            result = client.run(sdk.DogPosture('lieDown', timeout=3))
             self.assertEqual(result.phase, 'completed', result)
             self.assertTrue(self.control.status()['lease_active'])
             self.assertEqual(self.control.status()['dog']['feedback']['posture'], 'standing')
@@ -312,7 +328,7 @@ class ContinuousManagedTests(unittest.TestCase):
         self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
         results = []
         worker = threading.Thread(target=lambda: results.append(
-            client.run(DogAction('forward', duration=5), timeout=3)))
+            client.run(DogAction('forward', duration=5, timeout=3))))
         worker.start()
         self.addCleanup(worker.join, 1)
         deadline = time.monotonic() + 2
@@ -338,7 +354,7 @@ class ContinuousManagedTests(unittest.TestCase):
                            heartbeat_interval=.02, startup_hook=None) as client:
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.control.dispatch('dog/stop', {})
-            result = client.run(DogAction('forward', duration=.05), timeout=3)
+            result = client.run(DogAction('forward', duration=.05, timeout=3))
             self.assertIn(result.phase, ('fault', 'unknown'))
             self.assertFalse(self.control.status()['lease_active'])
             self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
@@ -363,19 +379,19 @@ class ContinuousManagedTests(unittest.TestCase):
                            heartbeat_interval=.02, startup_hook=None) as client:
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.endpoint.open = fail_restoration
-            result = client.run_sequence([DogAction('forward', duration=.05), sdk.DogPosture('lieDown')],
-                                         policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            result = client.run_sequence([DogAction('forward', duration=.05, timeout=3), sdk.DogPosture('lieDown', timeout=3)],
+                                         policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
         self.assertEqual([item.phase for item in result.results], ['completed', 'completed'])
 
     def test_autonomous_mode_is_an_unverified_single_action_and_stops_a_sequence(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run(sdk.SetAutonomous(True), timeout=3)
+            result = client.run(sdk.SetAutonomous(True, timeout=3))
             self.assertEqual(result.phase, 'commanded_unverified', result)
             self.assertTrue(result.status.dog.autonomous_action.enabled)
-            sequence = client.run_sequence([sdk.SetAutonomous(False), sdk.DogPosture('lieDown')],
-                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            sequence = client.run_sequence([sdk.SetAutonomous(False, timeout=3), sdk.DogPosture('lieDown', timeout=3)],
+                                           policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, sequence)
         self.assertEqual([step.phase for step in sequence.results], ['commanded_unverified'])
         self.assertFalse(sequence.results[0].status.dog.autonomous_action.enabled)
@@ -385,8 +401,8 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_crawl_toggle_stops_a_completed_policy_sequence(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            sequence = client.run_sequence([sdk.StandStill(.02), sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
-                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            sequence = client.run_sequence([sdk.StandStill(.02, timeout=3), sdk.ToggleCrawl(timeout=3), sdk.DogPosture('lieDown', timeout=3)],
+                                           policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, sequence)
         self.assertEqual([step.phase for step in sequence.results], ['completed', 'commanded_unverified'])
         crawl = sequence.results[-1]
@@ -400,8 +416,8 @@ class ContinuousManagedTests(unittest.TestCase):
         async def exercise():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                               heartbeat_interval=.02, startup_hook=None) as client:
-                return await client.run_sequence([sdk.ToggleCrawl(), sdk.ToggleCrawl()],
-                                                 policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+                return await client.run_sequence([sdk.ToggleCrawl(timeout=3), sdk.ToggleCrawl(timeout=3)],
+                                                 policy=sdk.Allow(sdk.COMPLETED))
 
         sequence = asyncio.run(exercise())
         self.assertEqual(sequence.status, sdk.SequenceStatus.STOPPED_BY_POLICY, sequence)
@@ -431,8 +447,8 @@ class ContinuousManagedTests(unittest.TestCase):
                            heartbeat_interval=.02, startup_hook=None) as client:
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.endpoint.open = fail_holding_status
-            sequence = client.run_sequence([sdk.ToggleCrawl(), sdk.DogPosture('lieDown')],
-                                           policy=sdk.Allow(sdk.COMPLETED), timeout=3)
+            sequence = client.run_sequence([sdk.ToggleCrawl(timeout=3), sdk.DogPosture('lieDown', timeout=3)],
+                                           policy=sdk.Allow(sdk.COMPLETED))
         self.assertTrue(failed)
         self.assertEqual(sequence.status, sdk.SequenceStatus.INDETERMINATE)
         self.assertIn('holding status response lost', sequence.reason)
@@ -452,7 +468,7 @@ class ContinuousManagedTests(unittest.TestCase):
         self.endpoint.open = lose_toggle_response
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run(sdk.ToggleCrawl(), timeout=3)
+            result = client.run(sdk.ToggleCrawl(timeout=3))
         self.assertEqual(result.phase, 'unknown', result)
         self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)
 
@@ -471,7 +487,7 @@ class ContinuousManagedTests(unittest.TestCase):
         self.sink.after_send = change_posture
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005, heartbeat_interval=.02, startup_hook=None) as client:
             for name in ('standUpIfNot', 'lieDownIfNot'):
-                result = client.run(sdk.DogPosture(name), timeout=3)
+                result = client.run(sdk.DogPosture(name, timeout=3))
                 self.assertEqual(result.phase, 'completed', result)
                 self.assertEqual(result.status.dog.posture_action.name, name)
 
@@ -479,7 +495,7 @@ class ContinuousManagedTests(unittest.TestCase):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                               heartbeat_interval=.02, startup_hook=None) as client:
                 for name in ('standUp', 'lieDown'):
-                    result = await client.run(sdk.DogPosture(name), timeout=3)
+                    result = await client.run(sdk.DogPosture(name, timeout=3))
                     self.assertEqual(result.phase, 'completed', result)
                     self.assertEqual(result.status.dog.posture_action.name, name)
 
@@ -493,7 +509,7 @@ class ContinuousManagedTests(unittest.TestCase):
                                               heartbeat_interval=.02, startup_hook=None) as client:
                 self.assertEqual((await client.run(sdk.SetHolding(True))).phase, 'completed')
                 self.sink.packets.clear()
-                result = await client.run(sdk.SetAutonomous(False), timeout=3)
+                result = await client.run(sdk.SetAutonomous(False, timeout=3))
                 self.assertEqual(result.phase, 'commanded_unverified', result)
                 self.assertTrue(self.control.status()['lease_active'])
                 self.assertTrue(self.control._dog.manual_output)
@@ -534,7 +550,7 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_sync_crawl_reports_unverified_dispatch(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run(sdk.ToggleCrawl(), timeout=5)
+            result = client.run(sdk.ToggleCrawl(timeout=5))
         self.assertEqual(result.phase, 'commanded_unverified', result)
         self.assertFalse(result.status.dog.crawl_action.verified)
         self.assertEqual(len(self.endpoint.bodies('dog/toggle-crawl')), 1)

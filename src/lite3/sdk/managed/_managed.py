@@ -19,7 +19,7 @@ from .._client import DevClient, DevClientError
 from ._managed_camera import ManagedCamera
 from ._managed_execution import _Execution as _Execution
 from ._managed_holding import _Holding
-from ._managed_lease import _Lease as _Lease
+from ._managed_lease import _Lease as _Lease, bounded_request
 from ._managed_step import _Step as _Step
 from ._policy import Allow, Disallow, COMPLETED, _DEFAULT_POLICY
 from ._managed_types import (
@@ -44,8 +44,8 @@ _Response = TypeVar('_Response')
 class ManagedClient(ManagedCamera, ManagedObservations):
     """Run explicitly requested actions with bounded preparation, renewal and cleanup.
 
-    `run_sequence` uses an outcome policy and retains one lease.
-    lease_policy='fail' rejects another owner; 'wait' waits within the call deadline.
+    Successful adjacent dog steps share a lease. The sequence policy controls continuation.
+    Use lease_policy='wait' to wait for another owner under the preparation budget.
     cancel() signals the current call, and close() waits for its scoped cleanup.
     Use one active call per client. A new explicit call can start a new execution;
     an interrupted call never resumes itself.
@@ -53,7 +53,8 @@ class ManagedClient(ManagedCamera, ManagedObservations):
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
                  request_timeout: float = 0.5, poll_interval: Optional[float] = None,
-                 heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail') -> None:
+                 heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail',
+                 preparation_timeout: float = 30., cleanup_timeout: float = 30.) -> None:
         if (not isinstance(owner, str) or not owner.strip() or len(owner) > 80 or
                 any(ord(char) < 32 for char in owner)):
             raise ValueError('owner must be a short nonempty label')
@@ -68,6 +69,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         # A separate observer cannot alter the action client's ownership state.
         self._observer = DevClient(url, timeout=5.0)
         self._camera = CameraClient(url)
+        _number(preparation_timeout, 'preparation_timeout')
+        _number(cleanup_timeout, 'cleanup_timeout')
+        self._preparation_timeout = preparation_timeout
+        self._cleanup_timeout = cleanup_timeout
         self._owner = owner
         self._request_timeout = request_timeout
         self._poll_interval = 0.05 if poll_interval is None else poll_interval
@@ -145,12 +150,11 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             await drain(pending)
             raise
 
-    def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
-        """Prepare, submit once and await one action; timeout includes preparation."""
+    def run(self, action: ManagedAction) -> ActionResult:
+        """Prepare the action, submit it once, and wait for its result."""
         if isinstance(action, SetHolding):
-            _number(timeout, 'timeout')
-            return self._set_holding(action.enabled, timeout=timeout)
-        result = self.run_sequence((action,), policy=Allow(COMPLETED), timeout=timeout)
+            return self._set_holding(action.enabled, timeout=action.timeout)
+        result = self.run_sequence((action,), policy=Allow(COMPLETED))
         if result._single_result is not None:
             return result._single_result
         if result.results:
@@ -158,14 +162,13 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         return ActionResult(result.phase, reason=result.reason)
 
     def _set_holding(self, flag: bool, *, timeout: float = 30.0,
-                     _deadline: Optional[float] = None,
+                     _preparation_deadline: Optional[float] = None,
                      _cancelled: Optional[threading.Event] = None) -> ActionResult:
         """Keep the dog standing between actions until holding is disabled."""
         if type(flag) is not bool:
             raise ValueError('flag must be a boolean')
         if flag:
-            return self.run(_EnableHolding(), timeout=timeout)
-        deadline = time.monotonic() + timeout if _deadline is None else _deadline
+            return self.run(_EnableHolding(timeout=timeout))
         cancelled = _cancelled if _cancelled is not None else threading.Event()
         with self._condition:
             if self._closed or self._active is not None:
@@ -174,8 +177,9 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             try:
                 if cancelled.is_set():
                     return ActionResult('cancelled', reason='Managed execution was cancelled')
-                if time.monotonic() >= deadline:
-                    return ActionResult('timed_out', reason='Managed execution deadline elapsed')
+                if _preparation_deadline is not None and time.monotonic() >= _preparation_deadline:
+                    return ActionResult('timed_out', reason='Managed preparation timeout elapsed')
+                deadline = time.monotonic() + timeout
                 try:
                     result = self._release_holding(deadline=deadline)
                 except DevClientError as error:
@@ -188,8 +192,6 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                     raise
                 if cancelled.is_set():
                     return replace(result, phase='cancelled', reason='Managed execution was cancelled')
-                if time.monotonic() >= deadline:
-                    return replace(result, phase='timed_out', reason='Managed execution deadline elapsed')
                 return result
             finally:
                 self._holding_release_cancel = None
@@ -199,25 +201,42 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         if holding is None:
             return ActionResult('completed')
         holding.lease.request_stop()
+        cleanup_deadline = time.monotonic() + self._cleanup_timeout
+        request_deadline = min(deadline, cleanup_deadline) if deadline is not None else cleanup_deadline
         holding.lease.join()
-        request_timeout = self._request_timeout
-        if deadline is not None:
-            request_timeout = min(request_timeout, max(.001, deadline - time.monotonic()))
-        status = self._client._request('control/release', _records.control_status,
-                                       {'lease': holding.lease.token}, timeout=request_timeout)
-        return ActionResult('completed', status=status)
+        request_timeout = min(self._request_timeout, max(.001, request_deadline - time.monotonic()))
+        status = bounded_request(self._client, 'control/release', _records.control_status,
+                                 {'lease': holding.lease.token}, timeout=request_timeout)
+        action_expired = deadline is not None and time.monotonic() >= deadline
+        revision = status['dog'].get('stop_revision')
+        while True:
+            remaining = cleanup_deadline - time.monotonic()
+            if remaining <= 0:
+                reason = 'Managed cleanup timeout elapsed'
+                return ActionResult('timed_out', reason=reason, status=status, cleanup_error=reason)
+            dog = status['dog']
+            if dog['error'] or dog['phase'] == 'error' or status['estop']:
+                reason = dog['error'] or 'Dog stop recovery failed'
+                return ActionResult('fault', reason=reason, status=status, cleanup_error=reason)
+            if status['lease_active'] or dog.get('stop_revision') != revision:
+                reason = 'Dog stop recovery was superseded by another controller'
+                return ActionResult('unknown', reason=reason, status=status, cleanup_error=reason)
+            if dog['phase'] == 'disarmed':
+                return ActionResult('timed_out' if action_expired else 'completed', status=status,
+                                    reason='Managed action timeout elapsed' if action_expired else None)
+            time.sleep(min(self._poll_interval, remaining))
+            status = bounded_request(self._client, 'status', _records.control_status,
+                                     timeout=min(self._request_timeout,
+                                                 max(.001, cleanup_deadline - time.monotonic())))
 
-    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY,
-                     timeout: float = 60.0) -> SequenceResult:
+    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
         """Validate every step first; advance when the policy allows its result."""
-        return self._reserve(actions, policy, timeout).run()
+        return self._reserve(actions, policy).run()
 
-    def _reserve(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
-                 timeout: float) -> _Execution:
+    def _reserve(self, actions: Sequence[ManagedAction], policy: SequencePolicy) -> _Execution:
         """Reserve before scheduling, so cancellation also covers a queued worker."""
         if not isinstance(policy, (Allow, Disallow)):
             raise ValueError('policy must be Allow or Disallow')
-        _number(timeout, 'timeout')
         steps = tuple(actions)
         if not steps:
             raise ValueError('actions must contain at least one step')
@@ -230,7 +249,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         with self._condition:
             if self._closed or self._active is not None:
                 raise RuntimeError('Managed client is closed or already executing')
-            execution = _Execution(self, steps, timeout, time.monotonic, policy)
+            execution = _Execution(self, steps, time.monotonic, policy)
             self._active = execution
         return execution
 
