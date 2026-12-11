@@ -51,13 +51,14 @@ class ManagedClient(ManagedCamera, ManagedObservations):
     """
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk',
-                 request_timeout: float = 0.5, poll_interval: float = 0.05,
+                 request_timeout: float = 0.5, poll_interval: Optional[float] = None,
                  heartbeat_interval: float = 0.4, lease_policy: LeasePolicy = 'fail') -> None:
         if (not isinstance(owner, str) or not owner.strip() or len(owner) > 80 or
                 any(ord(char) < 32 for char in owner)):
             raise ValueError('owner must be a short nonempty label')
         _number(request_timeout, 'request_timeout', 1.0)
-        _number(poll_interval, 'poll_interval', 0.5)
+        if poll_interval is not None:
+            _number(poll_interval, 'poll_interval', 0.5)
         _number(heartbeat_interval, 'heartbeat_interval', 0.5)
         if lease_policy not in ('fail', 'wait'):
             raise ValueError('lease_policy must be fail or wait')
@@ -68,7 +69,8 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._camera = CameraClient(url)
         self._owner = owner
         self._request_timeout = request_timeout
-        self._poll_interval = poll_interval
+        self._poll_interval = 0.05 if poll_interval is None else poll_interval
+        self._completion_poll_override = poll_interval
         self._heartbeat_interval = heartbeat_interval
         self._lease_policy = lease_policy
         self._condition = threading.Condition()
@@ -78,6 +80,18 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         self._camera_active = 0
         self._observations_active = 0
         self._closed = False
+
+    def _observe_sync(self, operation: Callable[[], _Response]) -> _Response:
+        with self._condition:
+            if self._closed:
+                raise RuntimeError('Managed client is closed')
+            self._observations_active += 1
+        try:
+            return operation()
+        finally:
+            with self._condition:
+                self._observations_active -= 1
+                self._condition.notify_all()
 
     async def _observe(self, operation: Callable[[], _Response]) -> _Response:
         loop = asyncio.get_running_loop()

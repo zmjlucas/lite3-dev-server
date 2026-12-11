@@ -4,6 +4,8 @@ Research date: 2026-12-07. This review covers checkout `95c95603a384d548cc585935
 
 After this review, the SDK changed its sequence policies and arm target result. Arm target verification can now return `commanded_out_of_tolerance`. Sequences use `Allow` or `Disallow` policies and default to `Disallow(CANCELLED | FAULT)`. See [Managed actions and sequences](DEV_SERVER.md#managed-actions-and-sequences) for current behavior. The inventory below describes the reviewed checkout.
 
+Later hardware tests confirmed that raw `T=1051` shoulder feedback uses the opposite sign convention to shoulder targets. The current worker reverses that sign before the feedback is used or returned. A positive base angle was also observed to be counterclockwise from zero when viewed from above. The product manual states clockwise for a positive base value and gives no viewing direction. See the [R5 arm guide](user/arm.md#joint-names) for the current directions and feedback notes.
+
 ## Result
 
 The phase `commanded_unverified` had four sources in the reviewed checkout: a dog control-mode selection, a crawl toggle, an R5 adaptive-elasticity command, and an R5 target operation whose position check did not pass in time. These outcomes have different meanings. A command write, a controller report, and an independent physical measurement are different levels of evidence. See the [managed conversion](../src/lite3/sdk/managed/_managed_step.py#L469-L481), [sequence conversion](../src/lite3/sdk/managed/_managed_sequence.py#L233-L250), and [arm operation](../src/lite3/server/arm/motion.py#L353-L468).
@@ -27,7 +29,7 @@ When managed holding is active, an unverified outcome can retain the control lea
 
 ## R5 target feedback
 
-The worker sends `T=105`, accepts a `T=1051` response, reads five position fields, and converts radians to degrees. It clears the input buffer before the query. Its output is the controller's reported position; the response has no independent physical measurement in this code path. [Serial query](../src/lite3/server/arm/worker.py#L121-L174).
+In the reviewed checkout, the worker sent `T=105`, accepted a `T=1051` response, read five position fields, and converted radians to degrees. It cleared the input buffer before the query. The current worker also reverses the raw shoulder feedback sign. Its output is based on the controller's reported position; the response has no independent physical measurement in this code path. [Serial query](../src/lite3/server/arm/worker.py#L121-L174).
 
 The target check starts after the final target write. It allows up to 30 seconds and normally waits 0.1 seconds between queries. A query qualifies when its round trip takes at most 0.25 seconds. The code requires two consecutive qualifying responses within tolerance for the requested joints. A partial action checks its requested joints; a jog checks its selected joint. The default tolerance is 5 degrees. The last stored observation is available as evidence, but the result does not preserve the complete sample series. [Verification constants](../src/lite3/server/arm/motion.py#L13-L17); [freshness constant](../src/lite3/server/arm/gateway.py#L25-L40); [verification loop](../src/lite3/server/arm/motion.py#L353-L382); [default tolerance](../src/lite3/server/arm/motion.py#L254-L272).
 

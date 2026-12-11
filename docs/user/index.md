@@ -94,6 +94,8 @@ This example sends five initial arm targets, moves the elbow, and reads feedback
 !!! warning "This will move the arm"
     Use target values that are safe for your arm. Make sure a physical stop works without the service.
 
+The default [startup hook](startup-hook.md) sends an adaptive elasticity command before this example sends targets. That command can also make the arm move or drop.
+
 ```python
 import asyncio
 from lite3.sdk import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg
@@ -109,7 +111,7 @@ elbow_delta = Deg(0)  # Enter a safe change.
 
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-        result = await robot.run(ArmAction(targets, duration=2))
+        result = await robot.run(ArmAction(targets))
         if result.phase != "completed":
             raise RuntimeError((result.phase, result.reason, result.cleanup_error))
         

@@ -1,26 +1,30 @@
 """Synchronous managed SDK client."""
+from inspect import isawaitable, iscoroutine
 from types import TracebackType
-from typing import Optional, Sequence, Type
+from typing import Callable, Optional, Sequence, Type
 
 from .. import api
 from . import _managed
 from .._conversion import _action_result, _call, _sequence_result
-from ._public_observations import _Observations
+from ._sync_public_observations import _SyncObservations
 from ._policy import _DEFAULT_POLICY
+from ._startup import _print_default_notice, default_sync_startup_hook
 from .._public_types import (ActionResult, CameraFrame, LeasePolicy, ManagedAction, SequenceAction,
                              SequencePolicy, SequenceResult, _wire_action)
 from .._records import from_wire
 
 
-class ManagedClient(_Observations):
+class ManagedClient(_SyncObservations):
     """Synchronous bounded actions with scoped lease renewal and cleanup."""
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk', request_timeout: float = .5,
-                 poll_interval: float = .05, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail') -> None:
+                 poll_interval: Optional[float] = None, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
+                 startup_hook: Optional[Callable[['ManagedClient'], object]] = default_sync_startup_hook) -> None:
         self._managed = _managed.ManagedClient(url, owner=owner, request_timeout=request_timeout,
                                                poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,
                                                lease_policy=lease_policy)
         self._observer = self._managed
+        self._startup_hook = startup_hook
 
     def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         return _action_result(_call(lambda: self._managed.run(_wire_action(action), timeout=timeout)))
@@ -46,6 +50,21 @@ class ManagedClient(_Observations):
 
     def __enter__(self) -> 'ManagedClient':
         self._managed.__enter__()
+        try:
+            if self._startup_hook is not None:
+                result = self._startup_hook(self)
+                if isawaitable(result):
+                    if iscoroutine(result):
+                        result.close()
+                    raise TypeError('ManagedClient startup_hook must be synchronous')
+            if self._startup_hook is default_sync_startup_hook:
+                _print_default_notice(type(self).__name__)
+        except BaseException as startup_error:
+            try:
+                self.close()
+            except BaseException as close_error:
+                raise startup_error from close_error
+            raise
         return self
 
     def __exit__(self, exception_type: Optional[Type[BaseException]], exception: Optional[BaseException],

@@ -1,12 +1,13 @@
 """Asynchronous managed SDK client."""
 from types import TracebackType
-from typing import Optional, Sequence, Type
+from typing import Awaitable, Callable, Optional, Sequence, Type
 
 from .. import api
 from . import _async_managed as _async
 from .._conversion import _action_result, _await, _sequence_result
 from ._public_observations import _Observations
 from ._policy import _DEFAULT_POLICY
+from ._startup import _print_default_notice, default_async_startup_hook
 from .._public_types import (ActionResult, CameraFrame, LeasePolicy, ManagedAction, SequenceAction,
                              SequencePolicy, SequenceResult, _wire_action)
 from .._records import from_wire
@@ -16,11 +17,14 @@ class AsyncManagedClient(_Observations):
     """Awaitable managed actions with cancellation and scoped lease cleanup."""
 
     def __init__(self, url: str, *, owner: str = 'python-managed-sdk', request_timeout: float = .5,
-                 poll_interval: float = .05, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail') -> None:
+                 poll_interval: Optional[float] = None, heartbeat_interval: float = .4, lease_policy: LeasePolicy = 'fail',
+                 startup_hook: Optional[Callable[['AsyncManagedClient'], Awaitable[object]]] =
+                 default_async_startup_hook) -> None:
         self._managed = _async.AsyncManagedClient(url, owner=owner, request_timeout=request_timeout,
                                                   poll_interval=poll_interval, heartbeat_interval=heartbeat_interval,
                                                   lease_policy=lease_policy)
         self._observer = self._managed
+        self._startup_hook = startup_hook
 
     async def run(self, action: ManagedAction, *, timeout: float = 30.0) -> ActionResult:
         return _action_result(await _await(self._managed.run(_wire_action(action), timeout=timeout)))
@@ -46,6 +50,17 @@ class AsyncManagedClient(_Observations):
 
     async def __aenter__(self) -> 'AsyncManagedClient':
         await self._managed.__aenter__()
+        try:
+            if self._startup_hook is not None:
+                await self._startup_hook(self)
+            if self._startup_hook is default_async_startup_hook:
+                _print_default_notice(type(self).__name__)
+        except BaseException as startup_error:
+            try:
+                await self.aclose()
+            except BaseException as close_error:
+                raise startup_error from close_error
+            raise
         return self
 
     async def __aexit__(self, exception_type: Optional[Type[BaseException]], exception: Optional[BaseException],

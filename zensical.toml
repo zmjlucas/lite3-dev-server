@@ -17,6 +17,7 @@ nav = [
     { "Speakers" = "speakers.md" },
     { "Browser console" = "browser-console.md" },
     { "Python SDK and command-line reference" = "sdk-cli.md" },
+    { "Managed client startup hooks" = "startup-hook.md" },
     { "Encountering problems" = "troubleshooting.md" },
   ] },
   { "Developer documentation" = [

@@ -125,15 +125,15 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         'dog/lie-down': (), 'dog/lie-down-if-not': (), 'dog/toggle-crawl': (),
         'dog/velocity': ('vx', 'vy', 'yaw', 'ttl'),
         'dog/action': ('name', 'duration'), 'arm/jog': ('joint', 'delta', 'speed'),
-        'arm/action': ('targets', 'duration'), 'arm/adaptive-elasticity': ('enabled',),
+        'arm/action': ('targets',), 'arm/adaptive-elasticity': ('enabled',),
     }
     required = set(fields[operation])
-    optional = ({'acceleration', 'tolerance'} if operation == 'arm/jog' else
-                {'speed', 'acceleration', 'tolerance'} if operation == 'arm/action' else
+    optional = ({'acceleration', 'tolerance', 'completion_frequency'} if operation == 'arm/jog' else
+                {'speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency'} if operation == 'arm/action' else
                 {'speed'} if operation == 'dog/action' else set())
     if not required.issubset(parameters) or set(parameters) - required - optional:
         raise ValueError('Unexpected or missing motion parameters')
-    for field in optional - {'tolerance'}:
+    for field in optional - {'tolerance', 'interpolation'}:
         if field in parameters:
             if operation == 'dog/action':
                 continue
@@ -143,6 +143,8 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
                 _maximum(parameters[field], field)
     if 'tolerance' in parameters:
         _range(parameters['tolerance'], 'tolerance', 0., float('inf'))
+    if 'interpolation' in parameters and parameters['interpolation'] not in (None, 'quintic'):
+        raise ValueError('Unsupported arm interpolation')
     if operation == 'arm/adaptive-elasticity' and type(parameters['enabled']) is not bool:
         raise ValueError('enabled must be a boolean')
     if operation == 'dog/toggle-crawl' and status is not None and status['dog'].get('crawl_supported') is not True:
@@ -167,6 +169,5 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         targets = parameters['targets']
         if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_RANGES):
             raise ValueError('targets must contain supported arm joints')
-        _maximum(parameters['duration'], 'duration')
         for joint, value in cast(Dict[ArmJoint, object], targets).items():
             check_range(_finite(value, joint), JOINT_RANGES[joint], _JOINT_FROM_WIRE[joint] + ' target')

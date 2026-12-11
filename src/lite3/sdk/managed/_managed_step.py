@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Dict, Mapping, Optional, Tuple, cast
 
 from .. import _records
 from .._client import DevClientError
+from .._completion_poll import CompletionPoll
 from ._managed_lease import _Lease
 from ._managed_types import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase, SetHolding, StandStill,
@@ -226,6 +227,7 @@ class _StepRunner:
             previous_arm = step.status['arm'].get('operation')
             step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
+            parameters['completion_frequency'] = execution.completion_frequency
             targets = cast(Dict[ArmJoint, float], parameters['targets'])
             step.attempted = True
             step.status = self._motion(step, execution, 'arm/action', parameters)
@@ -237,7 +239,7 @@ class _StepRunner:
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             if operation.get('kind') == 'hardware_targets':
                 hardware = cast(ArmHardwareOperation, operation)
-                if hardware['requested_targets'] != targets or hardware['duration'] != action.duration:
+                if hardware['requested_targets'] != targets or hardware['interpolation'] != action.interpolation:
                     raise _Abort('unknown', 'Arm submission acknowledged different targets')
             else:
                 raise _Abort('unknown', 'Arm submission acknowledged an incompatible operation')
@@ -249,6 +251,7 @@ class _StepRunner:
             previous_arm = step.status['arm'].get('operation')
             step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
+            parameters['completion_frequency'] = execution.completion_frequency
             delta, speed = cast(float, parameters['delta']), cast(float, parameters['speed'])
             step.attempted = True
             step.status = self._motion(step, execution, 'arm/jog', parameters)
@@ -305,7 +308,8 @@ class _StepRunner:
                     raise _Abort('unknown', 'Arm operation acknowledged a different tolerance')
                 if isinstance(step.action, ArmAction):
                     requested = cast(Dict[ArmJoint, float], parameters['targets'])
-                    if hardware['requested_targets'] != requested or hardware['duration'] != step.action.duration:
+                    if (hardware['requested_targets'] != requested or
+                            hardware['interpolation'] != step.action.interpolation):
                         raise _Abort('unknown', 'Arm operation acknowledged different targets')
                     joints = set(requested)
                 else:
@@ -316,7 +320,7 @@ class _StepRunner:
                 if phase == 'completed':
                     target = hardware['target_position_deg']
                     observed = hardware['observed_position_deg']
-                    if (target is None or observed is None or
+                    if (target is None or observed is None or hardware['observed_moving'] is not False or
                             any(abs(observed[joint] - target[joint]) > hardware['tolerance_deg']
                                 for joint in joints) or
                             (isinstance(step.action, ArmAction) and
@@ -345,8 +349,9 @@ class _StepRunner:
     def _perform(self, step: _Step, execution: _Execution) -> ActionResult:
         self._acquire(step, execution, interrupt_release=True, release_on_failure=False)
         result = self._submit(step, execution)
+        poll = CompletionPoll(execution.completion_interval)
         while result is None:
-            execution.pause(self._poll_interval)
+            poll.wait(execution)
             step.check(execution)
             result = self._read(step, execution)
             step.check(execution)

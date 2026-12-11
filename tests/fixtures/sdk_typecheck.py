@@ -91,13 +91,13 @@ def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
 
 
 def managed_dog_action(url: str, name: DogActionName) -> ActionResult:
-    with ManagedClient(url, owner='typed-managed-client', lease_policy='wait') as robot:
+    with ManagedClient(url, owner='typed-managed-client', lease_policy='wait', startup_hook=None) as robot:
         result: ActionResult = robot.run(DogAction(name, duration=0.5), timeout=15)
         return result
 
 
 async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult:
-    async with AsyncManagedClient(url, lease_policy='wait') as robot:
+    async with AsyncManagedClient(url, lease_policy='wait', startup_hook=None) as robot:
         result: ActionResult = await robot.run(DogAction(name), timeout=15)
         if result.phase != 'completed':
             robot.cancel()
@@ -110,7 +110,7 @@ async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult
 
 
 def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[SequenceStatus, Tuple[Optional[ActionResult], ...]]:
-    with ManagedClient(url) as robot:
+    with ManagedClient(url, startup_hook=None) as robot:
         sequence: SequenceResult = robot.run_sequence(
             [ArmJog(joint, delta=Deg(0.5)), ArmJog(joint, delta=Deg(-0.5))],
             policy=Disallow(CANCELLED | FAULT), timeout=10,
@@ -194,7 +194,7 @@ def wait_arm_targets(robot: DevClient) -> Optional[ArmOperation]:
     previous_tolerance: Angle = get_default_tolerance()
     set_default_tolerance(Deg(5))
     set_default_tolerance(previous_tolerance)
-    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)), duration=3.,
+    accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)),
                                                tolerance=Deg(2.))
     operation = accepted.arm.operation
     assert operation is not None
@@ -294,15 +294,37 @@ async def configure_async_managed(robot: AsyncManagedClient, enabled: bool) -> N
     await robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy=Allow(COMPLETED))
 
 
-async def managed_observations(robot: ManagedClient, async_robot: AsyncManagedClient) -> None:
-    for observer in (robot, async_robot):
-        status: ControlStatus = await observer.get_status()
-        dog: DogStatus = await observer.get_dog_status()
-        arm: ArmStatus = await observer.get_arm_status()
-        sample: ArmState = await observer.get_arm_state()
-        action: DogActionStatus = await observer.get_dog_action_status('action-id')
-        operation: ArmOperation = await observer.get_arm_operation('operation-id')
-        assert status and dog and arm and sample and action and operation
+def managed_observations(robot: ManagedClient) -> None:
+    status: ControlStatus = robot.get_status()
+    dog: DogStatus = robot.get_dog_status()
+    arm: ArmStatus = robot.get_arm_status()
+    sample: ArmState = robot.get_arm_state()
+    action: DogActionStatus = robot.get_dog_action_status('action-id')
+    operation: ArmOperation = robot.get_arm_operation('operation-id')
+    assert status and dog and arm and sample and action and operation
+
+
+async def async_managed_observations(robot: AsyncManagedClient) -> None:
+    status: ControlStatus = await robot.get_status()
+    dog: DogStatus = await robot.get_dog_status()
+    arm: ArmStatus = await robot.get_arm_status()
+    sample: ArmState = await robot.get_arm_state()
+    action: DogActionStatus = await robot.get_dog_action_status('action-id')
+    operation: ArmOperation = await robot.get_arm_operation('operation-id')
+    assert status and dog and arm and sample and action and operation
+
+
+def sync_startup_result(robot: ManagedClient) -> bool:
+    return robot.get_dog_status().motion_enabled
+
+
+async def async_startup_result(robot: AsyncManagedClient) -> bool:
+    return (await robot.get_dog_status()).motion_enabled
+
+
+def startup_hook_types(url: str) -> None:
+    ManagedClient(url, startup_hook=sync_startup_result)
+    AsyncManagedClient(url, startup_hook=async_startup_result)
 
 
 def logging_configuration() -> bool:

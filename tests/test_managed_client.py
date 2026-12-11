@@ -86,7 +86,7 @@ class ManagedEndpoint:
                 value = self.state
             elif path == 'arm/state':
                 value = {'observed': True, 'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4, 'h': -44.3},
-                         'motion_enabled': True, 'reason': None,
+                         'moving': False, 'motion_enabled': True, 'reason': None,
                          'sample_monotonic': 123.4}
             elif path == 'arm/operation':
                 if body != {'id': 'operation-1'}:
@@ -163,7 +163,7 @@ class ManagedClientTests(unittest.TestCase):
 
     def client(self):
         client = ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
-                               poll_interval=.002, heartbeat_interval=.01)
+                               poll_interval=.002, heartbeat_interval=.01, startup_hook=None)
         self.addCleanup(client.close)
         return client
 
@@ -228,19 +228,15 @@ class ManagedClientTests(unittest.TestCase):
         self.addCleanup(client.cancel)
         return worker, outcome
 
-    def test_awaitable_observation_reads_state_and_operations_without_control(self):
+    def test_sync_observation_reads_state_and_operations_without_control(self):
         client = self.client()
 
-        async def observe():
-            state = await client.get_status()
-            dog = await client.get_dog_status()
-            arm = await client.get_arm_status()
-            sample = await client.get_arm_state()
-            dog_action = await client.get_dog_action_status('action-1')
-            operation = await client.get_arm_operation('operation-1')
-            return state, dog, arm, sample, dog_action, operation
-
-        state, dog, arm, sample, dog_action, operation = asyncio.run(observe())
+        state = client.get_status()
+        dog = client.get_dog_status()
+        arm = client.get_arm_status()
+        sample = client.get_arm_state()
+        dog_action = client.get_dog_action_status('action-1')
+        operation = client.get_arm_operation('operation-1')
         self.assertEqual((state.dog.phase, dog.phase), ('disarmed', 'disarmed'))
         self.assertIsNone(arm.position_deg)
         self.assertTrue(sample.observed)
@@ -256,7 +252,58 @@ class ManagedClientTests(unittest.TestCase):
 
         client.close()
         with self.assertRaises(RuntimeError):
-            asyncio.run(client.get_status())
+            client.get_status()
+
+    def test_close_waits_for_inflight_sync_observation(self):
+        client = self.client()
+        original_open = self.endpoint.open
+        read_started = threading.Event()
+        release_read = threading.Event()
+        close_started = threading.Event()
+        close_waiting = threading.Event()
+        close_finished = threading.Event()
+        observations = []
+        condition_wait = client._managed._condition.wait
+
+        def blocking_open(request, timeout):
+            if request.full_url.endswith('/api/status'):
+                read_started.set()
+                if not release_read.wait(1):
+                    raise AssertionError('observation was not released')
+            return original_open(request, timeout)
+
+        def close_client():
+            close_started.set()
+            client.close()
+            close_finished.set()
+
+        def observe_close_wait(timeout=None):
+            close_waiting.set()
+            return condition_wait(timeout)
+
+        reader = threading.Thread(target=lambda: observations.append(client.get_status()), daemon=True)
+        closer = threading.Thread(target=close_client, daemon=True)
+        with patch.object(self.endpoint, 'open', side_effect=blocking_open), \
+                patch.object(client._managed._condition, 'wait', side_effect=observe_close_wait):
+            reader.start()
+            try:
+                self.assertTrue(read_started.wait(.25))
+                closer.start()
+                self.assertTrue(close_started.wait(.25))
+                self.assertTrue(close_waiting.wait(.25))
+                self.assertFalse(close_finished.wait(.02))
+                with self.assertRaisesRegex(RuntimeError, 'closed'):
+                    client.get_status()
+            finally:
+                release_read.set()
+                reader.join(1)
+                if closer.ident is not None:
+                    closer.join(1)
+
+        self.assertTrue(close_finished.is_set())
+        self.assertEqual(observations[0].dog.phase, 'disarmed')
+        with self.assertRaisesRegex(RuntimeError, 'closed'):
+            client.get_status()
 
     def test_sequence_sends_and_acknowledges_each_action_speed(self):
         client = self.client()
@@ -314,7 +361,7 @@ class ManagedClientTests(unittest.TestCase):
 
                 endpoint.open = wrong_speed
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
-                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.002) as client:
+                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as client:
                         result = (client.run_sequence(
                             [DogAction('forward', speed=.6), DogAction('backward', speed=.4)],
                             policy=sdk.Allow(sdk.COMPLETED)) if sequence else
@@ -335,7 +382,7 @@ class ManagedClientTests(unittest.TestCase):
                 endpoint.complete = phase != 'timed_out'
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
-                                       poll_interval=.002, heartbeat_interval=.005) as client:
+                                       poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as client:
                         outcome = client.run_sequence([DogAction('forward'), DogAction('backward', speed=.8)],
                                                       policy=sdk.Allow(sdk.COMPLETED),
                                                       timeout=.03 if phase == 'timed_out' else 1)
@@ -380,7 +427,7 @@ class ManagedClientTests(unittest.TestCase):
                 endpoint.open = fail_release
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
-                                       poll_interval=.002, heartbeat_interval=.01) as client:
+                                       poll_interval=.002, heartbeat_interval=.01, startup_hook=None) as client:
                         outcome = client.run_sequence([DogAction('forward'), DogAction('backward')],
                                                       policy=sdk.Allow(sdk.COMPLETED), timeout=1)
                 self.assertEqual(outcome.status, sdk.SequenceStatus.INDETERMINATE)
@@ -407,7 +454,7 @@ class ManagedClientTests(unittest.TestCase):
                 endpoint.open = fail_release
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.05,
-                                       poll_interval=.002, heartbeat_interval=.01) as client:
+                                       poll_interval=.002, heartbeat_interval=.01, startup_hook=None) as client:
                         outcome = (client.run_sequence([sdk.DogPosture('standUpIfNot')], policy=sdk.Allow(sdk.COMPLETED))
                                    if sequence else client.run(sdk.DogPosture('standUpIfNot')))
                 if sequence:
@@ -482,7 +529,7 @@ class ManagedClientTests(unittest.TestCase):
                 outcomes = []
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                                       poll_interval=.002, heartbeat_interval=.005) as client:
+                                       poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as client:
                         def run_with_release_failure():
                             if mode == 'run':
                                 outcomes.append(client.run(sdk.DogPosture('standUpIfNot')))
@@ -544,7 +591,7 @@ class ManagedClientTests(unittest.TestCase):
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                         patch.object(_Execution, 'wait_for_renewal', observe_join):
                     with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                                       poll_interval=.002, heartbeat_interval=.005) as client:
+                                       poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as client:
                         actions = [DogAction('forward')] * length
                         worker = threading.Thread(target=lambda: outcomes.append(
                             client.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED), timeout=2)))
@@ -592,7 +639,7 @@ class ManagedClientTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
                 patch.object(threading.Thread, 'start', fail_interrupt_start):
             with ManagedClient('http://127.0.0.1:8080', request_timeout=.2,
-                               poll_interval=.002, heartbeat_interval=.005) as client:
+                               poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as client:
                 def run_with_failed_worker():
                     try:
                         client.run(sdk.DogPosture('standUpIfNot'))

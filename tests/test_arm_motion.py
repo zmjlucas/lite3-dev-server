@@ -63,7 +63,7 @@ class SmoothTargetTests(unittest.TestCase):
         self.transport = TimedTransport(self.clock)
         self.gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=self.transport)
         self.addCleanup(self.gateway.close)
-        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=12), .05, 1000)
+        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=12), 1000)
         wait_for_targets(self.transport, 1)
         self.clock.now += .06
         self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
@@ -71,7 +71,11 @@ class SmoothTargetTests(unittest.TestCase):
         self.transport.samples.clear()
 
     def test_action_eases_targets_at_both_ends_and_preserves_other_joints(self):
-        operation = self.gateway.action({'b': 10}, 2, 1000, speed=10, acceleration=100)
+        try:
+            operation = self.gateway.action({'b': 10}, lease_deadline=1000, speed=9.375,
+                                            acceleration=100, interpolation='quintic')
+        except TypeError as error:
+            self.fail('An arm action must accept optional interpolation: {}'.format(error))
         positions = [wait_for_sample(self.transport, self.clock.now)]
         for _ in range(4):
             self.clock.now += .5
@@ -81,7 +85,7 @@ class SmoothTargetTests(unittest.TestCase):
         self.assertAlmostEqual(positions[2]['b'], 5)
         self.assertAlmostEqual(positions[3]['b'], 8.96484375)
         self.assertEqual(positions[4], dict(b=10, s=0, e=0, w=0, h=12))
-        self.assertEqual(self.gateway.operation(operation['operation_id']).get('planned_duration'), 2)
+        self.assertAlmostEqual(self.gateway.operation(operation['operation_id']).get('planned_duration'), 2)
 
 
 class MotionRaceTests(unittest.TestCase):
@@ -97,7 +101,7 @@ class MotionRaceTests(unittest.TestCase):
         transport = BlockingTransport()
         gateway = ArmMotionGateway('/dev/testR5', transport=transport)
         self.addCleanup(gateway.close)
-        operation = gateway.action(dict(b=90, s=0, e=0, w=0, h=20), 1, time.monotonic() + 2)
+        operation = gateway.action(dict(b=90, s=0, e=0, w=0, h=20), time.monotonic() + 2)
         self.assertTrue(entered.wait(1))
         self.assertEqual(gateway.stop()['phase'], 'stopping')
         release.set()
@@ -114,7 +118,7 @@ class WorkerProtocolTests(unittest.TestCase):
 
         class SerialPort:
             def __init__(self):
-                self.data = io.BytesIO(b'{"T":1051,"b":0,"s":-0.7853981633974483,"e":0,"w":0,"t":0}\n')
+                self.data = io.BytesIO(b'{"T":1051,"b":0,"s":-0.7853981633974483,"e":0,"w":0,"t":0,"move":0}\n')
                 self.delayed = False
 
             def reset_input_buffer(self):
@@ -159,7 +163,7 @@ class WorkerProtocolTests(unittest.TestCase):
                                    (0.5235987755982988, -30), (0, 0)):
             with self.subTest(shoulder=shoulder):
                 frame = {'T': 1051, 'b': 0.5235987755982988, 's': shoulder,
-                         'e': -0.7853981633974483, 'w': 1.0471975511965976, 't': -0.773126317}
+                         'e': -0.7853981633974483, 'w': 1.0471975511965976, 't': -0.773126317, 'move': 0}
                 port = SerialPort((json.dumps(frame) + '\n').encode())
                 session = arm_worker.SerialSession('/dev/testR5')
                 session._port = port
@@ -174,7 +178,7 @@ class WorkerProtocolTests(unittest.TestCase):
     def test_feedback_requires_a_finite_gripper_value(self):
         class SerialPort:
             def __init__(self, value):
-                frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0}
+                frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0, 'move': 0}
                 if value is not None:
                     frame['t'] = value
                 self.data = io.BytesIO((json.dumps(frame) + '\n').encode())

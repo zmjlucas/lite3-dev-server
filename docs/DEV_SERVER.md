@@ -122,7 +122,9 @@ R5 is attached by USB to the perception host. Normally the server owns serial lo
 
 Hardware R5 motion uses the same shared control lease as the dog in normal `hardware` mode. Five-axis targets and jogs use local serial or the configured SSH host. The first hardware action must explicitly specify all five joint targets. [R5 hardware control](R5_DIAGNOSTICS.md)
 
-The R5 helper sends `{"T":105}` and validates `T=1051` replies. It converts controller feedback from radians to degrees and reverses the shoulder feedback sign to match the target direction. The magnitude stays unchanged. SDK `position_deg` records expose `base`, `shoulder`, `elbow`, `wrist` and `hand`. Cached feedback and operation `observed_position_deg` use the same converted values.
+The R5 helper sends `{"T":105}` and validates `T=1051` replies. The controller's raw shoulder feedback uses the opposite sign convention to shoulder targets. The helper converts the feedback from radians to degrees and reverses the shoulder sign before use. The magnitude stays unchanged. SDK `position_deg` records expose `base`, `shoulder`, `elbow`, `wrist` and `hand`. Cached feedback and operation `observed_position_deg` use the same converted values.
+
+A positive base target specifies a counterclockwise angle from zero when viewed from above, as observed in a hardware test. The R5 product manual, section 5.2.2, states that a positive value turns clockwise and gives no viewing direction. See [R5 joint names](user/arm.md#joint-names).
 
 ## Speaker switch
 
@@ -159,7 +161,6 @@ The query returns after the datagram is sent. Read `speaker_status()` later for 
 | Action `duration` | >0, ≤10 s | Monotonic lifetime from the first movement output |
 | Arm joints | finite values | Absolute targets or relative jogs on `base`, `shoulder`, `elbow`, `wrist`, `hand` |
 | Arm `speed` | >0 and <360°/s | Requested action or jog speed |
-| Arm `duration` | finite and >0 | Requested target duration |
 
 Limits reject out-of-range inputs, boolean values, NaN/infinity, unknown fields/actions, stale sequences and wrong/expired leases. Raw lateral/yaw values retain the native sign convention. Timed `forward` and `backward` use signed autonomous `vx` commands. The other two axes are zero during translation. Turns use autonomous velocity: `turn_left` maps to negative native `yaw`, and `turn_right` maps to positive native `yaw`. The yaw mapping follows the sign conversion in the pinned upstream [Lite3_ROS Jetson2Motion.cpp](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/src/Jetson2Motion.cpp#L383-L386).
 
@@ -208,6 +209,8 @@ Posture requests return status immediately. `dog.posture_action` contains `id`, 
 
 Strict direct calls raise `DevClientError` on HTTP 409, or `PreflightError` when a configured target detects the conflict before POST. Managed calls follow the existing `ActionResult` convention: rejection produces `phase='fault'` with a conditional-operation hint in `reason`. Their timeout includes acquisition, observation and cleanup; async calls support task cancellation. The existing direct `stand()` method and `/api/dog/stand` have strict semantics and reject an already standing dog. Upgrade the server before using these clients. Use `DogPosture('standUpIfNot')` for managed conditional preparation.
 
+The default [startup hook](user/startup-hook.md) sends an adaptive elasticity command when you enter the managed context. This can make the arm move or drop. Prepare the arm before you run the example.
+
 ```python
 import asyncio
 from lite3.sdk import AsyncManagedClient, DogPosture
@@ -252,8 +255,8 @@ Arm status includes `connected`, `reconnect_required`, `targets_initialized`, `h
 | `/api/dog/action/sequence` | `{"lease":"...","seq":4,"deadline_monotonic":12345.0,"actions":[{"name":"forward","duration":1.0},{"name":"turn_left","speed":0.2,"duration":0.5}]}`; deadline uses `server_monotonic` from status; returns `dog.sequence` |
 | `/api/dog/action/status` | `{"id":"<action_id>"}`; ID must be a string of 1–128 characters; returns `DogActionStatus` without a lease or sequence |
 | `/api/dog/stop` | `{}` for an observer stop, or current `lease`; a stale supplied lease is rejected |
-| `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2,"tolerance":5}`; relative degrees on any of the five joints. Hardware returns an asynchronous operation. |
-| `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"duration":3,"speed":10,"acceleration":10,"tolerance":5}`; absolute degrees and positive finite seconds. The first hardware action requires all five targets. Speed, acceleration and the nonnegative degree tolerance are optional; tolerance defaults to 5°. |
+| `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2,"tolerance":5,"completion_frequency":20}`; relative degrees on any of the five joints. Hardware returns an asynchronous operation. `completion_frequency` is optional and defaults to 20 Hz. |
+| `/api/arm/action` | `{"lease":"...","seq":4,"targets":{"b":10,"s":0,"e":0,"w":0,"h":-5},"speed":10,"acceleration":10,"tolerance":5,"completion_frequency":20}`; absolute degrees. The first action requires all five targets. Speed, acceleration, tolerance, `completion_frequency`, and `interpolation` are optional. The completion frequency defaults to 20 Hz. Select `"quintic"` for a smooth trajectory after the initial target. |
 | `/api/arm/state` | `{}`; explicit hardware serial query |
 | `/api/arm/observe` | `{}`; request one observation when the arm is idle. Returns `observed` and `busy`; the sample is available in cached feedback. |
 | `/api/arm/reconnect` | `{}`; clear a failed read session and leave the transport unopened until the next read. The next hardware action must provide all five targets after reconnect. |
@@ -268,7 +271,7 @@ Control-service errors also carry an optional stable `code`: `invalid_request`, 
 
 ### Protocol contract
 
-Responses must advertise exactly one `X-Lite3-Dev-Protocol: 6` header. The Python SDK and browser command client reject missing, empty, ambiguous or different protocol values. A failed check never replays a command. Protocol 6 adds the arm operation phase `commanded_out_of_tolerance`. Update the server, SDK, browser assets and deployment tools together.
+Responses must advertise exactly one `X-Lite3-Dev-Protocol: 8` header. The Python SDK and browser command client reject missing, empty, ambiguous or different protocol values. A failed check never replays a command. Protocol 8 adds arm movement feedback and a completion-check frequency. Update the server, SDK, browser assets and deployment tools together.
 
 SDK 0.9.0 requires control protocol 5. Update the SDK, server, browser assets and deployment tools together. Replace `SetSpeed` and `set_speed` calls with a numeric `speed` on each forward or backward action. The old `SpeedLevel`, speed-level status and capability fields, and `get_speed` observation are removed. Raw `vx` now accepts −1 to 1 m/s. The camera protocol remains version 1.
 
@@ -316,12 +319,12 @@ R5 commands expose feedback, absolute targets and jogs. Set all five targets bef
 
 ```bash
 lite3-control --url http://192.168.1.103:8080 --transport real arm state
-lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 --execute
 lite3-control --url http://192.168.1.103:8080 --transport real arm jog elbow --unit deg --delta 1 --speed 2 --execute
 lite3-control --url http://192.168.1.103:8080 --transport real arm operation OPERATION_ID
 ```
 
-`arm state` explicitly requests serial feedback. Motion requires `--execute` and an explicit transport. The CLI polls acknowledged operations while renewing the lease and accepts `--tolerance` in the selected angle unit. When omitted, the CLI uses 5° with either `--unit deg` or `--unit rad`. Hardware reports `completed` after feedback confirms the requested target within tolerance. Physical stopping remains unverified. [R5 hardware control](R5_DIAGNOSTICS.md)
+`arm state` explicitly requests serial feedback. Motion requires `--execute` and an explicit transport. The CLI polls acknowledged operations while renewing the lease and accepts `--tolerance` in the selected angle unit. When omitted, the CLI uses 5° with either `--unit deg` or `--unit rad`. The controller must report that motion has stopped and the requested targets must be within tolerance for a `completed` result. Physical stopping remains unverified. [R5 hardware control](R5_DIAGNOSTICS.md)
 
 For recovery after a failed session, run `lite3-control --url http://192.168.1.103:8080 --transport real arm reconnect`. The next read or action opens the transport. Supply all five targets in the next hardware action.
 
@@ -345,11 +348,13 @@ Every command except help writes one JSON object to stdout. Success has `ok: tru
 
 SIGINT (Ctrl+C), SIGTERM and supported SIGHUP handlers prevent subsequent commands and enter SDK lease cleanup. An in-flight SDK call returns before cleanup, allowing a successful acquisition to record its lease. Repeated signals leave cleanup running. The CLI restores the previous handlers on exit. Cleanup uses the SDK's lease-scoped release; communication errors can leave server lease expiry responsible for cancellation. JSON includes `cleanup_error` when release fails. Physical stopping retains the service's existing limitations.
 
-`--timeout` sets the SDK's HTTP request budget, default 2 seconds and maximum 10. `--wait-timeout` sets a monotonic deadline for each preparation or operation wait, default 15 seconds and maximum 60. The CLI checks deadlines between calls and after responses; a late preparation response fails before action submission. Connection attempts, TLS, sends and response reads share each request's remaining budget. DNS resolution follows operating-system resolver timeouts. Pending calls can delay CLI deadline checks and signal cleanup. Release and a possible completion-confirmation read use the same SDK timeout. Neither flag extends server motion limits or retries a motion request.
+`--timeout` sets the SDK's HTTP request budget, default 2 seconds and maximum 10. `--wait-timeout` sets a monotonic deadline for each preparation or operation wait, default 15 seconds. Use a finite positive value. The CLI checks deadlines between calls and after responses; a late preparation response fails before action submission. Connection attempts, TLS, sends and response reads share each request's remaining budget. DNS resolution follows operating-system resolver timeouts. Pending calls can delay CLI deadline checks and signal cleanup. Release and a possible completion-confirmation read use the same SDK timeout. Neither flag extends server motion limits or retries a motion request.
+
+`--completion-frequency HZ` sets the target frequency for completion checks, initially 20 Hz. For arm actions it also selects the server's `T=105` query frequency. Lease heartbeats use their own schedule.
 
 ## Release and build identity
 
-`VERSION` declares SDK release `0.11.0`. This checkout requires control HTTP protocol `6`. Each release increases the three-part version; compatible releases may share a protocol version.
+`VERSION` declares SDK release `0.11.0`. This checkout requires control HTTP protocol `8`. Each release increases the three-part version; compatible releases may share a protocol version.
 
 Built wheels and source distributions contain `_build.json`. It records the release, full source commit, whether the checkout had local changes, and a deterministic SHA-256 build identifier derived from the artifact's source bytes and provenance. Rebuilding a wheel from an unchanged source distribution preserves this information. Changes to its code or `VERSION` produce a new identity with unknown source provenance. Git is needed at build time to establish a source commit; installed wheels and deployed servers can read their metadata without Git.
 
@@ -415,7 +420,7 @@ Use the installed `lite3-launcher` command for deployment and tunnels. It uses t
 
 ### Managed actions and sequences
 
-Use `AsyncManagedClient` as the default Python interface for robot actions. It provides `await run(action, timeout=30.0)` and `await run_sequence(actions, policy=..., timeout=60.0)`. Each call validates its arguments and target capabilities before acquiring control, then runs within a total monotonic deadline that includes waiting for ownership, preparation, execution and dog stop recovery. Use `async with` or `await robot.aclose()` for cleanup. Run these examples against the robot service:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It provides `await run(action, timeout=30.0)` and `await run_sequence(actions, policy=..., timeout=60.0)`. Each call validates its arguments and target capabilities before acquiring control, then runs within a total monotonic deadline that includes waiting for ownership, preparation, execution and dog stop recovery. Use `async with` or `await robot.aclose()` for cleanup. The [startup hook](user/startup-hook.md) sends an adaptive elasticity command on context entry; this can make the arm move or drop. Prepare the arm before you run these examples against the robot service:
 
 ```python
 import asyncio
@@ -472,9 +477,11 @@ The policy accepts five flags: `COMPLETED`, `COMMANDED_OUT_OF_TOLERANCE`, `COMMA
 
 For a dog batch, the status is a shared server snapshot: use `dog.sequence.actions` and each `action_id` to inspect individual records; `dog.action` shows the latest action. Caller cancellation and deadline expiry describe the managed execution outcome; the preserved server evidence can still show an arm operation stopping. Invalid static arguments raise `ValueError` or `TypeError` before network access. Treat a lost or mismatched action ID, uncertain submission or transport failure as an unresolved outcome and inspect the result before deciding what to do next.
 
-Use full joint names: `base`, `shoulder`, `elbow`, `wrist`, `hand`. Use `ArmJog(joint, Deg(delta), speed=Deg(speed), tolerance=Deg(1))` to select a 1° completion tolerance; `Rad(...)` is also supported. Targets, speeds, and accelerations in an action use the same unit; tolerance accepts either unit independently and defaults to `Deg(5)`. New actions capture the current SDK default when constructed. Use the [global tolerance functions](user/arm.md#set-completion-tolerance) to change that default, or supply an explicit `tolerance=` for one action. An omitted jog speed retains the 1°/s managed default. Hardware requires a complete initial `ArmAction` with all five targets. The server checks two consecutive feedback samples against the requested joints and returns `completed` when both satisfy the tolerance. If verification expires with stale or out-of-tolerance feedback, the operation reports `commanded_out_of_tolerance`. Physical stopping remains unverified.
+Use full joint names: `base`, `shoulder`, `elbow`, `wrist`, `hand`. Use `ArmJog(joint, Deg(delta), speed=Deg(speed), tolerance=Deg(1))` to select a 1° completion tolerance; `Rad(...)` is also supported. Targets, speeds, and accelerations in an action use the same unit; tolerance accepts either unit independently and defaults to `Deg(5)`. New actions capture the current SDK default when constructed. Use `set_default_tolerance()` to change that default, or supply an explicit `tolerance=` for one action. An omitted jog speed retains the 1°/s managed default. Hardware requires a complete initial `ArmAction` with all five targets. After the last target write, the server waits for controller feedback with `move=0`. It checks the requested joints in that sample. A result within tolerance is `completed`; a result outside tolerance is `commanded_out_of_tolerance`. Physical stopping remains unverified.
 
-The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=0.05`, `heartbeat_interval=0.4` and `lease_policy='fail'`. Timing values must be finite and positive; request timeout is at most 1 second, polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again at step and batch boundaries. One renewal worker serves the shared lease throughout a multi-step sequence. Heartbeats leave raw velocity TTL unchanged.
+Completion checks target 20 Hz. Call `set_default_completion_frequency(10)` to select 10 Hz for later executions in the current Python process. Use `get_default_completion_frequency()` to read the setting. Each run captures the setting at its start and sends it with its arm operations. A slow request can reduce the actual rate.
+
+The constructor accepts `owner='python-managed-sdk'`, `request_timeout=0.5`, `poll_interval=None`, `heartbeat_interval=0.4`, `lease_policy='fail'` and `startup_hook`. The default [startup hook](user/startup-hook.md) reads status and camera sources, then sends the adaptive elasticity and autonomous mode commands before the context body starts. Pass `startup_hook=None` to skip it, or pass a function to replace it. With the polling interval omitted, completion checks use the process default and other status checks use 0.05 seconds. An explicit polling interval selects the SDK status-polling interval; the arm controller query rate still uses the completion-frequency setting. Timing values must be finite and positive; request timeout is at most 1 second, explicit polling and heartbeat intervals at most 0.5 seconds. Resolved connections, TLS and HTTP headers/bodies share each request's budget, including slowly arriving replies. Hostname resolution follows operating-system resolver timeouts; a numeric IP origin avoids that extra wait. Use `lease_policy='wait'` to wait for another controller within the same total deadline. Capabilities and the stop latch are checked again at step and batch boundaries. One renewal worker serves the shared lease throughout a multi-step sequence. Heartbeats leave raw velocity TTL unchanged.
 
 Cleanup uses the saved token for that run, so a stale token cannot stop or release another owner's session. Joining an in-flight heartbeat and attempting release can extend return time past the execution deadline by up to two request timeouts. A single-action heartbeat HTTP 409 permits a read of the same acknowledged ID to confirm terminal completion. Multi-step sequences treat heartbeat failures as uncertain and halt. Commands are submitted once. Resetting a stop latch, reconnecting an arm session and deciding whether to retry an uncertain action remain explicit caller decisions.
 
@@ -490,14 +497,14 @@ Successful dog runs and completed multi-step sequences include the final stop in
 
 ### Managed observation
 
-Both `AsyncManagedClient` and `ManagedClient` provide awaitable observation methods. They require no control lease and can be used while an action is running:
+Both managed clients provide observation methods. Await them on `AsyncManagedClient`; call them directly on `ManagedClient`. The reads require no control lease and can run while an action is active. This example skips the startup hook:
 
 ```python
 import asyncio
 from lite3.sdk import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
+    async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as robot:
         dog = await robot.get_dog_status()          # includes feedback and action
         arm_status = await robot.get_arm_status()   # metadata and cached feedback
         arm_state = await robot.get_arm_state()     # requests an arm sample
@@ -511,11 +518,11 @@ asyncio.run(main())
 
 Use `get_dog_action_status(action_id)` and `get_arm_operation(operation_id)` to inspect the corresponding operation ID. Unknown IDs and unavailable feedback raise `DevClientError`. Hardware feedback contains the four arm angles and the gripper angle under `hand`.
 
-Observation uses a separate HTTP client with a five-second request timeout so a failed read does not alter the managed action's lease. Requests run in the executor; closing either client waits for accepted reads, and cancellation waits for the read to finish before propagating. Executor queueing and operating-system hostname resolution can extend that time. The arm gateway serializes hardware access, so concurrent live reads can wait behind arm operations. As with other asynchronous methods, `AsyncManagedClient` binds observations to its event loop. For `ManagedClient`, its action methods remain synchronous and its observation methods are awaited inside an event loop.
+Observation uses a separate HTTP client with a five-second request timeout so a failed read does not alter the managed action's lease. Async requests run in the executor; synchronous requests block the calling thread. Closing either client waits for accepted reads, and async cancellation waits for the read to finish before propagating. Executor queueing and operating-system hostname resolution can extend that time. The arm gateway serializes hardware access, so concurrent live reads can wait behind arm operations. `AsyncManagedClient` binds observations to its event loop. Remove `await` from observation calls on `ManagedClient` when updating an existing program.
 
 ### Synchronous compatibility
 
-`ManagedClient` remains available for synchronous applications and existing callers. It accepts the same constructor arguments and action values and returns the same result types. Its `run()` and `run_sequence()` methods block the calling thread. Use `with` or `close()` for cleanup:
+`ManagedClient` accepts the same constructor arguments and action values as the async client. Its actions and observations block the calling thread. Use `with` or `close()` for cleanup:
 
 ```python
 from lite3.sdk import DogAction, ManagedClient
@@ -542,7 +549,7 @@ Acquisition reads status to check the protocol before requesting a lease. With a
 
 Arm preflight actions use `Deg(...)` or `Rad(...)`, as do motion methods. The pure `validate_arm_jog` helper accepts numeric degrees.
 
-Preparation and action readiness are separate checks. Starting posture preparation requires fresh feedback confirming a permitted source posture. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback. Control protocol 6 and `dog.capabilities.actions` are required for timed actions.
+Preparation and action readiness are separate checks. Starting posture preparation requires fresh feedback confirming a permitted source posture. A timed action requires idle readiness, an owned active lease, enabled actions and fresh standing feedback. Control protocol 8 and `dog.capabilities.actions` are required for timed actions.
 
 Common reason codes include `transport_mismatch`, `control_disabled`, `control_readonly`, `estop_latched`, `control_error`, `capability_unavailable`, `lease_busy`, `lease_required`, `dog_not_disarmed`, `dog_not_ready`, `feedback_unavailable`, `action_running`, `arm_busy`, `stop_in_progress` and `invalid_parameters`. Automatic status/capability blockers raise `PreflightError`, which subclasses `DevClientError` and exposes the decision as `.result`. Its `.status` and `.code` are `None`; local reason codes live in `.result.reasons`. Offline protocol parameter validation raises `DevClientError` before any request; invalid arm angle wrappers or mixed units raise `TypeError` or `ValueError`. Parameter and capability blockers preserve a live local lease. In target mode, fresh status confirming `lease_active=false` clears that session's expired token; reacquisition remains explicit. Public `preflight("acquire")` also blocks an existing or pending local acquisition.
 
@@ -619,9 +626,13 @@ Hardware `arm_jog()` returns `ControlStatus` with `arm.operation`. Poll its `ope
 
 ### Arm actions and waiting
 
-One `arm_action(targets, duration)` call submits absolute joint targets. Supply all five targets for the first hardware action. Wrap all targets and optional angular speed and acceleration in `Deg(...)` or all in `Rad(...)`; different units in the same action raise `ValueError`, and unwrapped angular values raise `TypeError`. The SDK emits a `UserWarning` for $0 < |x| < \frac{\pi}{4}$ in `Deg(x)` or $|x| > 4\pi$ in `Rad(x)`. `Deg(0)` does not warn. These warnings do not prevent use. The SDK converts radians to degrees for the HTTP protocol. Omitted speed and acceleration retain their existing degree-based defaults. CLI arm motion requires `--unit deg` or `--unit rad`. `ArmTargets` must specify at least one of `base`, `shoulder`, `elbow`, `wrist`, or `hand`. The server validates every target and duration before accepting the group. Base targets are limited to −180° through 180°, shoulder/elbow/wrist to −90° through 90°, and hand to −45° through 45°. Speed must be greater than 0°/s and less than 360°/s, or greater than 0 and less than 2π rad/s. This change rejects the previously accepted speed endpoints; zero-degree joint targets remain valid. Values must be finite and duration must be positive. Invalid members reject the whole action without changing targets or consuming its sequence. The [arm guide](user/arm.md#joint-and-speed-limits) describes jog checks and the optional mypy plugin.
+One `arm_action(targets, speed=..., acceleration=...)` call submits absolute joint targets. Supply all five targets for the first hardware action. The server sends one complete target by default. After the initial target, select `interpolation='quintic'` for a smooth trajectory based on the saved targets. Omitted speed and acceleration default to 10°/s and 10°/s².
 
-The accepted response includes `arm.operation.operation_id`. The operation reports target positions, observed positions, phase, and tolerance. Physical stopping remains unverified.
+Wrap the targets and optional speed and acceleration in `Deg(...)` or all in `Rad(...)`. The SDK converts radians to degrees for the HTTP protocol. CLI arm motion requires `--unit deg` or `--unit rad`. `ArmTargets` must specify at least one joint. Base targets are limited to −180° through 180°, shoulder/elbow/wrist to −90° through 90°, and hand to −45° through 45°. Speed must be greater than 0°/s and less than 360°/s, or greater than 0 and less than 2π rad/s. Values must be finite. Invalid values reject the action without consuming its sequence.
+
+The accepted response includes `arm.operation.operation_id`. The operation reports target positions, observed positions, `observed_moving`, phase, and tolerance. Physical stopping remains unverified.
+
+The server checks feedback while the lease remains active. Set the client wait timeout to cover the movement and feedback check.
 
 A running action rejects another arm action or manual arm jog with HTTP 423. Arm stop, dog stop, estop, release, lease expiry and shutdown cancel subsequent updates. The latest operation retains its terminal snapshot until another action is accepted. Normal completion retains the lease so another arm action can follow.
 
@@ -630,7 +641,7 @@ from lite3.sdk import ArmTargets, Deg, DevClient, DevClientTimeout
 
 with DevClient('http://192.168.1.103:8080') as robot:
     robot.acquire('hardware-arm')
-    accepted = robot.arm_action(ArmTargets(base=Deg(10), shoulder=Deg(0), elbow=Deg(-5), wrist=Deg(0), hand=Deg(-3)), duration=3)
+    accepted = robot.arm_action(ArmTargets(base=Deg(10), shoulder=Deg(0), elbow=Deg(-5), wrist=Deg(0), hand=Deg(-3)))
     operation = accepted.arm.operation
     assert operation is not None
     try:
@@ -642,7 +653,7 @@ with DevClient('http://192.168.1.103:8080') as robot:
         print(result.phase, result.reason)
 ```
 
-`wait_arm_operation(id, timeout=30, poll_interval=0.1, renew_lease=True, heartbeat_interval=0.5)` reads only that ID and returns `completed`, `fault`, `cancelled`, `commanded_out_of_tolerance` or `commanded_unverified` unchanged. Hardware operations include `observed_position_deg` and `tolerance_deg`. Callers should inspect the returned phase. All time arguments must be finite and positive; renewal intervals are limited to one second. An observer can wait without acquiring control, and `renew_lease=False` disables renewal.
+`wait_arm_operation(id, timeout=30, poll_interval=None, renew_lease=True, heartbeat_interval=0.5)` reads only that ID and returns `completed`, `fault`, `cancelled`, `commanded_out_of_tolerance` or `commanded_unverified` unchanged. An omitted polling interval uses the current completion-frequency default. Hardware operations include `observed_position_deg`, `observed_moving`, and `tolerance_deg`. Callers should inspect the returned phase. All time arguments must be finite and positive; renewal intervals are limited to one second. An observer can wait without acquiring control, and `renew_lease=False` disables renewal.
 
 Renewal uses only the lease held when waiting begins. A local session change disables further renewal by that wait, which continues observing its original ID. If a heartbeat reports that ownership was revoked, the wait continues observing that ID without renewal. A confirmed cancellation of the operation acknowledged in the current session clears its local lease, allowing normal context cleanup. Observing an older session's cancelled operation preserves a newer lease.
 

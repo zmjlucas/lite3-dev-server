@@ -8,7 +8,7 @@
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
     <dc:title>R5 joints and command limits</dc:title>
-    <dc:description>Geometry: user-supplied R5.STEP, SHA-256 dcf4fbbf964080dd48dc885610e1dacbf571b308565d1613210405bade6f1b2e. Limits and hand sign: 机械臂技术开发文档2025, page 2. Elbow direction: user correction, 2026-12-07. Base/shoulder/wrist signs: user-observed +30 degree commands on wr5dun, 2026-12-03. Positive wrist motion is counterclockwise viewed from elbow toward wrist. Shoulder feedback coordinates require separate validation. CAD pose is an illustration reference.</dc:description>
+    <dc:description>Geometry: user-supplied R5.STEP, SHA-256 dcf4fbbf964080dd48dc885610e1dacbf571b308565d1613210405bade6f1b2e. Limits and hand sign: 机械臂技术开发文档2025, page 2. Elbow direction: user correction, 2026-12-07. Base/shoulder/wrist signs: user-observed +30 degree commands on wr5dun, 2026-12-03. Positive base rotation is counterclockwise viewed from above, per hardware finding reported 2026-12-10. Positive wrist motion is counterclockwise viewed from elbow toward wrist. Raw shoulder feedback uses the opposite sign convention to target angles; its magnitude, zero point, and tracking accuracy require separate validation. CAD pose is an illustration reference.</dc:description>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>
      <cc:Agent>
@@ -906,7 +906,8 @@ z
     </g>
    </g>
    <g id="text_9">
-    <text style="font-size: 18px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="32.4" y="600.477187" transform="rotate(-0 32.4 600.477187)">+ turns left</text>
+    <text style="font-size: 18px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="32.4" y="600.477187" transform="rotate(-0 32.4 600.477187)">+ counterclockwise</text>
+    <text style="font-size: 18px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #1765a8" x="32.4" y="623.477187" transform="rotate(-0 32.4 623.477187)">viewed from above</text>
    </g>
    <g id="text_10">
     <text style="font-weight: 700; font-size: 22px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #26323b" x="784.8" y="121.116562" transform="rotate(-0 784.8 121.116562)">wrist</text>

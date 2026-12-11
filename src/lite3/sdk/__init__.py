@@ -4,7 +4,8 @@ from pathlib import Path as _Path
 from lite3.provenance import BuildInfo, sdk_build_info as _sdk_build_info
 
 from ._logging import configure_logging, flush_logging
-from ._defaults import get_default_tolerance, set_default_tolerance
+from ._defaults import (get_default_completion_frequency, get_default_tolerance,
+                        set_default_completion_frequency, set_default_tolerance)
 from .angles import Angle, Deg, Rad
 from .limits import ValueRange
 from .api import (
@@ -22,7 +23,8 @@ from .api import (
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
 from .managed import (Allow, AsyncManagedClient, CANCELLED, COMMANDED_OUT_OF_TOLERANCE, COMMANDED_UNVERIFIED,
-                      COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus)
+                      COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus,
+                      default_async_startup_hook, default_sync_startup_hook)
 from ._public_types import (
     ActionResult, ArmAction, ArmJog, CameraClientError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
@@ -60,7 +62,9 @@ __all__ = [
     'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
     'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding', 'ToggleCrawl',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
-    'check_preflight', 'configure_logging', 'flush_logging', 'get_default_tolerance', 'set_default_tolerance',
+    'check_preflight', 'configure_logging', 'default_async_startup_hook', 'default_sync_startup_hook',
+    'flush_logging', 'get_default_completion_frequency',
+    'get_default_tolerance', 'set_default_completion_frequency', 'set_default_tolerance',
     'validate_arm_jog', 'validate_dog_action',
     'validate_velocity',
 ]

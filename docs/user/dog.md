@@ -7,16 +7,19 @@ Put the robot in a clear area. Keep people and objects away from its movement pa
 !!! warning "Physical stop"
     The service can send stop commands. However, its results do not show that the robot stops. Make sure you can stop the robot independently before you send motion commands.
 
+!!! warning "Managed client startup"
+    The default [startup hook](startup-hook.md) sends an adaptive elasticity command when you enter a managed client context. It can make the arm move or drop. Prepare the arm before you enter the context.
+
 The service must receive stationary, balanced feedback for posture changes and timed actions. The feedback must be no more than 0.5 seconds old. The robot must send its state to the service host on the configured UDP port. The default port is `43897`. See [Read dog state](#read-dog-state) before you start.
 
 ## Read dog state
 
-This read does not take control of the robot:
+This read does not take control of the robot. It skips the [default startup hook](startup-hook.md), which sends mode commands:
 
 ```python
 from lite3.sdk import AsyncManagedClient
 
-async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
     dog = await robot.get_dog_status()
     print("Posture:", dog.feedback.posture)
     print("Fresh feedback:", dog.feedback.fresh)

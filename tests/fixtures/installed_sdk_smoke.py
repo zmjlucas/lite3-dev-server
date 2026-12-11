@@ -27,7 +27,7 @@ def main():
     assert not {'cv2', 'numpy', 'serial', 'server', 'control'} & set(sys.modules)
     previous_tolerance = sdk.get_default_tolerance()
     sdk.set_default_tolerance(sdk.Deg(2))
-    action = sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)), duration=1)
+    action = sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)))
     sdk.set_default_tolerance(sdk.Deg(3))
     assert action.tolerance == sdk.Deg(2)
     assert sdk.ArmJog('base', sdk.Deg(1)).tolerance == sdk.Deg(3)
@@ -74,7 +74,7 @@ def main():
             assert not status.lease_active and not robot.preflight('acquire').ok
 
         async def check_observations():
-            async with AsyncManagedClient(origin) as robot:
+            async with AsyncManagedClient(origin, startup_hook=None) as robot:
                 status = await robot.get_status()
                 assert status.mode == 'disabled' and not status.lease_active
         asyncio.run(check_observations())

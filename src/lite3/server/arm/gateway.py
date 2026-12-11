@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from typing import Any, Literal, Optional
     from lite3.protocol.wire import (
-        ArmCachedFeedback, ArmGatewayReconnect, ArmObservationStatus, ArmSample, ObservedArmState,
+        ArmCachedFeedback, ArmGatewayReconnect, ArmObservationStatus, ObservedArmState,
     )
+    from lite3.protocol.arm import _CachedArmSample
 
 from lite3.server.arm.worker import (LIMITS_DEG, MAX_LINE, MOTION_BLOCK_REASON,
                                      decode_json, finite_angle, finite_number, motion_targets, observed_state,
@@ -29,13 +30,13 @@ class ArmGatewayError(RuntimeError):
 FEEDBACK_FRESH_S = 2.0
 
 
-def cached_feedback(sample: 'Optional[ArmSample]', source: 'Literal["local_serial", "ssh_serial"]',
+def cached_feedback(sample: 'Optional[_CachedArmSample]', source: 'Literal["local_serial", "ssh_serial"]',
                     now: float, connected: bool) -> 'Optional[ArmCachedFeedback]':
     """Copy the last observation using the gateway host's query-start clock."""
     if sample is None:
         return None
     age = max(0.0, now - sample["sample_monotonic"])
-    return {"position_deg": dict(sample["position_deg"]),
+    return {"position_deg": dict(sample["position_deg"]), "moving": sample["moving"],
             "sample_monotonic": sample["sample_monotonic"], "source": source,
             "age_s": age, "fresh": connected and age <= FEEDBACK_FRESH_S,
             "observed": True}
@@ -67,7 +68,7 @@ class ArmGateway:
         # Status never waits for the I/O lock or for a worker to exit.
         self._state_lock = threading.Lock()
         self._clock = clock
-        self._sample: 'Optional[ArmSample]' = None
+        self._sample: 'Optional[_CachedArmSample]' = None
         self._connected = False
         self._process = None
         self._failed = False
@@ -159,9 +160,10 @@ class ArmGateway:
                 state.get("motion_enabled") is not False):
             raise ValueError("Invalid arm observation.")
         position = state.get("position_deg")
-        if not isinstance(position, dict) or set(position) != set(LIMITS_DEG):
+        if (not isinstance(position, dict) or set(position) != set(LIMITS_DEG) or
+                type(state.get("moving")) is not bool):
             raise ValueError("Invalid arm position fields.")
-        return observed_state({axis: finite_number(position[axis]) for axis in LIMITS_DEG})
+        return observed_state({axis: finite_number(position[axis]) for axis in LIMITS_DEG}, state["moving"])
 
     def read_state(self) -> 'ObservedArmState':
         if os.name == "nt":
@@ -180,7 +182,8 @@ class ArmGateway:
                     self._start()
                 state = self._exchange(deadline)
                 with self._state_lock:
-                    self._sample = {"position_deg": dict(state["position_deg"]), "sample_monotonic": started}
+                    self._sample = {"position_deg": dict(state["position_deg"]), "moving": state["moving"],
+                                    "sample_monotonic": started}
                     self._connected = True
                 return state
             except Exception:

@@ -8,6 +8,18 @@ from lite3.protocol.requests import request_body
 
 
 class ProtocolRequestTests(unittest.TestCase):
+    def test_arm_motion_requests_carry_the_completion_frequency(self):
+        action = {'lease': 'owned', 'seq': 1, 'targets': {'b': 0}, 'completion_frequency': 10}
+        jog = {'lease': 'owned', 'seq': 2, 'joint': 'b', 'delta': 1, 'speed': 1,
+               'completion_frequency': 5}
+        for route, body in (('arm/action', action), ('arm/jog', jog)):
+            with self.subTest(route=route):
+                try:
+                    result = request_body(route, body)
+                except ValueError as error:
+                    self.fail('A completion rate must be accepted: {}'.format(error))
+                self.assertEqual(result['completion_frequency'], body['completion_frequency'])
+
     def test_request_records_enforce_route_shapes_and_body_presence(self):
         encode = request_body
         self.assertIsNone(encode('status', None))

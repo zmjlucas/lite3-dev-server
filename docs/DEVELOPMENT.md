@@ -8,7 +8,7 @@ Install or upgrade the Python SDK from this checkout with `python -m pip install
 
 Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
-Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. For example, connect to the robot service and run an action:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. The default [startup hook](user/startup-hook.md) sends an adaptive elasticity command when you enter the context; this can make the arm move or drop. Prepare the arm before you run this example:
 
 ```python
 import asyncio
@@ -39,7 +39,7 @@ Use `await robot.run(SetAutonomous(True))` or `await robot.run(SetAutonomous(Fal
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-`arm_action(targets, duration)` accepts absolute joint targets. The first hardware action must provide all five joint targets. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. The default is `Deg(5)`; the [tolerance guide](user/arm.md#set-completion-tolerance) describes the global SDK functions and explicit overrides. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#arm-actions-and-waiting).
+`arm_action(targets, speed=..., acceleration=...)` accepts absolute joint targets. The first hardware action must provide all five joint targets. Later actions can select `interpolation='quintic'`. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. The default is `Deg(5)`; the [tolerance guide](user/arm.md#set-completion-tolerance) describes the global SDK functions and explicit overrides. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#arm-actions-and-waiting).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 

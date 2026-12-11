@@ -9,7 +9,7 @@ from tests.test_dev_client import Endpoint
 
 class AsyncManagedClientNamespaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_closed_client_rejects_new_observation(self):
-        async with AsyncManagedClient('http://192.168.1.103:8080') as client:
+        async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as client:
             pass
 
         with self.assertRaisesRegex(RuntimeError, 'closed'):
@@ -21,16 +21,18 @@ class AsyncManagedClientNamespaceTests(unittest.IsolatedAsyncioTestCase):
         endpoint.response = {
             'observed': True,
             'position_deg': {'b': 1, 's': 2, 'e': 3, 'w': 4, 'h': -44.3},
+            'moving': False,
             'motion_enabled': True,
             'reason': None,
         }
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
-            async with AsyncManagedClient('http://192.168.1.103:8080') as client:
+            async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as client:
                 state = await client.get_arm_state()
 
         self.assertIsInstance(state, ObservedArmState)
         self.assertEqual(state.position_deg.hand, -44.3)
         self.assertEqual(state.position_deg.shoulder, 2)
+        self.assertIs(state.moving, False)
 
 
 class SDKCommandTests(unittest.TestCase):

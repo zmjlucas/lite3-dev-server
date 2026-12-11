@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, cast
 
 from .. import _records
 from .._client import DevClientError
+from .._completion_poll import CompletionPoll
 from ._managed_holding import _Holding
 from ._managed_step import _Step, _StepRunner
 from ._managed_types import (
@@ -144,8 +145,9 @@ class _SequenceRunner:
         step.action_id = sequence['actions'][0]['id']
         step.batch_id, step.batch_ids, step.batch_status = batch_id, ids, step.status
         step.check(execution)
+        poll = CompletionPoll(execution.completion_interval)
         while sequence['phase'] == 'running':
-            execution.pause(self._poll_interval)
+            poll.wait(execution)
             step.check(execution)
             step.status = execution.request('status', _records.control_status)
             sequence = self._batch_evidence(step, actions, batch_id, ids)
@@ -249,8 +251,9 @@ class _SequenceRunner:
                     if previous_dog:
                         self._stationary(step, execution, after=last_zeroed_at)
                     result = self._steps._submit(step, execution)
+                    poll = CompletionPoll(execution.completion_interval)
                     while result is None:
-                        execution.pause(self._poll_interval)
+                        poll.wait(execution)
                         step.check(execution)
                         result = self._steps._read(step, execution)
                     if isinstance(action, (SetAutonomous, ToggleCrawl)) and result.phase == 'completed':

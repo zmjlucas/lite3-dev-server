@@ -15,7 +15,11 @@ class ArmSample(TypedDict):
     sample_monotonic: float
 
 
-class ArmCachedFeedback(ArmSample):
+class _CachedArmSample(ArmSample):
+    moving: bool
+
+
+class ArmCachedFeedback(_CachedArmSample):
     """Last observation; times use the gateway host's monotonic clock."""
 
     source: Literal['local_serial', 'ssh_serial']
@@ -69,13 +73,14 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                    'commanded_out_of_tolerance']
     reason: Optional[str]
-    duration: float
+    interpolation: Optional[Literal['quintic']]
     requested_targets: Dict[ArmJoint, float]
     acceleration_deg_s2: float
     target_position_deg: Optional[Dict[ArmJoint, float]]
     commanded_position_deg: Optional[Dict[ArmJoint, float]]
     tolerance_deg: float
     observed_position_deg: Optional[Dict[ArmJoint, float]]
+    observed_moving: Optional[bool]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
@@ -141,6 +146,7 @@ class ObservedArmState(_OptionalArmSample):
     """
 
     position_deg: Dict[ArmFeedbackJoint, float]
+    moving: bool
     observed: Literal[True]
     motion_enabled: bool
     reason: Optional[str]
@@ -168,6 +174,7 @@ ArmReconnectResponse = Union[ArmGatewayReconnect, UnobservedArmState]
 class _OptionalArmMotionRequest(TypedDict, total=False):
     acceleration: float
     tolerance: float
+    completion_frequency: float
 
 
 class ArmJogRequest(MotionRequest, _OptionalArmMotionRequest):
@@ -182,8 +189,8 @@ class ArmOperationRequest(TypedDict):
 
 class _OptionalArmActionRequest(_OptionalArmMotionRequest, total=False):
     speed: float
+    interpolation: Optional[Literal['quintic']]
 
 
 class ArmActionRequest(MotionRequest, _OptionalArmActionRequest):
     targets: Dict[ArmJoint, float]
-    duration: float

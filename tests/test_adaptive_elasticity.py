@@ -76,11 +76,11 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
     def test_managed_clients_apply_both_vendor_modes_before_initial_targets(self):
         with patch('lite3.sdk._client.build_opener', return_value=self):
-            with ManagedClient('http://127.0.0.1:8080') as robot:
+            with ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
                 enabled = robot.run(sdk.SetAdaptiveElasticity(True))
 
             async def disable():
-                async with AsyncManagedClient('http://127.0.0.1:8080') as robot:
+                async with AsyncManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
                     return await robot.run(sdk.SetAdaptiveElasticity(False))
 
             disabled = asyncio.run(disable())
@@ -106,7 +106,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
     def test_unverified_mode_stops_a_completed_policy_sequence(self):
         with patch('lite3.sdk._client.build_opener', return_value=self):
-            with ManagedClient('http://127.0.0.1:8080') as robot:
+            with ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
                 result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)],
                                             policy=sdk.Allow(sdk.COMPLETED))
         self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY, result)
@@ -116,7 +116,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
     def test_default_policy_continues_after_unverified_mode(self):
         with patch('lite3.sdk._client.build_opener', return_value=self):
-            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                 result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)])
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
         self.assertEqual([step.phase for step in result.results],
@@ -139,7 +139,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
                     with patch.object(self, 'open', side_effect=lose_release), \
                             patch('lite3.sdk._client.build_opener', return_value=self):
-                        with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                        with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                             actions = [sdk.SetAdaptiveElasticity(True)] * count
                             result = robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
                     self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
@@ -167,7 +167,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
                     with patch.object(self, 'open', side_effect=interrupt_release), \
                             patch('lite3.sdk._client.build_opener', return_value=self):
-                        with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                        with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                             result = robot.run_sequence([sdk.SetAdaptiveElasticity(True)] * count,
                                                         policy=sdk.Allow(sdk.COMPLETED))
                     expected = (sdk.SequenceStatus.INTERRUPTED if event.startswith('cancel') else
@@ -191,7 +191,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
         with patch.object(self.transport, 'set_adaptive_elasticity', side_effect=ArmGatewayError('mode failed')), \
                 patch.object(self, 'open', side_effect=cancel_on_release), \
                 patch('lite3.sdk._client.build_opener', return_value=self):
-            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                 result = robot.run_sequence([sdk.SetAdaptiveElasticity(True)])
         self.assertEqual(result.status, sdk.SequenceStatus.INTERRUPTED, result)
         self.assertEqual(result.trace[0].phase, 'fault')
@@ -222,7 +222,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
         with patch.object(self, 'open', side_effect=gated), \
                 patch('lite3.sdk._client.build_opener', return_value=self), \
                 patch.object(_Execution, 'wait_for_renewal', observe_join):
-            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, heartbeat_interval=.005) as robot:
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, heartbeat_interval=.005, startup_hook=None) as robot:
                 thread = threading.Thread(target=lambda: results.append(
                     robot.run_sequence([sdk.SetAdaptiveElasticity(True)], timeout=2)))
                 thread.start()
@@ -246,7 +246,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
             for policy, phase, count in policies:
                 with self.subTest(policy=policy):
                     self.transport.port.writes.clear()
-                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                         result = robot.run_sequence(actions, policy=policy)
                     self.assertEqual(result.status, phase, result)
                     self.assertEqual(len(result.results), count)
@@ -254,7 +254,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
                     self.assertEqual(len(self.transport.port.writes), count)
 
             async def run_async():
-                async with AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+                async with AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                     return await robot.run_sequence(
                         actions, policy=sdk.Allow(sdk.COMMANDED_UNVERIFIED | sdk.COMPLETED))
 
@@ -267,7 +267,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
     def test_policy_can_continue_after_a_cancelled_arm_operation(self):
         targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
                                  wrist=sdk.Deg(0), hand=sdk.Deg(0))
-        actions = [sdk.ArmAction(targets, .01), sdk.SetAdaptiveElasticity(True)]
+        actions = [sdk.ArmAction(targets), sdk.SetAdaptiveElasticity(True)]
         original_read = self.transport.read_state
 
         def cancel_operation():
@@ -276,7 +276,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
         with patch('lite3.sdk._client.build_opener', return_value=self), \
                 patch.object(self.transport, 'read_state', side_effect=cancel_operation):
-            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001) as robot:
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                 stopped = robot.run_sequence(actions)
                 continued = robot.run_sequence(
                     actions, policy=sdk.Allow(sdk.CANCELLED | sdk.COMMANDED_UNVERIFIED))
@@ -310,7 +310,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
     def test_mode_change_requires_fresh_full_joint_targets_before_a_jog(self):
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
-            action = self.gateway.action(dict.fromkeys('bsewh', 0), .001, time.monotonic() + 2)
+            action = self.gateway.action(dict.fromkeys('bsewh', 0), time.monotonic() + 2)
             self.assertEqual(finish(self.gateway, action)['phase'], 'completed')
         operation = self.gateway.set_adaptive_elasticity(True, time.monotonic() + 2)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'commanded_unverified')
@@ -318,6 +318,20 @@ class AdaptiveElasticityTests(unittest.TestCase):
         with self.assertRaises(ArmGatewayError):
             self.gateway.jog('b', 1, 1, time.monotonic() + 2)
         self.assertEqual(len(self.transport.targets), 1)
+
+    def test_sequence_rejects_interpolation_after_mode_change_before_writing(self):
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
+            initial = self.gateway.action(dict.fromkeys('bsewh', 0), time.monotonic() + 2)
+            self.assertEqual(finish(self.gateway, initial)['phase'], 'completed')
+        targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
+                                 wrist=sdk.Deg(0), hand=sdk.Deg(0))
+        with patch('lite3.sdk._client.build_opener', return_value=self):
+            with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
+                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True),
+                                             sdk.ArmAction(targets, interpolation='quintic')],
+                                            policy=sdk.Allow(sdk.COMPLETED | sdk.COMMANDED_UNVERIFIED))
+        self.assertEqual(result.status, sdk.SequenceStatus.FAILED)
+        self.assertEqual(self.transport.port.writes, [])
 
     def test_remote_worker_accepts_mode_requests_and_writes_to_serial(self):
         requests = [{'id': 1, 'action': 'set_adaptive_elasticity', 'enabled': True},

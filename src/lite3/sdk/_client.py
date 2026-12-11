@@ -20,7 +20,7 @@ from ._diagnostics import diagnose_http_error
 from ._logging import safe_log
 from ._transport import DeadlineHttpHandler, DeadlineHttpsHandler
 from .angles import Angle
-from ._defaults import get_default_tolerance
+from ._defaults import get_default_completion_frequency, get_default_tolerance
 from lite3.protocol.wire import (
     AcquireRequest, AcquireResponse, ArmJoint, ArmReconnectResponse, ArmState,
     ArmOperation, ArmOperationRequest,
@@ -536,10 +536,13 @@ class DevClient:
         return self._request('control/reset', _records.control_status, body, epoch)
 
     def arm_jog(self, joint: ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
-                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None) -> ControlStatus:
+                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
+                completion_frequency: Optional[float] = None) -> ControlStatus:
         """Move a joint with explicit, consistent angular units."""
         tolerance = get_default_tolerance() if tolerance is None else tolerance
         values = _records.arm_jog_parameters(joint, delta, speed, acceleration, tolerance)
+        values['completion_frequency'] = (get_default_completion_frequency() if completion_frequency is None
+                                          else _positive_seconds('completion_frequency', completion_frequency))
         return self._owned('arm/jog', values, motion=True)
 
     def arm_operation(self, operation_id: str) -> ArmOperation:
@@ -553,24 +556,28 @@ class DevClient:
         body: ArmOperationRequest = {'id': operation_id}
         return self._request('arm/operation', validate, body)
 
-    def arm_action(self, targets: Mapping[ArmJoint, Angle], duration: float, *,
+    def arm_action(self, targets: Mapping[ArmJoint, Angle], *,
                    speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
-                   tolerance: Optional[Angle] = None) -> ControlStatus:
-        """Submit absolute targets with an acquired lease and positive duration.
+                   tolerance: Optional[Angle] = None,
+                   interpolation: Optional[Literal['quintic']] = None,
+                   completion_frequency: Optional[float] = None) -> ControlStatus:
+        """Submit absolute targets with an acquired lease.
 
         The first hardware action must include all five targets. Later actions
         preserve omitted joints' last submitted targets. Hardware completion
-        uses feedback positions and the selected angular tolerance. The shoulder
-        feedback sign follows the target direction.
+        checks controller movement and the selected angular tolerance. The
+        shoulder feedback sign follows the target direction.
         """
         if not isinstance(targets, Mapping):
             raise ValueError('Arm action targets must be a mapping')
         tolerance = get_default_tolerance() if tolerance is None else tolerance
-        values = _records.arm_action_parameters(targets, duration, speed, acceleration, tolerance)
+        values = _records.arm_action_parameters(targets, speed, acceleration, tolerance, interpolation)
+        values['completion_frequency'] = (get_default_completion_frequency() if completion_frequency is None
+                                          else _positive_seconds('completion_frequency', completion_frequency))
         return self._owned('arm/action', values, motion=True)
 
     def wait_arm_operation(self, operation_id: str, timeout: float = 30.0,
-                           poll_interval: float = .1, renew_lease: bool = True,
+                           poll_interval: Optional[float] = None, renew_lease: bool = True,
                            heartbeat_interval: float = .5) -> ArmOperation:
         """Poll one ID, optionally renewing the lease held at entry.
 
@@ -584,7 +591,8 @@ class DevClient:
         if not isinstance(operation_id, str) or not 1 <= len(operation_id) <= 128:
             raise ValueError('operation_id must identify an arm operation')
         timeout = _positive_seconds('timeout', timeout)
-        poll_interval = _positive_seconds('poll_interval', poll_interval)
+        poll_interval = (1.0 / get_default_completion_frequency() if poll_interval is None
+                         else _positive_seconds('poll_interval', poll_interval))
         heartbeat_interval = _positive_seconds('heartbeat_interval', heartbeat_interval)
         if not isinstance(renew_lease, bool):
             raise ValueError('renew_lease must be boolean')
@@ -608,6 +616,7 @@ class DevClient:
             while True:
                 remaining()
                 if time.monotonic() >= next_poll:
+                    started = time.monotonic()
                     body: ArmOperationRequest = {'id': operation_id}
                     candidate = self._request('arm/operation', _records.arm_operation, body,
                                               epoch, timeout=remaining(), deadline=deadline)
@@ -623,7 +632,7 @@ class DevClient:
                                     and operation_id == self._arm_operation_id):
                                 self._forget_locked()
                         return operation
-                    next_poll = time.monotonic() + poll_interval
+                    next_poll = started + poll_interval
                 with self._lock:
                     if epoch != self._epoch or lease != self._lease:
                         lease = None

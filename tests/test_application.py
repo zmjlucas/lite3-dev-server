@@ -51,7 +51,7 @@ class ApplicationTests(unittest.TestCase):
                 reading.set()
                 if not stopped.wait(2):
                     raise RuntimeError('Control stop blocked behind the arm read')
-                return dict(observed_state(angles), motion_enabled=True, reason=None)
+                return dict(observed_state(angles, False), motion_enabled=True, reason=None)
 
         service = control.ControlService()
         self.addCleanup(service.close)

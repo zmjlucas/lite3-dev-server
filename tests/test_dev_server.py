@@ -116,7 +116,7 @@ class DevHttpTests(unittest.TestCase):
         self.addCleanup(service.close)
         app = ControlApplication(service, gateway)
         values = {'b': 12., 's': -3., 'e': 5., 'w': 6., 'h': 7.}
-        with patch.object(transport, '_start'), patch.object(transport, '_exchange', return_value=observed_state(values)):
+        with patch.object(transport, '_start'), patch.object(transport, '_exchange', return_value=observed_state(values, False)):
             status, result = self.post('arm/observe', application=app)
         self.assertEqual((status, result), (200, {'observed': True, 'busy': False}))
         cached = app.snapshot()['arm']['cached_feedback']
@@ -134,7 +134,7 @@ class DevHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         lease = acquired['lease']
         for speed in (0, 360):
-            for action, values in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0), 'duration': .01}),
+            for action, values in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0)}),
                                    ('arm/jog', {'joint': 'b', 'delta': 0})):
                 with self.subTest(speed=speed, action=action):
                     body = json.dumps(dict(values, speed=speed, lease=lease, seq=1)).encode()
@@ -142,8 +142,7 @@ class DevHttpTests(unittest.TestCase):
                     self.assertEqual(status, 400)
                     self.assertEqual(response['code'], 'invalid_request')
                     self.assertEqual(transport.targets, [])
-        body = json.dumps({'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0),
-                           'duration': .01}).encode()
+        body = json.dumps({'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0)}).encode()
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             status, response = self.post('arm/action', body, application=app)
             self.assertEqual(status, 200)

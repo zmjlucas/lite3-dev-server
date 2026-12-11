@@ -23,7 +23,7 @@ class FakeTransport:
         self.read_entered.set()
         if self.read_release:
             self.read_release.wait(2)
-        return {'position_deg': dict(self.position),
+        return {'position_deg': dict(self.position), 'moving': False,
                 'observed': True, 'motion_enabled': True, 'reason': None}
 
     def write_targets(self, targets, speed, acceleration=10):
@@ -58,7 +58,7 @@ def initialized_gateway():
     transport.position = dict.fromkeys('bsewh', 0.)
     gateway = ArmMotionGateway('/dev/testR5', transport=transport)
     with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
-        initial = gateway.action(dict.fromkeys('bsewh', 0.), .001, time.monotonic() + 2)
+        initial = gateway.action(dict.fromkeys('bsewh', 0.), time.monotonic() + 2)
         if finish(gateway, initial)['phase'] != 'completed':
             gateway.close()
             raise AssertionError('Initial arm target was not acknowledged')
@@ -74,13 +74,38 @@ class R5HardwareTests(unittest.TestCase):
         self.gateway = ArmMotionGateway('/dev/testR5', transport=self.transport)
         self.addCleanup(self.gateway.close)
 
+    def test_next_absolute_action_sends_one_complete_target_by_default(self):
+        initial = self.gateway.action(dict.fromkeys('bsewh', 0.), time.monotonic() + 2)
+        self.assertEqual(finish(self.gateway, initial)['phase'], 'completed')
+        self.transport.targets.clear()
+        try:
+            operation = self.gateway.action({'s': -60, 'e': 45}, lease_deadline=time.monotonic() + 2,
+                                            speed=10, acceleration=10)
+        except TypeError as error:
+            self.fail('An arm action must not require duration: {}'.format(error))
+        result = finish(self.gateway, operation)
+        self.assertEqual(result['phase'], 'completed')
+        self.assertEqual(self.transport.targets, [({'b': 0., 's': -60., 'e': 45., 'w': 0., 'h': 0.},
+                                                   10., 10.)])
+
+    def test_interpolation_without_saved_targets_sends_no_command(self):
+        try:
+            self.gateway.action(dict.fromkeys('bsewh', 0.), lease_deadline=time.monotonic() + 2,
+                                interpolation='quintic')
+        except ArmGatewayError:
+            pass
+        except TypeError as error:
+            self.fail('An arm action must accept optional interpolation: {}'.format(error))
+        else:
+            self.fail('Interpolation requires a saved starting target')
+        self.assertEqual(self.transport.targets, [])
+
     def test_first_absolute_action_enables_all_joints_and_verifies_feedback(self):
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
             self.gateway.jog('s', 25, 25, time.monotonic() + 2)
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
-            self.gateway.action({'h': -30}, .05, time.monotonic() + 2)
-        operation = self.gateway.action({'b': 170, 's': -80, 'e': 80, 'w': -80, 'h': -30},
-                                        .05, time.monotonic() + 2, speed=55, acceleration=23)
+            self.gateway.action({'h': -30}, time.monotonic() + 2)
+        operation = self.gateway.action({'b': 170, 's': -80, 'e': 80, 'w': -80, 'h': -30}, time.monotonic() + 2, speed=55, acceleration=23)
         final = finish(self.gateway, operation)
         self.assertEqual(final['phase'], 'completed')
         self.assertFalse(final['stop_verified'])
@@ -102,7 +127,7 @@ class R5HardwareTests(unittest.TestCase):
 
     def test_failed_write_requires_reconnect_and_new_gripper_target(self):
         self.transport.failed = True
-        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=15), .05, time.monotonic() + 2)
+        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=15), time.monotonic() + 2)
         self.assertEqual(finish(self.gateway, operation)['phase'], 'fault')
         self.gateway.reconnect()
         with self.assertRaisesRegex(ArmGatewayError, 'five'):
@@ -120,7 +145,7 @@ class R5HardwareTests(unittest.TestCase):
         lease = service.dispatch('control/acquire', {'owner': 'operator'})['lease']
         try:
             result = service.dispatch('arm/action', {
-                'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0), 'duration': .01,
+                'lease': lease, 'seq': 1, 'targets': dict(b=0, s=0, e=0, w=0, h=0),
             })
         except ControlError as error:
             self.fail('A read blocked the control action: {}'.format(error))
@@ -139,7 +164,7 @@ class R5HardwareTests(unittest.TestCase):
         self.addCleanup(lambda: (self.transport.read_release.set(), reader.join(1)))
         self.assertTrue(self.transport.read_entered.wait(.5))
         try:
-            operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), .01, time.monotonic() + 2)
+            operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), time.monotonic() + 2)
         except ArmGatewayError as error:
             self.fail('A read blocked the control action: {}'.format(error))
         self.gateway.stop('operator stop')
@@ -154,7 +179,7 @@ class R5HardwareTests(unittest.TestCase):
         reader.start()
         self.addCleanup(lambda: (self.transport.read_release.set(), reader.join(1)))
         self.assertTrue(self.transport.read_entered.wait(.5))
-        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), .01, time.monotonic() + .05)
+        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), time.monotonic() + .05)
         result = finish(self.gateway, operation, timeout=.5)
         self.assertEqual((result['phase'], result['reason']), ('cancelled', 'lease_expired'))
         self.transport.read_release.set()
@@ -181,7 +206,7 @@ class R5HardwareTests(unittest.TestCase):
             reader.start()
             try:
                 self.assertTrue(entered.wait(.5))
-                operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), .01, time.monotonic() + 2)
+                operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=0), time.monotonic() + 2)
                 release.set()
                 reader.join(1)
                 self.assertEqual(finish(self.gateway, operation)['phase'], 'fault')

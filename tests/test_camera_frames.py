@@ -84,7 +84,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
 
     def test_concurrent_named_reads_reuse_captures_and_keep_viewer_selection(self):
         async def check():
-            async with sdk.AsyncManagedClient(self.url) as robot:
+            async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
                 for _ in range(3):
                     wide, arm, front = await asyncio.gather(
                         robot.get_camera_frame('wide_angle'),
@@ -101,7 +101,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
 
 
     def test_named_frames_preserve_paired_depth(self):
-        with sdk.ManagedClient(self.url) as robot:
+        with sdk.ManagedClient(self.url, startup_hook=None) as robot:
             wide = robot.get_camera_frame('wide_angle')
             self.assertEqual((wide.image, wide.depth), (b'wide-jpeg', None))
             arm = robot.get_camera_frame('arm')
@@ -122,7 +122,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         self.assertTrue(self.ready['realsense'].wait(1))
         self.detected.append(dict(SOURCES[0], id='second', device='/dev/video5', usb_path='/sys/second'))
         self.controller.catalog()
-        with sdk.ManagedClient(self.url) as robot:
+        with sdk.ManagedClient(self.url, startup_hook=None) as robot:
             front = robot.get_camera_frame(source_id='front')
             second = robot.get_camera_frame(source_id='second')
             self.assertEqual((front.source_id, front.image), ('front', b'front-jpeg'))
@@ -198,7 +198,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
 
     def test_async_source_reads_and_catalog_leave_the_viewer_selected(self):
         async def read():
-            async with sdk.AsyncManagedClient(self.url) as robot:
+            async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
                 frame, catalog = await asyncio.gather(
                     robot.get_camera_frame(source_id='arm'), robot.camera_sources())
                 self.assertEqual((frame.source_id, frame.image), ('arm', b'arm-jpeg'))
@@ -243,7 +243,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         self.release_capture.clear()
 
         async def read():
-            async with sdk.AsyncManagedClient(self.url) as robot:
+            async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
                 pending = asyncio.create_task(robot.get_camera_frame(source_id='second', timeout=.5))
                 loop = asyncio.get_running_loop()
                 self.assertTrue(await loop.run_in_executor(None, self.second_started.wait, .5))
@@ -279,7 +279,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
             loop.set_default_executor(executor)
             busy = loop.run_in_executor(None, release.wait)
             try:
-                async with sdk.AsyncManagedClient(self.url) as robot:
+                async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
                     camera = robot._managed._managed._camera
                     with patch.object(camera, 'get_frame', wraps=camera.get_frame) as get_frame:
                         pending = asyncio.create_task(robot.get_camera_frame('arm', timeout=.03))

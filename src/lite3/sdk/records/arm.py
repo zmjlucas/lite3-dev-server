@@ -62,6 +62,7 @@ class ArmSample:
 
 @dataclass(frozen=True)
 class ArmCachedFeedback(ArmSample):
+    moving: bool
     source: Literal['local_serial', 'ssh_serial']
     age_s: float
     fresh: bool
@@ -107,13 +108,14 @@ class ArmHardwareOperation:
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                    'commanded_out_of_tolerance']
     reason: Optional[str]
-    duration: float
+    interpolation: Optional[Literal['quintic']]
     requested_targets: ArmJointValues
     acceleration_deg_s2: float
     target_position_deg: Optional[ArmPosition]
     commanded_position_deg: Optional[ArmPosition]
     tolerance_deg: float
     observed_position_deg: Optional[ArmPosition]
+    observed_moving: Optional[bool]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
@@ -173,6 +175,7 @@ class ArmStatus:
 @dataclass(frozen=True)
 class ObservedArmState:
     position_deg: ArmPosition
+    moving: bool
     observed: Literal[True]
     motion_enabled: bool
     reason: Optional[str]

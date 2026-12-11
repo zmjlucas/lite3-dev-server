@@ -59,22 +59,22 @@ class ArmLimitTests(unittest.TestCase):
             for sign in (-1, 1):
                 for factory, scale in ((sdk.Deg, 1), (sdk.Rad, math.pi / 180)):
                     with self.subTest(joint=joint, sign=sign, unit=factory.__name__):
-                        sdk.ArmAction(sdk.ArmTargets(**{joint: factory(sign * bound * scale)}), 1)
+                        sdk.ArmAction(sdk.ArmTargets(**{joint: factory(sign * bound * scale)}))
                         with self.assertRaises(ValueError):
-                            sdk.ArmAction(sdk.ArmTargets(**{joint: factory(sign * (bound + .01) * scale)}), 1)
+                            sdk.ArmAction(sdk.ArmTargets(**{joint: factory(sign * (bound + .01) * scale)}))
 
     def test_sdk_speed_range_and_position_aware_jog(self):
         for factory, maximum in ((sdk.Deg, 360), (sdk.Rad, 2 * math.pi)):
             for speed in (maximum / 360, maximum / 2, maximum * .999):
                 sdk.ArmJog('base', factory(0), speed=factory(speed))
-                sdk.ArmAction(sdk.ArmTargets(base=factory(0)), 1, speed=factory(speed))
+                sdk.ArmAction(sdk.ArmTargets(base=factory(0)), speed=factory(speed))
             for speed in (-.01, 0, maximum, maximum + .01):
                 with self.assertRaises(ValueError):
                     sdk.ArmJog('base', factory(0), speed=factory(speed))
                 with self.assertRaises(ValueError):
-                    sdk.ArmAction(sdk.ArmTargets(base=factory(0)), 1, speed=factory(speed))
+                    sdk.ArmAction(sdk.ArmTargets(base=factory(0)), speed=factory(speed))
         sdk.ArmJog('base', sdk.Deg(0))
-        sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)), 1)
+        sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)))
         for speed in (0, 360):
             with self.assertRaises(ValueError):
                 sdk.validate_arm_jog('elbow', 0, speed=speed)
@@ -92,20 +92,18 @@ class ArmLimitTests(unittest.TestCase):
             for target in (-bound - .01, bound + .01):
                 with self.subTest(joint=joint, target=target):
                     with self.assertRaises(ControlError):
-                        service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {joint: target},
-                                                        'duration': 1})
+                        service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {joint: target}})
         for speed in (-.01, 0, 360, 360.01):
-            for action, values in (('arm/action', {'targets': {'b': 0}, 'duration': 1}),
+            for action, values in (('arm/action', {'targets': {'b': 0}}),
                                    ('arm/jog', {'joint': 'b', 'delta': 1})):
                 with self.subTest(action=action, speed=speed):
                     with self.assertRaises(ControlError):
                         service.dispatch(action, dict(values, lease=lease, seq=1, speed=speed))
         invalid_requests = (
-            ('arm/action', {'targets': {'b': 0}, 'duration': 1, 'speed': None}),
-            ('arm/action', {'targets': {'b': 10 ** 1000}, 'duration': 1}),
-            ('arm/action', {'targets': {'b': 0}, 'duration': False}),
-            ('arm/action', {'targets': {'b': 0}, 'duration': 1, 'acceleration': 0}),
-            ('arm/action', {'targets': {'b': 0}, 'duration': 1, 'tolerance': -1}),
+            ('arm/action', {'targets': {'b': 0}, 'speed': None}),
+            ('arm/action', {'targets': {'b': 10 ** 1000}}),
+            ('arm/action', {'targets': {'b': 0}, 'acceleration': 0}),
+            ('arm/action', {'targets': {'b': 0}, 'tolerance': -1}),
             ('arm/jog', {'joint': 'b', 'delta': 10 ** 1000, 'speed': 1}),
             ('arm/jog', {'joint': [], 'delta': 1, 'speed': 1}),
             ('arm/jog', {'joint': 'b', 'delta': 1, 'speed': None}),
@@ -120,7 +118,7 @@ class ArmLimitTests(unittest.TestCase):
         self.assertEqual(transport.targets, [])
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
             status = service.dispatch('arm/action', {'lease': lease, 'seq': 1,
-                'targets': dict(b=180, s=0, e=0, w=0, h=0), 'duration': .01, 'speed': 180})
+                'targets': dict(b=180, s=0, e=0, w=0, h=0), 'speed': 180})
             operation = status['arm']['hardware_operation']
             self.assertEqual(finish(gateway, operation)['phase'], 'completed')
             with self.assertRaises(ControlError):
@@ -168,7 +166,7 @@ class ArmLimitTests(unittest.TestCase):
         service = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
         self.addCleanup(service.close)
         status = service.status()
-        for action, parameters in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0), 'duration': 1}),
+        for action, parameters in (('arm/action', {'targets': dict(b=0, s=0, e=0, w=0, h=0)}),
                                    ('arm/jog', {'joint': 'b', 'delta': 0})):
             for speed in (0, 1, 359, 360):
                 with self.subTest(action=action, speed=speed):
@@ -182,7 +180,7 @@ class ArmLimitTests(unittest.TestCase):
         gateway = ArmMotionGateway('/dev/testR5', transport=transport)
         self.addCleanup(gateway.close)
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005):
-            op = gateway.action(dict(b=0, s=90, e=0, w=0, h=45), .01,
+            op = gateway.action(dict(b=0, s=90, e=0, w=0, h=45),
                                 time.monotonic() + 3, speed=180)
             self.assertEqual(finish(gateway, op)['phase'], 'completed')
         self.assertEqual(transport.targets[0][1], 180)
@@ -218,20 +216,21 @@ class ArmLimitTests(unittest.TestCase):
         gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
         self.addCleanup(gateway.close)
         with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005), patch('lite3.server.arm.motion.UPDATE_INTERVAL', .005):
-            initial = gateway.action(dict(b=180, s=90, e=-90, w=90, h=45), .01, 1000, speed=None)
+            initial = gateway.action(dict(b=180, s=90, e=-90, w=90, h=45), 1000, speed=None)
             wait_for_targets(transport, 1)
             clock.now += .02
             self.assertEqual(finish(gateway, initial)['phase'], 'completed')
             transport.samples.clear()
             transport.targets.clear()
-            stationary = gateway.action({'b': 180}, .01, 1000)
+            stationary = gateway.action({'b': 180}, 1000)
             wait_for_targets(transport, 1)
             clock.now += .02
             self.assertEqual(finish(gateway, stationary)['phase'], 'completed')
             self.assertTrue(all(0 < speed < 360 for _, speed, _ in transport.targets))
             transport.samples.clear()
             transport.targets.clear()
-            action = gateway.action({'b': -180}, .01, 1000, acceleration=1000000)
+            action = gateway.action({'b': -180}, 1000, speed=359, acceleration=1000000,
+                                    interpolation='quintic')
             wait_for_targets(transport, 1)
             clock.now += .0013
             sample = wait_for_sample(transport, clock.now)
