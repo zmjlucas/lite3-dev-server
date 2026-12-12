@@ -82,6 +82,7 @@ BUNDLE_FILES = (
     'lite3/server/arm/__init__.py',
     'lite3/server/arm/gateway.py',
     'lite3/server/arm/motion.py',
+    'lite3/server/arm/operations.py',
     'lite3/server/arm/worker.py',
     'lite3/server/camera/__init__.py',
     'lite3/server/camera/capture.py',

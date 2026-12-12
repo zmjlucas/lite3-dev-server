@@ -83,7 +83,7 @@ class _StepRunner:
             step.status = execution.request('status', _records.control_status)
             execution.check()
             _capabilities((step.action,), step.status)
-            operation = step.status['arm'].get('operation')
+            operation = step.status['arm'].get('hardware_operation')
             elasticity = step.status['arm'].get('elasticity_operation')
             stopping = (step.status['dog']['phase'] == 'stopping' or
                         (operation is not None and operation['phase'] in ('preflight', 'moving', 'stopping')) or
@@ -251,14 +251,14 @@ class _StepRunner:
             step.check(execution)
             step.status = execution.request('status', _records.control_status)
             _capabilities((action,), step.status)
-            previous_arm = step.status['arm'].get('operation')
+            previous_arm = step.status['arm'].get('hardware_operation')
             step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
             parameters['completion_frequency'] = execution.completion_frequency
             targets = cast(Dict[ArmJoint, float], parameters['targets'])
             step.attempted = True
             step.status = self._motion(step, execution, 'arm/action', parameters)
-            step.operation = step.status['arm'].get('operation')
+            step.operation = step.status['arm'].get('hardware_operation')
             operation = step.operation
             if (step.status['arm']['simulated'] or operation is None or
                     operation.get('kind') != step.arm_operation_kind or not operation['operation_id'] or
@@ -275,14 +275,14 @@ class _StepRunner:
             step.check(execution)
             step.status = execution.request('status', _records.control_status)
             _capabilities((action,), step.status)
-            previous_arm = step.status['arm'].get('operation')
+            previous_arm = step.status['arm'].get('hardware_operation')
             step.arm_operation_kind = 'hardware_targets'
             parameters = _arm_parameters(action)
             parameters['completion_frequency'] = execution.completion_frequency
             delta, speed = cast(float, parameters['delta']), cast(float, parameters['speed'])
             step.attempted = True
             step.status = self._motion(step, execution, 'arm/jog', parameters)
-            step.operation = step.status['arm'].get('operation')
+            step.operation = step.status['arm'].get('hardware_operation')
             operation = step.operation
             if (step.status['arm']['simulated'] or operation is None or
                     operation.get('kind') != step.arm_operation_kind or not operation['operation_id'] or
@@ -393,7 +393,7 @@ class _StepRunner:
         """Retain each matching observation through the terminal operation or cleanup failure."""
         operation: Optional[ArmOperation] = (released['arm'].get('elasticity_operation')
                                              if isinstance(step.action, SetAdaptiveElasticity)
-                                             else released['arm'].get('operation'))
+                                             else released['arm'].get('hardware_operation'))
         while True:
             if operation is not None and operation['operation_id'] == step.action_id:
                 if operation.get('kind') != step.arm_operation_kind:
@@ -494,7 +494,7 @@ class _StepRunner:
                         released = execution.release(reuse_interrupt=True)
                         released_operation = (released['arm'].get('elasticity_operation')
                                               if isinstance(action, SetAdaptiveElasticity)
-                                              else released['arm'].get('operation'))
+                                              else released['arm'].get('hardware_operation'))
                         if (result is not None and observed is not None and released_operation is not None
                                 and step.arm_operation_kind == released_operation.get('kind')
                                 and step.action_id == released_operation['operation_id']
@@ -520,7 +520,7 @@ class _StepRunner:
                             except _Abort as error:
                                 result = replace(result, phase=error.phase, reason=error.reason, cleanup_error=error.reason)
                         if result is not None and result.phase in ('cancelled', 'timed_out', 'fault', 'unknown'):
-                            operation = released['arm'].get('operation')
+                            operation = released['arm'].get('hardware_operation')
                             if operation is None or operation['operation_id'] != step.action_id:
                                 operation = result.operation
                             evidence = step.status if isinstance(action, (DogPosture, SetAutonomous, ToggleCrawl)) else released

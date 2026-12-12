@@ -71,7 +71,7 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                   'failed']
+                   'failed', 'timed_out']
     action_started: bool
     timeout_s: float
     reason: Optional[str]
@@ -92,7 +92,7 @@ class ArmElasticityOperation(TypedDict):
     operation_id: str
     kind: Literal['adaptive_elasticity']
     enabled: bool
-    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified']
+    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified', 'timed_out']
     reason: Optional[str]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
@@ -116,14 +116,11 @@ class ArmCapabilities(_OptionalArmLimits):
 
 
 class _OptionalArmStatus(TypedDict, total=False):
-    # Additions to protocol v1; older servers may omit these fields.
     connected: bool
     reconnect_required: bool
     commissioning: ArmCommissioning
     cached_feedback: Optional[ArmCachedFeedback]
-    operation: Optional[ArmOperation]
     capabilities: ArmCapabilities
-    hardware_capabilities: ArmCapabilities
     hardware_operation: Optional[ArmHardwareOperation]
     elasticity_operation: Optional[ArmElasticityOperation]
 
@@ -176,6 +173,7 @@ class _OptionalArmMotionRequest(TypedDict, total=False):
     tolerance: float
     completion_frequency: float
     timeout: float
+    preparation_timeout: float
 
 
 class ArmJogRequest(MotionRequest, _OptionalArmMotionRequest):

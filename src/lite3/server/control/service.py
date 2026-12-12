@@ -281,9 +281,9 @@ class ControlService:
                 'cached_feedback': arm['cached_feedback'],
                 'hardware_operation': operation if operation and operation.get('kind') == 'hardware_targets' else None,
                 'elasticity_operation': operation if operation and operation.get('kind') == 'adaptive_elasticity' else None,
-                'hardware_capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
-                                          'asynchronous': True, 'stop_verified': False,
-                                          'gripper_feedback': True},
+                'capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
+                                 'asynchronous': True, 'stop_verified': False,
+                                 'gripper_feedback': True},
             })
         return result
 
@@ -422,10 +422,11 @@ class ControlService:
             elif action == 'arm/adaptive-elasticity':
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'enabled'), ('lease', 'seq', 'enabled'))
+                self._fields(body, ('lease', 'seq', 'enabled', 'preparation_timeout'), ('lease', 'seq', 'enabled'))
                 sequence = self._motion_locked(body)
                 try:
-                    self._arm_gateway.set_adaptive_elasticity(body['enabled'], self._lease_deadline)
+                    self._arm_gateway.set_adaptive_elasticity(
+                        body['enabled'], self._lease_deadline, preparation_timeout=body.get('preparation_timeout', 30.0))
                 except ValueError as error:
                     raise ControlError('invalid_request', str(error)) from None
                 except RuntimeError as error:
@@ -436,14 +437,14 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'targets', 'speed', 'acceleration', 'tolerance',
-                                    'interpolation', 'completion_frequency', 'timeout'),
+                                    'interpolation', 'completion_frequency', 'timeout', 'preparation_timeout'),
                              ('lease', 'seq', 'targets'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets:
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
                 options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance', 'interpolation',
-                                                       'completion_frequency', 'timeout') if key in body}
+                                                       'completion_frequency', 'timeout', 'preparation_timeout') if key in body}
                 try:
                     self._arm_gateway.action(targets, self._lease_deadline,
                                              speed_is_explicit='speed' in body, **options)
@@ -458,10 +459,10 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance',
-                                    'completion_frequency', 'timeout'),
+                                    'completion_frequency', 'timeout', 'preparation_timeout'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
-                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency', 'timeout')
+                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency', 'timeout', 'preparation_timeout')
                            if key in body}
                 try:
                     self._arm_gateway.jog(body['joint'], body['delta'], body['speed'], self._lease_deadline,

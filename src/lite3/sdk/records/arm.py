@@ -106,7 +106,7 @@ class ArmHardwareOperation:
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                   'failed']
+                   'failed', 'timed_out']
     action_started: bool
     timeout_s: float
     reason: Optional[str]
@@ -134,7 +134,7 @@ class ArmElasticityOperation:
     operation_id: str
     kind: Literal['adaptive_elasticity']
     enabled: bool
-    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified']
+    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified', 'timed_out']
     reason: Optional[str]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
@@ -165,9 +165,7 @@ class ArmStatus:
     reconnect_required: Optional[bool] = None
     commissioning: Optional[ArmCommissioning] = None
     cached_feedback: Optional[ArmCachedFeedback] = None
-    operation: Optional[ArmOperation] = None
     capabilities: Optional[ArmCapabilities] = None
-    hardware_capabilities: Optional[ArmCapabilities] = None
     hardware_operation: Optional[ArmHardwareOperation] = None
     elasticity_operation: Optional[ArmElasticityOperation] = None
 

@@ -55,7 +55,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
     elif not owns_lease or not status['lease_active']:
         block('lease_required', 'An explicitly acquired, active lease is required')
 
-    active_arm = arm.get('operation')
+    active_arm = arm.get('hardware_operation')
     arm_busy = active_arm is not None and active_arm['phase'] in ('preflight', 'moving', 'stopping')
     elasticity = arm.get('elasticity_operation')
     arm_busy = arm_busy or (elasticity is not None and elasticity['phase'] in ('preflight', 'moving', 'stopping'))

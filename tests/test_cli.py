@@ -14,7 +14,8 @@ from lite3.sdk import _cli_execution
 from lite3.sdk import get_default_tolerance, set_default_tolerance
 from tests.test_continuous_managed import ControlEndpoint
 from tests.test_r5_full_control import initialized_gateway
-from tests.test_dev_client import HttpResponse, arm_operation, control_status
+from tests.test_dev_client import HttpResponse, control_status
+from tests.test_managed_client import ManagedEndpoint
 
 
 class CliOfflineTests(unittest.TestCase):
@@ -87,7 +88,7 @@ class CliOfflineTests(unittest.TestCase):
         operation = {'operation_id': 'arm-1', 'phase': 'failed',
                      'reason': 'target outside tolerance'}
         client = SimpleNamespace(arm_action=lambda *args, **kwargs: {
-            'arm': {'simulated': False, 'operation': operation}})
+            'arm': {'simulated': False, 'hardware_operation': operation}})
         args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
                                angle_speed=None, angle_acceleration=None,
                                angle_tolerance=cli.Deg(1), wait_timeout=1, completion_frequency=20)
@@ -100,9 +101,14 @@ class CliOfflineTests(unittest.TestCase):
             with self.subTest(route=slow_route):
                 clock = [10.]
                 calls = []
-                operation = arm_operation()
+                operation = dict(operation_id='operation-1', kind='hardware_targets', simulated=False,
+                                 phase='moving', reason=None, action_started=True, timeout_s=30.,
+                                 interpolation=None, requested_targets={'e': 1.}, acceleration_deg_s2=10.,
+                                 target_position_deg=None, commanded_position_deg=None, tolerance_deg=5.,
+                                 observed_position_deg=None, observed_moving=None, writes=0,
+                                 hold_status='not_needed', stop_verified=False)
                 state = control_status(lease_active=True)
-                state['arm'].update(operation=operation, capabilities=dict(
+                state['arm'].update(hardware_operation=operation, capabilities=dict(
                     joints=['e'], asynchronous=True, stop_verified=False, gripper_feedback=True))
 
                 def respond(request, timeout):
@@ -142,14 +148,14 @@ class CliOfflineTests(unittest.TestCase):
 
         class Client:
             def arm_action(self, *args, **kwargs):
-                return {'arm': {'operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
+                return {'arm': {'hardware_operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
 
             def heartbeat(self, *, deadline):
                 heartbeats.append(clock[0])
 
             def arm_operation(self, operation_id, *, deadline):
                 polls.append(clock[0])
-                return {'operation_id': operation_id, 'phase': 'completed' if len(polls) == 2 else 'moving',
+                return {'operation_id': operation_id, 'kind': 'hardware_targets', 'phase': 'completed' if len(polls) == 2 else 'moving',
                         'reason': None}
 
         args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
@@ -174,7 +180,7 @@ class CliOfflineTests(unittest.TestCase):
 
         class Client:
             def arm_action(self, *args, **kwargs):
-                return {'arm': {'operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
+                return {'arm': {'hardware_operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
 
             def heartbeat(self, *, deadline):
                 heartbeats.append(clock[0])
@@ -182,7 +188,7 @@ class CliOfflineTests(unittest.TestCase):
 
             def arm_operation(self, operation_id, *, deadline):
                 polls.append(clock[0])
-                return {'operation_id': operation_id, 'phase': 'completed' if heartbeats else 'moving',
+                return {'operation_id': operation_id, 'kind': 'hardware_targets', 'phase': 'completed' if heartbeats else 'moving',
                         'reason': None}
 
         args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
@@ -208,14 +214,14 @@ class CliOfflineTests(unittest.TestCase):
 
         class Client:
             def arm_action(self, *args, **kwargs):
-                return {'arm': {'operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
+                return {'arm': {'hardware_operation': {'operation_id': 'arm-1', 'phase': 'moving'}}}
 
             def heartbeat(self, *, deadline):
                 raise cli.DevClientError('Lease revoked', 409)
 
             def arm_operation(self, operation_id, *, deadline):
                 polls.append(clock[0])
-                return {'operation_id': operation_id, 'phase': 'cancelled' if len(polls) == 2 else 'moving',
+                return {'operation_id': operation_id, 'kind': 'hardware_targets', 'phase': 'cancelled' if len(polls) == 2 else 'moving',
                         'reason': 'lease revoked'}
 
         args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,

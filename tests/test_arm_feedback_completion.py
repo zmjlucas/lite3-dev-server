@@ -145,7 +145,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
             self.assertEqual(finish(gateway, operation, timeout=1)['phase'], 'completed')
         self.assertAlmostEqual(transport.starts[1] - transport.starts[0], .1, places=6)
 
-    def test_interpolated_action_can_wait_more_than_thirty_seconds(self):
+    def test_interpolation_cannot_start_after_the_preparation_deadline(self):
         class TestClock:
             offset = 0.
 
@@ -170,13 +170,17 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.addCleanup(release.set)
         initial = gateway.action(pose(0), clock() + 100)
         self.assertEqual(finish(gateway, initial)['phase'], 'completed')
+        transport.targets.clear()
         transport.delay = True
-        operation = gateway.action({'h': -1}, clock() + 100, speed=359,
+        operation = gateway.action({'h': -10}, clock() + 100, speed=359,
                                    acceleration=1000000, interpolation='quintic')
         self.assertTrue(entered.wait(.5))
         clock.offset += 31
         release.set()
-        self.assertEqual(finish(gateway, operation, timeout=1)['phase'], 'completed')
+        result = finish(gateway, operation, timeout=.25)
+        self.assertEqual((result['phase'], result['reason']), ('timed_out', 'preparation_timeout'))
+        self.assertFalse(result['action_started'])
+        self.assertEqual(transport.targets, [])
 
     def test_converted_shoulder_feedback_completes_target(self):
         class SerialPort:
@@ -309,7 +313,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         self.assertEqual(result['observed_position_deg']['e'], 2.285156)
         self.assertEqual(result['observed_position_deg']['h'], -44.296875)
 
-    def test_direct_action_can_complete_after_thirty_seconds(self):
+    def test_direct_action_can_use_an_explicit_longer_preparation_timeout(self):
         clock = [100.]
         entered, release = threading.Event(), threading.Event()
 
@@ -325,7 +329,7 @@ class ArmFeedbackCompletionTests(unittest.TestCase):
         gateway = ArmMotionGateway('/dev/testR5', clock=lambda: clock[0], transport=transport)
         self.addCleanup(gateway.close)
         self.addCleanup(release.set)
-        operation = gateway.action(pose(-45), 1000)
+        operation = gateway.action(pose(-45), 1000, preparation_timeout=35)
         self.assertTrue(entered.wait(.5))
         clock[0] += 31
         release.set()

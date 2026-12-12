@@ -2,12 +2,14 @@
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.arm.worker import SerialSession
-from lite3.server.control.service import ControlService
+from lite3.server.control.service import ControlError, ControlService
 from tests.test_arm_action_skip import SerialPort
 from tests.test_arm_motion import ManualClock
+from tests.test_control import DatagramSink, TestClock, hardware_service, prepare_dog
 from tests.test_r5_full_control import FakeTransport, finish
 
 
@@ -19,6 +21,94 @@ class ArmActionDeadlineTests(unittest.TestCase):
         gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=transport)
         self.addCleanup(gateway.close)
         return gateway
+
+    @patch('lite3.server.control.service.socket.socket', return_value=DatagramSink())
+    def test_preparation_expiry_during_a_hold_ignores_the_late_first_sample(self, _socket):
+        self.clock = TestClock()
+        transport = FakeTransport()
+        transport.read_release = threading.Event()
+        gateway = self.gateway(transport)
+        service = hardware_service(self.clock, gateway)
+        self.addCleanup(service.close)
+        self.addCleanup(transport.read_release.set)
+        lease = service.dispatch('control/acquire', {'owner': 'hold-test'})['lease']
+        prepare_dog(service, self.clock, lease)
+        state = service.dispatch('arm/action', dict(lease=lease, seq=2, targets={'s': 80},
+                                                     preparation_timeout=.25, timeout=5))
+        identifier = state['arm']['hardware_operation']['operation_id']
+        self.assertTrue(transport.read_entered.wait(.5))
+        self.clock.advance(.125)
+        service.dispatch('control/heartbeat', {'lease': lease})
+        self.clock.advance(.125)
+        state = service.dispatch('control/heartbeat', {'lease': lease})
+        timed_out = state['arm']['hardware_operation']
+        self.assertEqual((timed_out['operation_id'], timed_out['phase']), (identifier, 'timed_out'))
+        self.assertFalse(timed_out['action_started'])
+        self.assertEqual(timed_out['writes'], 0)
+        self.assertIsNone(timed_out['observed_position_deg'])
+        self.assertTrue(state['lease_active'])
+        self.assertEqual(state['dog']['phase'], 'ready')
+        self.assertFalse(state['arm']['reconnect_required'])
+
+        # A new action gets its own feedback after the late read returns.
+        expected = dict(transport.position, e=45.)
+        next_state = service.dispatch('arm/action', dict(lease=lease, seq=3, targets={'e': 45}))
+        transport.read_release.set()
+        next_result = finish(gateway, next_state['arm']['hardware_operation'])
+        self.assertEqual(next_result['phase'], 'completed')
+        self.assertEqual([target for target, _, _ in transport.targets], [expected])
+        self.assertEqual(service.status()['dog']['phase'], 'ready')
+
+    def test_repeated_stale_jog_feedback_expires_without_a_transport_fault(self):
+        clock = self.clock
+
+        class Stale(FakeTransport):
+            reads = 0
+
+            def read_state(self):
+                self.reads += 1
+                clock.now += 2.1
+                return super().read_state()
+
+        transport = Stale()
+        gateway = self.gateway(transport)
+        operation = gateway.jog('b', 10, 90, 200, preparation_timeout=5)
+        result = finish(gateway, operation, timeout=.25)
+        self.assertEqual((result['phase'], result['reason']), ('timed_out', 'preparation_timeout'))
+        self.assertEqual(transport.reads, 3)
+        self.assertFalse(result['action_started'])
+        self.assertFalse(gateway.status()['reconnect_required'])
+        self.assertEqual(transport.targets, [])
+
+    def test_preparation_timeout_covers_waiting_for_an_observation(self):
+        transport = FakeTransport()
+        transport.read_release = threading.Event()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        self.addCleanup(gateway.close)
+        reader = threading.Thread(target=gateway.read_state)
+        reader.start()
+        self.addCleanup(lambda: (transport.read_release.set(), reader.join(.5)))
+        self.assertTrue(transport.read_entered.wait(.5))
+        for command, args in ((gateway.jog, ('b', 10, 90)), (gateway.set_adaptive_elasticity, (True,))):
+            with self.subTest(command=command.__name__):
+                operation = command(*args, lease_deadline=time.monotonic() + 1, preparation_timeout=.01)
+                result = finish(gateway, operation, timeout=.25)
+                self.assertEqual((result['phase'], result['writes']), ('timed_out', 0))
+                self.assertFalse(gateway.status()['reconnect_required'])
+        self.assertEqual(transport.targets, [])
+
+    def test_invalid_preparation_timeouts_reject_the_request_before_io(self):
+        transport = FakeTransport()
+        service = ControlService(arm_gateway=self.gateway(transport), dog_enabled=False, clock=self.clock)
+        self.addCleanup(service.close)
+        lease = service.dispatch('control/acquire', {'owner': 'timeout-test'})['lease']
+        for path, body in (('arm/action', dict(targets={'b': 50})),
+                           ('arm/jog', dict(joint='b', delta=10, speed=90)),
+                           ('arm/adaptive-elasticity', dict(enabled=True))):
+            for value in (0, -1, True, None, '1', float('inf'), float('nan')):
+                with self.subTest(path=path, value=value), self.assertRaisesRegex(ControlError, 'preparation_timeout'):
+                    service.dispatch(path, dict(body, seq=1, lease=lease, preparation_timeout=value))
+        self.assertFalse(transport.read_entered.is_set())
 
     def test_zero_write_wait_uses_a_new_sample_after_deadline(self):
         for final_elbow, phase in ((32, 'completed'), (33, 'failed')):

@@ -13,32 +13,16 @@ from lite3.protocol import speaker as speaker_records
 from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
 from lite3.protocol import wire as _wire
 from lite3.protocol._fields import _Shape
-from lite3.protocol.arm_validation import arm_operation as arm_operation
+from lite3.protocol.arm_validation import (
+    arm_operation as arm_operation, arm_reconnect as arm_reconnect, arm_state as arm_state,
+)
 from lite3.protocol.camera_validation import camera_health as camera_health, camera_sources as camera_sources
-from lite3.protocol.control_validation import error_response as error_response
+from lite3.protocol.control_validation import (
+    acquire as acquire, control_status as control_status, error_response as error_response,
+)
 from lite3.protocol.dog_validation import dog_action_status as dog_action_status, dog_capabilities as dog_capabilities
 from lite3.protocol.speaker import speaker_sent as speaker_sent, speaker_status as speaker_status
 from lite3.protocol.requests import request_body as request_body, camera_request_body as camera_request_body, owned_request_body as owned_request_body
-from lite3.protocol.wire import AcquireResponse, ArmReconnectResponse, ArmState, ControlStatus
-
-
-def _normalize_arm(arm: _wire.ArmStatus) -> None:
-    if 'hardware_capabilities' in arm:
-        arm['capabilities'] = arm['hardware_capabilities']
-    if 'hardware_operation' in arm:
-        arm['operation'] = arm['hardware_operation']
-
-
-def control_status(value: object) -> ControlStatus:
-    status = control_records.control_status(value)
-    _normalize_arm(status['arm'])
-    return status
-
-
-def acquire(value: object) -> AcquireResponse:
-    response = control_records.acquire(value)
-    _normalize_arm(response['status']['arm'])
-    return response
 
 
 def _arm_operation_type(value: object, path: str) -> Type[Any]:
@@ -51,22 +35,8 @@ def _arm_state_type(value: object, path: str) -> Type[Any]:
     return api.ObservedArmState if arm_records.is_observed_arm(value, path) else api.UnobservedArmState
 
 
-def arm_state(value: object) -> ArmState:
-    state = arm_records.arm_state(value)
-    if state['observed'] is False:
-        _normalize_arm(cast(_wire.ArmStatus, state))
-    return state
-
-
 def _arm_reconnect_type(value: object, path: str) -> Type[Any]:
     return api.UnobservedArmState if arm_records.is_unobserved_reconnect(value, path) else api.ArmGatewayReconnect
-
-
-def arm_reconnect(value: object) -> ArmReconnectResponse:
-    state = arm_records.arm_reconnect(value)
-    if arm_records.is_unobserved_reconnect(state):
-        _normalize_arm(cast(_wire.ArmStatus, state))
-    return state
 
 
 _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {

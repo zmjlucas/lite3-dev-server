@@ -101,9 +101,11 @@ class DevClient:
         """Request one crawl/normal toggle while retaining the control lease."""
         return from_wire(api.ControlStatus, _call(self._client.toggle_crawl))
 
-    def toggle_adaptive_elasticity(self, enabled: bool) -> api.ControlStatus:
-        """Request the documented R5 elasticity mode; inspect the arm operation."""
-        return from_wire(api.ControlStatus, _call(lambda: self._client.toggle_adaptive_elasticity(enabled)))
+    def toggle_adaptive_elasticity(self, enabled: bool, *,
+                                   preparation_timeout: Optional[float] = None) -> api.ControlStatus:
+        """Select the R5 elasticity mode. Preparation can wait up to 30 seconds by default."""
+        return from_wire(api.ControlStatus, _call(lambda: self._client.toggle_adaptive_elasticity(
+            enabled, preparation_timeout=preparation_timeout)))
 
     def velocity(self, vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0,
                  vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
@@ -182,22 +184,25 @@ class DevClient:
     def arm_jog(self, joint: api.ArmJoint, delta: Angle,
                 speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None, *,
                 acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
-                timeout: float = 30.0) -> api.ControlStatus:
+                timeout: float = 30.0, preparation_timeout: Optional[float] = None) -> api.ControlStatus:
         """Submit a relative joint motion with explicit angular units.
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
             tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
-            timeout: Server action time limit in seconds after the first feedback read.
+            timeout: Server action time limit in seconds after the first fresh sample.
+            preparation_timeout: Seconds to wait for that sample. The server default is 30.
         """
         wire_joint = joint_to_wire(joint)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
-            wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance, timeout=timeout)))
+            wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance, timeout=timeout,
+            preparation_timeout=preparation_timeout)))
 
     def arm_action(self, targets: api.ArmTargets, *,
                    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None,
                    acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
-                   interpolation: Optional[Literal['quintic']] = None, timeout: float = 30.0) -> api.ControlStatus:
+                   interpolation: Optional[Literal['quintic']] = None, timeout: float = 30.0,
+                   preparation_timeout: Optional[float] = None) -> api.ControlStatus:
         """Submit absolute targets. Omitted joints use their measured starting positions.
 
         The server checks all five joints against the selected angular tolerance.
@@ -205,11 +210,13 @@ class DevClient:
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
             tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
-            timeout: Server action time limit in seconds after the first feedback read.
+            timeout: Server action time limit in seconds after the first fresh sample.
+            preparation_timeout: Seconds to wait for that sample. The server default is 30.
         """
         values = targets_to_wire(targets)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_action(
-            values, speed=speed, acceleration=acceleration, tolerance=tolerance, interpolation=interpolation, timeout=timeout)))
+            values, speed=speed, acceleration=acceleration, tolerance=tolerance, interpolation=interpolation,
+            timeout=timeout, preparation_timeout=preparation_timeout)))
 
     def arm_operation(self, operation_id: str) -> api.ArmOperation:
         return _arm_operation_record(_call(lambda: self._client.arm_operation(operation_id)))

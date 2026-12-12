@@ -54,12 +54,12 @@
       return this.request('dog/action', {lease, seq, name, speed, duration, timeout, preparation_timeout});
     }
     stop(lease, options) { return this.request('dog/stop', lease ? {lease} : {}, options); }
-    arm_jog(lease, seq, {joint, delta, speed, acceleration, tolerance, completion_frequency, timeout}) {
-      return this.request('arm/jog', {lease, seq, joint, delta, speed, acceleration, tolerance, completion_frequency, timeout});
+    arm_jog(lease, seq, {joint, delta, speed, acceleration, tolerance, completion_frequency, timeout, preparation_timeout}) {
+      return this.request('arm/jog', {lease, seq, joint, delta, speed, acceleration, tolerance, completion_frequency, timeout, preparation_timeout});
     }
     arm_action(lease, seq, values) {
       for (const key of Object.keys(values)) {
-        if (!['targets', 'speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency', 'timeout'].includes(key)) {
+        if (!['targets', 'speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency', 'timeout', 'preparation_timeout'].includes(key)) {
           throw new TypeError('Unexpected arm action parameter: ' + key);
         }
       }

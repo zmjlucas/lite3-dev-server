@@ -56,7 +56,7 @@ _ARM_DIAGNOSTIC_OPERATION = _shape({
 _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
     'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                     'failed'),
+                     'failed', 'timed_out'),
     'action_started': _boolean, 'timeout_s': _positive,
     'reason': _nullable(_string), 'interpolation': _nullable(_choice('quintic')),
     'requested_targets': _ARM_PARTIAL_POSITION,
@@ -72,14 +72,31 @@ _HARDWARE_ARM_OPERATION_FIELDS = _shape({
 
 _ARM_ELASTICITY_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('adaptive_elasticity'), 'enabled': _boolean,
-    'phase': _choice('preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified'),
+    'phase': _choice('preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified', 'timed_out'),
     'reason': _nullable(_string), 'writes': _nonnegative_integer,
     'hold_status': _choice('not_needed', 'unavailable'), 'stop_verified': _literal(False),
 })
 
 
+def _validate_preparation_timeout(value: object, path: str) -> None:
+    operation = _object(value, path)
+    if operation['phase'] != 'timed_out':
+        return
+    if (operation['writes'] or not operation['reason'] or operation['hold_status'] != 'not_needed'
+            or operation.get('action_started') or operation.get('target_position_deg') is not None
+            or operation.get('commanded_position_deg') is not None or operation.get('observed_position_deg') is not None
+            or operation.get('observed_moving') is not None):
+        raise ValueError(path + ' has inconsistent preparation timeout evidence')
+
+
+def _validate_elasticity_operation(value: object, path: str) -> None:
+    _ARM_ELASTICITY_OPERATION_FIELDS(value, path)
+    _validate_preparation_timeout(value, path)
+
+
 def _validate_hardware_arm_operation(value: object, path: str) -> None:
     _HARDWARE_ARM_OPERATION_FIELDS(value, path)
+    _validate_preparation_timeout(value, path)
     operation = cast(ArmHardwareOperation, value)
     requested = operation['requested_targets']
     jog_fields = {'joint', 'delta_deg', 'speed_deg_s'} & set(operation)
@@ -119,7 +136,7 @@ def is_hardware_operation(value: object, path: str = 'response') -> bool:
 def _arm_operation(value: object, path: str) -> None:
     hardware = is_hardware_operation(value, path)
     if hardware and _object(value, path)['kind'] == 'adaptive_elasticity':
-        _ARM_ELASTICITY_OPERATION_FIELDS(value, path)
+        _validate_elasticity_operation(value, path)
     elif hardware:
         _validate_hardware_arm_operation(value, path)
     else:
@@ -148,11 +165,9 @@ _ARM_OPTIONAL: _Fields = {
     'reconnect_required': _boolean,
     'commissioning': _ARM_COMMISSIONING,
     'cached_feedback': _nullable(_ARM_CACHED_FEEDBACK),
-    'operation': _nullable(_arm_operation),
     'capabilities': _ARM_CAPABILITIES,
-    'hardware_capabilities': _ARM_CAPABILITIES,
     'hardware_operation': _nullable(_validate_hardware_arm_operation),
-    'elasticity_operation': _nullable(_ARM_ELASTICITY_OPERATION_FIELDS),
+    'elasticity_operation': _nullable(_validate_elasticity_operation),
 }
 
 

@@ -364,7 +364,7 @@ class DevClient:
                     self._dog_action_id = dog_action['id']
             if action in ('arm/action', 'arm/jog', 'arm/adaptive-elasticity'):
                 operation: Optional[ArmOperation] = (result['arm'].get('elasticity_operation')
-                    if action == 'arm/adaptive-elasticity' else result['arm'].get('operation'))
+                    if action == 'arm/adaptive-elasticity' else result['arm'].get('hardware_operation'))
                 if operation is not None:
                     self._arm_operation_id = operation['operation_id']
             self._observe_status(result, epoch, lease)
@@ -496,9 +496,12 @@ class DevClient:
         """Send one crawl/normal toggle; inspect crawl_action for dispatch evidence."""
         return self._owned('dog/toggle-crawl', motion=True)
 
-    def toggle_adaptive_elasticity(self, enabled: bool) -> ControlStatus:
+    def toggle_adaptive_elasticity(self, enabled: bool, *, preparation_timeout: Optional[float] = None) -> ControlStatus:
         """Request a vendor elasticity mode under the current lease."""
-        return self._owned('arm/adaptive-elasticity', {'enabled': enabled}, motion=True)
+        values: Dict[str, object] = {'enabled': enabled}
+        if preparation_timeout is not None:
+            values['preparation_timeout'] = preparation_timeout
+        return self._owned('arm/adaptive-elasticity', values, motion=True)
 
     def velocity(self, vx: float = 0.0, vy: float = 0.0, yaw: float = 0.0,
                  ttl: float = 0.3) -> ControlStatus:
@@ -593,13 +596,16 @@ class DevClient:
 
     def arm_jog(self, joint: ArmJoint, delta: Angle, speed: Optional[Angle] = None, *,
                 acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
-                completion_frequency: Optional[float] = None, timeout: float = 30.0) -> ControlStatus:
+                completion_frequency: Optional[float] = None, timeout: float = 30.0,
+                preparation_timeout: Optional[float] = None, deadline: Optional[float] = None) -> ControlStatus:
         """Move a joint with explicit, consistent angular units."""
         tolerance = get_default_tolerance() if tolerance is None else tolerance
         values = _records.arm_jog_parameters(joint, delta, speed, acceleration, tolerance, timeout)
+        if preparation_timeout is not None:
+            values['preparation_timeout'] = preparation_timeout
         values['completion_frequency'] = (get_default_completion_frequency() if completion_frequency is None
                                           else _positive_seconds('completion_frequency', completion_frequency))
-        return self._owned('arm/jog', values, motion=True)
+        return self._owned('arm/jog', values, motion=True, deadline=deadline)
 
     def arm_operation(self, operation_id: str, *, deadline: Optional[float] = None) -> ArmOperation:
         """Read an active/last operation; this never resubmits its target."""
@@ -616,7 +622,8 @@ class DevClient:
                    speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
                    tolerance: Optional[Angle] = None,
                    interpolation: Optional[Literal['quintic']] = None,
-                   completion_frequency: Optional[float] = None, timeout: float = 30.0) -> ControlStatus:
+                   completion_frequency: Optional[float] = None, timeout: float = 30.0,
+                   preparation_timeout: Optional[float] = None, deadline: Optional[float] = None) -> ControlStatus:
         """Submit absolute targets with an acquired lease.
 
         Omitted joints use fresh feedback from the start of this action.
@@ -626,9 +633,11 @@ class DevClient:
             raise ValueError('Arm action targets must be a mapping')
         tolerance = get_default_tolerance() if tolerance is None else tolerance
         values = _records.arm_action_parameters(targets, speed, acceleration, tolerance, interpolation, timeout)
+        if preparation_timeout is not None:
+            values['preparation_timeout'] = preparation_timeout
         values['completion_frequency'] = (get_default_completion_frequency() if completion_frequency is None
                                           else _positive_seconds('completion_frequency', completion_frequency))
-        return self._owned('arm/action', values, motion=True)
+        return self._owned('arm/action', values, motion=True, deadline=deadline)
 
     def wait_arm_operation(self, operation_id: str, timeout: Optional[float] = None,
                            poll_interval: Optional[float] = None, renew_lease: bool = True,
@@ -706,12 +715,12 @@ class DevClient:
                         self._forget(epoch)
                         raise DevClientError('Arm operation response identified a different operation')
                     operation = candidate
-                    if timeout is None and operation.get('kind') == 'hardware_targets':
+                    if timeout is None and operation.get('kind') in ('hardware_targets', 'adaptive_elasticity'):
                         # The gateway owns preparation, action timing, and the final feedback read.
                         deadline = float('inf')
                     remaining()
                     if operation['phase'] in ('completed', 'cancelled', 'fault', 'commanded_unverified',
-                                              'failed'):
+                                              'failed', 'timed_out'):
                         with self._lock:
                             if (operation['phase'] == 'cancelled' and epoch == self._epoch
                                     and operation_id == self._arm_operation_id):

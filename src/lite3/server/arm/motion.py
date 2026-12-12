@@ -1,13 +1,13 @@
 """Asynchronous R5 motion using one local or SSH serial owner."""
 import copy
 import math
-import secrets
 import sys
 import threading
 import time
 
 from lite3.server.arm.gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S, warn_observed_limits
-from lite3.server.arm.worker import command_speed, command_target, finite_number, validate_device
+from lite3.server.arm.operations import _ElasticityOperation, _Operation, _number, _positive
+from lite3.server.arm.worker import command_speed, command_target, validate_device
 
 
 JOINTS = frozenset('bsewh')
@@ -21,20 +21,10 @@ PEAK_PROFILE_ACCELERATION = 10.0 / math.sqrt(3.0)
 MAX_FLOAT_LOG = math.log(sys.float_info.max)
 
 
-def _number(value, name):
-    try:
-        return finite_number(value)
-    except (ValueError, TypeError, OverflowError):
-        raise ValueError('{} must be a finite number'.format(name)) from None
-
-
 def _completion_interval(value):
     if value is _DEFAULT_COMPLETION_FREQUENCY:
         return VERIFY_INTERVAL
-    frequency = _number(value, 'completion_frequency')
-    if frequency <= 0:
-        raise ValueError('completion_frequency must be greater than zero')
-    return 1.0 / frequency
+    return 1.0 / _positive(value, 'completion_frequency')
 
 
 def _largest_distance_log(start, goal):
@@ -103,50 +93,6 @@ class _Cancelled(Exception):
     pass
 
 
-class _Operation:
-    def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
-                 acceleration=10.0, tolerance=5.0, interpolation=None, completion_interval=VERIFY_INTERVAL,
-                 timeout=30.0):
-        timeout = _number(timeout, 'timeout')
-        if timeout <= 0:
-            raise ValueError('timeout must be greater than zero')
-        self.deadline = None
-        self.requested = requested
-        self.duration = duration
-        self.joint = joint
-        self.delta = delta
-        self.speed = speed
-        self.acceleration = acceleration
-        self.tolerance = tolerance
-        self.interpolation = interpolation
-        self.completion_interval = completion_interval
-        self.lease_deadline = lease_deadline
-        self.cancel = threading.Event()
-        self.writing = False
-        self.state = {'operation_id': secrets.token_hex(12), 'kind': 'hardware_targets',
-                      'simulated': False, 'phase': 'preflight', 'reason': None,
-                      'action_started': False, 'timeout_s': timeout,
-                      'planned_duration': None, 'requested_targets': dict(requested),
-                      'interpolation': interpolation,
-                      'acceleration_deg_s2': acceleration, 'target_position_deg': None,
-                      'commanded_position_deg': None, 'writes': 0,
-                      'tolerance_deg': tolerance, 'observed_position_deg': None, 'observed_moving': None,
-                      'hold_status': 'not_needed', 'stop_verified': False}
-        if joint is not None:
-            self.state.update(joint=joint, delta_deg=delta, speed_deg_s=speed)
-
-
-class _ElasticityOperation:
-    def __init__(self, enabled, lease_deadline):
-        self.enabled = enabled
-        self.lease_deadline = lease_deadline
-        self.cancel = threading.Event()
-        self.writing = False
-        self.state = {'operation_id': secrets.token_hex(12), 'kind': 'adaptive_elasticity',
-                      'enabled': enabled, 'phase': 'preflight', 'reason': None, 'writes': 0,
-                      'hold_status': 'not_needed', 'stop_verified': False}
-
-
 class ArmMotionGateway:
     """One motion owner; cancellation prevents starting additional target writes.
 
@@ -170,6 +116,7 @@ class ArmMotionGateway:
     def status(self):
         transport = self._transport.status()
         with self._gate:
+            self._expire_preparation(self._clock())
             return {'motion_enabled': not self._closed and not self._failed,
                     'reason': self._reason, 'connected': transport['connected'],
                     'reconnect_required': self._failed or transport['reconnect_required'],
@@ -259,16 +206,21 @@ class ArmMotionGateway:
 
     def operation(self, operation_id):
         with self._gate:
+            self._expire_preparation(self._clock())
             operation = self._active or self._last
             if operation is None or operation.state['operation_id'] != operation_id:
                 raise KeyError('Unknown arm operation.')
             return copy.deepcopy(operation.state)
 
-    def _start(self, operation):
+    def _start(self, operation, preparation_timeout):
+        preparation_timeout = _positive(preparation_timeout, 'preparation_timeout')
         with self._gate:
+            now = self._clock()
+            self._expire_preparation(now)
             self._available(allow_read=True)
-            if not math.isfinite(operation.lease_deadline) or operation.lease_deadline <= self._clock():
+            if not math.isfinite(operation.lease_deadline) or operation.lease_deadline <= now:
                 raise ArmGatewayError('Arm lease expired.')
+            operation.preparation_deadline = now + preparation_timeout
             self._active = operation
             worker = threading.Thread(target=self._run, args=(operation,), name='r5-motion', daemon=True)
             try:
@@ -280,7 +232,7 @@ class ArmMotionGateway:
 
     def action(self, targets, lease_deadline, speed=None, acceleration=10.0, tolerance=5.0,
                *, speed_is_explicit=False, interpolation=None, completion_frequency=_DEFAULT_COMPLETION_FREQUENCY,
-               timeout=30.0):
+               timeout=30.0, preparation_timeout=30.0):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
         values = {axis: command_target(axis, _number(value, axis)) for axis, value in targets.items()}
@@ -291,30 +243,27 @@ class ArmMotionGateway:
             speed = command_speed(_number(speed, 'speed'))
         else:
             speed = DEFAULT_CONTROLLER_SPEED
-        acceleration = _number(acceleration, 'acceleration')
-        if acceleration <= 0:
-            raise ValueError('acceleration must be greater than zero')
+        acceleration = _positive(acceleration, 'acceleration')
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
         interval = _completion_interval(completion_frequency)
-        return self._start(_Operation(values, 0.0, lease_deadline, speed=speed,
-                                      acceleration=acceleration, tolerance=tolerance,
-                                      interpolation=interpolation, completion_interval=interval, timeout=timeout))
+        operation = _Operation(values, 0.0, lease_deadline, speed=speed, acceleration=acceleration,
+                               tolerance=tolerance, interpolation=interpolation,
+                               completion_interval=interval, timeout=timeout)
+        return self._start(operation, preparation_timeout)
 
-    def set_adaptive_elasticity(self, enabled, lease_deadline):
+    def set_adaptive_elasticity(self, enabled, lease_deadline, *, preparation_timeout=30.0):
         if type(enabled) is not bool:
             raise ValueError('enabled must be a boolean')
-        return self._start(_ElasticityOperation(enabled, lease_deadline))
+        return self._start(_ElasticityOperation(enabled, lease_deadline), preparation_timeout)
 
     def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=5.0,
-            completion_frequency=_DEFAULT_COMPLETION_FREQUENCY, timeout=30.0):
+            completion_frequency=_DEFAULT_COMPLETION_FREQUENCY, timeout=30.0, preparation_timeout=30.0):
         if not isinstance(joint, str) or joint not in JOINTS:
             raise ValueError('Unsupported arm joint')
         delta, speed = _number(delta, 'delta'), command_speed(_number(speed, 'speed'))
-        acceleration = _number(acceleration, 'acceleration')
-        if acceleration <= 0:
-            raise ValueError('acceleration must be greater than zero')
+        acceleration = _positive(acceleration, 'acceleration')
         tolerance = _number(tolerance, 'tolerance')
         if tolerance < 0:
             raise ValueError('tolerance must be nonnegative')
@@ -322,8 +271,20 @@ class ArmMotionGateway:
         duration = abs(delta) / speed
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
-        return self._start(_Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance,
-                                      interpolation='quintic', completion_interval=interval, timeout=timeout))
+        operation = _Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance,
+                               interpolation='quintic', completion_interval=interval, timeout=timeout)
+        return self._start(operation, preparation_timeout)
+
+    def _expire_preparation(self, now):
+        """Publish the timeout while an outstanding first read still owns the transport."""
+        operation = self._active
+        if (operation is None or operation.cancel.is_set() or now < operation.preparation_deadline
+                or operation.lease_deadline <= operation.preparation_deadline):
+            return
+        operation.state.update(phase='timed_out', reason='preparation_timeout')
+        operation.cancel.set()
+        self._last, self._active = operation, None
+        self._gate.notify_all()
 
     def _cancel(self, operation, reason):
         if not operation.cancel.is_set():
@@ -335,9 +296,10 @@ class ArmMotionGateway:
 
     def renew(self, deadline):
         with self._gate:
+            now = self._clock()
+            self._expire_preparation(now)
             operation = self._active
             if operation and not operation.cancel.is_set():
-                now = self._clock()
                 if now >= operation.lease_deadline or not math.isfinite(deadline) or deadline <= now:
                     self._cancel(operation, 'lease_expired')
                 else:
@@ -345,21 +307,28 @@ class ArmMotionGateway:
 
     def stop(self, reason='stop'):
         with self._gate:
+            self._expire_preparation(self._clock())
             if self._active:
                 self._cancel(self._active, reason)
                 return copy.deepcopy(self._active.state)
             return None
 
     def _check(self, operation):
-        if self._clock() >= operation.lease_deadline:
+        now = self._clock()
+        self._expire_preparation(now)
+        if now >= operation.lease_deadline:
             self._cancel(operation, 'lease_expired')
         if operation.cancel.is_set():
             raise _Cancelled()
+        return now
 
     def _write(self, operation, targets, speed):
         with self._gate:
-            self._check(operation)
-            if isinstance(operation, _Operation) and self._clock() >= operation.deadline:
+            now = self._check(operation)
+            if isinstance(operation, _ElasticityOperation):
+                operation.preparation_deadline = float('inf')
+                operation.state['phase'] = 'moving'
+            elif now >= operation.deadline:
                 return False
             operation.writing = True
         try:
@@ -385,9 +354,8 @@ class ArmMotionGateway:
         return True
 
     def _wait_for_next_read(self, operation, query_started):
-        next_read = query_started + operation.completion_interval
-        if operation.deadline is not None:
-            next_read = min(next_read, operation.deadline)
+        deadline = operation.deadline if operation.deadline is not None else operation.preparation_deadline
+        next_read = min(query_started + operation.completion_interval, deadline)
         now = self._clock()
         while now < next_read:
             with self._gate:
@@ -399,15 +367,18 @@ class ArmMotionGateway:
     def _observe(self, operation):
         while True:
             with self._gate:
-                self._check(operation)
-            started = self._clock()
-            feedback = self._read_feedback()
+                started = self._check(operation)
+                preparing = operation.deadline is None
+                if preparing:
+                    # A subsequent operation can queue behind a read that outlives this one.
+                    self._busy = self._reading = True
+            feedback = self.read_reserved_observation() if preparing else self._read_feedback()
             positions = feedback['position_deg']
             with self._gate:
-                self._check(operation)
-                now = self._clock()
+                now = self._check(operation)
                 if now - started <= FEEDBACK_FRESH_S:
-                    if operation.deadline is None:
+                    if preparing:
+                        operation.preparation_deadline = float('inf')
                         operation.deadline = now + operation.state['timeout_s']
                         operation.state['action_started'] = True
                     operation.state.update(observed_position_deg=positions, observed_moving=feedback['moving'])
@@ -478,15 +449,12 @@ class ArmMotionGateway:
         try:
             with self._gate:
                 while self._reading:
-                    self._check(operation)
-                    self._gate.wait(timeout=max(0.0, operation.lease_deadline - self._clock()))
+                    now = self._check(operation)
+                    wake = min(operation.lease_deadline, operation.preparation_deadline)
+                    self._gate.wait(timeout=min(wake - now, threading.TIMEOUT_MAX))
                 self._check(operation)
                 if self._failed:
                     raise ArmGatewayError('Arm transport failed; explicit reconnect required.')
-                if isinstance(operation, _ElasticityOperation):
-                    operation.state['phase'] = 'moving'
-                else:
-                    operation.state['phase'] = 'preflight'
             if isinstance(operation, _ElasticityOperation):
                 self._write(operation, None, None)
                 reason = 'Adaptive elasticity command sent; controller state is unverified.'
@@ -510,8 +478,9 @@ class ArmMotionGateway:
                     except _Cancelled:
                         phase = 'cancelled'
                         reason = None
-                operation.state.update(phase=phase, reason=reason or operation.state['reason'])
-                self._last, self._active = operation, None
+                if self._active is operation:
+                    operation.state.update(phase=phase, reason=reason or operation.state['reason'])
+                    self._last, self._active = operation, None
                 closed = self._closed
                 self._gate.notify_all()
             if closed:

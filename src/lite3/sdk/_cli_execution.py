@@ -4,7 +4,7 @@ import time
 from types import FrameType
 from typing import Callable, Iterator, Optional, TypeVar, cast
 
-from lite3.protocol.wire import ArmJoint, ControlStatus, DogActionName
+from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName
 from ._client import DevClient, DevClientError, _WaitDeadlineExpired
 from ._diagnostics import report_arm_skip
 from ._validation import validate_arm_jog
@@ -168,7 +168,7 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
         state = cancellation.call(lambda: client.arm_jog(
             cast(ArmJoint, args.joint), args.angle_delta, args.angle_speed, acceleration=args.angle_acceleration,
             tolerance=args.angle_tolerance, completion_frequency=args.completion_frequency, timeout=args.action_timeout))
-    operation = state['arm'].get('operation')
+    operation: Optional[ArmOperation] = state['arm'].get('hardware_operation')
     if operation is None:
         raise DevClientError('Service did not acknowledge an arm operation')
     operation_id = operation['operation_id']
@@ -198,7 +198,7 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
                     if revoked is not None:
                         raise revoked
                     raise
-                if observed['operation_id'] != operation_id:
+                if observed.get('kind') != 'hardware_targets' or observed['operation_id'] != operation_id:
                     if revoked is not None:
                         raise revoked
                     raise DevClientError('Arm operation was superseded')

@@ -73,7 +73,7 @@ def poll_arm_operation(robot: DevClient, operation_id: str) -> ArmOperation:
 
 
 def cancel_arm_operation(robot: DevClient) -> Optional[ArmOperation]:
-    return robot.arm_stop().arm.operation
+    return robot.arm_stop().arm.hardware_operation
 
 
 def start_dog_action(robot: DevClient, name: DogActionName) -> Optional[DogActionStatus]:
@@ -206,7 +206,7 @@ def wait_arm_targets(robot: DevClient) -> Optional[ArmOperation]:
     set_default_tolerance(previous_tolerance)
     accepted: ControlStatus = robot.arm_action(ArmTargets(base=Deg(10.), shoulder=Deg(0.), elbow=Deg(-5.), wrist=Deg(0.), hand=Deg(0.)),
                                                tolerance=Deg(2.))
-    operation = accepted.arm.operation
+    operation = accepted.arm.hardware_operation
     assert operation is not None
     try:
         return robot.wait_arm_operation(operation.operation_id, timeout=5., renew_lease=True)

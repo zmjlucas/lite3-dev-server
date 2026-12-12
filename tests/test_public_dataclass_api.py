@@ -49,7 +49,7 @@ class PublicDataclassTests(unittest.TestCase):
                 status = client.arm_action(targets, speed=sdk.Deg(10), acceleration=sdk.Deg(10))
             except TypeError as error:
                 self.fail('The SDK must accept an arm action without duration: {}'.format(error))
-            operation = client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
+            operation = client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=2, poll_interval=.005)
             body = self.endpoint.bodies('arm/action')[-1]
         self.assertEqual(operation.phase, 'completed')
         self.assertEqual({key: value for key, value in body.items() if key not in ('lease', 'seq')},
@@ -66,9 +66,9 @@ class PublicDataclassTests(unittest.TestCase):
             status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)),
                                        speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
             self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
-            client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
+            client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=2, poll_interval=.005)
             status = client.arm_jog('elbow', sdk.Deg(2), speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
-            client.wait_arm_operation(status.arm.operation.operation_id, timeout=2, poll_interval=.005)
+            client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=2, poll_interval=.005)
             self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
             observed = client.arm_state()
             self.assertEqual(observed.position_deg.elbow, 2)
@@ -79,7 +79,7 @@ class PublicDataclassTests(unittest.TestCase):
                 status = client.arm_action(sdk.ArmTargets(hand=sdk.Deg(3)),
                                            speed=sdk.Deg(359), acceleration=sdk.Deg(100000),
                                            interpolation='quintic')
-                result = client.wait_arm_operation(status.arm.operation.operation_id, timeout=1, poll_interval=.005)
+                result = client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=1, poll_interval=.005)
             self.assertEqual(result.phase, 'failed')
             self.assertEqual(result.observed_position_deg.hand, -3)
 
@@ -156,7 +156,7 @@ class PublicDataclassTests(unittest.TestCase):
             client.acquire('timeout-contract')
             status = client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), interpolation='quintic')
             with self.assertRaises(sdk.DevClientTimeout) as caught:
-                client.wait_arm_operation(status.arm.operation.operation_id, timeout=.03, poll_interval=.005)
+                client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=.03, poll_interval=.005)
             self.assertTrue(is_dataclass(caught.exception.operation))
             self.assertEqual(caught.exception.operation.target_position_deg.hand, 10)
             client.arm_stop()

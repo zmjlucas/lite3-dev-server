@@ -127,19 +127,18 @@ class ProtocolRecordTests(unittest.TestCase):
                          (1, 2, 3, 4, 5))
         self.assertEqual(_records.to_wire(position), {'b': 1, 's': 2, 'e': 3, 'w': 4, 'h': 5})
 
-    def test_status_preserves_additive_fields_and_hardware_null_precedence(self):
+    def test_status_preserves_additive_fields_and_nullable_hardware_operation(self):
         validate = getattr(_records, 'control_status', None)
         self.assertTrue(callable(validate), 'status validation belongs to the record module')
         response = control_status()
         response['dog']['future_capability'] = {'value': 3}
-        response['arm']['operation'] = arm_operation()
         response['arm']['hardware_operation'] = None
         validated = validate(response)
         public = _records.from_wire(api.ControlStatus, validated)
         self.assertEqual(validated['dog']['future_capability'], {'value': 3})
         self.assertFalse(hasattr(public.dog, 'future_capability'))
-        self.assertIsNone(validated['arm']['operation'])
-        self.assertIsNone(public.arm.operation)
+        self.assertIsNone(validated['arm']['hardware_operation'])
+        self.assertIsNone(public.arm.hardware_operation)
 
         absent = control_status()
         self.assertIsNone(_records.from_wire(api.ControlStatus, validate(absent)).dog.raw_velocity_ready)
@@ -161,18 +160,16 @@ class ProtocolRecordTests(unittest.TestCase):
         self.assertEqual((public.dog.feedback.velocity_world.vx,
                           public.dog.feedback.velocity_body.yaw), (0.7, -0.11))
 
-    def test_unobserved_arm_records_apply_hardware_precedence(self):
+    def test_unobserved_arm_records_expose_full_joint_names(self):
         arm = control_status()['arm']
-        arm.update(observed=False, operation=arm_operation(), hardware_operation=None,
-                   capabilities={'joints': ['b'], 'asynchronous': True,
-                                 'stop_verified': False, 'gripper_feedback': True},
-                   hardware_capabilities={'joints': ['e'], 'asynchronous': True,
-                                          'stop_verified': False, 'gripper_feedback': True})
+        arm.update(observed=False, hardware_operation=None,
+                   capabilities={'joints': ['e'], 'asynchronous': True,
+                                 'stop_verified': False, 'gripper_feedback': True})
         for validate in (_records.arm_state, _records.arm_reconnect):
             with self.subTest(validator=validate.__name__):
-                result = validate(deepcopy(arm))
-                self.assertIsNone(result['operation'])
-                self.assertEqual(result['capabilities']['joints'], ['e'])
+                result = _records.from_wire(api.UnobservedArmState, validate(deepcopy(arm)))
+                self.assertIsNone(result.hardware_operation)
+                self.assertEqual(result.capabilities.joints, ['elbow'])
 
     def test_completed_hardware_evidence_ignores_additive_position_fields(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}

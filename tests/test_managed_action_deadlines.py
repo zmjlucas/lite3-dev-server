@@ -18,8 +18,8 @@ URL = 'http://127.0.0.1:8080'
 class ArmEndpoint(ManagedEndpoint):
     def __init__(self, clock, *, slow_start=False, lose_ack=False):
         super().__init__()
-        self.state['arm']['hardware_capabilities'] = dict(joints=['b'], asynchronous=True,
-                                                         stop_verified=False, gripper_feedback=True)
+        self.state['arm']['capabilities'] = dict(joints=['b'], asynchronous=True,
+                                                stop_verified=False, gripper_feedback=True)
         self.clock = clock
         self.slow_start = slow_start
         self.lose_ack = lose_ack

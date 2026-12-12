@@ -67,9 +67,9 @@ class CompletionFrequencyTests(unittest.TestCase):
             with sdk.DevClient('http://127.0.0.1:8080') as client:
                 client.acquire('rate-test')
                 status = client.arm_action(sdk.ArmTargets(hand=sdk.Deg(5)))
-                client.wait_arm_operation(status.arm.operation.operation_id, timeout=1, poll_interval=.002)
+                client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=1, poll_interval=.002)
                 status = client.arm_jog('hand', sdk.Deg(1), speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
-                client.wait_arm_operation(status.arm.operation.operation_id, timeout=1, poll_interval=.002)
+                client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=1, poll_interval=.002)
 
             async def run():
                 async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.002, startup_hook=None) as client:

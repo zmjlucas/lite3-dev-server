@@ -64,14 +64,16 @@ class ProtocolResponseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             camera_sources(catalog)
 
-    def test_control_wire_validation_does_not_normalize_arm_fields(self):
+    def test_control_wire_validation_preserves_elasticity_while_target_is_idle(self):
         from lite3.protocol.control_validation import control_status as validate_control_status
-        from tests.test_dev_client import arm_operation, control_status
+        from tests.test_dev_client import control_status
 
         reply = control_status()
-        reply['arm']['operation'] = arm_operation()
+        reply['arm']['elasticity_operation'] = dict(
+            operation_id='mode-1', kind='adaptive_elasticity', enabled=False, phase='stopping',
+            reason='stop', writes=0, hold_status='not_needed', stop_verified=False)
         reply['arm']['hardware_operation'] = None
 
         validated = validate_control_status(reply)
-        self.assertIsNotNone(validated['arm']['operation'])
+        self.assertEqual(validated['arm']['elasticity_operation']['phase'], 'stopping')
         self.assertIsNone(validated['arm']['hardware_operation'])

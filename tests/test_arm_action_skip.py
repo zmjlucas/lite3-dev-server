@@ -143,7 +143,7 @@ class ArmActionSkipTests(unittest.TestCase):
             with sdk.DevClient('http://127.0.0.1:8080') as client:
                 client.acquire()
                 status = client.arm_action(targets)
-                direct_result = client.wait_arm_operation(status.arm.operation.operation_id,
+                direct_result = client.wait_arm_operation(status.arm.hardware_operation.operation_id,
                                                           timeout=2, poll_interval=.001)
             self.assertTrue(sdk.flush_logging())
         self.assertEqual(result.phase, 'completed', result)

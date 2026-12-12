@@ -413,8 +413,7 @@ class ArmAngleTests(unittest.TestCase):
                         forged.update(operation_id=original['operation_id'], phase='completed',
                                       joint='h', delta_deg=1., speed_deg_s=10.)
                         if stage == 'submit':
-                            data['arm'].pop('hardware_operation')
-                            data['arm']['operation'] = forged
+                            data['arm']['hardware_operation'] = forged
                             return HttpResponse(data)
                         return HttpResponse(forged)
 
