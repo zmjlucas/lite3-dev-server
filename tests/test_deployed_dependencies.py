@@ -1,6 +1,8 @@
 """Check that a staged robot can import Rich without installed packages."""
 import contextlib
 import io
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -110,20 +112,40 @@ class DeployedDependenciesTests(TestCase):
                     modified.write(b'changed')
                 self.assertEqual(bundle.server_build_info(root).build_id, 'unknown')
 
-    def test_launcher_uploads_archive_before_server_entry_point(self):
+    def test_publication_requires_a_complete_verified_release(self):
+        from lite3 import bundle
         from lite3.tools import launcher
+        from lite3.tools.remote import install_service
 
-        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            previous = root / 'current'
+            previous.mkdir()
+            original = previous / 'original'
+            original.write_text('selected')
+            uploads = []
+            def capture(command):
+                if command[0] == 'scp':
+                    uploads.append(Path(shutil.copy(command[-2], root)))
+                return 0
 
-        def record(command):
-            commands.append(command)
-            return 0
-
-        args = launcher.parser().parse_args(['deploy', 'robot', '--backend', 'none', '--direct'])
-        with patch.object(launcher.subprocess, 'call', side_effect=record), \
-                contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(launcher.deploy(args, None), 0)
-        uploads = [argument for command in commands if command[0] == 'scp' for argument in command[1:-1]]
-        archive = next(index for index, value in enumerate(uploads) if value.endswith('_lite3_dependencies.zip'))
-        entry = next(index for index, value in enumerate(uploads) if value.endswith('server/__main__.py'))
-        self.assertLess(archive, entry)
+            args = launcher.parser().parse_args(['deploy', 'robot', '--backend', 'none', '--direct'])
+            with patch.object(launcher.subprocess, 'call', side_effect=capture), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(launcher.deploy(args, None), 0)
+            upload, = uploads
+            with ZipFile(upload) as archive:
+                build = json.loads(archive.read('_build.json'))['build_id']
+            data = upload.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            upload.write_bytes(data[:200])
+            with self.assertRaisesRegex(ValueError, 'damaged upload'):
+                install_service.stage_release(root, upload.name, digest, build)
+            self.assertEqual(original.read_text(), 'selected')
+            upload.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, 'expected build'):
+                install_service.stage_release(root, upload.name, digest, 'sha256:' + '0' * 64)
+            self.assertEqual(original.read_text(), 'selected')
+            staged = install_service.stage_release(root, upload.name, digest, build)
+            self.assertEqual(bundle.server_build_info(staged).build_id, build)
+            self.assertEqual(original.read_text(), 'selected')

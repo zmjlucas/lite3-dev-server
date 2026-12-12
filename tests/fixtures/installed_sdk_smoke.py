@@ -9,10 +9,13 @@ import queue
 import subprocess
 import sys
 import threading
+import time
+from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 import lite3.sdk as sdk
 from lite3.sdk import AsyncManagedClient, CameraClient, CameraFrameUnavailable, DevClient, Velocity, validate_dog_action
+from lite3.tools.remote.manage_service import ServiceManager
 
 
 def main():
@@ -72,6 +75,10 @@ def main():
             assert status.mode == 'disabled' and status.environment == 'dist'
             assert not status.dog.simulated and not status.arm.simulated
             assert not status.lease_active and not robot.preflight('acquire').ok
+            manager = ServiceManager(port=urlsplit(origin).port)
+            assert manager.http_identity()[1] == deployed['build_id']
+            expires = manager.reserve({'MainPID': str(process.pid)})
+            assert expires > time.monotonic() and robot.status().deployment_reserved
 
         async def check_observations():
             async with AsyncManagedClient(origin, startup_hook=None) as robot:
@@ -83,7 +90,7 @@ def main():
         result = subprocess.run([str(executable), '--url', origin], capture_output=True, text=True, timeout=5)
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)['result']['mode'] == 'disabled'
-        print('PASS: installed SDK provenance, HTTP status, camera health, assets and control CLI')
+        print('PASS: installed SDK provenance, activation reservation, HTTP status, camera health, assets and control CLI')
     finally:
         process.terminate()
         try:

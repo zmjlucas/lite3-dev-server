@@ -1,10 +1,14 @@
 """Install the native server's systemd boot service as the SSH deployment user."""
 import argparse
+import hashlib
+import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+from zipfile import BadZipFile, ZipFile
 
 
 SERVICE = "lite3-dev-server.service"
@@ -22,9 +26,39 @@ def unit_quote(value, command=False):
     return '"' + value + '"'
 
 
-def install_service(home, options):
+def stage_release(root, filename, checksum, expected_build):
+    """Verify the captured archive and manifest before publishing any path."""
+    if not re.fullmatch(r"[0-9a-f]{32}\.zip", filename):
+        raise ValueError("Invalid release filename")
+    upload = root / filename
+    data = upload.read_bytes()
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise ValueError("Incomplete or damaged upload")
+    releases = root / "releases"
+    releases.mkdir(exist_ok=True)
+    destination = releases / upload.stem
+    with tempfile.TemporaryDirectory(dir=str(root), prefix=".unpack-") as temporary:
+        directory = Path(temporary) / "payload"
+        with ZipFile(io.BytesIO(data)) as archive:
+            archive.extractall(directory)
+        # Standalone SSH helper. Load the bundle reader from the verified upload.
+        sys.path.insert(0, str(directory))
+        try:
+            from lite3.bundle import server_build_info
+            build = server_build_info(directory)
+        finally:
+            sys.path.remove(str(directory))
+        if build.build_id == "unknown" or build.build_id != expected_build:
+            raise ValueError("Release contents do not match the expected build")
+        directory.rename(destination)
+    upload.unlink()
+    return destination
+
+
+def install_service(home, options, directory):
     home = Path(home).absolute()
-    directory = home / "lite3-dev-server"
+    root = home / "lite3-dev-server"
+    directory = directory.absolute()
     server = directory / "lite3" / "server" / "__main__.py"
     if not server.is_file():
         raise RuntimeError("The deployed dev server is missing: " + str(server))
@@ -35,7 +69,7 @@ def install_service(home, options):
     capture_options.add_argument('--dog-state-interface')
     capture_options.add_argument('--control-mode', default='hardware')
     capture, _ = capture_options.parse_known_args(options)
-    passive_capture = capture.dog_state_interface and capture.control_mode == 'hardware'
+    passive_capture = capture.dog_state_interface and capture.control_mode in ('hardware', 'readonly')
     capabilities = (["AmbientCapabilities=CAP_NET_RAW", "CapabilityBoundingSet=CAP_NET_RAW",
                      "NoNewPrivileges=true"] if passive_capture else [])
     unit = "\n".join([
@@ -75,11 +109,21 @@ def install_service(home, options):
         print("Installing the dev server boot service requires sudo on the perception host.", flush=True)
         subprocess.run(["sudo", "-v"], check=True)
         privilege = ["sudo", "-n"]
-    with tempfile.TemporaryDirectory(prefix="lite3-dev-service-") as temporary:
-        source = Path(temporary) / SERVICE
-        source.write_text(unit, encoding="utf-8")
-        subprocess.run(privilege + ["install", "-o", "root", "-g", "root", "-m", "644",
-                                   str(source), "/etc/systemd/system/" + SERVICE], check=True)
+    # Pin the unit to an immutable release. Keep its options for manual rollback.
+    source = directory / SERVICE
+    source.write_text(unit, encoding="utf-8")
+    target = "/etc/systemd/system/" + SERVICE
+    pending = target + "." + directory.name
+    subprocess.run(privilege + ["install", "-o", "root", "-g", "root", "-m", "644",
+                                str(source), pending], check=True)
+    current = root / "current"
+    if current.is_symlink():
+        print("Previous release retained at {}".format(current.resolve()), flush=True)
+    with tempfile.TemporaryDirectory(dir=str(root)) as temporary:
+        link = Path(temporary) / "current"
+        link.symlink_to(directory.relative_to(root), target_is_directory=True)
+        subprocess.run(privilege + ["mv", "-fT", pending, target], check=True)
+        link.replace(current)
     subprocess.run(privilege + ["systemctl", "daemon-reload"], check=True)
     subprocess.run(privilege + ["systemctl", "enable", SERVICE], check=True)
     if legacy_units.strip():
@@ -96,8 +140,10 @@ def install_service(home, options):
 
 def main():
     try:
-        install_service(Path.home(), sys.argv[1:])
-    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+        home = Path.home()
+        directory = stage_release(home / "lite3-dev-server", *sys.argv[1:4])
+        install_service(home, sys.argv[4:], directory)
+    except (ImportError, BadZipFile, OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print("Dev server boot service installation failed: {}. A running systemd host and root/sudo "
               "access are required.".format(error), file=sys.stderr)
         return 1

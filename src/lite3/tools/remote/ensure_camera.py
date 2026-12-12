@@ -56,13 +56,15 @@ def report(message):
 def ensure_server(server_path, port, options):
     options = list(options)
     identity_parser = argparse.ArgumentParser(add_help=False)
+    identity_parser.add_argument("--dog-state-interface")
     identity_parser.add_argument("--env", choices=("dev", "dist"), default="dist")
     identity_parser.add_argument("--control-mode", choices=("disabled", "readonly", "hardware"), default="hardware")
     identity, _ = identity_parser.parse_known_args(options)
     expected = dict(environment=identity.env, control_mode=identity.control_mode,
                     arm_diagnostics=identity.control_mode == "hardware")
     server_path = Path(server_path)
-    entry = server_path / "lite3" / "server" / "__main__.py"
+    release = (server_path / "current").resolve()
+    entry = release / "lite3" / "server" / "__main__.py"
     # A sibling launcher may hold the lock while its new listener initializes.
     if camera_available(port, starting=entry.is_file(), **expected):
         report("Reusing dev server on port {} (existing camera and control settings; launch options do not change the running server).".format(port))
@@ -79,6 +81,14 @@ def ensure_server(server_path, port, options):
         if camera_available(port, **expected):
             report("Reusing dev server on port {} (existing camera and control settings; launch options do not change the running server).".format(port))
             return
+        if identity.dog_state_interface and identity.control_mode != "disabled":
+            # Protocol zero checks socket permission without receiving packets.
+            try:
+                with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0):
+                    pass
+            except (OSError, AttributeError) as error:
+                raise RuntimeError("Passive feedback requires Linux CAP_NET_RAW. "
+                                   "Use the installed server or omit --dog-state-interface.") from error
         # Check all interfaces, not just loopback, before detaching a new LAN listener.
         with socket.socket() as listener:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -88,7 +98,7 @@ def ensure_server(server_path, port, options):
                 raise RuntimeError("Cannot use the remote dev server port: " + str(error))
         with log_path.open("ab", buffering=0) as log:
             process = subprocess.Popen([sys.executable, "-u", "-m", "lite3.server"] + options,
-                                       cwd=str(server_path),
+                                       cwd=str(release),
                                        stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                        start_new_session=True, close_fds=True)
         try:

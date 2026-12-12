@@ -231,7 +231,8 @@ class DeployOutputTests(unittest.TestCase):
         source = SCRIPT.parents[2]
         result = self.run_deploy('--verbose', env=dict(self.env, FAKE_REAL_SOURCE=str(source)))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreaterEqual(result.stderr.count('[command] scp '), 20)
+        self.assertEqual(result.stderr.count('[command] scp '), 1)
+        self.assertRegex(result.stderr, r'\[command\] scp .*\.zip ')
         self.assertIn('rev-parse --show-toplevel', result.stderr)
         self.assertIn('rev-parse --verify HEAD', result.stderr)
         self.assertIn('status --porcelain --untracked-files=normal', result.stderr)

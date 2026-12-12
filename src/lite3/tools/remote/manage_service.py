@@ -3,7 +3,9 @@ import argparse
 from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException
 import json
+import math
 import os
+from pathlib import Path
 import re
 import signal
 import subprocess
@@ -153,6 +155,33 @@ class ServiceManager:
         print(self.command(["journalctl", "--no-pager", "-b", "-n", str(self.lines),
                             "-o", "short-iso", "-u", SERVICE, "-u", LEGACY_SERVICE]).rstrip(), flush=True)
 
+    def reserve(self, previous):
+        # The manager and the process run on the same host and monotonic clock.
+        timeout = self.remaining(2)
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        try:
+            with probe_timeout(timeout):
+                connection.request("POST", "/api/deployment/reserve", b"{}",
+                                   {"Content-Type": "application/json"})
+                response = connection.getresponse()
+                if response.getheader("X-Lite3-Dev-Protocol") != "11":
+                    raise RuntimeError("Stop the older server explicitly before upgrading.")
+                record = json.loads(response.read(4096))
+                if not isinstance(record, dict):
+                    raise RuntimeError("Invalid deployment approval")
+                if response.status != 200:
+                    raise RuntimeError("Restart refused: " + str(record.get("error", "control is busy")))
+                if str(record.get("pid")) != previous["MainPID"]:
+                    raise RuntimeError("The listener does not match the systemd process")
+                expires = record.get("expires_at")
+                if type(expires) not in (float, int) or not math.isfinite(expires):
+                    raise RuntimeError("Invalid deployment reservation deadline")
+                return expires
+        except (OSError, HTTPException, ValueError) as error:
+            raise RuntimeError("Cannot reserve idle control for restart: {}".format(error)) from error
+        finally:
+            connection.close()
+
     def restart(self):
         previous = self.unit(SERVICE)
         if previous["LoadState"] != "loaded":
@@ -162,15 +191,28 @@ class ServiceManager:
         if legacy["ActiveState"] not in ("inactive", "failed"):
             raise RuntimeError("Restart refused: {} is {} (PID {}). Inspect and explicitly stop it first.".format(
                 LEGACY_SERVICE, legacy["ActiveState"], legacy["MainPID"]))
-        conflicts = port_conflicts(previous, self.sockets())
+        sockets = self.sockets()
+        conflicts = port_conflicts(previous, sockets)
         if conflicts:
             raise RuntimeError("Restart refused: listener conflict on port {}:\n{}\n"
                                "Inspect and explicitly stop the conflicting process first.".format(
                                    self.port, "\n".join(conflicts)))
         self.deadline = time.monotonic() + self.timeout
-        # Wait for this specific restart job; a merely queued job can leave a
-        # previous healthy process serving HTTP during the readiness probes.
-        self.command(["systemctl", "restart", SERVICE], timeout=self.timeout)
+        if previous["ActiveState"] == "active" and previous["MainPID"] != "0":
+            expires = self.reserve(previous)
+            current = self.unit(SERVICE)
+            if current["ActiveState"] != "active" or process_identity(previous) != process_identity(current):
+                raise RuntimeError("Server changed while reserving control. Inspect it before restarting.")
+            if time.monotonic() >= expires:
+                raise RuntimeError("Deployment reservation expired before restart")
+            action = "restart"
+        elif (previous["ActiveState"] in ("inactive", "failed") and
+              previous["MainPID"] == "0" and not sockets.strip()):
+            # A start cannot interrupt a process that appeared after the check.
+            action = "start"
+        else:
+            raise RuntimeError("Cannot establish a stable service state for release activation")
+        self.command(["systemctl", action, SERVICE], timeout=self.timeout)
         last = "waiting for a fresh systemd process"
         while time.monotonic() < self.deadline:
             state = self.unit(SERVICE)
@@ -228,8 +270,16 @@ def main(argv=None):
         elif args.action == "logs":
             manager.logs()
         else:
+            selection = Path.home() / "lite3-dev-server" / "current"
+            manifest = json.loads((selection / "_build.json").read_text(encoding="utf-8"))
+            build = manifest.get("build_id") if isinstance(manifest, dict) else None
+            if not isinstance(build, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", build):
+                raise RuntimeError("Missing or invalid installed build")
+            if manager.expect_build and manager.expect_build != build:
+                raise RuntimeError("Installed build changed. Inspect the selected release before restarting.")
+            manager.expect_build = build
             manager.restart()
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print("Service {} failed: {}".format(args.action, error), file=sys.stderr, flush=True)
         if args.action == "restart":
             manager.deadline = None

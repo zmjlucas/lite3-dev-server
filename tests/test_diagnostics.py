@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 from unittest.mock import patch
@@ -48,6 +49,22 @@ class DiagnosticOutputTests(unittest.TestCase):
             self.assertEqual(camera_doctor.fetch_diagnostics(8080)['state'], 'observed')
         with patch.object(manage_service, 'HTTPConnection', return_value=Connection()):
             self.assertIn('HTTP ready', manage_service.ServiceManager().http_identity()[0])
+
+    def test_detached_passive_capture_refuses_missing_permission_before_spawn(self):
+        from lite3.tools.remote import ensure_camera
+
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(ensure_camera, 'camera_available', return_value=False), \
+                patch.object(ensure_camera.socket, 'AF_PACKET', 17, create=True), \
+                patch.object(ensure_camera.socket, 'socket', side_effect=PermissionError()), \
+                patch.object(ensure_camera.subprocess, 'Popen') as spawn:
+            entry = Path(root) / 'current' / 'lite3' / 'server' / '__main__.py'
+            entry.parent.mkdir(parents=True)
+            entry.touch()
+            with self.assertRaisesRegex(RuntimeError, 'CAP_NET_RAW'):
+                ensure_camera.ensure_server(root, 8080, ['--control-mode', 'readonly',
+                                                         '--dog-state-interface', 'eth0'])
+            spawn.assert_not_called()
 
     def run_script(self, source):
         result = subprocess.run([sys.executable, '-B', '-c', textwrap.dedent(source)],

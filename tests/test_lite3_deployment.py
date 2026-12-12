@@ -1,6 +1,7 @@
 """Verify the full package keeps its files during deployment staging."""
 import contextlib
 import io
+from zipfile import ZipFile
 from pathlib import Path
 import shutil
 import subprocess
@@ -43,7 +44,8 @@ class PackageDeploymentTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve() / 'robot home % path'
-            entry = root / 'lite3-dev-server' / 'lite3' / 'server' / '__main__.py'
+            release = root / 'lite3-dev-server' / 'releases' / 'installed'
+            entry = release / 'lite3' / 'server' / '__main__.py'
             entry.parent.mkdir(parents=True)
             entry.write_text('', encoding='utf-8')
             units = []
@@ -57,7 +59,7 @@ class PackageDeploymentTests(unittest.TestCase):
                     patch.object(install_service.subprocess, 'run', side_effect=run), \
                     contextlib.redirect_stdout(io.StringIO()):
                 try:
-                    install_service.install_service(root, [])
+                    install_service.install_service(root, [], release)
                 except RuntimeError as error:
                     self.fail('The installed package must be accepted: {}'.format(error))
             self.assertEqual(len(units), 1)
@@ -68,7 +70,7 @@ class PackageDeploymentTests(unittest.TestCase):
                 result = subprocess.run([analyzer, 'verify', str(unit)],
                                         capture_output=True, text=True, timeout=2)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn('WorkingDirectory={}\n'.format(str(root / 'lite3-dev-server').replace('%', '%%')),
+            self.assertIn('WorkingDirectory={}\n'.format(str(release).replace('%', '%%')),
                           units[0])
             self.assertIn('"-m" "lite3.server"', units[0])
 
@@ -88,14 +90,12 @@ class PackageDeploymentTests(unittest.TestCase):
             bundle = ((first, 'lite3-dev-server/lite3/one/'),
                       (third, 'lite3-dev-server/lite3/one/'),
                       (second, 'lite3-dev-server/lite3/two/'))
-            copied = []
+            copied = {}
 
             def capture(command):
                 if command[0] == 'scp':
-                    files = [Path(value) for value in command[1:-1] if Path(value).is_file()]
-                    copied.append((command[-1], [(path.name, path.read_bytes() if path.suffix == '.zip'
-                                                  else path.read_text(encoding='utf-8'))
-                                                  for path in files]))
+                    with ZipFile(command[-2]) as upload:
+                        copied.update((name, upload.read(name)) for name in upload.namelist())
                 return 0
 
             def manifest(_directory, path, _files):
@@ -108,5 +108,35 @@ class PackageDeploymentTests(unittest.TestCase):
                     patch.object(launcher.subprocess, 'call', side_effect=capture), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(launcher.deploy(args, None), 0)
-        self.assertIn(('robot:lite3-dev-server/lite3/one/', [('__init__.py', 'first'), ('camera.py', 'third')]), copied)
-        self.assertIn(('robot:lite3-dev-server/lite3/two/', [('__init__.py', 'second')]), copied)
+        self.assertEqual(copied['lite3/one/__init__.py'], b'first')
+        self.assertEqual(copied['lite3/one/camera.py'], b'third')
+        self.assertEqual(copied['lite3/two/__init__.py'], b'second')
+
+    def test_only_explicit_live_passive_capture_gets_the_service_grant(self):
+        from lite3.tools.remote import install_service
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            releases = root / 'lite3-dev-server' / 'releases'
+            def run(command, **_kwargs):
+                return SimpleNamespace(stdout='')
+
+            for index, (mode, passive, granted) in enumerate((
+                    ('readonly', True, True), ('hardware', True, True), ('disabled', True, False),
+                    ('readonly', False, False), ('hardware', False, False))):
+                release = releases / str(index)
+                entry = release / 'lite3' / 'server' / '__main__.py'
+                entry.parent.mkdir(parents=True)
+                entry.touch()
+                options = ['--control-mode', mode] + (['--dog-state-interface', 'eth0'] if passive else [])
+                with self.subTest(mode=mode, passive=passive), \
+                        patch.object(install_service.os, 'getuid', return_value=0, create=True), \
+                        patch.object(install_service.subprocess, 'run', side_effect=run), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    install_service.install_service(root, options, release)
+                    unit = (release / install_service.SERVICE).read_text()
+                    self.assertEqual("AmbientCapabilities=CAP_NET_RAW" in unit, granted)
+                    self.assertEqual("CapabilityBoundingSet=CAP_NET_RAW" in unit, granted)
+                    self.assertEqual((releases.parent / "current").resolve(), release)
+                    if index:
+                        self.assertTrue((releases / str(index - 1) / install_service.SERVICE).is_file())

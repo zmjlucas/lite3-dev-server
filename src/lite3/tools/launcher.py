@@ -4,12 +4,13 @@ import argparse
 import base64
 from http.client import HTTPConnection, HTTPException
 import ipaddress
-from itertools import groupby
+import hashlib
 import json
 import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import signal
 import socket
@@ -22,6 +23,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, build_opener
 import webbrowser
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
 from lite3._logging import configure_application_logging
@@ -36,7 +38,6 @@ from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
 BUNDLE_ROOT = Path(__file__).resolve().parents[2]
 SERVER = BUNDLE_ROOT / "lite3" / "server" / "__main__.py"
 REMOTE_SCRIPTS = Path(__file__).resolve().parent / "remote"
-# Upload new dependencies before changing existing files, then replace the entry point last.
 SERVER_BUNDLE = tuple((bundle_path(BUNDLE_ROOT, name),
                        (Path("lite3-dev-server") / Path(name).parent).as_posix() + "/")
                       for name in BUNDLE_FILES)
@@ -356,43 +357,33 @@ def read_windows_deploy_source(path):
 
 
 def deploy(args, jump):
-    # Capture all allowlisted files before SSH can wait for login or another process can change the checkout.
+    # Snapshot the package before the first command can wait for an SSH login.
     installer = remote_source("install_service.py")
     with tempfile.TemporaryDirectory(prefix="lite3-dev-deploy-") as directory:
-        sources = []
-        captured = []
-        for path, destination in SERVER_BUNDLE:
-            content = read_deploy_source(path)
-            name = (Path(destination).relative_to('lite3-dev-server') / path.name).as_posix()
-            captured.append((name, content))
-            staged = Path(directory) / name
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            staged.write_bytes(content)
-            if os.name != "nt":
-                staged.chmod(0o600)
-            sources.append((staged, destination))
-        manifest = Path(directory) / '_build.json'
-        dependencies = Path(directory) / ARCHIVE_NAME
+        captured = [((Path(folder).relative_to('lite3-dev-server') / path.name).as_posix(),
+                     read_deploy_source(path)) for path, folder in SERVER_BUNDLE]
+        root = Path(directory)
+        dependencies = root / ARCHIVE_NAME
         write_dependency_archive(dependencies, read_deploy_source)
         captured.append((ARCHIVE_NAME, dependencies.read_bytes()))
+        manifest = root / '_build.json'
         build = write_deployment_manifest(BUNDLE_ROOT, manifest, captured)
-        sources.insert(0, (dependencies, 'lite3-dev-server/'))
-        # Install provenance immediately before replacing the entry point.
-        sources.insert(len(sources) - 1, (manifest, 'lite3-dev-server/'))
-        folders = sorted({Path(destination).relative_to('lite3-dev-server').as_posix()
-                          for _, destination in sources
-                          if Path(destination).relative_to('lite3-dev-server').as_posix() != '.'})
-        commands = [ssh_command(args.target, remote_shell("prepare_deploy.sh", *folders), jump)]
+        upload = root / (secrets.token_hex(16) + '.zip')
+        with ZipFile(upload, 'w', compression=ZIP_DEFLATED) as archive:
+            for name, data in captured:
+                archive.writestr(name, data, compress_type=ZIP_STORED if name == ARCHIVE_NAME else ZIP_DEFLATED)
+            archive.write(manifest, manifest.name)
+        digest = hashlib.sha256(upload.read_bytes()).hexdigest()
         # Win32 scp interprets a bare single-letter alias plus ':' as a drive letter.
         scp_target = "[{}]".format(args.target) if len(args.target) == 1 else args.target
-        for destination, files in groupby(sources, key=lambda item: item[1]):
-            commands.append(["scp"] + ssh_options(jump) + [str(path) for path, _ in files]
-                            + [scp_target + ":" + destination])
         options = (["--source", args.backend, "--port", str(args.remote_port)] + camera_options(args)
                    + environment_options(args) + control_options(args))
-        # A remote terminal lets sudo prompt normally; no password crosses our Python process.
-        commands.append(["ssh"] + ssh_options(jump) + ["-tt", args.target,
-                        remote_shell("install_service.sh", installer, *options)])
+        commands = [
+            ssh_command(args.target, remote_shell("prepare_deploy.sh"), jump),
+            ["scp"] + ssh_options(jump) + [str(upload), scp_target + ":lite3-dev-server/"],
+            ["ssh"] + ssh_options(jump) + ["-tt", args.target, remote_shell(
+                "install_service.sh", installer, upload.name, digest, build.build_id, *options)],
+        ]
         for command in commands:
             code = subprocess.call(command)
             if code:
