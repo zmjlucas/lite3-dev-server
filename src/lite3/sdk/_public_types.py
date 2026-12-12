@@ -9,7 +9,7 @@ else:
     from typing_extensions import Annotated
 
 from . import api, _camera, _client
-from .managed import _managed
+from .managed import _managed_types as _managed
 from .managed._policy import SequenceStatus
 from ._records import dog_action_parameters, joint_to_wire, targets_to_wire, to_wire
 from .angles import Angle
@@ -117,7 +117,6 @@ class ActionResult:
     reason: Optional[str] = None
     status: Optional[api.ControlStatus] = None
     operation: Optional[api.ArmOperation] = None
-    cleanup_error: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -127,12 +126,19 @@ class SequenceResult:
     status: SequenceStatus
     trace: Tuple[Optional[ActionResult], ...] = ()
     reason: Optional[str] = None
-    cleanup_error: Optional[str] = None
 
     @property
     def results(self) -> Tuple[ActionResult, ...]:
         """Return the actions that have a recorded result."""
         return tuple(result for result in self.trace if result is not None)
+
+
+class CleanupError(DevClientError):
+    """A managed lease release or stop recovery failed. The result retains the available evidence."""
+
+    def __init__(self, message: str, result: Union[ActionResult, SequenceResult]) -> None:
+        super().__init__(message, code='cleanup_error')
+        self.result = result
 
 
 def _wire_action(action: ManagedAction) -> _managed.ManagedAction:

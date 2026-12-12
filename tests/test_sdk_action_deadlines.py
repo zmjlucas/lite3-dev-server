@@ -1,11 +1,18 @@
 """Public action timeouts and terminal feedback at the SDK boundary."""
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 import lite3.sdk as sdk
 from lite3.protocol.requests import request_body
 from lite3.sdk._public_types import _wire_action
+from lite3.server.arm.motion import ArmMotionGateway
+from tests.test_continuous_managed import ControlEndpoint
+from tests.test_control import DatagramSink, hardware_service
 from tests.test_dev_client import Endpoint, HttpResponse, control_status
+from tests.test_dog_state import state_packet
+from tests.test_r5_full_control import FakeTransport
 
 
 class ActionDeadlineTests(unittest.TestCase):
@@ -43,10 +50,79 @@ class ActionDeadlineTests(unittest.TestCase):
             client.dog_action('forward', timeout=.4, preparation_timeout=2)
             self.assertEqual(endpoint.calls[-1][1]['timeout'], .4)
             self.assertEqual(endpoint.calls[-1][1]['preparation_timeout'], 2)
-            client.arm_jog('base', sdk.Deg(1), timeout=.75)
+            client.arm_jog('base', sdk.Deg(1), timeout=.75, preparation_timeout=3)
             self.assertEqual(endpoint.calls[-1][1]['timeout'], .75)
-            client.arm_action(sdk.ArmTargets(base=sdk.Deg(1)), timeout=1.5)
+            self.assertEqual(endpoint.calls[-1][1]['preparation_timeout'], 3)
+            client.arm_action(sdk.ArmTargets(base=sdk.Deg(1)), timeout=1.5, preparation_timeout=.5)
             self.assertEqual(endpoint.calls[-1][1]['timeout'], 1.5)
+            self.assertEqual(endpoint.calls[-1][1]['preparation_timeout'], .5)
+            client.toggle_adaptive_elasticity(True, preparation_timeout=.25)
+            self.assertEqual(endpoint.calls[-1][1]['preparation_timeout'], .25)
+
+    def test_direct_wait_returns_a_preparation_timeout_and_keeps_the_lease(self):
+        transport = FakeTransport()
+        transport.read_release = threading.Event()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        control = hardware_service(time.monotonic, gateway)
+        self.addCleanup(control.close)
+        self.addCleanup(transport.read_release.set)
+        with patch('lite3.sdk._client.build_opener', return_value=ControlEndpoint(control)), \
+                patch('lite3.server.control.service.socket.socket', return_value=DatagramSink()):
+            with sdk.DevClient('http://127.0.0.1:8080') as client:
+                lease = client.acquire().lease
+                state = client.arm_jog('base', sdk.Deg(5), preparation_timeout=.01)
+                identifier = state.arm.hardware_operation.operation_id
+                result = client.wait_arm_operation(identifier, timeout=.25, poll_interval=.002)
+                self.assertEqual((result.phase, result.reason), ('timed_out', 'preparation_timeout'))
+                self.assertFalse(result.action_started)
+                self.assertEqual(client.lease, lease)
+                self.assertTrue(client.heartbeat().lease_active)
+                self.assertEqual(transport.targets, [])
+
+    @patch('lite3.server.control.service.socket.socket', return_value=DatagramSink())
+    def test_managed_arm_preparation_timeout_keeps_the_standing_hold(self, _socket):
+        offset = 0.
+
+        def clock():
+            return time.monotonic() + offset
+
+        transport = FakeTransport()
+        transport.read_release = threading.Event()
+        gateway = ArmMotionGateway('/dev/testR5', clock=clock, transport=transport)
+        control = hardware_service(clock, gateway)
+        self.addCleanup(control.close)
+        self.addCleanup(transport.read_release.set)
+
+        class EndpointWithFeedback(ControlEndpoint):
+            def open(self, request, timeout):
+                nonlocal offset
+                if request.full_url.endswith('/arm/action'):
+                    # The server starts its preparation timer after the request arrives.
+                    time.sleep(.005)
+                if control.status()['dog']['phase'] in ('preparing', 'stopping'):
+                    offset += .21
+                control._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 50000))
+                control._tick()
+                return super().open(request, timeout)
+
+        endpoint = EndpointWithFeedback(control)
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
+            with sdk.ManagedClient('http://127.0.0.1:8080', startup_hook=None, preparation_timeout=.05,
+                                   cleanup_timeout=.5, poll_interval=.002) as client:
+                self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
+                result = client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(45)), timeout=2))
+                self.assertEqual((result.phase, result.operation.phase), ('timed_out', 'timed_out'))
+                self.assertEqual(result.action_id, result.operation.operation_id)
+                self.assertTrue(0 < endpoint.bodies('arm/action')[0]['preparation_timeout'] < .05)
+                self.assertEqual(endpoint.bodies('control/release'), [])
+                self.assertTrue(control.status()['lease_active'])
+                self.assertEqual(control.status()['dog']['phase'], 'ready')
+                self.assertEqual(transport.targets, [])
+                transport.read_release.set()
+                self.assertEqual(client.run(sdk.ArmJog('base', sdk.Deg(0))).phase, 'completed')
+                self.assertEqual(len(endpoint.bodies('control/acquire')), 1)
+                self.assertTrue(0 < endpoint.bodies('arm/jog')[0]['preparation_timeout'] < .05)
+        self.assertEqual(len(endpoint.bodies('control/release')), 1)
 
     def test_dog_timeout_preserves_stage_reason_and_forgets_revoked_lease(self):
         endpoint = Endpoint()

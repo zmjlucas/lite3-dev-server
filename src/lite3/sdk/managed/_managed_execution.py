@@ -6,8 +6,9 @@ import threading
 import time
 from typing import TYPE_CHECKING, Callable, List, Mapping, Optional, Tuple, TypeVar
 
-from .. import _records
+from .. import _public_types as public, _records
 from .._client import DevClientError
+from .._conversion import _action_result, _sequence_result
 from .._defaults import get_default_completion_frequency
 from .._logging import flush_diagnostics
 from ._managed_lease import _Lease, bounded_request
@@ -25,6 +26,19 @@ if TYPE_CHECKING:
     from ._managed_holding import _Holding
 
 _Response = TypeVar('_Response')
+_Result = TypeVar('_Result', public.ActionResult, public.SequenceResult)
+
+
+def finish(result: _Result, cleanup_error: Optional[str], primary: Optional[BaseException] = None) -> _Result:
+    """Report a cleanup failure once, with the result for the caller's API."""
+    if cleanup_error is not None:
+        failure = public.CleanupError(cleanup_error, result)
+        if primary is not None:
+            raise primary from failure
+        raise failure
+    if primary is not None:
+        raise primary
+    return result
 
 
 class _Execution:
@@ -42,6 +56,8 @@ class _Execution:
         self.deadline: float = self.monotonic() + owner._preparation_timeout
         self.stage: str = 'preparation'
         self.cancelled: threading.Event = threading.Event()
+        self.primary_error: Optional[BaseException] = None
+        self._preparation_status: Optional[ControlStatus] = None
         self.token: Optional[str] = None
         self.lease: Optional['_Lease'] = None
         self.holding: Optional['_Holding'] = owner._holding
@@ -49,26 +65,29 @@ class _Execution:
         self._steps = _StepRunner(self)
         self._sequences = _SequenceRunner(self, self._steps)
 
-    def run(self) -> SequenceResult:
+    def run_action(self) -> public.ActionResult:
+        outcome = self._run()
+        if outcome.results:
+            action = outcome.results[-1]
+            if outcome.cleanup_error is None and outcome.phase != action.phase:
+                action = replace(action, phase=outcome.phase, reason=outcome.reason)
+        else:
+            action = ActionResult(outcome.phase, reason=outcome.reason, status=self._preparation_status)
+        return finish(_action_result(action), outcome.cleanup_error, self.primary_error)
+
+    def run_sequence(self) -> public.SequenceResult:
+        outcome = self._run()
+        return finish(_sequence_result(outcome, len(self.actions)), outcome.cleanup_error, self.primary_error)
+
+    def _run(self) -> SequenceResult:
         try:
             result = self._execute()
-            if len(self.actions) == 1 and isinstance(self.actions[0], Stall):
-                stall_result = result.results[-1] if result.results else ActionResult(result.phase, reason=result.reason)
-                result = replace(result, _single_result=stall_result)
-            if self.holding is not None and result.phase not in ('completed', 'commanded_unverified',
-                                                                  'failed'):
+            if self.holding is not None and not result.permits_holding:
                 with self._owner._condition:
                     if self._owner._holding is self.holding:
-                        try:
-                            cleanup = self._owner._release_holding()
-                            if cleanup.cleanup_error:
-                                raise DevClientError(cleanup.cleanup_error)
-                        except DevClientError as error:
-                            if error.status != 409:
-                                single = result._single_result
-                                if single is not None:
-                                    single = replace(single, cleanup_error=str(error))
-                                result = replace(result, cleanup_error=str(error), _single_result=single)
+                        cleanup = self._owner._release_holding()
+                        if cleanup.cleanup_error:
+                            result = replace(result, cleanup_error=cleanup.cleanup_error)
             return result
         finally:
             self.abandon()
@@ -94,6 +113,15 @@ class _Execution:
     def stop_renewal(self) -> None:
         if self.lease is not None:
             self.lease.request_stop()
+
+    def lease_revoked(self) -> None:
+        """Discard a revoked lease before any further status reads or acquisition."""
+        self.stop_renewal()
+        self.token = None
+        if self.holding is not None:
+            with self._owner._condition:
+                self._owner._holding = None
+            self.holding = None
 
     def wait_for_renewal(self) -> Optional[DevClientError]:
         if self.lease is None:
@@ -141,8 +169,10 @@ class _Execution:
             return self.remaining_time()
         self.check()
         error = self.lease.error if self.lease is not None else None
-        if error is not None and not reconcile:
-            raise _HeartbeatFailure(error)
+        if error is not None:
+            if not reconcile or error.status != 409:
+                raise _HeartbeatFailure(error)
+            self.start_cleanup()
         return self.remaining_time()
 
     def pause(self, interval: float) -> None:
@@ -153,11 +183,10 @@ class _Execution:
     def request(self, path: str, validate: Callable[[object], _Response],
                  body: Optional[Mapping[str, object]] = None, *, reconcile: bool = False) -> _Response:
         self.check()
-        remaining = self.deadline - self.monotonic()
+        remaining = self.retry_budget(reconcile=True) if reconcile else self.remaining_time()
+        budget: Callable[[], float] = (lambda: self.retry_budget(reconcile=True)) if reconcile else self.retry_budget
         return bounded_request(self._owner._client, path, validate, body,
-                               timeout=min(self._owner._request_timeout, max(.001, remaining)),
-                               retry_budget=(lambda: self.retry_budget(reconcile=True))
-                               if reconcile else self.retry_budget)
+                               timeout=min(self._owner._request_timeout, remaining), retry_budget=budget)
 
     def poll_cleanup(self, path: str, validate: Callable[[object], _Response],
                      body: Optional[Mapping[str, object]] = None) -> _Response:
@@ -214,23 +243,22 @@ class _Execution:
             self._owner._check_compatibility(timeout=self.remaining_time())
             self.check()
             state = self.request('status', _records.control_status)
+            self._preparation_status = state
             self.check()
             _capabilities(steps, state)
             if len(self.actions) > 1 or isinstance(steps[0], StandStill) or self.retain_lease:
                 return self._sequences._execute_shared(steps, self, state)
-            for action in steps:
-                self.check()
-                result, observed, terminal_observed = self._steps._run_step(action, self)
-                if observed is not None:
-                    results.append(observed)
-                if (not terminal_observed or self.cancelled.is_set() or result.cleanup_error is not None or
-                        not self.policy.allows(result.phase)):
-                    return SequenceResult(result.phase, tuple(results), result.reason, result.cleanup_error,
-                                          _single_result=result,
-                                          _stopped_by_policy=(terminal_observed and not self.cancelled.is_set() and
-                                                              result.cleanup_error is None and
-                                                              not self.policy.allows(result.phase) and
-                                                              result.phase not in ('unknown', 'timed_out')))
+            self.check()
+            result, observed, terminal_observed = self._steps._run_step(steps[0], self)
+            if observed is not None:
+                results.append(observed)
+            elif result.status is not None:
+                self._preparation_status = result.status
+            if not terminal_observed or self.cancelled.is_set() or result.cleanup_error is not None:
+                return SequenceResult(result.phase, tuple(results), result.reason, result.cleanup_error)
+            if not self.policy.allows(result.phase):
+                return SequenceResult(result.phase, tuple(results), result.reason,
+                                      _stopped_by_policy=result.phase not in ('unknown', 'timed_out'))
             return SequenceResult('completed', tuple(results))
         except _Abort as error:
             if error.phase == 'timed_out' and not results:

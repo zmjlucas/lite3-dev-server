@@ -140,9 +140,10 @@ class AdaptiveElasticityTests(unittest.TestCase):
                             patch('lite3.sdk._client.build_opener', return_value=self):
                         with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                             actions = [sdk.SetAdaptiveElasticity(True)] * count
-                            result = robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                            with self.assertRaisesRegex(sdk.CleanupError, 'release') as caught:
+                                robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                            result = caught.exception.result
                     self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
-                    self.assertIn('release', result.cleanup_error)
                     self.assertEqual(result.trace[0].phase, 'commanded_unverified')
                     if count == 2:
                         self.assertIsNone(result.trace[1])
@@ -167,14 +168,18 @@ class AdaptiveElasticityTests(unittest.TestCase):
                     with patch.object(self, 'open', side_effect=interrupt_release), \
                             patch('lite3.sdk._client.build_opener', return_value=self):
                         with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
-                            result = robot.run_sequence([sdk.SetAdaptiveElasticity(True)] * count,
-                                                        policy=sdk.Allow(sdk.COMPLETED))
+                            actions = [sdk.SetAdaptiveElasticity(True)] * count
+                            if event == 'cancel':
+                                result = robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                            else:
+                                reason = 'release response lost' if event.endswith('lost') else 'cleanup timeout'
+                                with self.assertRaisesRegex(sdk.CleanupError, reason) as caught:
+                                    robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                                result = caught.exception.result
                     expected = (sdk.SequenceStatus.INTERRUPTED if event.startswith('cancel') else
                                 sdk.SequenceStatus.TIMED_OUT)
                     self.assertEqual(result.status, expected, result)
                     self.assertEqual(result.trace[0].phase, 'commanded_unverified')
-                    if event.endswith('lost'):
-                        self.assertIn('release response lost', result.cleanup_error)
                     if count == 2:
                         self.assertIsNone(result.trace[1])
 

@@ -6,6 +6,7 @@ from ._policy import (Allow as Allow, Disallow as Disallow, SequenceOutcome as S
 from .._public_types import ActionResult as ActionResult
 from .._public_types import ArmAction as ArmAction
 from .._public_types import ArmJog as ArmJog
+from .._public_types import CleanupError as CleanupError
 from .._public_types import DogAction as DogAction
 from .._public_types import DogPosture as DogPosture
 from .._public_types import SetAdaptiveElasticity as SetAdaptiveElasticity

@@ -112,10 +112,9 @@ class StallTests(unittest.TestCase):
             return response
 
         self.endpoint.open = lose_release_reply
-        result = client.run(sdk.Stall(.2, timeout=.02))
-        self.assertEqual(result.phase, 'timed_out')
-        self.assertIsNotNone(result.cleanup_error)
-        self.assertIn('release reply was lost', result.cleanup_error)
+        with self.assertRaisesRegex(sdk.CleanupError, 'release reply was lost') as caught:
+            client.run(sdk.Stall(.2, timeout=.02))
+        self.assertEqual(caught.exception.result.phase, 'timed_out')
 
 
 class AsyncStallTests(unittest.IsolatedAsyncioTestCase):

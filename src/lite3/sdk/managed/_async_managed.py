@@ -6,10 +6,12 @@ import sys
 import threading
 import time
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar, Union
 
-from ._managed import (ActionResult, LeasePolicy, ManagedAction, ManagedClient, SequencePolicy,
-                       SequenceResult, SetHolding, _EnableHolding)
+from .._public_types import ActionResult, CleanupError, SequenceResult
+from ._managed import ManagedClient
+from ._managed_execution import _Execution
+from ._managed_types import LeasePolicy, ManagedAction, SequencePolicy, SetHolding, _EnableHolding
 from ._async_utils import drain as _drain
 from ._policy import Allow, COMPLETED, _DEFAULT_POLICY
 from ._observations import ManagedObservations
@@ -23,6 +25,7 @@ else:
     _Future = asyncio.Future  # Python 3.8 futures have no runtime generic subscription.
 
 _Result = TypeVar('_Result')
+_Outcome = TypeVar('_Outcome', ActionResult, SequenceResult)
 
 
 class _RunWaiter(_Future):
@@ -48,9 +51,12 @@ class _RunWaiter(_Future):
         try:
             await self
             return pending.result()
-        except asyncio.CancelledError:
+        except asyncio.CancelledError as cancelled:
             self._cancel_execution()
             await _drain(pending)
+            error = None if pending.cancelled() else pending.exception()
+            if isinstance(error, CleanupError):
+                raise cancelled from error
             raise
         finally:
             pending.remove_done_callback(self.completed)
@@ -74,7 +80,7 @@ class AsyncManagedClient(ManagedObservations):
                                       cleanup_timeout=cleanup_timeout, read_retries=read_retries)
         self._observer = self._managed._observer
         self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._pending: Optional['asyncio.Future[SequenceResult]'] = None
+        self._pending: Optional[Union['asyncio.Future[ActionResult]', 'asyncio.Future[SequenceResult]']] = None
         self._holding_pending: Optional['asyncio.Future[ActionResult]'] = None
         self._holding_cancel: Optional[threading.Event] = None
         self._camera_pending: Set['asyncio.Future[CameraFrame]'] = set()
@@ -108,12 +114,7 @@ class AsyncManagedClient(ManagedObservations):
         """Await the action with its configured timeout and finish cleanup."""
         if isinstance(action, SetHolding):
             return await self._set_holding(action.enabled, timeout=action.timeout)
-        result = await self.run_sequence((action,), policy=Allow(COMPLETED))
-        if result._single_result is not None:
-            return result._single_result
-        if result.results:
-            return result.results[-1]
-        return ActionResult(result.phase, reason=result.reason)
+        return await self._execute((action,), Allow(COMPLETED), _Execution.run_action)
 
     async def _set_holding(self, flag: bool, *, timeout: float) -> ActionResult:
         """Keep the dog standing between actions while the client is open."""
@@ -174,13 +175,17 @@ class AsyncManagedClient(ManagedObservations):
 
     async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
         """Await steps in order and apply the outcome policy."""
+        return await self._execute(actions, policy, _Execution.run_sequence)
+
+    async def _execute(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
+                       run: Callable[[_Execution], _Outcome]) -> _Outcome:
         loop = self._event_loop()
         if self._closed or self._pending is not None or self._holding_pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
         execution = self._managed._reserve(actions, policy)
         try:
             context = copy_context()
-            pending = loop.run_in_executor(None, context.run, execution.run)
+            pending = loop.run_in_executor(None, context.run, run, execution)
         except BaseException:
             execution.abandon()
             raise
@@ -203,7 +208,7 @@ class AsyncManagedClient(ManagedObservations):
         loop = self._event_loop()
         self._closed = True
         holding_pending = self._holding_pending
-        cancelled = await _drain(holding_pending) if holding_pending is not None else False
+        cancelled = await _drain(holding_pending) if holding_pending is not None else None
         self.cancel()
         pending = self._pending
         if pending is not None:
@@ -212,14 +217,19 @@ class AsyncManagedClient(ManagedObservations):
             cancelled = await _drain(camera) or cancelled
         for observation in tuple(self._observation_pending):
             cancelled = await _drain(observation) or cancelled
-        if self._managed._holding is None:
-            self._managed.close()
-        else:
-            cleanup = loop.run_in_executor(None, self._managed.close)
-            cancelled = await _drain(cleanup) or cancelled
-            cleanup.result()
-        if cancelled:
-            raise asyncio.CancelledError()
+        try:
+            if self._managed._holding is None:
+                self._managed.close()
+            else:
+                cleanup = loop.run_in_executor(None, self._managed.close)
+                cancelled = await _drain(cleanup) or cancelled
+                cleanup.result()
+        except CleanupError as error:
+            if cancelled is not None:
+                raise cancelled from error
+            raise
+        if cancelled is not None:
+            raise cancelled
 
     async def __aenter__(self) -> 'AsyncManagedClient':
         self._event_loop()
@@ -232,5 +242,10 @@ class AsyncManagedClient(ManagedObservations):
 
     async def __aexit__(self, exception_type: Optional[Type[BaseException]],
                         exception: Optional[BaseException], traceback: Optional[TracebackType]) -> Literal[False]:
-        await self.aclose()
+        try:
+            await self.aclose()
+        except CleanupError as error:
+            if exception is not None:
+                raise exception from error
+            raise
         return False

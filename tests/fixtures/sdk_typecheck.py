@@ -1,5 +1,5 @@
 """Static consumer fixture. Copy outside the checkout to check the installed SDK."""
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
@@ -7,7 +7,7 @@ from lite3.sdk import (
     Allow, Disallow, SequenceStatus, COMPLETED, FAILED, CANCELLED, FAULT,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
-    DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
+    CleanupError, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
     ArmState, ArmStatus, DogStatus, Angle, get_default_tolerance, set_default_tolerance,
 )
@@ -135,8 +135,8 @@ def managed_evidence(result: ActionResult) -> Tuple[
     return result.phase, result.action_id, result.status, result.operation
 
 
-def sequence_cleanup_error(result: SequenceResult) -> Optional[str]:
-    return result.cleanup_error
+def cleanup_evidence(error: CleanupError) -> Union[ActionResult, SequenceResult]:
+    return error.result
 
 
 def guarded_action(url: str, target: TargetTransport) -> PreflightResult:

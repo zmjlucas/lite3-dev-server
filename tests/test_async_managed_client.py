@@ -206,9 +206,9 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             return original(request, timeout)
 
         self.endpoint.open = timeout_release
-        result = await self.client.run(sdk.SetHolding(False, timeout=.01))
-        self.assertEqual(result.phase, 'timed_out', result)
-        self.assertIn('timed out', result.cleanup_error)
+        with self.assertRaisesRegex(sdk.CleanupError, 'timed out') as caught:
+            await self.client.run(sdk.SetHolding(False, timeout=.01))
+        self.assertEqual(caught.exception.result.phase, 'timed_out')
 
     async def test_task_cancel_waits_for_cleanup_and_client_can_be_reused(self):
         self.endpoint.complete = False
@@ -378,13 +378,13 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                             await self.wait_event(release_attempted)
                         finally:
                             allow_submission.set()
-                        outcome = await pending
+                        with self.assertRaisesRegex(sdk.CleanupError, 'interrupt release reply was lost') as caught:
+                            await pending
+                        outcome = caught.exception.result
                         if sequence:
                             self.assertEqual(outcome.status, sdk.SequenceStatus.INTERRUPTED)
                         else:
                             self.assertEqual(outcome.phase, 'cancelled')
-                        self.assertIsNotNone(outcome.cleanup_error)
-                        self.assertIn('interrupt release reply was lost', outcome.cleanup_error)
 
     async def _check_stale_submissions(self):
         for sequence in (False, True):
@@ -495,7 +495,6 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                     allow_interrupt.set()
                 outcome = await pending
                 self.assertEqual(outcome.status, sdk.SequenceStatus.INTERRUPTED)
-                self.assertIsNone(outcome.cleanup_error)
                 self.assertFalse(duplicate_release.is_set())
                 self.assertEqual(endpoint.count('control/release'), 1)
 
@@ -741,9 +740,13 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertLess(asyncio.get_running_loop().time(), deadline)
                     await asyncio.sleep(.001)
                 pending.cancel()
-                with self.assertRaises(asyncio.CancelledError):
+                while service.status()['lease_active']:
+                    self.assertLess(asyncio.get_running_loop().time(), deadline)
+                    await asyncio.sleep(.001)
+                service._tick()
+                with self.assertRaises(asyncio.CancelledError) as caught:
                     await pending
-        service._tick()
+                self.assertIsNone(caught.exception.__cause__)
         status = service.status()
         self.assertFalse(status['lease_active'])
         self.assertEqual(status['dog']['autonomous_action']['phase'], 'cancelled')

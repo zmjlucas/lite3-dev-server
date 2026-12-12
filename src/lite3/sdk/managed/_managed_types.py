@@ -1,6 +1,6 @@
 """Action records, validation, and evidence for managed execution."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 import sys
 from typing import Dict, Literal, Mapping, Optional, Sequence, Tuple, Union, cast
@@ -170,6 +170,14 @@ class ActionResult:
     operation: Optional[ArmOperation] = None
     cleanup_error: Optional[str] = None
 
+    def for_action(self, action: ManagedAction) -> 'ActionResult':
+        """Separate command delivery from a verified physical outcome."""
+        if self.phase == 'completed' and isinstance(action, (SetAutonomous, ToggleCrawl)):
+            reason = ('Crawl toggle sent. The body height is unverified.' if isinstance(action, ToggleCrawl)
+                      else 'Mode command sent. The physical mode is unverified.')
+            return replace(self, phase='commanded_unverified', reason=reason)
+        return self
+
 
 @dataclass(frozen=True)
 class SequenceResult:
@@ -179,8 +187,15 @@ class SequenceResult:
     results: Tuple[ActionResult, ...] = ()
     reason: Optional[str] = None
     cleanup_error: Optional[str] = None
-    _single_result: Optional[ActionResult] = field(default=None, repr=False, compare=False)
     _stopped_by_policy: bool = field(default=False, repr=False, compare=False)
+
+    @property
+    def permits_holding(self) -> bool:
+        if self.phase != 'timed_out' or not self.results:
+            return self.phase in ('completed', 'commanded_unverified', 'failed')
+        last = self.results[-1]
+        return (last.operation is not None and last.operation['phase'] == 'timed_out'
+                and last.operation['operation_id'] == last.action_id)
 
 
 class _Abort(Exception):

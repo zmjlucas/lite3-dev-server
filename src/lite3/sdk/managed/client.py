@@ -5,7 +5,7 @@ from typing import Callable, Optional, Sequence, Type
 
 from .. import api
 from . import _managed
-from .._conversion import _action_result, _call, _sequence_result
+from .._conversion import _call
 from ._sync_public_observations import _SyncObservations
 from ._policy import _DEFAULT_POLICY
 from ._startup import _print_default_notice, default_sync_startup_hook
@@ -30,12 +30,11 @@ class ManagedClient(_SyncObservations):
         self._startup_hook = startup_hook
 
     def run(self, action: ManagedAction) -> ActionResult:
-        return _action_result(_call(lambda: self._managed.run(_wire_action(action))))
+        return _call(lambda: self._managed.run(_wire_action(action)))
 
     def run_sequence(self, actions: Sequence[SequenceAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
         steps = tuple(_wire_action(action) for action in actions)
-        return _sequence_result(_call(lambda: self._managed.run_sequence(steps, policy=policy)),
-                                len(steps))
+        return _call(lambda: self._managed.run_sequence(steps, policy=policy))
 
     def get_camera_frame(self, kind: Optional[api.CameraKind] = None, *, source_id: Optional[str] = None,
                          timeout: float = 10.0) -> CameraFrame:

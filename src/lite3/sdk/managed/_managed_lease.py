@@ -86,8 +86,9 @@ class _Lease:
 
     def _release_on_interrupt(self) -> None:
         while not self._stop.is_set():
+            error = self.error
             if (self._execution.cancelled.is_set()
-                    or (self._release_on_failure and self.error is not None)):
+                    or (self._release_on_failure and error is not None and error.status != 409)):
                 if not self._stop.is_set():
                     try:
                         status = bounded_request(self._client, 'control/release', _records.control_status,

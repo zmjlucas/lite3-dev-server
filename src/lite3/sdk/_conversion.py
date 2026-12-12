@@ -2,7 +2,7 @@
 from typing import Any, Awaitable, Callable, Type, TypeVar, cast
 
 from . import api, _camera, _client
-from .managed import _managed
+from .managed import _managed_types as _managed
 from .managed._policy import SequenceStatus
 from ._records import from_wire
 from ._public_types import (ActionResult, SequenceResult, DevClientError, CameraClientError,
@@ -24,8 +24,7 @@ def _arm_reconnect_record(value: Any) -> api.ArmReconnectResponse:
 def _action_result(value: _managed.ActionResult) -> ActionResult:
     return ActionResult(value.phase, value.action_id, value.reason,
                         from_wire(api.ControlStatus, value.status) if value.status is not None else None,
-                        _arm_operation_record(value.operation) if value.operation is not None else None,
-                        value.cleanup_error)
+                        _arm_operation_record(value.operation) if value.operation is not None else None)
 
 
 def _sequence_result(value: _managed.SequenceResult, action_count: int) -> SequenceResult:
@@ -37,7 +36,7 @@ def _sequence_result(value: _managed.SequenceResult, action_count: int) -> Seque
                       value.phase, SequenceStatus.INDETERMINATE)
     results = tuple(_action_result(item) for item in value.results)
     trace = results + (None,) * (action_count - len(results))
-    return SequenceResult(status, trace, value.reason, value.cleanup_error)
+    return SequenceResult(status, trace, value.reason)
 
 
 def _convert_error(error: Exception) -> Exception:

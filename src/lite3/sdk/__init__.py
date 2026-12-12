@@ -26,7 +26,7 @@ from .managed import (Allow, AsyncManagedClient, CANCELLED, FAILED, TIMED_OUT, C
                       COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus,
                       default_async_startup_hook, default_sync_startup_hook)
 from ._public_types import (
-    ActionResult, ArmAction, ArmJog, CameraClientError,
+    ActionResult, ArmAction, ArmJog, CameraClientError, CleanupError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
     ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequencePolicy, SequenceResult, StandStill, Stall,
@@ -51,7 +51,7 @@ __all__ = [
     'ArmOperation', 'ArmReconnectResponse', 'ArmSample', 'ArmState',
     'ArmStatus', 'AsyncManagedClient', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',
     'CameraClient', 'CameraClientError', 'CameraFrame', 'CameraFrameUnavailable', 'CameraHealth', 'CameraKind',
-    'CameraHealthStatus', 'CameraSource', 'CameraSourceCatalog', 'CameraStream', 'ControlMode',
+    'CameraHealthStatus', 'CameraSource', 'CameraSourceCatalog', 'CameraStream', 'CleanupError', 'ControlMode',
     'ControlStatus', 'DepthFrame', 'DevClient', 'DevClientError', 'DevClientTimeout', 'DogAction',
     'DogActionCapabilities', 'DogActionCapability', 'DogActionName', 'DogActionStatus',
     'DogAutonomousStatus', 'DogCrawlStatus', 'DogCapabilities', 'DogFeedback', 'DogPhase', 'DogStatus',

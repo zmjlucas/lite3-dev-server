@@ -14,27 +14,17 @@ from typing import Callable, Literal, Optional, Sequence, Type, TypeVar
 
 from ._async_utils import drain
 from .._camera import CameraClient
-from .. import _records
+from .. import _public_types as public, _records
+from .._conversion import _action_result
 from .._client import DevClient, DevClientError, _WaitDeadlineExpired
 from ._managed_camera import ManagedCamera
-from ._managed_execution import _Execution as _Execution
+from ._managed_execution import _Execution as _Execution, finish
 from ._managed_holding import _Holding
-from ._managed_lease import _Lease as _Lease, bounded_request
-from ._managed_step import _Step as _Step
+from ._managed_lease import bounded_request
 from ._policy import Allow, Disallow, COMPLETED, _DEFAULT_POLICY
 from ._managed_types import (
-    ActionResult as ActionResult, ArmAction as ArmAction, ArmJog as ArmJog,
-    DogAction as DogAction, DogPosture as DogPosture, StandStill as StandStill, Stall as Stall,
-    LeasePolicy as LeasePolicy,
-    SetHolding as SetHolding,
-    ManagedAction as ManagedAction, ManagedPhase as ManagedPhase,
-    SequencePolicy as SequencePolicy, SequenceResult as SequenceResult,
-    _Abort as _Abort, SetAdaptiveElasticity as SetAdaptiveElasticity, _EnableHolding as _EnableHolding,
-    _HeartbeatFailure as _HeartbeatFailure, _POSTURE_PATHS as _POSTURE_PATHS,
-    SetAutonomous as SetAutonomous, ToggleCrawl as ToggleCrawl,
-    _TERMINAL as _TERMINAL,
-    _arm_parameters as _arm_parameters, _available as _available, _capabilities as _capabilities,
-    _number as _number, _validate as _validate,
+    ActionResult, ArmAction, LeasePolicy, ManagedAction, SequencePolicy, SetHolding,
+    _EnableHolding, _number, _validate,
 )
 from ._observations import ManagedObservations
 
@@ -154,20 +144,15 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             await drain(pending)
             raise
 
-    def run(self, action: ManagedAction) -> ActionResult:
+    def run(self, action: ManagedAction) -> public.ActionResult:
         """Prepare the action, submit it once, and wait for its result."""
         if isinstance(action, SetHolding):
             return self._set_holding(action.enabled, timeout=action.timeout)
-        result = self.run_sequence((action,), policy=Allow(COMPLETED))
-        if result._single_result is not None:
-            return result._single_result
-        if result.results:
-            return result.results[-1]
-        return ActionResult(result.phase, reason=result.reason)
+        return self._reserve((action,), Allow(COMPLETED)).run_action()
 
     def _set_holding(self, flag: bool, *, timeout: float = 30.0,
                      _preparation_deadline: Optional[float] = None,
-                     _cancelled: Optional[threading.Event] = None) -> ActionResult:
+                     _cancelled: Optional[threading.Event] = None) -> public.ActionResult:
         """Keep the dog standing between actions until holding is disabled."""
         if type(flag) is not bool:
             raise ValueError('flag must be a boolean')
@@ -180,23 +165,13 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             self._holding_release_cancel = cancelled
             try:
                 if cancelled.is_set():
-                    return ActionResult('cancelled', reason='Managed execution was cancelled')
+                    return public.ActionResult('cancelled', reason='Managed execution was cancelled')
                 if _preparation_deadline is not None and time.monotonic() >= _preparation_deadline:
-                    return ActionResult('timed_out', reason='Managed preparation timeout elapsed')
-                deadline = time.monotonic() + timeout
-                try:
-                    result = self._release_holding(deadline=deadline)
-                except DevClientError as error:
-                    if cancelled.is_set():
-                        return ActionResult('cancelled', reason='Managed execution was cancelled',
-                                            cleanup_error=str(error))
-                    if time.monotonic() >= deadline:
-                        return ActionResult('timed_out', reason='Managed execution deadline elapsed',
-                                            cleanup_error=str(error))
-                    raise
+                    return public.ActionResult('timed_out', reason='Managed preparation timeout elapsed')
+                result = self._release_holding(deadline=time.monotonic() + timeout)
                 if cancelled.is_set():
-                    return replace(result, phase='cancelled', reason='Managed execution was cancelled')
-                return result
+                    result = replace(result, phase='cancelled', reason='Managed execution was cancelled')
+                return finish(_action_result(result), result.cleanup_error)
             finally:
                 self._holding_release_cancel = None
 
@@ -209,8 +184,13 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         request_deadline = min(deadline, cleanup_deadline) if deadline is not None else cleanup_deadline
         holding.lease.join()
         request_timeout = min(self._request_timeout, max(.001, request_deadline - time.monotonic()))
-        status = bounded_request(self._client, 'control/release', _records.control_status,
-                                 {'lease': holding.lease.token}, timeout=request_timeout)
+        try:
+            status = bounded_request(self._client, 'control/release', _records.control_status,
+                                     {'lease': holding.lease.token}, timeout=request_timeout)
+        except DevClientError as error:
+            if deadline is not None and time.monotonic() >= deadline:
+                return ActionResult('timed_out', reason='Managed action timeout elapsed', cleanup_error=str(error))
+            return ActionResult('unknown', cleanup_error=str(error))
         action_expired = deadline is not None and time.monotonic() >= deadline
         revision = status['dog'].get('stop_revision')
         while True:
@@ -236,11 +216,11 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                                          deadline=cleanup_deadline)
             except DevClientError as error:
                 if error.status is not None or error.code != 'transport_error' or time.monotonic() < cleanup_deadline:
-                    raise
+                    return ActionResult('unknown', status=status, cleanup_error=str(error))
 
-    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
+    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> public.SequenceResult:
         """Validate every step first; advance when the policy allows its result."""
-        return self._reserve(actions, policy).run()
+        return self._reserve(actions, policy).run_sequence()
 
     def _reserve(self, actions: Sequence[ManagedAction], policy: SequencePolicy) -> _Execution:
         """Reserve before scheduling, so cancellation also covers a queued worker."""
@@ -286,7 +266,8 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 self._active.cancel()
             while self._active is not None or self._camera_active or self._observations_active:
                 self._condition.wait()
-            self._release_holding()
+            result = self._release_holding()
+            finish(_action_result(result), result.cleanup_error)
 
     def __enter__(self) -> 'ManagedClient':
         self._observe_sync(lambda: None)
@@ -297,5 +278,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
 
     def __exit__(self, exception_type: Optional[Type[BaseException]],
                  exception: Optional[BaseException], traceback: Optional[TracebackType]) -> Literal[False]:
-        self.close()
+        try:
+            self.close()
+        except public.CleanupError as error:
+            if exception is not None:
+                raise exception from error
+            raise
         return False

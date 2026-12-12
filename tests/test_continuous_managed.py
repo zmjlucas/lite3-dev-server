@@ -253,9 +253,9 @@ class ContinuousManagedTests(unittest.TestCase):
         self.endpoint.open = lose_release
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run(sdk.StandStill(.03, timeout=3))
-        self.assertEqual(result.phase, 'unknown', result)
-        self.assertIn('release response was lost', result.cleanup_error)
+            with self.assertRaisesRegex(sdk.CleanupError, 'release response was lost') as caught:
+                client.run(sdk.StandStill(.03, timeout=3))
+        self.assertEqual(caught.exception.result.phase, 'completed')
 
     def test_holding_keeps_one_lease_across_actions_until_disabled(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
