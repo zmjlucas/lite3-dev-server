@@ -134,6 +134,58 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(status['lease_active'])
         self.assertEqual(status['dog']['phase'], 'disarmed')
 
+    def test_raw_velocity_loses_control_on_stale_feedback_before_ttl(self):
+        for velocity in (.2, 0.):
+            with self.subTest(velocity=velocity):
+                lease = self.ready()
+                self.clock.advance(.35)
+                self.service.dispatch('dog/velocity', dict(lease=lease, seq=2, vx=velocity,
+                                                           vy=0., yaw=0., ttl=.5))
+                self.sink.packets.clear()
+                self.clock.advance(.16)
+                self.service._tick()
+                self.assertFalse(self.service.status()['lease_active'])
+                self.assertEqual(self.service.status()['dog']['phase'], 'stopping')
+                self.assertTrue(all(value == 0 for _, value, _, _ in self.sink.packets))
+                finish_stop(self.service, self.clock)
+
+    def test_raw_velocity_feedback_loss_between_packets_stops_the_remaining_axes(self):
+        from tests.test_dog_state import state_packet
+        lease = self.ready()
+        self.service.dispatch('dog/velocity', dict(lease=lease, seq=2, vx=.2, vy=.1, yaw=.1, ttl=.5))
+        self.sink.packets.clear()
+        def invalidate(code, value):
+            if value:
+                self.service._dog_state._accept_datagram(state_packet(1), ('127.0.0.1', 50000))
+        self.sink.after_send = invalidate
+        self.clock.advance(.06)
+        self.service._tick()
+        self.assertEqual([value for _, value, _, _ in self.sink.packets if value], [.2])
+        self.assertFalse(self.service.status()['lease_active'])
+
+    def test_raw_feedback_loss_cancels_a_shared_arm_operation(self):
+        from lite3.server.arm.motion import ArmMotionGateway
+        from tests.test_r5_full_control import FakeTransport, finish
+
+        transport = FakeTransport()
+        transport.read_release = threading.Event()
+        gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=transport)
+        service = hardware_service(self.clock, gateway)
+        self.addCleanup(service.close)
+        self.addCleanup(transport.read_release.set)
+        lease = self.ready(service)
+        self.clock.advance(.35)
+        service.dispatch('dog/velocity', dict(lease=lease, seq=2, vx=.2, vy=0., yaw=0., ttl=.5))
+        accepted = service.dispatch('arm/action', dict(lease=lease, seq=3, targets={'s': 80.}))
+        self.assertTrue(transport.read_entered.wait(.5))
+        self.clock.advance(.16)
+        service._tick()
+        self.assertFalse(service.snapshot()['lease_active'])
+        transport.read_release.set()
+        operation = finish(gateway, accepted['arm']['hardware_operation'])
+        self.assertEqual(operation['phase'], 'cancelled')
+        self.assertEqual(transport.targets, [])
+
     def test_stale_scoped_stop_cannot_revoke_a_new_owner(self):
         old = self.acquire()
         self.service.dispatch('control/release', {'lease': old})

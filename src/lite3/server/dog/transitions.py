@@ -101,7 +101,7 @@ class DogTransitions:
 
     def deadlines(self):
         drive_deadline = self._drive_deadline if self._drive_stage is not None else self._actions.duration_deadline
-        return drive_deadline, self._actions.timeout_deadline
+        return drive_deadline, self._actions.timeout_deadline, self._velocity_deadline
 
     def lookup(self, action_id):
         return self._actions.lookup(action_id)
@@ -135,6 +135,11 @@ class DogTransitions:
     def feedback(self) -> 'DogFeedback':
         return self._feedback_locked()
 
+    def _raw_velocity_ready(self, feedback):
+        return (self._phase in ('ready', 'moving') and not self._drive_manual
+                and self._drive_stage is None and not self._actions.running
+                and feedback['motion_ready'] and feedback['gait_state'] == 0)
+
     def status(self, feedback: 'DogFeedback', error: 'Optional[str]',
                stop_revision: 'Optional[str]', actions_allowed: bool, motion_allowed: bool) -> 'DogStatus':
         return {
@@ -142,9 +147,7 @@ class DogTransitions:
             'velocity': dict(self._velocity),
             'limits': dict(LIMITS),
             'capabilities': action_capabilities(LIMITS),
-            'raw_velocity_ready': (self._phase in ('ready', 'moving') and not self._drive_manual
-                                   and self._drive_stage is None and not self._actions.running
-                                   and feedback['motion_ready'] and feedback['gait_state'] == 0),
+            'raw_velocity_ready': self._raw_velocity_ready(feedback),
             'error': error,
             'stop_verified': False,
             'stop_revision': stop_revision,
@@ -314,11 +317,10 @@ class DogTransitions:
             raise self._context.error_type('invalid_request', 'ttl must be greater than zero')
         if self._phase not in ('ready', 'moving'):
             raise self._context.error_type('conflict', 'Explicit dog preparation is required')
-        feedback = self._feedback_locked()
-        if not feedback['motion_ready'] or feedback['gait_state'] != 0 or self._drive_manual:
-            raise self._context.error_type('conflict', 'Prepare low-speed autonomous mode before raw velocity')
         if self._actions.running:
             raise self._context.error_type('conflict', 'Stop the current dog action before sending velocity')
+        if not self._raw_velocity_ready(self._feedback_locked()):
+            raise self._context.error_type('conflict', 'Prepare low-speed autonomous mode before raw velocity')
         self._context.accept(sequence, invalidate=True)
         self._actions.invalidate_continuation()
         self._velocity = values
@@ -326,8 +328,11 @@ class DogTransitions:
         self._phase = 'moving'
 
     def expire(self, now):
-        if self._velocity_deadline is not None and now >= self._velocity_deadline:
-            self._context.stop('expired')
+        if self._velocity_deadline is not None:
+            if now >= self._velocity_deadline:
+                self._context.stop('expired')
+            elif not self._raw_velocity_ready(self._feedback_locked()):
+                self._context.stop('Dog feedback no longer permits raw velocity', 'fault')
         elif self._actions.running:
             timeout_reason = self._actions.timeout_reason(now)
             feedback = self._feedback_locked()

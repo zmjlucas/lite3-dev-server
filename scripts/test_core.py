@@ -10,7 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 451
+TEST_COUNT = 454
 TIME_LIMIT = 5.0
 WORKERS = 6
 
