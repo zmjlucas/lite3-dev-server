@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from lite3.sdk import Deg, DevClient, DevClientError, __version__
 
 
-def protocol_headers(versions=('10',)):
+def protocol_headers(versions=('11',)):
     headers = HTTPMessage()
     for version in versions:
         headers.add_header('X-Lite3-Dev-Protocol', version)
@@ -21,7 +21,7 @@ def protocol_headers(versions=('10',)):
 
 
 class HttpResponse(io.BytesIO):
-    def __init__(self, body, versions=('10',)):
+    def __init__(self, body, versions=('11',)):
         super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
         self.headers = protocol_headers(versions)
 
@@ -78,7 +78,7 @@ class Endpoint:
         self.calls = []
         self.failure = None
         self.response = None
-        self.versions = ('10',)
+        self.versions = ('11',)
         self.lease = 'opaque-lease'
 
     def open(self, request, timeout):
@@ -125,7 +125,7 @@ class DevClientTests(unittest.TestCase):
         with self.assertRaises(DevClientError):
             self.client.acquire()
         self.assertEqual([call[0].full_url.split('/api/')[1] for call in self.endpoint.calls], ['status'])
-        self.endpoint.versions = ('10',)
+        self.endpoint.versions = ('11',)
         self.assertEqual(self.client.status().mode, 'hardware')
 
     def test_direct_arm_operation_rejects_inconsistent_completed_feedback(self):
@@ -230,7 +230,7 @@ class DevClientTests(unittest.TestCase):
 
     def test_missing_incompatible_and_ambiguous_protocol_fail_without_retry(self):
         for versions in ((), ('1',), ('2',), ('3',), ('4',), ('5',), ('6',), ('7',), ('',),
-                         ('8',), ('10, 10',), ('10', '10'), ('8', '10')):
+                         ('8',), ('11, 11',), ('11', '11'), ('8', '11')):
             with self.subTest(versions=versions):
                 self.client.acquire()
                 self.endpoint.versions = versions
@@ -241,7 +241,7 @@ class DevClientTests(unittest.TestCase):
                     self.assertIsNone(self.client.lease)
                     self.assertEqual(len(self.endpoint.calls), requests + 1)
                 finally:
-                    self.endpoint.versions = ('10',)
+                    self.endpoint.versions = ('11',)
                     self.client.release()
 
 if __name__ == '__main__':

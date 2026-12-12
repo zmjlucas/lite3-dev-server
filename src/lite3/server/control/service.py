@@ -6,6 +6,7 @@ The dog and R5 share ownership and stop handling.
 """
 import ipaddress
 import math
+import os
 import secrets
 import socket
 import threading
@@ -19,6 +20,7 @@ from lite3.server.dog.speaker import SpeakerSwitch
 
 if TYPE_CHECKING:
     from typing import Any, Literal, Optional, Union
+    from lite3.protocol.control import DeploymentApproval
     from lite3.protocol.wire import (
         AcquireResponse, ControlMode, ControlStatus, Environment as EnvironmentType,
         ArmOperation, DogActionStatus,
@@ -31,6 +33,7 @@ PERIOD = 0.05
 LEASE_SECONDS = 2.0
 SEND_TIMEOUT = 0.01
 STOP_BURSTS = 10
+DEPLOYMENT_SECONDS = 10.0
 
 
 class ControlError(ValueError):
@@ -156,6 +159,7 @@ class ControlService:
         self._error = None
         self._safety_revision = secrets.token_urlsafe(32)
         self._lease: 'Optional[str]' = None
+        self._deployment_deadline = 0.0
         self._lease_deadline = 0.0
         self._sequence = 0
         self._generation = 0
@@ -250,6 +254,7 @@ class ControlService:
             'estop': self._estop,
             'safety_revision': self._safety_revision,
             'lease_active': self._lease is not None,
+            'deployment_reserved': self._clock() < self._deployment_deadline,
             'dog': self._dog.status(
                 feedback, self._error, self._stop_revision,
                 self._dog_enabled and self.mode == 'hardware' and not self._closed
@@ -318,7 +323,17 @@ class ControlService:
             raise ControlError('locked', 'Control is latched; explicit reset is required')
         return sequence
 
-    def dispatch(self, action: str, body: 'Any') -> 'Union[AcquireResponse, ControlStatus, ArmOperation, DogActionStatus]':
+    def _require_idle_locked(self):
+        if self._clock() < self._deployment_deadline:
+            raise ControlError('conflict', 'Control is reserved for release activation')
+        if self._lease is not None or self._stop_remaining or self._dog.phase != 'disarmed':
+            raise ControlError('conflict', 'Control is owned or the dog is not disarmed')
+        if self._arm_gateway is not None:
+            active = self._arm_gateway.status()['active_operation']
+            if active:
+                raise ControlError('conflict', 'R5 {} is {}'.format(active['kind'], active['phase']))
+
+    def dispatch(self, action: str, body: 'Any') -> 'Union[AcquireResponse, ControlStatus, ArmOperation, DogActionStatus, DeploymentApproval]':
         """Dispatch an allowlisted operation from a trusted LAN client."""
         with self._lock:
             # Observers leave expiry and stopping to the independently scheduled writer.
@@ -331,6 +346,13 @@ class ControlService:
                 except KeyError:
                     raise ControlError('not_found', 'Unknown or expired dog action') from None
             self._expire_locked()
+            if not self._closed and action in ('deployment/check', 'deployment/reserve'):
+                self._fields(body, ())
+                self._require_idle_locked()
+                if action == 'deployment/reserve':
+                    self._deployment_deadline = self._clock() + DEPLOYMENT_SECONDS
+                    return {'pid': os.getpid(), 'expires_at': self._deployment_deadline}
+                return {'pid': os.getpid(), 'expires_at': None}
             if self._closed or self.mode in ('disabled', 'readonly'):
                 raise ControlError('unavailable', 'Control service is unavailable')
             self._fields(body, body.keys() if isinstance(body, dict) else ())
@@ -352,9 +374,7 @@ class ControlService:
                     raise ControlError('invalid_request', 'owner must be a short nonempty label')
                 if self._estop or self._error:
                     raise ControlError('locked', 'Control is latched; explicit reset is required')
-                if (self._lease is not None or self._stop_remaining or
-                        (self._arm_gateway is not None and self._arm_gateway.status()['active_operation'])):
-                    raise ControlError('conflict', 'Control is owned or a stop is still in progress')
+                self._require_idle_locked()
                 self._lease = secrets.token_urlsafe(32)
                 self._lease_deadline = self._clock() + LEASE_SECONDS
                 self._sequence = 0

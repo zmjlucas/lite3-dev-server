@@ -1,5 +1,6 @@
 """Exercise the dev API through the real HTTP parser without hardware."""
 import json
+import threading
 from email.parser import BytesParser
 from io import BytesIO
 from types import SimpleNamespace
@@ -123,6 +124,35 @@ class DevHttpTests(unittest.TestCase):
         self.assertEqual(cached['position_deg'], values)
         self.assertTrue(cached['fresh'])
         self.assertFalse(app.snapshot()['lease_active'])
+
+    def test_stopping_elasticity_blocks_activation_after_release(self):
+        started, proceed = threading.Event(), threading.Event()
+
+        def write(enabled):
+            started.set()
+            proceed.wait(2)
+
+        transport = FakeTransport()
+        transport.set_adaptive_elasticity = write
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        service = control.ControlService(arm_gateway=gateway, dog_enabled=False)
+        self.addCleanup(service.close)
+        self.addCleanup(proceed.set)
+        app = ControlApplication(service, gateway)
+        lease = app.dispatch('control/acquire', {'owner': 'test'})['lease']
+        result = app.dispatch('arm/adaptive-elasticity', dict(lease=lease, seq=1, enabled=True))
+        operation = result['arm']['elasticity_operation']
+        self.assertTrue(started.wait(1))
+        released = app.dispatch('control/release', {'lease': lease})
+        self.assertFalse(released['lease_active'])
+        self.assertEqual(released['arm']['elasticity_operation']['phase'], 'stopping')
+        for endpoint in ('deployment/check', 'deployment/reserve'):
+            status, body = self.post(endpoint, application=app)
+            self.assertEqual((status, body['code']), (409, 'conflict'))
+            self.assertIn('stopping', body['error'])
+        proceed.set()
+        finish(gateway, operation)
+        self.assertEqual(self.post('deployment/reserve', application=app)[0], 200)
 
     def test_arm_speed_endpoints_are_rejected_over_http_before_writes(self):
         transport = FakeTransport()

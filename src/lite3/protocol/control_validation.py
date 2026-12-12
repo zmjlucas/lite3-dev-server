@@ -19,7 +19,7 @@ _CONTROL_FIELDS: _Fields = {
 
 
 _CONTROL_STATUS = _shape(dict(_CONTROL_FIELDS, mode=_choice(*get_args(ControlMode))),
-                         {'server_monotonic': _number})
+                         {'server_monotonic': _number, 'deployment_reserved': _boolean})
 
 
 _ACQUIRE = _shape({'lease': _lease, 'status': _CONTROL_STATUS})

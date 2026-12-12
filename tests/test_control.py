@@ -186,6 +186,19 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(operation['phase'], 'cancelled')
         self.assertEqual(transport.targets, [])
 
+    def test_deployment_reservation_excludes_control_and_expires(self):
+        self.service.dispatch('deployment/check', {})
+        lease = self.acquire()
+        self.assert_error('conflict', 'deployment/reserve', {})
+        self.service.dispatch('control/release', {'lease': lease})
+        self.assert_error('conflict', 'deployment/reserve', {})
+        finish_stop(self.service, self.clock)
+        reservation = self.service.dispatch('deployment/reserve', {})
+        self.assert_error('conflict', 'control/acquire', {'owner': 'racing'})
+        self.assert_error('conflict', 'deployment/reserve', {})
+        self.clock.now = reservation['expires_at']
+        self.assertTrue(self.acquire())
+
     def test_stale_scoped_stop_cannot_revoke_a_new_owner(self):
         old = self.acquire()
         self.service.dispatch('control/release', {'lease': old})

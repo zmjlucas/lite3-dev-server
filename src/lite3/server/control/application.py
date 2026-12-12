@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from lite3.server.arm.gateway import ArmGateway
     from lite3.server.arm.motion import ArmMotionGateway
     from lite3.server.control.service import ControlService
+    from lite3.protocol.control import DeploymentApproval
     from lite3.protocol.wire import (
         AcquireResponse, ArmGatewayReconnect, ArmOperation, ArmReconnectResponse, ArmState,
         ControlStatus, DogActionStatus, ObservedArmState, UnobservedArmState,
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
     from lite3.protocol.speaker import SpeakerSent, SpeakerStatus
 
     ControlResult = Union[AcquireResponse, ControlStatus, ArmState, ArmReconnectResponse,
-                          ArmOperation, DogActionStatus, SpeakerSent, SpeakerStatus]
+                          ArmOperation, DogActionStatus, SpeakerSent, SpeakerStatus, DeploymentApproval]
 
 
 class ControlApplication:

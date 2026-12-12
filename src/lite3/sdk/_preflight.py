@@ -48,6 +48,8 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
             block('transport_mismatch', '{} transport does not match {}'.format(device, target))
 
     if operation == 'acquire' and not owns_lease:
+        if status.get('deployment_reserved'):
+            block('deployment_reserved', 'A release is being activated')
         if status['lease_active']:
             block('lease_busy', 'Control already has an active lease')
     elif not owns_lease or not status['lease_active']:

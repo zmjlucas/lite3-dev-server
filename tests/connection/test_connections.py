@@ -155,7 +155,7 @@ class ConnectionTests(unittest.TestCase):
                 self.network.entered.clear()
                 self.network.resume.clear()
                 self.network.fault = 'stall'
-                slow = DevClient(url, timeout=.06)
+                slow = DevClient(url, timeout=.06, read_retries=0)
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     pending = executor.submit(slow.status)
                     self.assertTrue(self.network.entered.wait(.5))
@@ -165,6 +165,15 @@ class ConnectionTests(unittest.TestCase):
                 self.network.resume.set()
                 slow.timeout = 1.0
                 self.assertFalse(slow.status().lease_active)
+
+    def test_dropped_status_reply_recovers_through_the_configured_retry(self):
+        for url in self.urls:
+            with self.subTest(url=url):
+                client = DevClient(url, timeout=.5, read_retries=1)
+                before = len(self.network.requests)
+                self.network.fault = 'drop'
+                self.assertFalse(client.status().lease_active)
+                self.assertEqual(self.network.requests[before:], ['/api/status', '/api/status'])
 
     def test_occupied_port_fails_without_stopping_another_tunnel(self):
         collision = LauncherProcess(self.network, port=self.direct_tunnel.port, ready=False)
@@ -180,7 +189,7 @@ class ConnectionTests(unittest.TestCase):
         self.addCleanup(tunnel.close)
         self.assertEqual(tunnel.process.wait(timeout=1.5), 1)
         self.assertEqual(tunnel.output(), '')
-        self.assertIn('protocols', tunnel.errors())
+        self.assertIn('Incompatible X-Lite3-Dev-Protocol', tunnel.errors())
 
     def test_unreachable_remote_port_exits_at_the_readiness_deadline(self):
         tunnel = LauncherProcess(self.network, remote_port=1, ready=False)

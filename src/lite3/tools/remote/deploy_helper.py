@@ -7,25 +7,29 @@ import signal
 import sys
 import tarfile
 import tempfile
-from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 def check_idle():
+    request = Request('http://127.0.0.1:8080/api/deployment/check', data=b'{}',
+                      headers={'Content-Type': 'application/json'})
     try:
-        with build_opener(ProxyHandler({})).open('http://127.0.0.1:8080/api/status', timeout=3) as response:
-            status = json.load(response)
+        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
+            if response.headers.get('X-Lite3-Dev-Protocol') != '11':
+                sys.exit('Stop the previous server explicitly before the first upgrade.')
+            approval = json.load(response)
+            if not isinstance(approval, dict) or type(approval.get('pid')) is not int:
+                sys.exit('Deployment stopped: missing server idle check.')
+    except HTTPError as error:
+        if error.code == 409:
+            sys.exit('Deployment stopped: ' + json.load(error)['error'])
+        sys.exit('Deployment check failed. Stop older servers explicitly before upgrading.')
     except URLError as error:
         if isinstance(error.reason, ConnectionRefusedError):
-            print('No dev-server is listening on port 8080.')
+            print('No listener on port 8080. The restart check will verify the service state.')
             return
         raise
-
-    arm = status.get('arm') or {}
-    operations = (arm.get('hardware_operation') or {}, arm.get('operation') or {})
-    if (status.get('lease_active') is not False or status.get('dog', {}).get('phase') != 'disarmed'
-            or any(operation.get('phase') in ('preflight', 'moving', 'stopping') for operation in operations)):
-        sys.exit('Deployment stopped: robot control is active or not disarmed.')
     print('Robot control is idle.')
 
 

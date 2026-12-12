@@ -21,6 +21,9 @@
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, {...options, signal: controller.signal, cache: 'no-store'});
+      if (url.startsWith('/api/') && response.headers.get('X-Lite3-Dev-Protocol') !== '11') {
+        throw new Error('Unsupported Lite3 protocol');
+      }
       if (!response.ok) {
         let details = {};
         try { details = await response.json(); } catch (_) {}
@@ -83,7 +86,7 @@
     if (online && (arm.reconnect_required || state.armError)) armStatus = 'Unavailable';
     set('arm-status', armStatus);
     const positions = armObserved ? sample.position_deg || {} : {};
-    const operation = arm.hardware_operation || {};
+    const operation = arm.hardware_operation || arm.elasticity_operation || {};
     const targets = operation.target_position_deg || operation.requested_targets || {};
     for (const axis of ['b', 's', 'e', 'w', 'h']) {
       set('joint-' + axis, finite(positions[axis]) ? number(positions[axis], 1) + '°' : '—');
@@ -100,7 +103,10 @@
     const phases = {preflight: 'Preparing', moving: 'Moving', stopping: 'Stopping', completed: 'Completed',
       cancelled: 'Cancelled', fault: 'Fault', commanded_unverified: 'Completion unverified',
       failed: 'Failed', timed_out: 'Timed out'};
-    set('arm-operation', phases[operation.phase] ? 'Last operation: ' + phases[operation.phase] : 'No recent arm operation.');
+    const operationName = operation.kind === 'adaptive_elasticity' ? 'Adaptive elasticity' : 'Last operation';
+    const reason = operation.reason ? ' · ' + safeReason(operation.reason) : '';
+    set('arm-operation', phases[operation.phase] ?
+      operationName + ': ' + phases[operation.phase] + reason : 'No recent arm operation.');
   }
 
   async function pollStatus(epoch = state.lifecycle) {
@@ -125,9 +131,10 @@
     if (state.stopped || epoch !== state.lifecycle) return;
     const control = state.online && state.status && state.status.control;
     const arm = control && control.arm;
-    const phase = arm && arm.hardware_operation && arm.hardware_operation.phase;
+    const phase = (arm?.hardware_operation || arm?.elasticity_operation)?.phase;
     if (state.armEnabled && !state.armInFlight && control && ['readonly', 'hardware'].includes(control.mode) &&
-        !control.lease_active && arm && !arm.reconnect_required && !['preflight', 'moving', 'stopping'].includes(phase)) {
+        !control.lease_active && !control.deployment_reserved && arm && !arm.reconnect_required &&
+        !['preflight', 'moving', 'stopping'].includes(phase)) {
       state.armInFlight = true;
       try {
         const result = await request('/api/arm/observe', {

@@ -24,6 +24,7 @@ class ControlStatus:
     dog: DogStatus
     arm: ArmStatus
     server_monotonic: Optional[float] = None
+    deployment_reserved: Optional[bool] = None
 
 
 @dataclass(frozen=True)
