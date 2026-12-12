@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import signal
+import time
 from typing import Callable, Dict, Iterator, Literal, NoReturn, Optional, Sequence, cast
 from urllib.parse import urlsplit
 
@@ -14,7 +15,7 @@ from ._cli_execution import (_Cancellation, _ExecutionError, _Interrupted, _arm_
                              _check_transport, _dog_action)
 
 from lite3.protocol.wire import ArmJoint, DogActionName
-from ._client import DevClient, DevClientError
+from ._client import DevClient, DevClientError, _WaitDeadlineExpired
 from ._preflight import check_preflight
 from ._logging import cli_stderr, safe_log
 from ._validation import _validate_parameters, validate_arm_jog, validate_dog_action
@@ -38,7 +39,7 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
     parser.add_argument('--timeout', type=float, metavar='SECONDS', default=2. if root else argparse.SUPPRESS,
                         help='per-request timeout, at most 10 s (default: 2)')
     parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=None if root else argparse.SUPPRESS,
-                        help='wait limit in seconds (default: arm operation result, 15 for dog commands)')
+                        help='optional wait limit for preparation and execution, in seconds')
     parser.add_argument('--completion-frequency', type=float, metavar='HZ',
                         default=None if root else argparse.SUPPRESS,
                         help='completion checks per second (default: 20 Hz)')
@@ -106,9 +107,10 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--speed', type=float, help='controller speed in --unit per second')
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
                 child.add_argument('--interpolation', choices=('quintic',), help='use a smooth joint target trajectory')
-            if group == 'arm' and name in ('jog', 'action'):
+            if name in _DOG_ACTIONS or name in ('jog', 'action'):
                 child.add_argument('--action-timeout', type=float, default=30., metavar='SECONDS',
-                                   help='server arm action timeout in seconds (default: 30)')
+                                   help='server action timeout in seconds (default: 30)')
+            if group == 'arm' and name in ('jog', 'action'):
                 child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
                 child.add_argument('--tolerance', type=float,
                                    help='allowed target error in --unit (default: SDK setting, initially 5 degrees)')
@@ -144,8 +146,6 @@ def _validate(args: argparse.Namespace) -> DevClient:
     client = DevClient(args.url, timeout=args.timeout)
     if args.wait_timeout is not None:
         _positive(args.wait_timeout, float('inf'), '--wait-timeout')
-    elif args.command.startswith('dog.'):
-        args.wait_timeout = 15.
     if args.completion_frequency is None:
         args.completion_frequency = get_default_completion_frequency()
     _positive(args.completion_frequency, float('inf'), '--completion-frequency')
@@ -156,8 +156,9 @@ def _validate(args: argparse.Namespace) -> DevClient:
             raise ValueError('Control changes require the full --execute flag')
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
-    if args.command in ('arm.jog', 'arm.action'):
+    if _requires_lease(args):
         _positive(args.action_timeout, float('inf'), '--action-timeout')
+    if args.command in ('arm.jog', 'arm.action'):
         if args.unit is None:
             raise ValueError('Arm motion requires --unit deg or rad')
         factory = Deg if args.unit == 'deg' else Rad
@@ -232,17 +233,19 @@ def _handle_signals() -> Iterator[_Cancellation]:
 
 
 def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
-    state = cancellation.call(client.status)
+    deadline = (time.monotonic() + args.wait_timeout
+                if args.wait_timeout is not None and _requires_lease(args) else float('inf'))
+    state = cancellation.call(client.status, deadline=deadline)
     _check_transport(args, state)
     if args.command == 'status':
         return state
     if _requires_lease(args):
         _check_motion(args, state)
-        acquired = cancellation.call(client.acquire, 'lite3-control')
+        acquired = cancellation.call(client.acquire, 'lite3-control', deadline=deadline)
         _check_motion(args, acquired['status'])
         if args.command.startswith('dog.'):
-            return _dog_action(args, client, cancellation)
-        return _arm_jog(args, client, cancellation)
+            return _dog_action(args, client, cancellation, deadline)
+        return _arm_jog(args, client, cancellation, deadline)
     if args.command == 'arm.operation':
         return cancellation.call(client.arm_operation, args.operation_id)
     if args.command == 'reset':
@@ -277,6 +280,9 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             output = dict(ok=True, command=args.command, result=_execute(args, client, cancellation))
         except _Interrupted:
             pass
+        except _WaitDeadlineExpired:
+            output = _error(args.command, 'Command wait timed out', 'execution_error')
+            code = 1
         except DevClientError as error:
             output = _error(args.command, str(error), 'execution_error')
             if error.status is not None:

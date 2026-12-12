@@ -101,37 +101,36 @@ def _completion_events(cancellation: _Cancellation, deadline: float, stage: str,
             time.sleep(max(0.0, min(next_poll, next_heartbeat, deadline) - now))
 
 
-def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> ControlStatus:
-    state = cancellation.call(client.stand_up_if_not)
-    deadline = time.monotonic() + args.wait_timeout
+def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation,
+                deadline: float) -> ControlStatus:
+    state = cancellation.call(client.stand_up_if_not, deadline=deadline)
     while not state['dog']['actions_enabled']:
         if state['dog']['phase'] == 'error' or not state['lease_active'] or state['estop']:
             raise _ExecutionError('Dog preparation failed', state)
         _check_deadline(cancellation, deadline, 'Dog preparation')
         time.sleep(min(.1, max(0.0, deadline - time.monotonic())))
         _check_deadline(cancellation, deadline, 'Dog preparation')
-        state = cancellation.call(client.heartbeat)
+        state = cancellation.call(client.heartbeat, deadline=deadline)
         _check_deadline(cancellation, deadline, 'Dog preparation')
     _check_deadline(cancellation, deadline, 'Dog preparation')
     _check_motion(args, state)
     state = cancellation.call(client.dog_action, cast(DogActionName, args.command.split('.')[1]),
-                              args.speed, args.duration)
+                              args.speed, args.duration, timeout=args.action_timeout, deadline=deadline)
     action = state['dog']['action']
     if action is None:
         raise DevClientError('Service did not acknowledge a dog action')
     action_id = action['id']
-    deadline = time.monotonic() + args.wait_timeout
     if action['phase'] == 'running':
         for event in _completion_events(cancellation, deadline, 'Dog action', args.completion_frequency):
             if event == 'heartbeat':
                 try:
-                    heartbeat_state = cancellation.call(client.heartbeat)
+                    heartbeat_state = cancellation.call(client.heartbeat, deadline=deadline)
                 except DevClientError as error:
                     cancellation.check()
                     if error.status != 409:
                         raise
                     _check_deadline(cancellation, deadline, 'Dog action')
-                    state = cancellation.call(client.status)
+                    state = cancellation.call(client.status, deadline=deadline)
                     _check_deadline(cancellation, deadline, 'Dog action')
                     ended = state['dog']['action']
                     if ended is None or ended['id'] != action_id or ended['phase'] == 'running':
@@ -146,7 +145,7 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
                     state, action = heartbeat_state, current
                     break
                 continue
-            state = cancellation.call(client.status)
+            state = cancellation.call(client.status, deadline=deadline)
             _check_deadline(cancellation, deadline, 'Dog action')
             action = state['dog']['action']
             if action is None or action['id'] != action_id:
@@ -158,24 +157,22 @@ def _dog_action(args: argparse.Namespace, client: DevClient, cancellation: _Canc
     return state
 
 
-def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
+def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation,
+             deadline: float) -> object:
     if args.command == 'arm.action':
         state = cancellation.call(lambda: client.arm_action(
             args.angle_targets, speed=args.angle_speed, acceleration=args.angle_acceleration,
             tolerance=args.angle_tolerance, interpolation=args.interpolation,
-            completion_frequency=args.completion_frequency, timeout=args.action_timeout))
+            completion_frequency=args.completion_frequency, timeout=args.action_timeout, deadline=deadline))
     else:
         state = cancellation.call(lambda: client.arm_jog(
             cast(ArmJoint, args.joint), args.angle_delta, args.angle_speed, acceleration=args.angle_acceleration,
-            tolerance=args.angle_tolerance, completion_frequency=args.completion_frequency, timeout=args.action_timeout))
+            tolerance=args.angle_tolerance, completion_frequency=args.completion_frequency,
+            timeout=args.action_timeout, deadline=deadline))
     operation: Optional[ArmOperation] = state['arm'].get('hardware_operation')
     if operation is None:
         raise DevClientError('Service did not acknowledge an arm operation')
     operation_id = operation['operation_id']
-    wait_timeout = args.wait_timeout
-    if wait_timeout is None and operation.get('kind') != 'hardware_targets':
-        wait_timeout = 15.0
-    deadline = float('inf') if wait_timeout is None else time.monotonic() + wait_timeout
     revoked: Optional[DevClientError] = None
     try:
         if operation['phase'] in ('preflight', 'moving', 'stopping'):

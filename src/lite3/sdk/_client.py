@@ -370,11 +370,11 @@ class DevClient:
             self._observe_status(result, epoch, lease)
         return result
 
-    def status(self) -> ControlStatus:
+    def status(self, *, deadline: Optional[float] = None) -> ControlStatus:
         with self._lock:
             epoch = self._epoch
             lease = self._lease
-        result = self._request('status', _records.control_status, epoch=epoch)
+        result = self._request('status', _records.control_status, epoch=epoch, deadline=deadline)
         self._observe_status(result, epoch, lease)
         return result
 
@@ -419,7 +419,7 @@ class DevClient:
             decision['ok'] = False
         return decision
 
-    def acquire(self, owner: str = 'python-sdk') -> AcquireResponse:
+    def acquire(self, owner: str = 'python-sdk', *, deadline: Optional[float] = None) -> AcquireResponse:
         with self._lock:
             if self._lease is not None or self._acquiring:
                 raise DevClientError('Release the current lease before acquiring again')
@@ -428,7 +428,7 @@ class DevClient:
             self._acquiring = True
         body: AcquireRequest = {'owner': owner}
         try:
-            status = self._request('status', _records.control_status, epoch=epoch)
+            status = self._request('status', _records.control_status, epoch=epoch, deadline=deadline)
             if self._target is None and (status['dog']['simulated'] or status['arm']['simulated']
                                          or status['dog']['feedback']['simulated']):
                 raise DevClientError('Target must use hardware transport')
@@ -439,7 +439,7 @@ class DevClient:
             with self._lock:
                 if epoch != self._epoch:
                     raise DevClientError('Control acquisition was superseded by a session change')
-            result = self._request('control/acquire', _records.acquire, body, epoch)
+            result = self._request('control/acquire', _records.acquire, body, epoch, deadline=deadline)
             response_decision = None
             if self._target is not None:
                 response_decision = check_preflight(result['status'], 'acquire', self._target, owns_lease=True)
@@ -465,7 +465,7 @@ class DevClient:
                 except DevClientError as cleanup_error:
                     raise rejection from cleanup_error
             raise rejection
-        except DevClientError:
+        except (DevClientError, _WaitDeadlineExpired):
             self._forget(epoch)
             raise
 
@@ -480,9 +480,9 @@ class DevClient:
         """Start standing from confirmed lying; already standing raises an error."""
         return self._owned('dog/stand-up', motion=True)
 
-    def stand_up_if_not(self) -> ControlStatus:
+    def stand_up_if_not(self, *, deadline: Optional[float] = None) -> ControlStatus:
         """Prepare standing, preserving an already standing posture."""
-        return self._owned('dog/stand-up-if-not', motion=True)
+        return self._owned('dog/stand-up-if-not', motion=True, deadline=deadline)
 
     def lie_down(self) -> ControlStatus:
         """Start lying down from confirmed standing; already lying raises an error."""
@@ -510,7 +510,7 @@ class DevClient:
 
     def dog_action(self, name: DogActionName, speed: Optional[float] = None,
                    duration: float = 1.0, *, timeout: Optional[float] = None,
-                   preparation_timeout: Optional[float] = None) -> ControlStatus:
+                   preparation_timeout: Optional[float] = None, deadline: Optional[float] = None) -> ControlStatus:
         """Start a translation or turn with its requested speed."""
         try:
             validate_dog_action(name, speed, duration)
@@ -518,7 +518,7 @@ class DevClient:
             raise DevClientError(str(error)) from None
         values = _records.dog_action_parameters(name, speed, duration, timeout=timeout,
                                                 preparation_timeout=preparation_timeout)
-        return self._owned('dog/action', values, motion=True)
+        return self._owned('dog/action', values, motion=True, deadline=deadline)
 
     def dog_action_status(self, action_id: str) -> DogActionStatus:
         """Read an active or retained action without changing this client's lease.

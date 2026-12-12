@@ -93,7 +93,7 @@ class CliOfflineTests(unittest.TestCase):
                                angle_speed=None, angle_acceleration=None,
                                angle_tolerance=cli.Deg(1), wait_timeout=1, completion_frequency=20)
         with self.assertRaises(cli._ExecutionError) as error:
-            cli._arm_jog(args, client, cli._Cancellation())
+            cli._arm_jog(args, client, cli._Cancellation(), float('inf'))
         self.assertIs(error.exception.result, operation)
 
     def test_arm_wait_bounds_http_observation_and_starts_cleanup_at_deadline(self):
@@ -167,7 +167,7 @@ class CliOfflineTests(unittest.TestCase):
 
         with patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
-            result = cli._arm_jog(args, Client(), cli._Cancellation())
+            result = cli._arm_jog(args, Client(), cli._Cancellation(), clock[0] + args.wait_timeout)
         self.assertEqual(result['phase'], 'completed')
         self.assertEqual(len(polls), 2)
         self.assertAlmostEqual(polls[1] - polls[0], 2.)
@@ -201,7 +201,7 @@ class CliOfflineTests(unittest.TestCase):
         with patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
             try:
-                result = cli._arm_jog(args, Client(), cli._Cancellation())
+                result = cli._arm_jog(args, Client(), cli._Cancellation(), clock[0] + args.wait_timeout)
             except cli.DevClientError as error:
                 self.fail('Slow heartbeats must leave time to read completion: {}'.format(error))
         self.assertEqual(result['phase'], 'completed')
@@ -234,9 +234,45 @@ class CliOfflineTests(unittest.TestCase):
         with patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
             with self.assertRaises(cli._ExecutionError) as error:
-                cli._arm_jog(args, Client(), cli._Cancellation())
+                cli._arm_jog(args, Client(), cli._Cancellation(), clock[0] + args.wait_timeout)
         self.assertEqual(error.exception.result['phase'], 'cancelled')
         self.assertLess(polls[-1] - polls[0], 1.)
+
+    def test_dog_preparation_and_action_share_wait_limit_and_leave_time_for_release(self):
+        for slow in ('status', 'control/heartbeat'):
+            with self.subTest(route=slow):
+                clock = [10.]
+                endpoint = ManagedEndpoint()
+                endpoint.complete = False
+                calls = []
+                def respond(request, timeout):
+                    route = request.full_url.split('/api/')[1]
+                    calls.append((route, clock[0], timeout))
+                    if route == 'dog/stand-up-if-not':
+                        clock[0] += .03
+                    if route == slow and endpoint.submitted.is_set():
+                        clock[0] += timeout
+                        raise TimeoutError('response took too long')
+                    return endpoint.open(request, timeout)
+
+                def sleep(seconds):
+                    clock[0] += seconds
+
+                with patch('lite3.sdk._client.build_opener', return_value=SimpleNamespace(open=respond)), \
+                        patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
+                        patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
+                    code, output, _ = self.invoke(['dog', 'forward', '--duration', '1', '--transport', 'real',
+                                                   '--execute', '--timeout', '.5', '--wait-timeout', '.15',
+                                                   '--action-timeout', '2.75',
+                                                   '--completion-frequency', '2'])
+                self.assertEqual(code, 1, output)
+                self.assertIn('timed out', json.loads(output)['error'])
+                self.assertEqual(endpoint.bodies('dog/action')[0]['timeout'], 2.75)
+                self.assertEqual([item[0] for item in calls[-2:]], [slow, 'control/release'])
+                self.assertAlmostEqual(calls[-2][1] + calls[-2][2], 10.15)
+                self.assertAlmostEqual(calls[-1][1], 10.15)
+                self.assertEqual(calls[-1][2], .5)
+                self.assertIsNone(endpoint.lease)
 
     def test_dog_completion_checks_and_heartbeats_use_separate_rates(self):
         clock = [100.]
@@ -247,23 +283,23 @@ class CliOfflineTests(unittest.TestCase):
                          'simulated': False, 'capabilities': {'actions': {}}}}
 
         class Client:
-            def stand_up_if_not(self):
+            def stand_up_if_not(self, *, deadline):
                 return state
 
-            def dog_action(self, *args):
+            def dog_action(self, *args, **kwargs):
                 return state
 
-            def heartbeat(self):
+            def heartbeat(self, *, deadline):
                 heartbeats.append(clock[0])
                 return state
 
-            def status(self):
+            def status(self, *, deadline):
                 polls.append(clock[0])
                 if len(polls) == 2:
                     action['phase'] = 'completed'
                 return state
 
-        args = SimpleNamespace(command='dog.forward', transport='real', speed=.1, duration=1,
+        args = SimpleNamespace(command='dog.forward', transport='real', speed=.1, duration=1, action_timeout=30.,
                                wait_timeout=3, completion_frequency=2)
 
         def sleep(seconds):
@@ -271,7 +307,7 @@ class CliOfflineTests(unittest.TestCase):
 
         with patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
-            result = cli._dog_action(args, Client(), cli._Cancellation())
+            result = cli._dog_action(args, Client(), cli._Cancellation(), clock[0] + args.wait_timeout)
         self.assertEqual(result['dog']['action']['phase'], 'completed')
         self.assertAlmostEqual(polls[1] - polls[0], .5)
         self.assertGreaterEqual(len(heartbeats), 3)
@@ -284,22 +320,22 @@ class CliOfflineTests(unittest.TestCase):
                          'simulated': False, 'capabilities': {'actions': {}}}}
 
         class Client:
-            def stand_up_if_not(self):
+            def stand_up_if_not(self, *, deadline):
                 return state
 
-            def dog_action(self, *args):
+            def dog_action(self, *args, **kwargs):
                 return state
 
-            def status(self):
+            def status(self, *, deadline):
                 return state
 
-            def heartbeat(self):
+            def heartbeat(self, *, deadline):
                 if action['phase'] == 'completed':
                     raise cli.DevClientError('The completed action released its lease')
                 action['phase'] = 'completed'
                 return state
 
-        args = SimpleNamespace(command='dog.forward', transport='real', speed=.1, duration=1,
+        args = SimpleNamespace(command='dog.forward', transport='real', speed=.1, duration=1, action_timeout=30.,
                                wait_timeout=3, completion_frequency=.5)
 
         def sleep(seconds):
@@ -308,7 +344,7 @@ class CliOfflineTests(unittest.TestCase):
         with patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
             try:
-                result = cli._dog_action(args, Client(), cli._Cancellation())
+                result = cli._dog_action(args, Client(), cli._Cancellation(), clock[0] + args.wait_timeout)
             except cli.DevClientError as error:
                 self.fail('A completed action must finish the CLI command: {}'.format(error))
         self.assertEqual(result['dog']['action']['phase'], 'completed')
