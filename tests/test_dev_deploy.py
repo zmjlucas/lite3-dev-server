@@ -25,6 +25,13 @@ class DevDeployTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 server.parse_args(['--dog-state-interface', 'bad/name'])
 
+    def test_camera_port_assignments_reach_both_launch_paths(self):
+        for action in ('view', 'deploy'):
+            args = client.parser().parse_args([action, 'robot', '--backend', 'realsense',
+                                               '--camera-port', 'arm=2-9', '--camera-port', 'depth=1-2.3'])
+            options = server.parse_args(client.camera_options(args))
+            self.assertEqual(options.camera_port, ['arm=2-9', 'depth=1-2.3'])
+
     def test_arm_host_reaches_native_detached_and_installed_server(self):
         host = "ysc@192.168.1.103"
         for action in ("view", "deploy"):

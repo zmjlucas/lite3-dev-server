@@ -25,7 +25,7 @@ SOURCES = [
     {'id': 'front', 'label': 'D435i', 'device': '/dev/video4', 'kind': 'd435i',
      'usb_path': '/sys/front', 'pixel_format': 'YUYV', 'available': True, 'error': None},
     {'id': 'arm', 'label': 'Arm', 'device': '/dev/video8', 'kind': 'sxw',
-     'usb_path': '/sys/arm', 'pixel_format': 'MJPG', 'available': True, 'error': None},
+     'usb_path': '/sys/arm', 'usb_port': '2-3.1', 'pixel_format': 'MJPG', 'available': True, 'error': None},
 ]
 DEPTH = struct.pack('<4H', 0, 1000, 2500, 65535)
 
@@ -203,6 +203,9 @@ class CameraFrameIntegrationTests(unittest.TestCase):
                     robot.get_camera_frame(source_id='arm'), robot.camera_sources())
                 self.assertEqual((frame.source_id, frame.image), ('arm', b'arm-jpeg'))
                 self.assertEqual(catalog.selected, 'front')
+                ports = {source.kind: source.usb_port for source in catalog.sources}
+                self.assertEqual(ports['arm'], '2-3.1')
+                self.assertIsNone(ports['wide_angle'])
 
         asyncio.run(read())
 

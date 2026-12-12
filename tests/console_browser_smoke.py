@@ -55,6 +55,7 @@ window.addEventListener('load', async () => {
     await until(() => $('camera-frame').dataset.sourceId === 'front', 'identified camera');
     check($('orientation-roll').textContent.includes('12.5'), 'orientation not rendered');
     check($('target-b').textContent.includes('20.0'), 'arm target not rendered');
+    check($('camera-source').textContent.includes('USB 2-9'), 'assigned port missing');
     check($('pose-standing') && !$('pose-standing').hasAttribute('hidden'), 'standing posture drawing missing');
     await scenario('lying');
     await until(() => $('dog-posture').textContent.includes('Lying'), 'lying posture');
@@ -216,7 +217,7 @@ def main():
                     time.sleep(.3)
                 sources = [
                     {'id': 'front', 'label': 'Front camera', 'kind': 'depth', 'available': True, 'error': None},
-                    {'id': 'arm', 'label': 'Arm camera', 'kind': 'arm', 'available': True, 'error': None}]
+                    {'id': 'arm', 'label': 'Arm camera', 'kind': 'arm', 'usb_port': '2-9', 'available': True, 'error': None}]
                 unavailable = [{'id': 'wide', 'label': 'Wide camera', 'kind': 'wide_angle',
                                 'available': False, 'error': 'Camera offline'}]
                 self.reply(200, {'selected': 'front' if state['catalog_ready'] and not state['empty'] else None,

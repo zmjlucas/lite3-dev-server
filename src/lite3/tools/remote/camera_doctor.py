@@ -82,6 +82,9 @@ def fetch_diagnostics(port):
         if any(config.get(key) is not None and (not isinstance(config[key], str) or '\0' in config[key])
                for key in ('dog_host', 'arm_device', 'arm_host')):
             raise ValueError('Invalid runtime device configuration')
+        ports = config.get('camera_port')
+        if ports is not None and (not isinstance(ports, list) or any(not isinstance(p, str) for p in ports)):
+            raise ValueError('Invalid runtime camera ports')
         port = config.get('dog_state_port')
         if port is not None and (type(port) is not int or not 1 <= port <= 65535):
             raise ValueError('Invalid runtime UDP port')
@@ -226,9 +229,9 @@ def collect_report(options, module_probe=MODULE_PROBE):
     installed['hint'] = 'Fingerprints cover the deployment bundle. A mismatch means installed files differ from the startup snapshot; plan an explicit restart to load them.'
 
     try:
-        sources = camera_sources.discover_sources()
+        sources = camera_sources.discover_sources(camera_ports=configuration.get('camera_port') or ())
         cameras = {'state': 'observed' if sources else 'not_detected', 'sources': sources}
-    except (OSError, RuntimeError, ImportError) as error:
+    except (OSError, RuntimeError, ImportError, ValueError) as error:
         sources = []
         cameras = {'state': 'unverified', 'error': str(error), 'sources': []}
     cameras['health'] = snapshot.get('camera')

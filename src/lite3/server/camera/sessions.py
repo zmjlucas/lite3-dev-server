@@ -4,7 +4,7 @@ import os
 import threading
 import time
 
-from lite3.server.camera.sources import SOURCE_KINDS, discover_sources, physical_port_matches
+from lite3.server.camera.sources import SOURCE_KINDS, discover_sources, physical_port_matches, source_for_id
 
 
 class LatestFrame:
@@ -84,27 +84,38 @@ class LatestFrame:
                 detected = self._discover()
             except (OSError, RuntimeError):
                 detected = []
-        matching = [entry["id"] for entry in detected if entry["kind"] == "d435i"
+        matching = [entry for entry in detected if entry["kind"] == "d435i"
                     and physical_port_matches(physical_port, entry["usb_path"])]
-        if len(matching) == 1:
-            self.identify(matching[0], "depth")
+        if len(matching) > 1 or (matching and matching[0].get("ambiguous")):
+            raise RuntimeError("Multiple USB nodes match the RealSense camera")
+        if matching:
+            source_id = matching[0]["id"]
+            if self.source_id is not None and source_id != self.source_id:
+                raise RuntimeError("The RealSense camera identity changed")
+            self.identify(source_id, "depth")
         elif initial:
             self.identify(None, "depth")
 
-    def observe_v4l2(self, device, source_id):
-        """Refresh the identity and format of a V4L2 capture."""
+    def observe_usb_source(self, device, source_id):
+        """Resolve a USB source again before opening its current device."""
         try:
             detected = self._discover()
         except (OSError, RuntimeError):
             detected = []
-        matching = ([entry for entry in detected if entry["id"] == source_id] if source_id else
-                    [entry for entry in detected
-                     if os.path.realpath(entry["device"]) == os.path.realpath(device)])
-        if source_id and len(matching) != 1:
-            raise RuntimeError("The selected camera is unavailable. Refresh the source list.")
-        if len(matching) != 1:
-            return None
-        entry = matching[0]
+        if source_id:
+            entry = source_for_id(detected, source_id)
+            if entry is None:
+                raise RuntimeError("The selected camera is unavailable. Refresh the source list.")
+        else:
+            matching = [item for item in detected
+                        if os.path.realpath(item["device"]) == os.path.realpath(device)]
+            if len(matching) > 1:
+                raise RuntimeError("Multiple USB nodes match this camera device")
+            if not matching:
+                return None
+            entry = matching[0]
+        if not entry["available"]:
+            raise RuntimeError(entry["error"] or "The selected camera is unavailable")
         self.identify(entry["id"], SOURCE_KINDS[entry["kind"]])
         return entry
 
@@ -267,7 +278,7 @@ class _CaptureSessions:
         return None
 
     def activate(self, source_id, select, detected, deadline, resolve_source_serial):
-        entry = next((item for item in detected if item["id"] == source_id), None)
+        entry = source_for_id(detected, source_id)
         if entry is None:
             raise ValueError("That camera is unavailable. Refresh the source list.")
         with self._lock:
@@ -312,12 +323,17 @@ class _CaptureSessions:
                     return
                 if session is None:
                     session = initial
-                if session is None and entry.get("usb_path"):
-                    session = next((active for active in self._sessions
-                                    if getattr(active.options, "usb_path", None) == entry["usb_path"]), None)
+                if entry.get("usb_path"):
+                    related = {item["id"] for item in detected if item.get("usb_path") == entry["usb_path"]}
+                    sibling = next((other for other in self._sessions if other is not session
+                                    and (other.source_id in related or
+                                         getattr(other.options, "usb_path", None) == entry["usb_path"])
+                                    and other.usable()), None)
+                    if sibling is not None:
+                        if not select or session is not None:
+                            raise RuntimeError("This source shares an existing camera capture")
+                        session = sibling
                 if session is not None:
-                    if not select and session.frames.source_id not in (None, source_id):
-                        raise RuntimeError("This source shares an existing camera capture")
                     session.retire_capture("Camera capture is restarting")
             if session is not None:
                 wait = self.stop_timeout if deadline is None else min(
@@ -335,7 +351,10 @@ class _CaptureSessions:
                     self._sessions.remove(session)
                 was_default = session is not None and self.frames is session.frames
                 was_initial = session is not None and self.initial is session
-                session = self.launch(self.source_options(entry), source_id, detected)
+                options = self.source_options(entry)
+                if was_initial and options.source == "realsense":
+                    options.serial = self.options.serial
+                session = self.launch(options, source_id, detected)
                 if was_initial:
                     self.initial = session
                 self._pending.pop(source_id, None)

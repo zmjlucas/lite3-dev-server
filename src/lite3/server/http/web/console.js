@@ -185,7 +185,8 @@
       selector.add(option);
     }
     for (const source of state.sources) {
-      const label = typeof source.label === 'string' ? source.label : 'Camera';
+      const label = (typeof source.label === 'string' ? source.label : 'Camera') +
+        (source.usb_port ? ' · USB ' + source.usb_port : '');
       const option = new Option(source.available ? label : label + ' — unavailable', source.id);
       option.disabled = !source.available;
       selector.add(option);

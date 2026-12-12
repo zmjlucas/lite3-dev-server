@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from lite3.server.camera import controller as camera, wide_angle
 from lite3.server.camera.sessions import LatestFrame
-from lite3.server.camera.capture import realsense_frames
+from lite3.server.camera.capture import capture as run_capture, realsense_frames
 from lite3.server import main as server
 
 
@@ -21,6 +21,54 @@ SOURCES = [
 
 
 class CameraSessionTests(unittest.TestCase):
+    def test_producer_opens_the_current_usb_location_for_each_backend(self):
+        for backend, entry in (("v4l2", SOURCES[1]), ("realsense", SOURCES[0])):
+            with self.subTest(backend=backend):
+                moved = dict(entry, device="/dev/video17", usb_path="/sys/new")
+                frames = LatestFrame(backend, source_id=entry["id"], discover=lambda: [moved])
+                options = server.parse_args([])
+                options.source = backend
+                options.camera_source_id = entry["id"]
+                options.device = entry["device"] if backend == "v4l2" else None
+                options.usb_path = entry["usb_path"]
+                options.camera_sources = [entry]
+                opened = []
+
+                def read(settings, *_args):
+                    opened.append((settings.device, settings.usb_path))
+                    yield b"image"
+
+                with patch("lite3.server.camera.capture." + backend + "_frames", read):
+                    run_capture(options, frames, threading.Event())
+                self.assertEqual(opened, [(moved["device"] if backend == "v4l2" else None, moved["usb_path"])])
+                self.assertEqual(frames.snapshot()[1], b"image")
+
+    def test_duplicate_source_id_cannot_restart_or_displace_a_live_sibling(self):
+        armed = threading.Event()
+        detected = list(SOURCES)
+
+        def capture(options, frames, stop):
+            if frames.source_id is None:
+                frames.identify("front", "depth")
+            frames.publish(frames.source_id.encode())
+            if frames.source_id == "arm":
+                armed.set()
+            stop.wait()
+
+        options = server.parse_args([])
+        options.wide_angle_host = None
+        controller = camera.CaptureController(options, discover=lambda: list(detected), capture_fn=capture)
+        self.addCleanup(controller.shutdown)
+        controller.start()
+        self.assertTrue(armed.wait(.5))
+        controller.frames_for("arm").fail("USB disconnected")
+        detected.append(dict(SOURCES[1], device="/dev/video10", usb_path="/sys/other"))
+        with self.assertRaisesRegex(ValueError, "Multiple"):
+            controller.read_frame(source_id="arm", timeout=.5)
+        with self.assertRaisesRegex(ValueError, "Multiple"):
+            controller.select("arm")
+        self.assertEqual(controller.frames.snapshot()[1], b"front")
+
     def test_realsense_capture_reports_identity_with_paired_depth(self):
         stopped = threading.Event()
         depth = SimpleNamespace(shape=(1, 2), astype=lambda *_args, **_kwargs: depth,

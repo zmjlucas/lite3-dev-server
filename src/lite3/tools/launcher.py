@@ -242,6 +242,8 @@ def camera_options(args):
         values.append("--depth")
     if args.serial:
         values.extend(["--serial", args.serial])
+    for binding in args.camera_port or ():
+        values.extend(["--camera-port", binding])
     if args.device:
         values.extend(["--device", args.device])
     if args.wide_angle_host is not None:
@@ -606,6 +608,8 @@ def parser():
             command.add_argument("--remote-port", type=bounded_int(1, 65535), default=8080)
             command.add_argument("--depth", action="store_true", help="show a RealSense depth preview with false colors")
             command.add_argument("--serial", help="RealSense serial number")
+            command.add_argument("--camera-port", action="append", metavar="KIND=PORT",
+                                 help="assign a serial-less camera to a USB port, e.g. arm=2-9 (repeatable)")
             command.add_argument("--device", type=video_device, help="confirmed V4L2 RGB device path on the perception host")
             command.add_argument("--wide-angle-host", metavar="IPV4", help="motion host's RTSP camera address (default: 192.168.1.120)")
             command.add_argument("--width", type=bounded_int(1, 4096))
@@ -635,7 +639,7 @@ def main(argv=None):
     existing_only = args.command == "view" and args.existing_only
     if args.command == "view":
         if existing_only:
-            launch_options = ("backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
+            launch_options = ("camera_port", "backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
                               "width", "height", "fps", "quality", "env", "control_mode",
                               "dog_host", "dog_state_port", "dog_state_interface", "arm_device", "arm_host")
             supplied = ["--" + name.replace("_", "-") for name in launch_options
@@ -649,6 +653,14 @@ def main(argv=None):
                 cli.error("--wait-timeout requires --existing-only")
             args.backend = args.backend or "ros"
     if args.command in ("view", "deploy") and not existing_only:
+        if args.camera_port:
+            from lite3.server.camera.sources import validate_camera_ports
+            if args.backend not in ("realsense", "v4l2"):
+                cli.error("--camera-port requires --backend realsense or v4l2")
+            try:
+                validate_camera_ports(args.camera_port)
+            except ValueError as error:
+                cli.error(str(error))
         if args.wide_angle_host is not None:
             try:
                 validate_wide_angle_host(args.wide_angle_host)

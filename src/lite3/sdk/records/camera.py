@@ -14,6 +14,7 @@ class CameraSource:
     available: bool
     error: Optional[str]
     kind: Optional[CameraKind] = None
+    usb_port: Optional[str] = None
 
 
 @dataclass(frozen=True)

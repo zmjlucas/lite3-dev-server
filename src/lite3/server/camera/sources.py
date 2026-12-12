@@ -1,16 +1,40 @@
 """Linux camera source discovery and user-visible source labels."""
+from collections import Counter
 import errno
 import hashlib
 import os
 from pathlib import Path
 import re
 import struct
+from typing import Dict, Iterable
 
 from lite3.server.camera import wide_angle
 
 SOURCE_LABELS = {"realsense": "RealSense", "v4l2": "V4L2 RGB", "none": "No camera",
                  "rtsp": wide_angle.LABEL}
 SOURCE_KINDS = {"d435i": "depth", "sxw": "arm", "rtsp": "wide_angle"}
+_DISCOVERY_SESSION = os.urandom(16).hex()
+
+
+def validate_camera_ports(assignments: Iterable[str]) -> Dict[str, str]:
+    """Map each assigned Linux USB port to its permitted camera kind."""
+    ports: Dict[str, str] = {}
+    for assignment in assignments:
+        kind, _, port = assignment.partition("=")
+        if kind not in ("arm", "depth") or not re.fullmatch(r"[1-9]\d*-[1-9]\d*(?:\.[1-9]\d*)*", port):
+            raise ValueError("--camera-port requires arm=PORT or depth=PORT, for example arm=2-1.3")
+        if port in ports:
+            raise ValueError("Assign USB port {} only once".format(port))
+        ports[port] = kind
+    return ports
+
+
+def source_for_id(detected, source_id):
+    """Resolve only unambiguous source IDs, including unavailable matches."""
+    matches = [entry for entry in detected if entry["id"] == source_id]
+    if len(matches) > 1:
+        raise ValueError("Multiple USB nodes match this camera source ID")
+    return matches[0] if matches else None
 
 
 def physical_port_matches(physical_port, usb_path):
@@ -100,9 +124,11 @@ def sysfs_rgb_node(node, usb, kind):
     return any(re.search(r"\brgb\b", name, re.I) for name in names)
 
 
-def discover_sources(sysfs_root=Path("/sys/class/video4linux"), probe=None, proc_root=Path("/proc")):
+def discover_sources(sysfs_root=Path("/sys/class/video4linux"), probe=None, proc_root=Path("/proc"),
+                     *, camera_ports=()):
     """Identify supported RGB nodes through their USB parent and capture formats."""
     probe = probe or v4l2_formats
+    ports = validate_camera_ports(camera_ports)
     root = Path(sysfs_root)
     try:
         nodes = [node for node in root.iterdir() if re.fullmatch(r"video[0-9]+", node.name)]
@@ -138,22 +164,36 @@ def discover_sources(sysfs_root=Path("/sys/class/video4linux"), probe=None, proc
                 error = "Cannot inspect {}: {}. Check camera usage, connection and permissions; then Refresh.".format(device, failure)
             # SDK capture can own a sibling depth interface or the USB device itself.
             related = ["/dev/" + sibling.name for sibling in nodes if usb in sibling.resolve().parents]
+            devnum = ""
             try:
+                devnum = (usb / "devnum").read_text().strip()
                 related.append("/dev/bus/usb/{:03d}/{:03d}".format(
-                    int((usb / "busnum").read_text()), int((usb / "devnum").read_text())))
+                    int((usb / "busnum").read_text()), int(devnum)))
             except (OSError, ValueError):
                 pass
             busy = next((path for path in related if path in owners), None)
             if busy:
                 error = "Camera is in use by {} ({}). Release it in that application, then Refresh.".format(owners[busy], busy)
-            identity = "\0".join((str(resolved), vendor, product_id, serial))
-            source_id = "camera-" + hashlib.sha256(identity.encode()).hexdigest()[:24]
+            if serial:
+                identity = (kind, "serial", serial)
+            elif ports.get(usb.name) == SOURCE_KINDS[kind]:
+                identity = (kind, "port", usb.name)
+            else:
+                # Limit an unassigned ID to this attachment and server lifetime.
+                identity = (kind, _DISCOVERY_SESSION, str(usb), str(usb.stat().st_ino), devnum)
+            source_id = "camera-" + hashlib.sha256("\0".join(identity).encode()).hexdigest()[:24]
             found.append({"id": source_id, "label": device + " — " + label, "device": device,
                           "backend": "v4l2", "kind": kind, "serial": serial,
-                          "usb_path": str(usb), "pixel_format": pixel_format,
+                          "usb_path": str(usb), "usb_port": usb.name, "pixel_format": pixel_format,
                           "related_devices": related,
                           "available": error is None, "error": error})
         except (OSError, ImportError):
             # An inaccessible/disconnected node must not hide other supported cameras.
             continue
+    counts = Counter(entry["id"] for entry in found)
+    for entry in found:
+        if counts[entry["id"]] > 1:
+            entry["ambiguous"] = True
+            entry["available"] = False
+            entry["error"] = "Multiple USB nodes match this camera. Check the serial number and port."
     return found
