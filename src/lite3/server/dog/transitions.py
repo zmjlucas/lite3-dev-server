@@ -4,31 +4,27 @@ import struct
 from typing import TYPE_CHECKING, cast
 
 from lite3.server.dog.actions import (
-    CONTINUATION_WINDOW, DogActions, MAX_SEQUENCE_ACTIONS,
+    DogActions, MAX_SEQUENCE_ACTIONS,
     action_capabilities, action_velocity, feedback_status,
 )
 from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
-from lite3.server.dog.state import posture_source
+from lite3.protocol.verification import balance_lost, feedback_missing
+from lite3.server.dog.state import ModeGuard
+from lite3.server.dog.posture import (
+    DRIVE_PREPARE_TIMEOUT, POSTURE_ROUTES, PostureTransition, checked_posture,
+)
 from lite3.server.dog.crawl import CrawlToggle
 
 if TYPE_CHECKING:
     from typing import Dict, Optional, Tuple
     from lite3.protocol.wire import (
-        DogAutonomousStatus, DogCrawlStatus, DogFeedback, DogPhase, DogPostureName, DogPostureStatus,
+        DogAutonomousStatus, DogCrawlStatus, DogFeedback, DogPhase, DogPostureStatus,
         DogStatus, VelocityAxis, VelocityLimit,
     )
 
 HEARTBEAT = 0x21040001
 VOICE = 0x21010C0A
 POSTURE_TOGGLE = 0x21010202
-POSTURE_TIMEOUT = 10.0
-POSTURE_ROUTES: 'Dict[str, Tuple[DogPostureName, str, bool]]' = {
-    'dog/stand': ('standUp', 'standing', False),
-    'dog/stand-up': ('standUp', 'standing', False),
-    'dog/stand-up-if-not': ('standUpIfNot', 'standing', True),
-    'dog/lie-down': ('lieDown', 'lying', False),
-    'dog/lie-down-if-not': ('lieDownIfNot', 'lying', True),
-}
 STATIONARY = 0x21010D05
 MOVE = 0x21010D06
 LOW_GAIT = 0x21010300
@@ -37,7 +33,6 @@ AUTONOMOUS = 0x21010C03
 MANUAL = 0x21010C02
 MANUAL_AXES = (('vx', 0x21010130), ('vy', 0x21010131), ('yaw', 0x21010135))
 MANUAL_PERIOD = 0.04
-DRIVE_PREPARE_TIMEOUT = 3.0
 ACTION_FIELDS = ('name', 'speed', 'duration', 'timeout', 'preparation_timeout')
 AXES: 'Tuple[Tuple[VelocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
 LIMITS: 'Dict[VelocityLimit, float]' = {'vx': 1.0, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
@@ -64,24 +59,22 @@ class DogTransitions:
         self._actions = DogActions(clock)
         self._crawl = CrawlToggle(context, clock)
         self._phase: 'DogPhase' = 'disarmed'
+        self._stop_reason_code: 'Optional[str]' = None
         self._velocity: 'Dict[VelocityAxis, float]' = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
+        self._velocity_strict = True
         self._drive_manual = False
         self._drive_stage = None
         self._drive_deadline = None
         self._drive_next_at = 0.0
         self._drive_gait_sent_at = None
         self._drive_velocity = dict(self._velocity)
-        self._stage = 0
-        self._stage_deadline = 0.0
-        self._posture_action: 'Optional[DogPostureStatus]' = None
-        self._posture_target = None
-        self._posture_source = None
-        self._posture_sent_at = None
-        self._posture_gait_sent_at = None
-        self._posture_deadline = None
+        # Manual mode clears voice mode before we select autonomous velocity.
+        self._posture = PostureTransition(
+            context, clock, _command(STATIONARY), _command(POSTURE_TOGGLE),
+            tuple(_command(code) for code in (MOVE, LOW_GAIT, MANUAL, AUTONOMOUS)))
         self._autonomous_action: 'Optional[DogAutonomousStatus]' = None
-        self._autonomous_source = None
+        self._autonomous_guard = None
         self._autonomous_previous_phase = 'disarmed'
 
     @property
@@ -94,10 +87,10 @@ class DogTransitions:
 
     @property
     def posture_target(self):
-        return self._posture_target
+        return self._posture.target
 
     def posture_write_authorized(self, now):
-        return self._posture_deadline is not None and now < self._posture_deadline
+        return self._posture.deadline is not None and now < self._posture.deadline
 
     def deadlines(self):
         drive_deadline = self._drive_deadline if self._drive_stage is not None else self._actions.duration_deadline
@@ -112,19 +105,24 @@ class DogTransitions:
     def invalidate_continuation(self):
         self._actions.invalidate_continuation()
 
-    def stop(self, reason, action_phase):
-        self._actions.stop(action_phase, reason)
-        self._crawl.stop(action_phase, reason)
-        if self._posture_running():
-            self._posture_action.update(phase=action_phase, reason=reason)
+    def stop(self, reason, action_phase, reason_code=None):
+        if reason_code is None and action_phase == 'cancelled':
+            reason_code = 'control_unavailable' if reason == 'expired' else 'cancelled'
+        # Velocity has no action ID. Preserve the cause through cleanup.
+        if self._velocity_deadline is not None:
+            self._stop_reason_code = reason_code
+        self._actions.stop(action_phase, reason, reason_code)
+        self._crawl.stop(action_phase, reason, reason_code)
+        self._posture.stop(action_phase, reason, reason_code)
         if self._autonomous_running():
             self._autonomous_action.update(phase=action_phase, reason=reason)
+            if reason_code is not None:
+                self._autonomous_action['reason_code'] = reason_code
         self._velocity = dict((name, 0.0) for name, _ in AXES)
         self._velocity_deadline = None
         self._drive_manual = False
         self._drive_stage = None
         self._drive_deadline = None
-        self._stage = 0
 
     def stop_started(self, stopping, error):
         self._phase = 'stopping' if stopping else ('error' if error else 'disarmed')
@@ -135,10 +133,12 @@ class DogTransitions:
     def feedback(self) -> 'DogFeedback':
         return self._feedback_locked()
 
-    def _raw_velocity_ready(self, feedback):
+    def _raw_velocity_ready(self, feedback, strict=True):
         return (self._phase in ('ready', 'moving') and not self._drive_manual
                 and self._drive_stage is None and not self._actions.running
-                and feedback['motion_ready'] and feedback['gait_state'] == 0)
+                and not balance_lost(feedback)
+                and ((feedback['motion_ready'] and feedback['gait_state'] == 0)
+                     or (not strict and feedback_missing(feedback))))
 
     def status(self, feedback: 'DogFeedback', error: 'Optional[str]',
                stop_revision: 'Optional[str]', actions_allowed: bool, motion_allowed: bool) -> 'DogStatus':
@@ -148,15 +148,17 @@ class DogTransitions:
             'limits': dict(LIMITS),
             'capabilities': action_capabilities(LIMITS),
             'raw_velocity_ready': self._raw_velocity_ready(feedback),
+            'relaxed_velocity_ready': self._raw_velocity_ready(feedback, strict=False),
             'error': error,
             'stop_verified': False,
             'stop_revision': stop_revision,
+            'stop_reason_code': self._stop_reason_code,
             'simulated': False,
             'feedback': feedback,
             'action': self._actions.status(),
             'sequence': self._actions.sequence_status(),
-            'posture_action': (cast('DogPostureStatus', dict(self._posture_action))
-                               if self._posture_action else None),
+            'posture_action': (cast('DogPostureStatus', dict(self._posture.action))
+                               if self._posture.action else None),
             'autonomous_action': (cast('DogAutonomousStatus', dict(self._autonomous_action))
                                   if self._autonomous_action else None),
             'crawl_action': (cast('DogCrawlStatus', dict(self._crawl.action))
@@ -169,75 +171,46 @@ class DogTransitions:
     def request(self, action, body):
         if not self._context.dog_enabled:
             raise self._context.error_type('locked', 'Dog output is disabled')
+        body = dict(body)
+        strict = body.pop('strict', True)
+        if type(strict) is not bool:
+            raise self._context.error_type('invalid_request', 'strict must be a boolean')
         if action in POSTURE_ROUTES:
-            return self._request_posture(action, body)
-        if action == 'dog/set-autonomous':
-            return self._request_mode(body)
-        if action == 'dog/toggle-crawl':
-            self._crawl.request(body, self._phase, self._feedback_locked())
+            self._phase = self._posture.request(action, body, strict, self._phase, self._drive_manual)
+            self._actions.invalidate_continuation()
+            self._context.schedule(self._clock())
+        elif action == 'dog/set-autonomous':
+            self._request_mode(body, strict)
+        elif action == 'dog/toggle-crawl':
+            self._crawl.request(body, self._phase, self._feedback_locked(), strict)
             self._actions.invalidate_continuation()
             self._phase = 'preparing'
             self._context.schedule(self._clock())
-            return
-        if action == 'dog/action':
-            return self._request_action(body)
-        if action == 'dog/action/sequence':
-            return self._request_sequence(body)
-        if action == 'dog/velocity':
-            return self._request_velocity(body)
-        raise ValueError('Unknown dog request')
-
-    def _request_posture(self, action, body):
-        self._context.fields(body, ('lease', 'seq'), ('lease', 'seq'))
-        sequence = self._context.motion(body)
-        posture_name, destination, conditional = POSTURE_ROUTES[action]
-        if self._posture_running():
-            raise self._context.error_type('conflict', 'A posture transition is in progress')
-        feedback = self._feedback_locked()
-        posture = self._checked_posture(feedback, destination)
-        if posture == destination and not conditional:
-            hint = 'stand_up_if_not' if destination == 'standing' else 'lie_down_if_not'
-            managed = 'standUpIfNot' if destination == 'standing' else 'lieDownIfNot'
-            label = 'standing' if destination == 'standing' else 'lying down'
-            raise self._context.error_type(
-                'conflict', "Dog is already {}. Call {}() or run DogPosture('{}').".format(label, hint, managed))
-        if self._phase not in ('disarmed', 'ready') or self._context.stop_remaining or self._actions.running:
-            raise self._context.error_type('conflict', 'Stop current motion before changing posture')
-        self._context.accept(sequence, invalidate=True)
-        self._actions.invalidate_continuation()
-        self._posture_action = dict(id=secrets.token_urlsafe(12), name=posture_name, phase='running', reason=None)
-        self._posture_target = destination
-        self._posture_source = posture
-        self._posture_sent_at = None
-        self._posture_gait_sent_at = None
-        self._posture_deadline = self._clock() + POSTURE_TIMEOUT
-        self._stage = 0 if posture != destination else 1
-        self._stage_deadline = self._clock()
-        self._context.schedule(self._clock())
-        if posture == destination and (destination == 'lying' or
-                                       (self._phase == 'ready' and feedback['standing']
-                                        and feedback['gait_state'] == 0
-                                        and not self._drive_manual)):
-            if destination == 'lying':
-                self._phase = 'disarmed'
-            self._posture_action['phase'] = 'completed'
+        elif action == 'dog/action':
+            self._request_action(body, strict)
+        elif action == 'dog/action/sequence':
+            self._request_sequence(body, strict)
+        elif action == 'dog/velocity':
+            self._request_velocity(body, strict)
         else:
-            self._phase = 'preparing'
+            raise ValueError('Unknown dog request')
+        self._stop_reason_code = None
 
-    def _request_mode(self, body):
+    def _request_mode(self, body, strict):
         self._context.fields(body, ('lease', 'seq', 'enabled'), ('lease', 'seq', 'enabled'))
         sequence = self._context.motion(body)
         if type(body['enabled']) is not bool:
             raise self._context.error_type('invalid_request', 'enabled must be a boolean')
         if (self._phase not in ('disarmed', 'ready') or self._context.stop_remaining
-                or self._actions.running or self._posture_running()):
+                or self._actions.running or self._posture.running):
             raise self._context.error_type('conflict', 'Autonomous mode requires idle control')
-        source = self._checked_posture(self._feedback_locked())
+        feedback = self._feedback_locked()
+        source = checked_posture(self._context, feedback, allow_missing=not strict)
         self._context.accept(sequence, invalidate=True)
         self._actions.invalidate_continuation()
         self._autonomous_action = dict(id=secrets.token_urlsafe(12), enabled=body['enabled'],
                                        phase='running', reason=None)
-        self._autonomous_source = source
+        self._autonomous_guard = ModeGuard(source, strict)
         self._autonomous_previous_phase = self._phase
         self._phase = 'preparing'
         self._context.schedule(self._clock())
@@ -257,23 +230,31 @@ class DogTransitions:
             action[field] = limit
         return action, velocity
 
-    def _request_action(self, body):
+    def _check_ready(self, feedback, strict, continuing=False):
+        if balance_lost(feedback):
+            raise self._context.error_type('dog_unbalanced', 'Dog lost balance')
+        if self._phase != 'ready' or self._actions.running:
+            raise self._context.error_type('conflict', 'Prepare the dog and wait for idle readiness before an action')
+        if (feedback['standing'] or (continuing and feedback['motion_ready'])
+                or (not strict and feedback_missing(feedback))):
+            return
+        code = 'feedback_unavailable' if feedback_missing(feedback) else 'conflict'
+        raise self._context.error_type(code, feedback['reason'] or 'Fresh stable standing feedback is required')
+
+    def _request_action(self, body, strict):
         self._context.fields(body, ('lease', 'seq') + ACTION_FIELDS, ('lease', 'seq', 'name', 'duration'))
         sequence = self._context.motion(body)
         action, values = self._action_parameters(body)
-        if self._phase != 'ready' or self._actions.running:
-            raise self._context.error_type('conflict', 'Prepare the dog and wait for idle readiness before an action')
         feedback = self._feedback_locked()
-        if not feedback['standing']:
-            raise self._context.error_type('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
+        self._check_ready(feedback, strict)
         self._context.accept(sequence, invalidate=True)
         self._velocity_deadline = None
-        self._actions.start(action)
-        self._activate_drive(values)
+        self._actions.start(action, strict)
+        self._activate_drive(values, feedback)
         self._phase = 'moving'
         self._context.schedule(self._clock())
 
-    def _request_sequence(self, body):
+    def _request_sequence(self, body, strict):
         self._context.fields(body, ('lease', 'seq', 'actions', 'continue_from'), ('lease', 'seq', 'actions'))
         sequence = self._context.motion(body)
         actions = body['actions']
@@ -288,25 +269,22 @@ class DogTransitions:
         self._context.expire()
         self._context.motion(body)
         now = self._clock()
-        if self._phase != 'ready' or self._actions.running:
-            raise self._context.error_type('conflict', 'Prepare the dog and wait for idle readiness before an action')
-        feedback = self._feedback_locked()
         previous_id = body.get('continue_from')
         if previous_id is not None and (not isinstance(previous_id, str) or not previous_id):
             raise self._context.error_type('invalid_request', 'continue_from must identify the previous sequence')
         continuing = self._actions.can_continue(previous_id, self._context.lease, now)
         if previous_id is not None and not continuing:
             raise self._context.error_type('conflict', 'Dog sequence continuation expired or was superseded')
-        if not feedback['standing'] and not (continuing and feedback['motion_ready']):
-            raise self._context.error_type('conflict', feedback['reason'] or 'Fresh stable standing feedback is required')
+        feedback = self._feedback_locked()
+        self._check_ready(feedback, strict, continuing)
         self._context.accept(sequence, invalidate=True)
         self._velocity_deadline = None
-        self._actions.start_sequence(normalized, self._context.lease)
-        self._activate_drive(velocities[0])
+        self._actions.start_sequence(normalized, self._context.lease, strict)
+        self._activate_drive(velocities[0], feedback)
         self._phase = 'moving'
         self._context.schedule(self._clock())
 
-    def _request_velocity(self, body):
+    def _request_velocity(self, body, strict):
         self._context.fields(body, ('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl'),
                              ('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl'))
         sequence = self._context.motion(body)
@@ -315,36 +293,50 @@ class DogTransitions:
         ttl = self._context.number(body, 'ttl', 0.0, LIMITS['ttl'])
         if ttl <= 0:
             raise self._context.error_type('invalid_request', 'ttl must be greater than zero')
+        feedback = self._feedback_locked()
+        if balance_lost(feedback):
+            raise self._context.error_type('dog_unbalanced', 'Dog lost balance')
         if self._phase not in ('ready', 'moving'):
             raise self._context.error_type('conflict', 'Explicit dog preparation is required')
         if self._actions.running:
             raise self._context.error_type('conflict', 'Stop the current dog action before sending velocity')
-        if not self._raw_velocity_ready(self._feedback_locked()):
+        if not self._raw_velocity_ready(feedback, strict):
             raise self._context.error_type('conflict', 'Prepare low-speed autonomous mode before raw velocity')
         self._context.accept(sequence, invalidate=True)
         self._actions.invalidate_continuation()
         self._velocity = values
+        self._velocity_strict = strict
         self._velocity_deadline = self._clock() + ttl
         self._phase = 'moving'
 
     def expire(self, now):
         if self._velocity_deadline is not None:
-            if now >= self._velocity_deadline:
+            feedback = self._feedback_locked()
+            if balance_lost(feedback):
+                self._context.stop('Dog lost balance', 'fault', 'dog_unbalanced')
+            elif now >= self._velocity_deadline:
                 self._context.stop('expired')
-            elif not self._raw_velocity_ready(self._feedback_locked()):
-                self._context.stop('Dog feedback no longer permits raw velocity', 'fault')
+            elif not self._raw_velocity_ready(feedback, self._velocity_strict):
+                self._context.stop('Dog feedback no longer permits raw velocity', 'fault',
+                                   'feedback_unavailable' if feedback_missing(feedback) else 'incomplete_command')
         elif self._actions.running:
             timeout_reason = self._actions.timeout_reason(now)
             feedback = self._feedback_locked()
-            if (self._drive_deadline is not None and now >= self._drive_deadline
+            missing = feedback_missing(feedback)
+            if missing and not self._actions.strict:
+                self._actions.note_missing_feedback()
+            if balance_lost(feedback):
+                self._context.stop('Dog lost balance', 'fault', 'dog_unbalanced')
+            elif (self._drive_deadline is not None and now >= self._drive_deadline
                     and self._drive_deadline < self._actions.timeout_deadline):
-                self._context.stop('Dog speed preparation timed out', 'fault')
+                self._context.stop('Dog speed preparation timed out', 'fault', 'preparation_timeout')
             elif timeout_reason:
-                self._context.stop(timeout_reason, 'timed_out')
-            elif not feedback['motion_ready']:
-                self._context.stop(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault')
-            elif self._drive_stage is None and feedback['gait_state'] != 0:
-                self._context.stop('Dog gait changed during the action', 'fault')
+                self._context.stop(timeout_reason, 'timed_out', timeout_reason)
+            elif not feedback['motion_ready'] and (self._actions.strict or not missing):
+                self._context.stop(feedback['reason'] or 'Dog state is unsuitable for motion', 'fault',
+                                   'feedback_unavailable' if missing else 'incomplete_command')
+            elif not missing and self._drive_stage is None and feedback['gait_state'] != 0:
+                self._context.stop('Dog gait changed during the action', 'fault', 'incomplete_command')
             elif self._actions.duration_deadline is not None and now >= self._actions.duration_deadline:
                 if self._actions.sequence_running:
                     if self._actions.sequence_finishing:
@@ -353,7 +345,7 @@ class DogTransitions:
                     if next_action is not None:
                         values = action_velocity(next_action['name'], next_action['speed'],
                                                  next_action['duration'], LIMITS)
-                        self._activate_drive(values)
+                        self._activate_drive(values, feedback)
                     else:
                         self._velocity = dict((name, 0.0) for name, _ in AXES)
                     self._context.bump_generation()
@@ -365,107 +357,41 @@ class DogTransitions:
     def _feedback_locked(self):
         return feedback_status(self._context.dog_state)
 
-    def _posture_running(self):
-        return self._posture_action is not None and self._posture_action['phase'] == 'running'
-
     def _autonomous_running(self):
         return self._autonomous_action is not None and self._autonomous_action['phase'] == 'running'
 
-    def _checked_posture(self, feedback, destination=None):
-        source = posture_source(feedback, destination)
-        if source is None:
-            raise self._context.error_type('conflict',
-                                           'Posture preflight rejected for {}: {} '
-                                           '(basic_state={}, gait_state={}, motion_state={}, age_s={}, '
-                                           'initialization={})'.format(
-                                               destination or 'toggle', feedback.get('reason') or
-                                               'Fresh stationary posture feedback is required',
-                                               feedback.get('basic_state'), feedback.get('gait_state'),
-                                               feedback.get('motion_state'), feedback.get('age_s'),
-                                               feedback.get('initialization', 'unknown')))
-        return source
-
-    def _posture_tick(self, generation):
-        """Called by the writer under its lock; a toggle is never retried."""
-        now = self._clock()
-        if now >= self._posture_deadline:
-            self._context.stop('Posture transition timed out', 'fault')
-            return
-        if self._stage == 0:
-            if not self._context.send(_command(STATIONARY), generation):
-                return
-            if generation != self._context.generation:
-                return
-            try:
-                current = self._checked_posture(self._feedback_locked(), self._posture_target)
-                if current != self._posture_source:
-                    raise self._context.error_type('conflict', 'Dog posture changed before toggle dispatch')
-            except self._context.error_type as error:
-                self._context.stop(str(error), 'fault')
-                return
-            self._stage = 1
-            if not self._context.send(_command(POSTURE_TOGGLE), generation, posture=self._posture_source):
-                return
-            self._posture_sent_at = self._clock()
-            return
-        feedback = self._feedback_locked()
-        if (not feedback['fresh'] or feedback.get('posture') != self._posture_target
-                or (self._posture_sent_at is not None and
-                    (feedback.get('sample_monotonic') is None or
-                     feedback['sample_monotonic'] <= self._posture_sent_at))):
-            return
-        if self._posture_target == 'standing':
-            if now < self._stage_deadline:
-                return
-            if self._stage <= 4:
-                # The voice-stop command can leave the controller in voice mode.
-                # Manual mode clears it before autonomous velocity is selected.
-                code = (MOVE, LOW_GAIT, MANUAL, AUTONOMOUS)[self._stage - 1]
-                if not self._context.send(_command(code), generation):
-                    return
-                if code == LOW_GAIT:
-                    self._posture_gait_sent_at = self._clock()
-                self._stage += 1
-                self._stage_deadline = self._clock() + .2
-                return
-            if (not feedback['standing'] or feedback['gait_state'] != 0
-                    or self._posture_gait_sent_at is None or feedback.get('sample_monotonic') is None
-                    or feedback['sample_monotonic'] <= self._posture_gait_sent_at):
-                return
-            self._drive_manual = False
-            self._drive_stage = None
-            self._drive_deadline = None
-            self._phase = 'ready'
-        else:
-            self._phase = 'disarmed'
-        self._posture_action.update(phase='completed', reason=None)
-
     def _autonomous_tick(self, generation):
-        try:
-            if self._checked_posture(self._feedback_locked()) != self._autonomous_source:
-                raise self._context.error_type('conflict', 'Dog posture changed before mode dispatch')
-        except self._context.error_type as error:
-            self._context.stop(str(error), 'fault')
+        feedback = self._feedback_locked()
+        if not self._autonomous_guard.accepts(feedback):
+            self._context.stop('Dog posture changed before mode dispatch', 'fault',
+                               'dog_unbalanced' if balance_lost(feedback) else 'command_construction_failed')
             return
         for packet in self.zero_packets():
             if not self._context.send(packet, generation):
                 return
         enabled = self._autonomous_action['enabled']
         command = AUTONOMOUS if enabled else MANUAL
-        if not self._context.send(_command(command), generation, posture=self._autonomous_source, mode=True):
+        guard = self._autonomous_guard if self._context.dog_state is not None else None
+        if not self._context.send(_command(command), generation, posture=guard, mode=True):
             return
         self._drive_manual = not enabled
-        self._phase = self._autonomous_previous_phase if self._autonomous_source == 'standing' else 'disarmed'
+        self._phase = 'disarmed' if self._autonomous_guard.source == 'lying' else self._autonomous_previous_phase
         self._autonomous_action.update(phase='completed', reason=None)
+        if self._autonomous_guard.missing:
+            self._autonomous_action.update(reason='Mode sent without posture feedback',
+                                           reason_code='feedback_unavailable')
 
     @staticmethod
     def zero_packets():
         return (tuple(_command(code) for _, code in MANUAL_AXES)
                 + tuple(_velocity(code, 0.0) for _, code in AXES))
 
-    def _activate_drive(self, values):
+    def _activate_drive(self, values, feedback):
         """Retain a matching mode across segments; prepare changes at zero output."""
-        prepare = self._drive_manual or self._feedback_locked()['gait_state'] != 0
+        missing = feedback_missing(feedback)
+        if missing:
+            self._actions.note_missing_feedback()
+        prepare = self._drive_manual or (not missing and feedback['gait_state'] != 0)
         self._drive_manual = False
         self._drive_stage = 0 if prepare else None
         self._drive_deadline = self._clock() + DRIVE_PREPARE_TIMEOUT if prepare else None
@@ -475,7 +401,7 @@ class DogTransitions:
         self._velocity = dict((name, 0.0) for name, _ in AXES) if prepare else dict(values)
 
     def _drive_tick(self, generation):
-        """Prepare manual or autonomous mode, then require post-dispatch telemetry."""
+        """Prepare the drive at zero velocity and check the selected gait."""
         if self._drive_stage is None:
             return True
         for packet in self.zero_packets():
@@ -495,7 +421,9 @@ class DogTransitions:
             self._drive_next_at = self._clock() + .2
             return False
         feedback = self._feedback_locked()
-        if (not feedback['standing'] or feedback['gait_state'] != 0
+        if not self._actions.strict and feedback_missing(feedback):
+            self._actions.note_missing_feedback()
+        elif (not feedback['standing'] or feedback['gait_state'] != 0
                 or feedback.get('sample_monotonic') is None
                 or self._drive_gait_sent_at is None
                 or feedback['sample_monotonic'] <= self._drive_gait_sent_at):
@@ -517,11 +445,17 @@ class DogTransitions:
             if self._autonomous_running():
                 self._autonomous_tick(generation)
                 return
-            if self._posture_running():
+            if self._posture.running:
                 for packet in self.zero_packets():
                     if not self._context.send(packet, generation):
                         return
-                self._posture_tick(generation)
+                phase = self._posture.dispatch(generation)
+                if phase is not None:
+                    self._phase = phase
+                    if phase == 'ready':
+                        self._drive_manual = False
+                        self._drive_stage = None
+                        self._drive_deadline = None
                 return
             if generation != self._context.generation:
                 return

@@ -21,6 +21,8 @@ CONTROL_ERROR_STATUS = {
     "invalid_request": 400,
     "not_found": 404,
     "conflict": 409,
+    "dog_unbalanced": 409,
+    "feedback_unavailable": 409,
     "locked": 423,
     "unavailable": 503,
 }

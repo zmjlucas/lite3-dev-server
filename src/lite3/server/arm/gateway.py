@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     )
     from lite3.protocol.arm import _CachedArmSample
 
-from lite3.server.arm.worker import (LIMITS_DEG, MAX_LINE, MOTION_BLOCK_REASON,
+from lite3.server.arm.worker import (FeedbackUnavailable, LIMITS_DEG, MAX_LINE, MOTION_BLOCK_REASON,
                                      decode_json, finite_angle, finite_number, motion_targets, observed_state,
                                      validate_device)
 
@@ -60,7 +60,7 @@ def _validate_host(host):
 
 
 class ArmGateway:
-    """One lazy worker owner; failures require explicit reconnect, never retry.
+    """One lazy worker owner. Transport faults require explicit reconnect.
 
     This lock is private to arm reads. Neither the dog watchdog nor stop handling
     should acquire it. A queued read shares its time budget with lock acquisition.
@@ -155,7 +155,12 @@ class ArmGateway:
                     raise ValueError("Unsolicited arm worker output.")
                 value = decode_json(bytes(response))
                 if (not isinstance(value, dict) or type(value.get("id")) is not int or
-                        value["id"] != self._request_id or value.get("ok") is not True):
+                        value["id"] != self._request_id):
+                    raise ArmGatewayError("Invalid arm worker reply; explicit reconnect required.")
+                if (action == "read_state" and value.get("ok") is False
+                        and value.get("error") == "feedback_unavailable"):
+                    raise FeedbackUnavailable("Arm feedback timed out.")
+                if value.get("ok") is not True:
                     raise ArmGatewayError("Arm worker request failed; explicit reconnect required.")
                 return self._validate_reply(value) if action == "read_state" else None
 
@@ -195,6 +200,10 @@ class ArmGateway:
                                     "sample_monotonic": started}
                     self._connected = True
                 return state
+            except FeedbackUnavailable:
+                with self._state_lock:
+                    self._connected = True
+                raise
             except Exception:
                 with self._state_lock:
                     self._failed = True

@@ -26,7 +26,8 @@ if TYPE_CHECKING:
         ArmOperation, DogActionStatus,
     )
 
-    ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
+    ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable',
+                               'dog_unbalanced', 'feedback_unavailable']
 
 ARM_BLOCK_REASON = 'Arm motion is unavailable.'
 PERIOD = 0.05
@@ -100,8 +101,8 @@ class _DogControlContext:
     def expire(self):
         self._owner._expire_locked()
 
-    def stop(self, reason, action_phase='cancelled'):
-        self._owner._stop_locked(reason, action_phase)
+    def stop(self, reason, action_phase='cancelled', reason_code=None):
+        self._owner._stop_locked(reason, action_phase, reason_code)
 
     def send(self, packet, generation=None, posture=None, *, mode=False, on_dispatch=None):
         return self._owner._send(packet, generation, posture, mode=mode, on_dispatch=on_dispatch)
@@ -314,6 +315,8 @@ class ControlService:
 
     def _motion_locked(self, body):
         self._owner_locked(body)
+        if type(body.get('strict', True)) is not bool:
+            raise ControlError('invalid_request', 'strict must be a boolean')
         sequence = body.get('seq')
         if type(sequence) is not int or sequence < 1:
             raise ControlError('invalid_request', 'seq must be a positive integer')
@@ -422,7 +425,7 @@ class ControlService:
             elif action == 'arm/adaptive-elasticity':
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'enabled', 'preparation_timeout'), ('lease', 'seq', 'enabled'))
+                self._fields(body, ('lease', 'seq', 'enabled', 'preparation_timeout', 'strict'), ('lease', 'seq', 'enabled'))
                 sequence = self._motion_locked(body)
                 try:
                     self._arm_gateway.set_adaptive_elasticity(
@@ -437,14 +440,14 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'targets', 'speed', 'acceleration', 'tolerance',
-                                    'interpolation', 'completion_frequency', 'timeout', 'preparation_timeout'),
+                                    'interpolation', 'completion_frequency', 'timeout', 'preparation_timeout', 'strict'),
                              ('lease', 'seq', 'targets'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets:
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
                 options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance', 'interpolation',
-                                                       'completion_frequency', 'timeout', 'preparation_timeout') if key in body}
+                                                       'completion_frequency', 'timeout', 'preparation_timeout', 'strict') if key in body}
                 try:
                     self._arm_gateway.action(targets, self._lease_deadline,
                                              speed_is_explicit='speed' in body, **options)
@@ -459,10 +462,10 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance',
-                                    'completion_frequency', 'timeout', 'preparation_timeout'),
+                                    'completion_frequency', 'timeout', 'preparation_timeout', 'strict'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
-                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency', 'timeout', 'preparation_timeout')
+                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency', 'timeout', 'preparation_timeout', 'strict')
                            if key in body}
                 try:
                     self._arm_gateway.jog(body['joint'], body['delta'], body['speed'], self._lease_deadline,
@@ -479,15 +482,18 @@ class ControlService:
             self._wake.set()
             return self._status_locked()
 
-    def _stop_locked(self, reason='stop', action_phase='cancelled'):
+    def _stop_locked(self, reason='stop', action_phase='cancelled', reason_code=None):
         self._stop_revision = secrets.token_urlsafe(12)
         stopping = self.mode == 'hardware' and self._dog_enabled
-        self._dog.stop(reason, action_phase)
+        self._dog.stop(reason, action_phase, reason_code)
         self._generation += 1
         self._lease = None
         self._lease_deadline = 0.0
         if self._arm_gateway is not None:
-            self._arm_gateway.stop(reason)
+            if reason_code == 'dog_unbalanced':
+                self._arm_gateway.stop(reason, reason_code=reason_code)
+            else:
+                self._arm_gateway.stop(reason)
         if stopping:
             self._stop_remaining = STOP_BURSTS
             self._next_stop = self._clock()
@@ -508,7 +514,7 @@ class ControlService:
             self._safety_revision = secrets.token_urlsafe(32)
         self._error = 'Dog UDP send failed'
         if not self._stop_remaining:
-            self._stop_locked('Dog UDP send failed', 'fault')
+            self._stop_locked('Dog UDP send failed', 'fault', 'transport_error')
 
     def _send(self, packet, generation=None, posture=None, *, mode=False, on_dispatch=None):
         """Only the writer calls this; guarded writes cannot outlive their lease."""
@@ -562,7 +568,7 @@ class ControlService:
                 if sent != len(packet):
                     raise OSError('Incomplete UDP datagram')
             except ValueError as error:
-                self._stop_locked(str(error), 'fault')
+                self._stop_locked(str(error), 'fault', 'command_construction_failed')
                 return False
             except OSError:
                 self._failure_locked()

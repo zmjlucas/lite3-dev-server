@@ -1,88 +1,25 @@
 """Asynchronous R5 motion using one local or SSH serial owner."""
 import copy
 import math
-import sys
 import threading
 import time
 
 from lite3.server.arm.gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S, warn_observed_limits
 from lite3.server.arm.operations import _ElasticityOperation, _Operation, _number, _positive
-from lite3.server.arm.worker import command_speed, command_target, validate_device
+from lite3.server.arm.trajectory import JOINTS, _interpolate, _motion_profile, _smooth_fraction
+from lite3.server.arm.worker import FeedbackUnavailable, command_speed, command_target, validate_device
 
 
-JOINTS = frozenset('bsewh')
 UPDATE_INTERVAL = 0.05
 VERIFY_INTERVAL = 0.05
 _DEFAULT_COMPLETION_FREQUENCY = object()
 DEFAULT_CONTROLLER_SPEED = 10.0
-MAX_PLANNED_SPEED_DEG_S = 359.0
-PEAK_PROFILE_SPEED = 1.875
-PEAK_PROFILE_ACCELERATION = 10.0 / math.sqrt(3.0)
-MAX_FLOAT_LOG = math.log(sys.float_info.max)
 
 
 def _completion_interval(value):
     if value is _DEFAULT_COMPLETION_FREQUENCY:
         return VERIFY_INTERVAL
     return 1.0 / _positive(value, 'completion_frequency')
-
-
-def _largest_distance_log(start, goal):
-    """Return the logarithm of the largest distance, including overflow-sized differences."""
-    distances = []
-    for joint in JOINTS:
-        difference = abs(goal[joint] - start[joint])
-        if difference == 0:
-            continue
-        if math.isfinite(difference):
-            distances.append(math.log(difference))
-        else:
-            larger, smaller = sorted((abs(start[joint]), abs(goal[joint])), reverse=True)
-            distances.append(math.log(larger) + math.log1p(smaller / larger))
-    return max(distances) if distances else None
-
-
-def _finite_exp(value, name):
-    if value > MAX_FLOAT_LOG:
-        raise ValueError('{} cannot be represented'.format(name))
-    try:
-        return _number(math.exp(value), name)
-    except OverflowError:
-        raise ValueError('{} cannot be represented'.format(name)) from None
-
-
-def _motion_profile(start, goal, duration, speed, acceleration):
-    distance_log = _largest_distance_log(start, goal)
-    if distance_log is None:
-        return duration, speed if speed is not None else 1.0
-    acceleration_duration = _finite_exp(
-        (math.log(PEAK_PROFILE_ACCELERATION) + distance_log - math.log(acceleration)) / 2.0,
-        'planned duration')
-    duration = max(duration, acceleration_duration)
-    planning_speed = speed if speed is not None else MAX_PLANNED_SPEED_DEG_S
-    speed_duration = _finite_exp(
-        math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(planning_speed), 'planned duration')
-    duration = max(duration, speed_duration)
-    if speed is None:
-        speed = min(MAX_PLANNED_SPEED_DEG_S, _finite_exp(
-            math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(duration), 'speed'))
-        if speed == 0:
-            speed = 1.0
-    return duration, speed
-
-
-def _smooth_fraction(fraction):
-    # The quintic has zero velocity and acceleration at both endpoints.
-    if fraction > 0.5:
-        return 1.0 - _smooth_fraction(1.0 - fraction)
-    return fraction ** 3 * (10.0 + fraction * (-15.0 + 6.0 * fraction))
-
-
-def _interpolate(start, goal, fraction):
-    if start == goal:
-        return start
-    value = _number((1.0 - fraction) * start + fraction * goal, 'target')
-    return min(max(start, goal), max(min(start, goal), value))
 
 
 def _within_tolerance(positions, goal, tolerance):
@@ -169,6 +106,8 @@ class ArmMotionGateway:
             with self._gate:
                 return dict(state, motion_enabled=not self._closed and not self._failed,
                             reason=self._reason)
+        except FeedbackUnavailable:
+            raise
         except Exception:
             with self._gate:
                 self._failed = True
@@ -232,7 +171,7 @@ class ArmMotionGateway:
 
     def action(self, targets, lease_deadline, speed=None, acceleration=10.0, tolerance=5.0,
                *, speed_is_explicit=False, interpolation=None, completion_frequency=_DEFAULT_COMPLETION_FREQUENCY,
-               timeout=30.0, preparation_timeout=30.0):
+               timeout=30.0, preparation_timeout=30.0, strict=True):
         if not isinstance(targets, dict) or not targets or set(targets) - JOINTS:
             raise ValueError('targets must contain supported arm joints')
         values = {axis: command_target(axis, _number(value, axis)) for axis, value in targets.items()}
@@ -250,7 +189,7 @@ class ArmMotionGateway:
         interval = _completion_interval(completion_frequency)
         operation = _Operation(values, 0.0, lease_deadline, speed=speed, acceleration=acceleration,
                                tolerance=tolerance, interpolation=interpolation,
-                               completion_interval=interval, timeout=timeout)
+                               completion_interval=interval, timeout=timeout, strict=strict)
         return self._start(operation, preparation_timeout)
 
     def set_adaptive_elasticity(self, enabled, lease_deadline, *, preparation_timeout=30.0):
@@ -259,7 +198,8 @@ class ArmMotionGateway:
         return self._start(_ElasticityOperation(enabled, lease_deadline), preparation_timeout)
 
     def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=5.0,
-            completion_frequency=_DEFAULT_COMPLETION_FREQUENCY, timeout=30.0, preparation_timeout=30.0):
+            completion_frequency=_DEFAULT_COMPLETION_FREQUENCY, timeout=30.0, preparation_timeout=30.0, *,
+            strict=True):
         if not isinstance(joint, str) or joint not in JOINTS:
             raise ValueError('Unsupported arm joint')
         delta, speed = _number(delta, 'delta'), command_speed(_number(speed, 'speed'))
@@ -272,7 +212,7 @@ class ArmMotionGateway:
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
         operation = _Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance,
-                               interpolation='quintic', completion_interval=interval, timeout=timeout)
+                               interpolation='quintic', completion_interval=interval, timeout=timeout, strict=strict)
         return self._start(operation, preparation_timeout)
 
     def _expire_preparation(self, now):
@@ -281,14 +221,16 @@ class ArmMotionGateway:
         if (operation is None or operation.cancel.is_set() or now < operation.preparation_deadline
                 or operation.lease_deadline <= operation.preparation_deadline):
             return
-        operation.state.update(phase='timed_out', reason='preparation_timeout')
+        operation.state.update(phase='timed_out', reason='preparation_timeout', reason_code='preparation_timeout')
         operation.cancel.set()
         self._last, self._active = operation, None
         self._gate.notify_all()
 
-    def _cancel(self, operation, reason):
+    def _cancel(self, operation, reason, reason_code=None):
         if not operation.cancel.is_set():
             operation.state.update(phase='stopping', reason=reason)
+            if reason_code is not None:
+                operation.state['reason_code'] = reason_code
             if operation.writing or operation.state['writes']:
                 operation.state['hold_status'] = 'unavailable'
             operation.cancel.set()
@@ -305,11 +247,11 @@ class ArmMotionGateway:
                 else:
                     operation.lease_deadline = deadline
 
-    def stop(self, reason='stop'):
+    def stop(self, reason='stop', reason_code=None):
         with self._gate:
             self._expire_preparation(self._clock())
             if self._active:
-                self._cancel(self._active, reason)
+                self._cancel(self._active, reason, reason_code)
                 return copy.deepcopy(self._active.state)
             return None
 
@@ -328,6 +270,11 @@ class ArmMotionGateway:
             if isinstance(operation, _ElasticityOperation):
                 operation.preparation_deadline = float('inf')
                 operation.state['phase'] = 'moving'
+            elif operation.deadline is None:
+                # A full direct target can start here after an optional read.
+                operation.start(now)
+                operation.state.update(initial_feedback_unavailable=True, phase='moving',
+                                       target_position_deg=targets, controller_speed=speed)
             elif now >= operation.deadline:
                 return False
             operation.writing = True
@@ -372,47 +319,54 @@ class ArmMotionGateway:
                 if preparing:
                     # A subsequent operation can queue behind a read that outlives this one.
                     self._busy = self._reading = True
-            feedback = self.read_reserved_observation() if preparing else self._read_feedback()
-            positions = feedback['position_deg']
+            try:
+                feedback = self.read_reserved_observation() if preparing else self._read_feedback()
+            except FeedbackUnavailable:
+                feedback = None
             with self._gate:
                 now = self._check(operation)
-                if now - started <= FEEDBACK_FRESH_S:
+                if feedback is not None and now - started <= FEEDBACK_FRESH_S:
                     if preparing:
-                        operation.preparation_deadline = float('inf')
-                        operation.deadline = now + operation.state['timeout_s']
-                        operation.state['action_started'] = True
+                        operation.start(now)
+                    positions = feedback['position_deg']
                     operation.state.update(observed_position_deg=positions, observed_moving=feedback['moving'])
-                    break
+                    return positions, feedback['moving'], started
+                if preparing and (operation.start_optional or feedback is None):
+                    return None, None, started
                 if operation.deadline is not None and started >= operation.deadline:
-                    raise ArmGatewayError('Final arm feedback was stale.')
+                    return None, None, started
             self._wait_for_next_read(operation, started)
-        return positions, feedback['moving'], started
 
     def _run_targets(self, operation):
         start, moving, query_started = self._observe(operation)
-        goal = dict(start)
+        if start is None and not operation.start_optional:
+            return 'failed', 'Starting arm feedback unavailable.', 'feedback_unavailable'
+        goal = dict(start or {})
         if operation.joint is not None:
             joint = operation.joint
             target = start[joint] + operation.delta
             try:
                 goal[joint] = command_target(joint, target)
             except ValueError:
-                return 'failed', 'Jog target {} degrees for {} exceeds its command limit.'.format(target, joint)
+                reason = 'Jog target {} degrees for {} exceeds its command limit.'.format(target, joint)
+                return 'failed', reason, 'command_construction_failed'
         else:
             goal.update(operation.requested)
         duration, speed = operation.duration, operation.speed
         if operation.interpolation is not None:
             duration, speed = _motion_profile(start, goal, duration, speed, operation.acceleration)
-        skip = operation.joint is None and _within_tolerance(start, goal, operation.tolerance)
-        with self._gate:
-            self._check(operation)
-            operation.state.update(target_position_deg=goal, controller_speed=speed,
-                                   planned_duration=duration if operation.interpolation else None)
-            if not skip:
-                operation.state['phase'] = 'moving'
+        skip = operation.joint is None and start is not None and _within_tolerance(start, goal, operation.tolerance)
+        if start is not None:
+            with self._gate:
+                self._check(operation)
+                operation.state.update(target_position_deg=goal, controller_speed=speed,
+                                       planned_duration=duration if operation.interpolation else None)
+                if not skip:
+                    operation.state['phase'] = 'moving'
+        goal_sent = False
         if not skip:
             if operation.interpolation is None:
-                self._write(operation, goal, speed)
+                goal_sent = self._write(operation, goal, speed)
             else:
                 started = self._clock()
                 while self._clock() < operation.deadline:
@@ -420,7 +374,10 @@ class ArmMotionGateway:
                     fraction = 1.0 if duration <= 0 else _smooth_fraction(min(1.0, elapsed / duration))
                     targets = goal if fraction >= 1.0 else {
                         j: _interpolate(start[j], goal[j], fraction) for j in JOINTS}
-                    if not self._write(operation, targets, speed) or fraction >= 1.0:
+                    if not self._write(operation, targets, speed):
+                        break
+                    if fraction >= 1.0:
+                        goal_sent = True
                         break
                     remaining = min(duration - elapsed, operation.deadline - self._clock())
                     operation.cancel.wait(max(0.0, min(UPDATE_INTERVAL, remaining)))
@@ -432,20 +389,27 @@ class ArmMotionGateway:
         while True:
             if needs_read:
                 positions, moving, query_started = self._observe(operation)
+            if not skip and not goal_sent:
+                return 'failed', 'The deadline expired before the final arm target write.', 'incomplete_command'
+            if positions is None:
+                phase = 'commanded_unverified' if goal_sent else 'failed'
+                return phase, 'Final arm feedback unavailable.', 'feedback_unavailable'
             at_deadline = needs_read and query_started >= operation.deadline
             now = self._clock()
             if at_deadline or (now < operation.deadline and not moving):
                 if _within_tolerance(positions, goal, operation.tolerance):
                     reason = 'Arm action skipped: targets are within tolerance.' if skip else None
-                    return 'completed', reason
+                    return 'completed', reason, None
+                if skip:
+                    return 'failed', 'Arm left tolerance after the initial skip. No target was sent.', 'incomplete_command'
                 reason = ('Arm outside the target tolerance at its deadline.' if at_deadline
                           else 'Arm stopped outside the target tolerance.')
-                return 'failed', reason
+                return 'failed', reason, 'target_outside_tolerance'
             self._wait_for_next_read(operation, query_started)
             needs_read = True
 
     def _run(self, operation):
-        phase, reason = 'commanded_unverified', None
+        phase, reason, code = 'commanded_unverified', None, None
         try:
             with self._gate:
                 while self._reading:
@@ -459,11 +423,11 @@ class ArmMotionGateway:
                 self._write(operation, None, None)
                 reason = 'Adaptive elasticity command sent; controller state is unverified.'
                 return
-            phase, reason = self._run_targets(operation)
+            phase, reason, code = self._run_targets(operation)
         except _Cancelled:
             phase = 'cancelled'
         except Exception as error:
-            phase = 'fault'
+            phase, code = 'fault', 'transport_error'
             reason = str(error) or 'Arm transport failed.'
             with self._gate:
                 self._failed = True
@@ -476,10 +440,11 @@ class ArmMotionGateway:
                     try:
                         self._check(operation)
                     except _Cancelled:
-                        phase = 'cancelled'
-                        reason = None
+                        phase, reason, code = 'cancelled', None, None
                 if self._active is operation:
-                    operation.state.update(phase=phase, reason=reason or operation.state['reason'])
+                    operation.state.update(phase=phase, reason=operation.state['reason'] or reason)
+                    if code:
+                        operation.state.setdefault('reason_code', code)
                     self._last, self._active = operation, None
                 closed = self._closed
                 self._gate.notify_all()

@@ -47,6 +47,7 @@ class DogActions:
     def __init__(self, clock):
         self._clock = clock
         self._current = None
+        self.strict = True
         self._terminal = OrderedDict()
         self.duration_deadline = None
         self._sequence = None
@@ -65,16 +66,18 @@ class DogActions:
         self.duration_deadline = None
         self.timeout_deadline = self._clock() + action['preparation_timeout']
 
-    def start(self, action):
+    def start(self, action, strict):
         self.prune()
+        self.strict = strict
         self._sequence = None
         self._sequence_index = -1
         self._sequence_owner = None
         self.sequence_finishing = False
         self._activate(dict(action, id=secrets.token_urlsafe(12), reason=None))
 
-    def start_sequence(self, actions, owner):
+    def start_sequence(self, actions, owner, strict):
         self.prune()
+        self.strict = strict
         records = [dict(action, id=secrets.token_urlsafe(12), phase='queued', reason=None)
                    for action in actions]
         self._sequence = dict(id=secrets.token_urlsafe(12), phase='running', actions=records, zeroed_at=None)
@@ -134,8 +137,15 @@ class DogActions:
             return 'action_timeout'
         return None
 
-    def finish(self, phase, reason):
+    def note_missing_feedback(self):
+        self._current['reason_code'] = 'feedback_unavailable'
+
+    def finish(self, phase, reason, reason_code=None):
         if self.running:
+            if reason_code is not None:
+                self._current['reason_code'] = reason_code
+            elif phase == 'completed' and self._current.get('reason_code') == 'feedback_unavailable':
+                reason = 'Duration elapsed with missing dog feedback'
             self._current.update(phase=phase, reason=reason)
             self.duration_deadline = None
             self.timeout_deadline = None
@@ -144,8 +154,8 @@ class DogActions:
                 self._sequence['phase'] = phase
         self.prune()
 
-    def stop(self, phase, reason):
-        self.finish(phase, reason)
+    def stop(self, phase, reason, reason_code):
+        self.finish(phase, reason, reason_code)
         self.invalidate_continuation()
         self.sequence_finishing = False
 
@@ -177,6 +187,8 @@ class DogActions:
 
     def _action_status(self, action):
         result = {key: action[key] for key in ('id', 'name', 'speed', 'duration', 'phase', 'reason')}
+        if 'reason_code' in action:
+            result['reason_code'] = action['reason_code']
         if action['phase'] == 'running' and self.duration_deadline is not None:
             result['remaining_s'] = max(0.0, self.duration_deadline - self._clock())
         elif action['phase'] in ('running', 'queued'):

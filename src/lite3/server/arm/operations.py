@@ -2,7 +2,7 @@
 import secrets
 import threading
 
-from lite3.server.arm.worker import finite_number
+from lite3.server.arm.worker import LIMITS_DEG, finite_number
 
 
 def _number(value, name):
@@ -21,7 +21,10 @@ def _positive(value, name):
 
 class _Operation:
     def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
-                 acceleration=10.0, tolerance=5.0, *, interpolation, completion_interval, timeout):
+                 acceleration=10.0, tolerance=5.0, *, interpolation, completion_interval, timeout, strict):
+        if type(strict) is not bool:
+            raise ValueError('strict must be a boolean')
+        self.start_optional = not strict and interpolation is None and requested.keys() == LIMITS_DEG.keys()
         timeout = _positive(timeout, 'timeout')
         self.deadline = None
         self.requested = requested
@@ -39,7 +42,7 @@ class _Operation:
         self.writing = False
         self.state = {'operation_id': secrets.token_hex(12), 'kind': 'hardware_targets',
                       'simulated': False, 'phase': 'preflight', 'reason': None,
-                      'action_started': False, 'timeout_s': timeout,
+                      'action_started': False, 'timeout_s': timeout, 'strict': strict,
                       'planned_duration': None, 'requested_targets': dict(requested),
                       'interpolation': interpolation,
                       'acceleration_deg_s2': acceleration, 'target_position_deg': None,
@@ -48,6 +51,11 @@ class _Operation:
                       'hold_status': 'not_needed', 'stop_verified': False}
         if joint is not None:
             self.state.update(joint=joint, delta_deg=delta, speed_deg_s=speed)
+
+    def start(self, now):
+        self.preparation_deadline = float('inf')
+        self.deadline = now + self.state['timeout_s']
+        self.state['action_started'] = True
 
 
 class _ElasticityOperation:

@@ -20,6 +20,10 @@ MAX_QUERY_BYTES = 16384
 MAX_REQUEST = 512
 
 
+class FeedbackUnavailable(TimeoutError):
+    """The port accepted the full T105 query but no reply arrived in time."""
+
+
 def validate_device(device):
     if (not isinstance(device, str) or len(device) > 255 or
             not re.fullmatch(r"/dev/[A-Za-z0-9_./-]+", device) or
@@ -93,7 +97,7 @@ def decode_json(data):
 
 
 class SerialSession:
-    """Own a single lazy serial open, latched closed on any query failure."""
+    """Keep one serial port open until an I/O or protocol fault."""
 
     def __init__(self, device, timeout=2.0, strict_feedback=False):
         self.strict_feedback = strict_feedback
@@ -128,6 +132,8 @@ class SerialSession:
             if self._port is None:
                 self._open()
             return self._query()
+        except FeedbackUnavailable:
+            raise
         except Exception:
             self._failed = True
             self._close_port()
@@ -176,9 +182,9 @@ class SerialSession:
             if type(move) is not int or move not in (0, 1):
                 raise ValueError("Invalid arm movement feedback.")
             if time.monotonic() >= deadline:
-                raise TimeoutError("Arm feedback timed out.")
+                break
             return observed_state(position, bool(move))
-        raise TimeoutError("Arm feedback timed out.")
+        raise FeedbackUnavailable("Arm feedback timed out.")
 
     def write_targets(self, targets, speed, acceleration=10.0):
         targets, speed, acceleration = motion_targets(targets, speed, acceleration)
@@ -245,6 +251,8 @@ def serve(device, incoming, outgoing):
                     reply = {"id": request_id, "ok": True}
                 else:
                     raise ValueError("Invalid arm request.")
+            except FeedbackUnavailable:
+                reply = {"id": request_id, "ok": False, "error": "feedback_unavailable"}
             except Exception:
                 # Do not forward serial/SSH exception text or environment details.
                 reply = {"id": request_id, "ok": False,
