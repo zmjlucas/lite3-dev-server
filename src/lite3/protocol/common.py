@@ -5,7 +5,7 @@ from typing import Dict, List, Literal, Optional, TypedDict, Union
 PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'
 
 
-PROTOCOL_VERSION = '11'
+PROTOCOL_VERSION = '12'
 
 
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
@@ -46,8 +46,12 @@ class LeaseRequest(TypedDict):
     lease: str
 
 
-class MotionRequest(LeaseRequest):
+class _MotionFields(LeaseRequest):
     seq: int
+
+
+class MotionRequest(_MotionFields, total=False):
+    strict: bool
 
 
 class StopRequest(TypedDict, total=False):

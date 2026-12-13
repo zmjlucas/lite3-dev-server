@@ -19,7 +19,7 @@ class DiagnosticOutputTests(unittest.TestCase):
 
         class Response:
             status = 200
-            headers = {'X-Lite3-Dev-Protocol': '11', 'X-Lite3-Camera-Protocol': '1',
+            headers = {'X-Lite3-Dev-Protocol': '12', 'X-Lite3-Camera-Protocol': '1',
                        'X-Lite3-Environment': 'dist', 'X-Lite3-Simulated': 'false',
                        'X-Lite3-Control-Mode': 'hardware', 'X-Lite3-Arm-Diagnostics': 'false'}
 

@@ -16,7 +16,7 @@ def check_idle():
                       headers={'Content-Type': 'application/json'})
     try:
         with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
-            if response.headers.get('X-Lite3-Dev-Protocol') != '11':
+            if response.headers.get('X-Lite3-Dev-Protocol') != '12':
                 sys.exit('Stop the previous server explicitly before the first upgrade.')
             approval = json.load(response)
             if not isinstance(approval, dict) or type(approval.get('pid')) is not int:

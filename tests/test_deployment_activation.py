@@ -24,7 +24,7 @@ class ActivationTests(unittest.TestCase):
         self.connection = connection.start().return_value
         self.addCleanup(connection.stop)
         self.response = self.connection.getresponse.return_value
-        self.response.getheader.return_value = '11'
+        self.response.getheader.return_value = '12'
         self.response.status = 200
         self.response.read.return_value = json.dumps(dict(pid=42, expires_at=time.monotonic() + 5)).encode()
 

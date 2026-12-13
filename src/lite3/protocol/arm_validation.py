@@ -1,6 +1,7 @@
 """Validation and variant selection for arm wire responses."""
 from typing import cast, get_args
 
+from .verification import REASON_CODES
 from ._fields import (_Fields, _boolean, _choice, _list, _literal, _nonnegative_integer, _nonnegative_number,
                       _nullable, _number, _object, _positive, _shape, _string)
 from .arm import (ArmFeedbackJoint, ArmHardwareOperation, ArmJoint, ArmOperation, ArmReconnectResponse,
@@ -56,7 +57,7 @@ _ARM_DIAGNOSTIC_OPERATION = _shape({
 _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
     'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                     'failed', 'timed_out'),
+                     'failed', 'timed_out', 'commanded_unverified'),
     'action_started': _boolean, 'timeout_s': _positive,
     'reason': _nullable(_string), 'interpolation': _nullable(_choice('quintic')),
     'requested_targets': _ARM_PARTIAL_POSITION,
@@ -67,7 +68,8 @@ _HARDWARE_ARM_OPERATION_FIELDS = _shape({
     'writes': _nonnegative_integer, 'hold_status': _choice('not_needed', 'unavailable'),
     'stop_verified': _literal(False),
 }, {'joint': _choice(*get_args(ArmJoint)), 'delta_deg': _number, 'speed_deg_s': _number,
-    'controller_speed': _number, 'planned_duration': _nullable(_nonnegative_number)})
+    'controller_speed': _number, 'planned_duration': _nullable(_nonnegative_number),
+    'reason_code': _choice(*REASON_CODES), 'initial_feedback_unavailable': _boolean, 'strict': _boolean})
 
 
 _ARM_ELASTICITY_OPERATION_FIELDS = _shape({
@@ -75,28 +77,26 @@ _ARM_ELASTICITY_OPERATION_FIELDS = _shape({
     'phase': _choice('preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified', 'timed_out'),
     'reason': _nullable(_string), 'writes': _nonnegative_integer,
     'hold_status': _choice('not_needed', 'unavailable'), 'stop_verified': _literal(False),
-})
+}, {'reason_code': _choice(*REASON_CODES)})
 
 
-def _validate_preparation_timeout(value: object, path: str) -> None:
+def _validate_preparation_failure(value: object, path: str) -> None:
     operation = _object(value, path)
-    if operation['phase'] != 'timed_out':
-        return
     if (operation['writes'] or not operation['reason'] or operation['hold_status'] != 'not_needed'
             or operation.get('action_started') or operation.get('target_position_deg') is not None
             or operation.get('commanded_position_deg') is not None or operation.get('observed_position_deg') is not None
             or operation.get('observed_moving') is not None):
-        raise ValueError(path + ' has inconsistent preparation timeout evidence')
+        raise ValueError(path + ' has inconsistent preparation failure evidence')
 
 
 def _validate_elasticity_operation(value: object, path: str) -> None:
     _ARM_ELASTICITY_OPERATION_FIELDS(value, path)
-    _validate_preparation_timeout(value, path)
+    if _object(value, path)['phase'] == 'timed_out':
+        _validate_preparation_failure(value, path)
 
 
 def _validate_hardware_arm_operation(value: object, path: str) -> None:
     _HARDWARE_ARM_OPERATION_FIELDS(value, path)
-    _validate_preparation_timeout(value, path)
     operation = cast(ArmHardwareOperation, value)
     requested = operation['requested_targets']
     jog_fields = {'joint', 'delta_deg', 'speed_deg_s'} & set(operation)
@@ -105,21 +105,44 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
             (not requested and jog_fields != {'joint', 'delta_deg', 'speed_deg_s'})):
         raise ValueError(path + ' has invalid arm operation fields')
     phase = operation['phase']
-    if phase not in ('completed', 'failed'):
+    code = operation.get('reason_code')
+    without_start = operation.get('initial_feedback_unavailable', False)
+    if without_start and (not operation['action_started'] or operation['interpolation'] is not None
+                          or set(requested) != set(get_args(ArmJoint))):
+        raise ValueError(path + ' requires a measured starting position')
+    if phase == 'timed_out' or (phase == 'failed' and not operation['action_started']
+                                and code == 'feedback_unavailable'):
+        _validate_preparation_failure(value, path)
+        return
+    if phase not in ('completed', 'failed', 'commanded_unverified'):
         return
     target = operation['target_position_deg']
     observed = operation['observed_position_deg']
-    if (not operation['action_started'] or observed is None or operation['observed_moving'] is None or
-            (operation['writes'] == 0) != (operation['commanded_position_deg'] is None)):
+    commanded = operation['commanded_position_deg']
+    if (not operation['action_started'] or (observed is None) != (operation['observed_moving'] is None) or
+            (operation['writes'] == 0) != (commanded is None)):
         raise ValueError(path + ' has inconsistent terminal feedback')
-    if phase == 'failed' and not operation['reason']:
+    if phase != 'completed' and not operation['reason']:
         raise ValueError(path + ' is missing the failure reason')
     if target is None:
-        if phase == 'failed' and jog_fields and operation['writes'] == 0:
+        if (phase == 'failed' and code in (None, 'command_construction_failed') and jog_fields
+                and operation['writes'] == 0 and observed is not None):
             return
         raise ValueError(path + ' is missing the final goal')
     if any(target[axis] != value for axis, value in requested.items()):
         raise ValueError(path + ' has inconsistent requested targets')
+    goal_sent = commanded is not None and all(commanded[axis] == target[axis] for axis in get_args(ArmJoint))
+    if phase == 'commanded_unverified':
+        if code != 'feedback_unavailable' or not goal_sent:
+            raise ValueError(path + ' is missing evidence of the final target write')
+        return
+    if observed is None:
+        raise ValueError(path + ' is missing the arm measurement')
+    if phase == 'failed' and (code == 'incomplete_command' or
+                              (code == 'feedback_unavailable' and commanded is None)):
+        return
+    if code == 'target_outside_tolerance' and not goal_sent:
+        raise ValueError(path + ' has no final target write')
     outside = any(abs(observed[axis] - target[axis]) > operation['tolerance_deg'] for axis in get_args(ArmJoint))
     if outside != (phase == 'failed'):
         raise ValueError(path + ' has inconsistent terminal feedback')

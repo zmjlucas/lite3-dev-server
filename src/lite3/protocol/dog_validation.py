@@ -1,6 +1,7 @@
 """Validation for dog wire responses."""
 from typing import List, cast, get_args
 
+from .verification import REASON_CODES
 from ._fields import (_boolean, _choice, _integer, _lease, _list, _literal,
                       _nonnegative_number, _nullable, _number, _positive, _positive_integer,
                       _shape, _sign, _string)
@@ -42,6 +43,7 @@ _DOG_FEEDBACK = _shape({
     'reason': _nullable(_string),
 }, {'posture': _choice('lying', 'standing', 'unknown'), 'sample_monotonic': _nullable(_number),
     'balanced': _nullable(_boolean),
+    'balance_lost': _boolean,
     'initialization': _choice('awaiting_first_stand', 'initialized', 'unknown'),
     'orientation_deg': _EULER_ANGLES, 'angular_velocity_rad_s': _EULER_ANGLES,
     'velocity_world': _MEASURED_VELOCITY, 'velocity_body': _MEASURED_VELOCITY})
@@ -49,8 +51,9 @@ _DOG_FEEDBACK = _shape({
 
 _DOG_POSTURE = _shape({
     'id': _string, 'name': _choice('standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot'),
-    'phase': _choice('running', 'completed', 'cancelled', 'fault'), 'reason': _nullable(_string),
-})
+    'phase': _choice('running', 'completed', 'commanded_unverified', 'cancelled', 'fault'),
+    'reason': _nullable(_string),
+}, {'reason_code': _choice(*REASON_CODES)})
 
 
 _DOG_ACTION_FIELDS = _shape({
@@ -61,7 +64,7 @@ _DOG_ACTION_FIELDS = _shape({
     'phase': _choice('running', 'completed', 'cancelled', 'fault', 'timed_out'),
     'reason': _nullable(_string),
     'remaining_s': _number,
-})
+}, {'reason_code': _choice(*REASON_CODES)})
 
 
 _DOG_SEQUENCE_ACTION = _shape({
@@ -69,7 +72,7 @@ _DOG_SEQUENCE_ACTION = _shape({
     'speed': _nonnegative_number, 'duration': _positive,
     'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault', 'timed_out'),
     'reason': _nullable(_string), 'remaining_s': _nonnegative_number,
-})
+}, {'reason_code': _choice(*REASON_CODES)})
 
 
 def _dog_sequence_actions(value: object, path: str) -> None:
@@ -97,13 +100,13 @@ _VELOCITY_LIMITS = _shape(dict.fromkeys(get_args(VelocityLimit), _number))
 _DOG_AUTONOMOUS = _shape({
     'id': _lease, 'enabled': _boolean, 'phase': _choice('running', 'completed', 'cancelled', 'fault'),
     'reason': _nullable(_string),
-})
+}, {'reason_code': _choice(*REASON_CODES)})
 
 
 _DOG_CRAWL = _shape({
     'id': _lease, 'phase': _choice('running', 'completed', 'cancelled', 'fault'),
     'reason': _nullable(_string), 'verified': _literal(False),
-})
+}, {'reason_code': _choice(*REASON_CODES)})
 
 
 _DOG_STATUS = _shape({
@@ -121,7 +124,9 @@ _DOG_STATUS = _shape({
     'autonomous_action': _nullable(_DOG_AUTONOMOUS), 'crawl_action': _nullable(_DOG_CRAWL),
     'crawl_supported': _boolean,
     'raw_velocity_ready': _boolean,
-    'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease)})
+    'relaxed_velocity_ready': _boolean,
+    'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease),
+    'stop_reason_code': _nullable(_choice(*REASON_CODES))})
 
 
 def dog_capabilities(value: object) -> DogCapabilities:

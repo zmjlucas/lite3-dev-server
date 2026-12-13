@@ -21,7 +21,7 @@
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, {...options, signal: controller.signal, cache: 'no-store'});
-      if (url.startsWith('/api/') && response.headers.get('X-Lite3-Dev-Protocol') !== '11') {
+      if (url.startsWith('/api/') && response.headers.get('X-Lite3-Dev-Protocol') !== '12') {
         throw new Error('Unsupported Lite3 protocol');
       }
       if (!response.ok) {

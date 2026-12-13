@@ -58,20 +58,26 @@ class ArmDiagnosticOperation(TypedDict):
     stop_verified: Literal[False]
 
 
-class _OptionalArmHardwareJog(TypedDict, total=False):
+class _OptionalArmReason(TypedDict, total=False):
+    reason_code: str
+
+
+class _OptionalArmHardwareFields(_OptionalArmReason, total=False):
     joint: ArmJoint
     delta_deg: float
     speed_deg_s: float
     controller_speed: float
     planned_duration: Optional[float]
+    initial_feedback_unavailable: bool
+    strict: bool
 
 
-class ArmHardwareOperation(_OptionalArmHardwareJog):
+class ArmHardwareOperation(_OptionalArmHardwareFields):
     operation_id: str
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                   'failed', 'timed_out']
+                   'failed', 'timed_out', 'commanded_unverified']
     action_started: bool
     timeout_s: float
     reason: Optional[str]
@@ -88,7 +94,7 @@ class ArmHardwareOperation(_OptionalArmHardwareJog):
     stop_verified: Literal[False]
 
 
-class ArmElasticityOperation(TypedDict):
+class ArmElasticityOperation(_OptionalArmReason):
     operation_id: str
     kind: Literal['adaptive_elasticity']
     enabled: bool

@@ -109,7 +109,7 @@ class ServiceManager:
             with probe_timeout(timeout):
                 connection.request("GET", "/api/status")
                 response = connection.getresponse()
-                if (response.status != 200 or response.getheader("X-Lite3-Dev-Protocol") != "11"
+                if (response.status != 200 or response.getheader("X-Lite3-Dev-Protocol") != "12"
                         or response.getheader("X-Lite3-Camera-Protocol") != "1"):
                     raise RuntimeError("HTTP port {} returned status {} with unsupported Lite3 protocol headers".format(
                         self.port, response.status))
@@ -164,7 +164,7 @@ class ServiceManager:
                 connection.request("POST", "/api/deployment/reserve", b"{}",
                                    {"Content-Type": "application/json"})
                 response = connection.getresponse()
-                if response.getheader("X-Lite3-Dev-Protocol") != "11":
+                if response.getheader("X-Lite3-Dev-Protocol") != "12":
                     raise RuntimeError("Stop the older server explicitly before upgrading.")
                 record = json.loads(response.read(4096))
                 if not isinstance(record, dict):

@@ -24,6 +24,7 @@ BUNDLE_FILES = (
     'lite3/protocol/dog_validation.py',
     'lite3/protocol/requests.py',
     'lite3/protocol/speaker.py',
+    'lite3/protocol/verification.py',
     'lite3/protocol/wire.py',
     'lite3/provenance.py',
     'lite3/py.typed',

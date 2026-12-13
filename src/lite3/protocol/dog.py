@@ -36,6 +36,7 @@ class _OptionalDogFeedback(TypedDict, total=False):
     posture: Posture
     sample_monotonic: Optional[float]
     balanced: Optional[bool]
+    balance_lost: bool
     initialization: Literal['awaiting_first_stand', 'initialized', 'unknown']
     orientation_deg: EulerAngles
     angular_velocity_rad_s: EulerAngles
@@ -56,7 +57,11 @@ class DogFeedback(_OptionalDogFeedback):
     reason: Optional[str]
 
 
-class DogActionStatus(TypedDict):
+class _OptionalDogReason(TypedDict, total=False):
+    reason_code: str
+
+
+class DogActionStatus(_OptionalDogReason):
     id: str
     name: DogActionName
     speed: float
@@ -66,7 +71,7 @@ class DogActionStatus(TypedDict):
     remaining_s: float
 
 
-class DogSequenceActionStatus(TypedDict):
+class DogSequenceActionStatus(_OptionalDogReason):
     id: str
     name: DogActionName
     speed: float
@@ -90,21 +95,21 @@ class DogActionCapability(TypedDict):
     speed_unit: Literal['m/s', 'rad/s']
 
 
-class DogPostureStatus(TypedDict):
+class DogPostureStatus(_OptionalDogReason):
     id: str
     name: DogPostureName
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'commanded_unverified', 'cancelled', 'fault']
     reason: Optional[str]
 
 
-class DogAutonomousStatus(TypedDict):
+class DogAutonomousStatus(_OptionalDogReason):
     id: str
     enabled: bool
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
 
 
-class DogCrawlStatus(TypedDict):
+class DogCrawlStatus(_OptionalDogReason):
     id: str
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
@@ -122,6 +127,7 @@ class DogCapabilities(_OptionalDogCapabilities):
 
 class _OptionalDogStatus(TypedDict, total=False):
     raw_velocity_ready: bool
+    relaxed_velocity_ready: bool
     capabilities: DogCapabilities
     posture_action: Optional[DogPostureStatus]
     autonomous_action: Optional[DogAutonomousStatus]
@@ -129,6 +135,7 @@ class _OptionalDogStatus(TypedDict, total=False):
     crawl_supported: bool
     sequence: Optional[DogSequenceStatus]
     stop_revision: Optional[str]
+    stop_reason_code: Optional[str]
 
 
 class DogStatus(_OptionalDogStatus):

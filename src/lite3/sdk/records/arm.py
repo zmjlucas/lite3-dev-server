@@ -106,7 +106,7 @@ class ArmHardwareOperation:
     kind: Literal['hardware_targets']
     simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                   'failed', 'timed_out']
+                   'failed', 'timed_out', 'commanded_unverified']
     action_started: bool
     timeout_s: float
     reason: Optional[str]
@@ -126,6 +126,9 @@ class ArmHardwareOperation:
     speed_deg_s: Optional[float] = None
     controller_speed: Optional[float] = None
     planned_duration: Optional[float] = None
+    reason_code: Optional[str] = None
+    initial_feedback_unavailable: bool = False
+    strict: bool = True
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,7 @@ class ArmElasticityOperation:
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
+    reason_code: Optional[str] = None
 
 
 ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation, ArmElasticityOperation]

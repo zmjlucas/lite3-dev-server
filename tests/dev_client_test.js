@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const Lite3DevClient = require('../src/lite3/server/http/web/dev_client.js');
 
-function reply(body, status = 200, protocol = '11') {
+function reply(body, status = 200, protocol = '12') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
@@ -77,7 +77,7 @@ async function main() {
 
   const current = new Lite3DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
-  for (const protocol of [null, '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11, 11', '', ' 11', '11 ']) {
+  for (const protocol of [null, '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12, 12', '', ' 12', '12 ']) {
     const incompatible = new Lite3DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }
