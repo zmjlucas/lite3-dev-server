@@ -4,13 +4,15 @@
 
 SDK classes and type aliases use `PascalCase`. Functions and methods use `snake_case`; constants use uppercase names. Public structured inputs and results use dataclasses such as `ArmTargets` and `ActionResult`.
 
-The SDK release is in `VERSION`. This checkout uses SDK version `0.11.0` and control protocol `10`. The camera protocol is `1`. Keep the SDK, service, and browser assets compatible when you change request or response fields. See the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract).
+The SDK release is in `VERSION`. This checkout uses SDK `0.12.0`, control protocol `12` and camera protocol `1`. Update the SDK, service, deployment tools and browser assets together. See [Action verification](sdk-cli.md#action-verification) for the migration from sequence policies and the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract) for the HTTP headers.
 
 ## Change a robot action
 
 Find the public action types and records in `src/lite3/sdk/`. Shared wire contracts and request checks are in `src/lite3/protocol/`. The HTTP service routes control requests through `src/lite3/server/http/server.py` and `src/lite3/server/control/application.py` to the control and device modules.
 
-Update the applicable SDK, server, and tests together. Include invalid inputs, control ownership, timeout, feedback, and cleanup behavior in the review. The [repository map](development.md#repository-map) gives the main paths.
+For each action, identify the inputs needed to construct the command and the evidence that confirms delivery. Define which checks verify its effect. Keep the [verification rules](system-design.md#action-verification) consistent across preflight, the device code and the managed clients.
+
+Test both modes with missing feedback, incomplete writes, timeouts, cancellation and cleanup failures. Check that the result preserves the original reason and that repeated status reads do not repeat a warning. The [repository map](development.md#repository-map) gives the main paths.
 
 ## Build identification
 

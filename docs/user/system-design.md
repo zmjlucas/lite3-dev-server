@@ -24,19 +24,27 @@ The dog and arm share one time-limited control lease. One managed execution coor
 
 Control lease lifecycle[^docs/system-design/#lease-model]. [View full size](assets/images/control-lease-lifecycle.png).
 
-A stop result gives the software lifecycle state. The result does not show that the robot stops. A sequence can have completed steps and an uncertain cleanup result.
+A stop result describes the software state. Physical stopping remains unverified. A sequence can have completed steps and still raise `CleanupError` during release.
+
+## Action verification
+
+The SDK captures the process default once per managed execution. `DevClient` captures it for each direct request. Control protocol `12` accepts a boolean `strict` on motion requests, including a batch of dog actions. An omitted value selects strict mode. A request changes no server-wide default.
+
+The SDK checks a snapshot during preflight. The service checks the live state at dispatch. HTTP acceptance can precede the first device write. The device modules record the delivery evidence and the reason for a stop. `src/lite3/protocol/verification.py` defines `ReasonCode` and the shared decision rules.
+
+The managed client decides whether to continue from the phase, reason and captured mode. For example, an invalid jog and a missed target can both report `failed`. Only the measured miss follows a complete write. The client completes required cleanup before returning or raising. See [Action verification in the SDK](sdk-cli.md#action-verification).
 
 ## Dog control and feedback
 
-The control service sends dog commands over UDP. The feedback listener receives state uploads from the configured dog host. Before a posture change or timed action, the service examines the current feedback. It continues to examine feedback during timed actions.
+The control service sends dog commands over UDP. `src/lite3/server/dog/state.py` reads state uploads and remembers confirmed loss of balance until a fresh sample confirms recovery. `posture.py` checks the direction of a posture toggle. Relaxed movement preparation can skip that toggle when the starting posture is unknown.
 
-`src/lite3/server/dog/transitions.py` manages posture and mode transitions. `src/lite3/server/dog/actions.py` manages action and sequence state. `src/lite3/server/dog/state.py` reads and classifies feedback. See the [dog action contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions) for limits and readiness conditions.
+`transitions.py` controls the device writes and `actions.py` records each step in a batch. The service checks feedback during movement. Loss of balance starts the shared stop procedure. The affected step keeps its reason through cleanup. A successful batch records `zeroed_at` after the required zero-velocity writes. See [Dog movement and feedback](dog.md#feedback-during-movement).
 
 ## Arm control and feedback
 
-The arm gateway uses a local serial device or a fixed helper over SSH. The server sends target values and reads controller feedback through that gateway. The motion module checks target and speed values. The SDK exposes five joint names and returns angles in degrees.
+The arm gateway uses a local serial device or a fixed helper over SSH. The serial worker distinguishes a feedback query that received no reply from a transport failure. A relaxed direct action can use all five supplied targets after a missing reading if the connection still accepts writes.
 
-Before each action or jog, the gateway requests a fresh five-joint sample. It fills omitted targets from the measured pose and adds a jog delta to the measured angle. The operation records the goal, last target sent, and latest feedback. See [R5 arm control](arm.md).
+The motion module fills omitted targets from fresh measurements. A jog needs the measured angle to calculate its goal. A quintic trajectory needs a measured start. Each target operation records the goal, write count, last target sent and latest feedback. See [R5 command inputs](arm.md#starting-position-for-arm-commands) and [Arm results](arm.md#read-the-result).
 
 ## Camera capture
 

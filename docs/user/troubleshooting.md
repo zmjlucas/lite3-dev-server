@@ -26,6 +26,27 @@ An earlier deployment could write a quoted `WorkingDirectory` path that systemd 
 
 Use a package build that includes the service-unit fix. Repeat `lite3-launcher deploy` with your existing camera and control options to generate the corrected unit. Make sure the robot is idle, then use the service restart command above. See [How to install](index.md#how-to-install) for deployment commands.
 
+## Troubleshoot a stopped sequence
+
+In strict mode, inspect `error.result` on `VerificationError` or `ExecutionError`. In relaxed mode, inspect the returned result. A failed release or stop recovery raises `CleanupError` in either mode. Read its `result` before you decide how to proceed.
+
+For a sequence, check `result.reason_code` first. Use `result.trace` to find the affected step, its action ID and the available evidence. A failure before submission can leave that step empty. A finished sequence can still contain warnings.
+
+| `ReasonCode` | What to check |
+| --- | --- |
+| `DOG_UNBALANCED` | Inspect the dog and read `dog.feedback.balance_lost`. Ordinary movement requires fresh evidence of recovery. See [Loss of balance](dog.md#loss-of-balance). |
+| `FEEDBACK_UNAVAILABLE` | For the dog, inspect `dog.feedback.reason` and `age_s`. For the arm, check `operation.writes` and `commanded_position_deg`. A missing starting angle can prevent a jog. A missing final reading can leave a complete command unverified. |
+| `TARGET_OUTSIDE_TOLERANCE` | Compare `target_position_deg` and `observed_position_deg` on the arm operation. The warning or error identifies the affected joints and the tolerance. |
+| `COMMAND_CONSTRUCTION_FAILED` | Check the required input and the command limits. For a jog, add the delta to the measured starting angle. |
+| `INCOMPLETE_COMMAND` | Inspect the last write. An arm trajectory can stop before its final target. A dog action can end before its requested duration. |
+| `PREPARATION_TIMEOUT` or `ACTION_TIMEOUT` | Check which stage expired. A preparation timeout can occur before the client has an action ID. |
+| `CONTROL_UNAVAILABLE` | Check control ownership, device availability and the emergency stop state. |
+| `TRANSPORT_ERROR` or `OUTCOME_UNKNOWN` | Check the connection and the available operation record before you send any further command. A lost reply can leave delivery uncertain. |
+| `CANCELLED` | Check who requested the stop and whether cleanup finished. The SDK leaves subsequent steps unexecuted. |
+
+!!! tip "Find the verification message"
+    The SDK writes verification diagnostics to the Python program's standard error by default. If the terminal shows no warnings, check the SDK log level and the application's logging filters. See [Errors and logs](sdk-cli.md#errors-and-logs).
+
 ## Connection faults
 
 | Symptom | Action |

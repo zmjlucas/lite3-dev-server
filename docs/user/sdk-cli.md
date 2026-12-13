@@ -13,13 +13,13 @@ Start with `AsyncManagedClient` for Python actions. It handles control ownership
 
 ## Python imports
 
-The public SDK exports clients, actions, and records from `lite3.sdk`:
+The public SDK exports clients, actions, and records from `lite3.sdk`.
 
 ```python
 from lite3.sdk import ArmTargets, AsyncManagedClient, Deg
 ```
 
-You can also import from the modules that own these types:
+You can also import these types from their SDK modules.
 
 ```python
 from lite3.sdk.angles import Deg
@@ -28,7 +28,7 @@ from lite3.sdk.records.arm import ArmTargets
 ```
 
 !!! note "Updating an existing program"
-    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. Update the SDK, service, browser assets, and deployment tools together for control protocol 10. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
+    Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
 
 !!! note "Managed action migration"
     Managed posture, autonomous mode, adaptive elasticity, standing hold, and crawl-height commands now use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Change `robot.toggle_crawl()` to `robot.run(ToggleCrawl())`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. `DevClient` keeps its direct methods. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
@@ -56,23 +56,70 @@ The context closes the client when the block ends. This example skips startup an
 !!! note "Control-read retries"
     The Python clients retry a control read once after a transport failure. This includes arm state and operation status reads. Set `read_retries=0` to disable retries, or use a higher non-negative integer to permit more retries. Each attempt has its own request timeout. Preparation, action, cleanup, and explicit wait deadlines still apply. Commands and lease requests are sent once. HTTP rejections and invalid responses are returned without a retry. Camera reads use a separate transport.
 
-## Run actions and read results
+## Action verification
 
-Use `await robot.run(action)` for one action. Its result has a `phase`, `reason`, and `cleanup_error`.
+**Strict mode is the default.** If the service sends a command and a required check fails, a managed client stops and raises `VerificationError`. In relaxed mode the client logs a warning and can continue. The result keeps the failed check and any available measurements.
+
+To select relaxed mode for a show or competition, set the default at program startup.
 
 ```python
-result = await robot.run(action)
-if result.phase != "completed":
-    raise RuntimeError((result.phase, result.reason, result.cleanup_error))
+import lite3.sdk as sdk
+
+sdk.set_default_strict(False)
+print(sdk.get_default_strict())  # False
 ```
 
-Use this fragment inside an `async with AsyncManagedClient(...)` block after you define `action`. Complete examples are in [Move and turn](dog.md#move-and-turn) and [Set absolute targets](arm.md#set-absolute-targets).
+Call `sdk.set_default_strict(True)` to restore strict mode. The setting applies to all SDK clients in this Python process. Each `run()` or `run_sequence()` call reads it once. Changing the setting during a sequence affects the next execution. Other Python processes keep their own settings. The CLI starts in strict mode. The [browser console](browser-console.md) displays the operation and its feedback.
 
-Use `await robot.run_sequence(actions)` for a sequence. `DogPosture`, `SetAutonomous`, `SetAdaptiveElasticity`, and `ToggleCrawl` can be sequence steps. Use `SetHolding` with `run` to control the lease across actions. See [Keep the dog standing](dog.md#keep-the-dog-standing).
+### When a managed action can continue
+
+For `run()`, “continue” means the call returns the action result. For `run_sequence()`, the client can start the next step if it still has control and the required cleanup succeeded.
+
+| What happened | Strict | Relaxed |
+| --- | --- | --- |
+| The action completed or the service verified that it could skip a redundant command. | Continue. | Continue. |
+| The service sent a mode or height command with no supported readback. | Continue with `commanded_unverified`. | Continue with `commanded_unverified`. |
+| The service sent the full command. The arm missed its target or the final arm or posture reading was unavailable. | Raise `VerificationError`. | Warn and continue. Keep the original step result. |
+| Standing feedback is missing before a managed walk or turn. | Block the movement and raise `ExecutionError`. | Warn and allow preparation without a posture toggle. |
+| The service lacks an input required to construct the command, such as the current angle for a jog. | Raise `ExecutionError`. | Stop and return the failure. |
+| Delivery is uncertain, a trajectory is incomplete, or a timed movement ends early. | Raise `ExecutionError`. | Stop and return the failure. |
+| Fresh feedback confirms loss of balance during ordinary dog movement. | Stop and raise `ExecutionError`. | Stop and return `ReasonCode.DOG_UNBALANCED` in the result. |
+| Required release or stop recovery fails. | Raise `CleanupError`. | Raise `CleanupError`. |
+
+Both modes enforce parameter limits, device availability, lease ownership, cancellation and emergency stop. Invalid inputs can raise `ValueError` before execution. The SDK never replays an uncertain motion request.
+
+See [Dog feedback during movement](dog.md#feedback-during-movement) and [Starting position for arm commands](arm.md#starting-position-for-arm-commands) for the checks that depend on the action.
+
+!!! note "Upgrade to SDK 0.12.0"
+    Update the SDK, service, browser assets and deployment tools together for control protocol `12`. Remove `Allow`, `Disallow`, the outcome flags and the `policy=` argument from existing sequences. Use `run_sequence(actions)`. Replace checks for `STOPPED_BY_POLICY` with checks of [sequence status and reason](#sequence-results). Both modes stop on a preparation timeout.
+
+## Run actions and read results
+
+Use `await robot.run(action)` with `AsyncManagedClient`. With `ManagedClient`, call `robot.run(action)` directly. Each returns an `ActionResult`. Read `phase` for the outcome, `reason_code` for program logic and `reason` for a description. The result also keeps the available action ID, status and arm operation.
+
+This helper reports the evidence from a failed call and lets the caller handle the exception.
+
+```python
+import lite3.sdk as sdk
+
+async def run_one(robot, action):
+    try:
+        return await robot.run(action)
+    except (sdk.VerificationError, sdk.ExecutionError, sdk.CleanupError) as error:
+        result = error.result
+        if isinstance(result, sdk.ActionResult):
+            print(result.action_id, result.phase, result.reason_code, result.reason)
+        raise
+```
+
+For a sequence, use `await robot.run_sequence(actions)`. The same exceptions carry a `SequenceResult` in `error.result`. Use `SetHolding` only with `run()`. See [Keep the dog standing](dog.md#keep-the-dog-standing) and [Action sequences](dog.md#action-sequences).
+
+!!! note "Direct requests"
+    `DevClient` uses the process setting at submission. `check_preflight()` and `DevClient.preflight()` apply the current setting to a status snapshot. The service checks live state again. With `DevClient` you manage the lease and read the operation records yourself. For example, `wait_arm_operation()` returns the terminal operation with its original phase. A later change to the default leaves that outcome unchanged.
 
 ### Action timeouts
 
-Each action, including `SetHolding`, accepts a positive, finite `timeout` in seconds. It defaults to 30. Put this value on the action when you migrate calls that passed a timeout to `run` or `run_sequence`. Sequences have no overall deadline. Both managed clients accept separate `preparation_timeout` and `cleanup_timeout` settings. Each defaults to 30 seconds.
+Each action accepts a positive, finite `timeout` in seconds. Set it on the action object. The default is 30 seconds. A sequence has no overall deadline. Both managed clients also accept `preparation_timeout` and `cleanup_timeout`. Each defaults to 30 seconds.
 
 ```python
 import asyncio
@@ -83,46 +130,31 @@ async def main():
         "http://192.168.1.103:8080", preparation_timeout=15, cleanup_timeout=20
     ) as robot:
         result = await robot.run(DogAction("forward", duration=1, timeout=3))
+        print(result.phase, result.reason_code)
 
 asyncio.run(main())
 ```
 
-Preparation starts again for each step. It covers waiting for a lease, readiness, and the first arm feedback read. Each release or stop recovery has a cleanup budget. A preparation timeout before submission records `timed_out` with no action ID. When an ID is already known, the client keeps it and the available evidence. A lost submission reply can leave the outcome unknown.
+Preparation starts again for each step. It covers lease acquisition, readiness and the initial arm read. A preparation timeout can produce a `timed_out` result without an action ID. Once the ID is known, the client keeps it through cleanup. Each release or stop recovery has its own cleanup budget.
 
-### Sequence policies
-
-The policy selects which action results let a sequence continue. Import `Allow`, `Disallow`, and these flags from `lite3.sdk`:
-
-| Flag | Action result |
-| --- | --- |
-| `COMPLETED` | `completed` |
-| `FAILED` | `failed` |
-| `TIMED_OUT` | `timed_out` |
-| `COMMANDED_UNVERIFIED` | `commanded_unverified` |
-| `FAULT` | `fault` |
-| `CANCELLED` | `cancelled` |
-
-Combine flags with `|`. For example, `Allow(COMPLETED | COMMANDED_UNVERIFIED)` continues after either selected result. `Disallow(FAILED | TIMED_OUT)` stops after either selected result. To continue only after `completed`, use `Allow(COMPLETED)`.
-
-The default is `Disallow(CANCELLED | FAULT)`. It permits `completed`, `commanded_unverified`, `failed`, and `timed_out`. After a timeout the client completes required stop recovery before it prepares the next step. Cancellation, uncertain ownership, or unresolved cleanup can prevent continuation.
+An [arm deadline](arm.md#set-completion-tolerance) starts a final position check. A complete target write can still pass this check. Delivery of only part of a trajectory stops the sequence in both modes.
 
 ### Sequence results
 
-`SequenceResult.status` reports the sequence outcome. Its value is a `SequenceStatus` member:
+Read `SequenceResult.status` first. The optional `reason_code` explains why the sequence stopped. Each entry in `trace` corresponds to one requested step. A `None` entry means the client has no result for that step. Use `results` when you want only the recorded steps.
 
-| Status | Meaning |
+| `SequenceStatus` | Meaning |
 | --- | --- |
-| `FINISHED` | Every action result passed the policy and cleanup succeeded. |
-| `STOPPED_BY_POLICY` | An action result stopped the sequence under its policy. |
+| `FINISHED` | The sequence reached the end. In relaxed mode a step can still have a failed check. |
 | `INTERRUPTED` | The sequence was cancelled. |
-| `TIMED_OUT` | A time limit interrupted execution. Check the stage in the reason and the step trace. |
-| `FAILED` | An execution failure stopped the sequence. |
-| `INDETERMINATE` | The sequence outcome is uncertain. |
+| `TIMED_OUT` | A time limit stopped execution. Check the stage and the trace. |
+| `FAILED` | A required check or an execution failure stopped the sequence. |
+| `INDETERMINATE` | The client could not establish the outcome. |
 
-`SequenceResult.trace` contains one entry for each requested action, in order. An entry is `None` when the client has no result for that action. `results` contains the recorded action results. Each action result has its own `phase`, `reason`, and available evidence. See the [sequence example](dog.md#action-sequences).
+For example, if the hand missed its target in the first of two steps, strict mode raises `VerificationError`. The trace contains the failed action and `None`. In relaxed mode the second step can run. If it completes, the sequence can report `FINISHED` while `trace[0].phase` is still `"failed"`.
 
-!!! caution "Read uncertain results"
-    Examine `timed_out`, `unknown`, `commanded_unverified`, and `failed` action results. A cleanup error can also make the sequence outcome uncertain. Examine the robot and available result data before a new action.
+!!! caution "Check the evidence before you resume"
+    A lost reply can leave the delivery of a command uncertain. Examine the available results and the robot before issuing another command. A `CleanupError` can carry a completed step if release failed later. See [Troubleshoot a stopped sequence](troubleshooting.md#troubleshoot-a-stopped-sequence).
 
 ## Arm tolerance settings
 
@@ -180,22 +212,38 @@ For arm targets and jogs, `--action-timeout 8` gives the server 8 seconds after 
 
 ## Errors and logs
 
-A managed result can contain a `reason` and `cleanup_error`. SDK connection and server errors can raise `DevClientError`. Camera reads can raise `CameraClientError` or `CameraFrameUnavailable`.
+Verification messages are enabled by default on `lite3.sdk.diagnostics`. The SDK uses Rich to write to standard error. The default log level is `INFO`. Each verification message includes the available measurements and, for a multi-step sequence, the step number. Reading the same result again does not repeat the message. A missing standing sample can trigger a warning before a dog batch starts.
 
-By default, SDK logs use Rich and go to standard error. The default level is INFO. This includes the [default startup notice](startup-hook.md#default-startup). Set the level to WARNING or higher to filter INFO messages.
+| Level | What you can see |
+| --- | --- |
+| `ERROR` | A check blocked a command, execution stopped, or cleanup failed. |
+| `WARNING` | The client can continue despite missing feedback or a missed target. The arm controller can also report movement at the deadline. |
+| `INFO` | A redundant arm command was skipped, or the [default startup hook](startup-hook.md#default-startup) ran. |
+| `DEBUG` | HTTP requests, polling and commands whose effects have no supported readback. |
 
-To see HTTP request events, configure the SDK logger:
+These example messages come from two separate sequences. The first continues after a measured miss. The second stops before the next two movements.
+
+```text
+WARNING  ArmAction [1/2] hand target 6°, measured 0°, tolerance 5°. Continuing with strict=False.
+ERROR    DogAction [2/4] Dog lost balance. Execution stopped. The next 2 steps were not sent.
+```
+
+Use `configure_logging()` to change the output. This example keeps warnings and errors. Use `logging.DEBUG` to include HTTP events. The log level has no effect on verification.
 
 ```python
 import logging
 from lite3.sdk import configure_logging
 
-configure_logging(level=logging.DEBUG)
+configure_logging(level=logging.WARNING)
 ```
+
+You can also filter just the verification messages with Python logging. For example, `logging.getLogger("lite3.sdk.diagnostics").setLevel(logging.ERROR)` keeps verification errors and hides warnings on that logger.
+
+Connection and server errors can raise `DevClientError`. The three [managed exceptions](#run-actions-and-read-results) also inherit from `DevClientError`. Catch them first if you need the attached result. Camera reads can raise `CameraClientError` or `CameraFrameUnavailable`.
 
 The default color setting detects terminal support and honors `NO_COLOR=1` and `TERM=dumb`. Pass `color=False` to `configure_logging` to disable colors, or `color=True` to enable them. An explicit `color` setting takes precedence over the environment.
 
 !!! note "Queued logs"
-    SDK logs are delivered in the background. Call `flush_logging(timeout=1.0)` from `lite3.sdk` to wait up to one second for queued records. It returns `True` when processing finishes and `False` when the timeout expires. Delivery is best effort; a full queue can drop records.
+    The SDK sends logs to handlers in the background. Call `flush_logging(timeout=1.0)` from `lite3.sdk` to wait up to one second for queued records. It returns `True` when processing finishes and `False` when the timeout expires. A full queue can drop records. Use `reason_code` and the step trace for program decisions.
 
 For connection errors, see [Encountering problems](troubleshooting.md).

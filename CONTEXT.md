@@ -22,17 +22,22 @@ A short period of idle control that the server reserves for release activation. 
 **Managed execution**:
 One action or ordered sequence that a managed client coordinates from validation through cleanup. Each action has an independent execution time limit.
 
-**Sequence policy**:
-A rule for advancing to the next step once the current outcome is known and required cleanup has succeeded. The default stops on cancellation or fault and permits completion, an unverified command, failure, or timeout.
+**Strict mode**
+
+The default SDK setting. Each managed execution uses the setting captured at its start. A failed required check stops the execution. Commands that have no supported readback can still finish.
+
+**Relaxed mode**
+
+The SDK can continue after a failed check if the server sent the complete command and control remains available. A missing input that is necessary to construct the command still blocks it. For example, a relative arm jog needs a fresh starting position. Confirmed loss of balance stops ordinary dog movement in both modes.
 
 **Unverified command**:
 A command that the server confirms it sent but whose physical effect it cannot confirm.
 
 **Step outcome**:
-The phase, reason, and available evidence for one requested action. Preparation can time out before submission. In that case the step has a result without an action ID. A known ID stays with its step through cleanup.
+The phase, reason code, and available evidence for one requested action. Preparation can time out before submission. In that case the step has a result without an action ID. A known ID stays with its step through cleanup.
 
 **Sequence outcome**:
-The overall status and ordered step trace of a managed sequence, including its lease cleanup. The status can remain uncertain even when every attempted step reports completion.
+The overall status and ordered step trace of a managed sequence, including its lease cleanup. A finished sequence can include a failed check. Each step that has no result keeps an empty trace entry.
 
 **Stop recovery**:
 The control lifecycle after a stop request while the server finishes its stop commands and reaches a disarmed or error state. Completion describes the software lifecycle; physical stopping remains unverified.

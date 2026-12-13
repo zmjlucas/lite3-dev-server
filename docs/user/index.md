@@ -92,36 +92,43 @@ Replace `192.168.1.103:8080` with the SSH endpoint it provides. By default, it i
 
 ## First example
 
-This example sends five initial arm targets, moves the elbow, and reads feedback. Read [Before hardware motion](arm.md#before-hardware-motion) first.
+This example sets five arm targets, requests an elbow jog and reads the controller feedback. Read [Before hardware motion](arm.md#before-hardware-motion) first.
+
+The SDK starts in [strict mode](sdk-cli.md#action-verification). If the service sends a target and the required check fails, the client raises `VerificationError`. The example stops before the next command. To change how a show handles missing feedback, see [Action sequences](dog.md#action-sequences).
 
 !!! warning "This will move the arm"
     Use target values that are safe for your arm. Make sure a physical stop works without the service.
 
 ```python
 import asyncio
-from lite3.sdk import ArmAction, ArmJog, ArmTargets, AsyncManagedClient, Deg
+import lite3.sdk as sdk
 
-targets = ArmTargets(
-    base = Deg(0),
-    shoulder = Deg(0),
-    elbow = Deg(0),
-    wrist = Deg(0),
-    hand = Deg(0),
+targets = sdk.ArmTargets(
+    base=sdk.Deg(0),
+    shoulder=sdk.Deg(0),
+    elbow=sdk.Deg(0),
+    wrist=sdk.Deg(0),
+    hand=sdk.Deg(0),
 )
-elbow_delta = Deg(0)  # Enter a safe change.
+elbow_delta = sdk.Deg(0)  # Enter a safe change.
 
 async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-        result = await robot.run(ArmAction(targets))
-        if result.phase != "completed":
-            raise RuntimeError((result.phase, result.reason, result.cleanup_error))
-        
-        result = await robot.run(ArmJog("elbow", elbow_delta, speed=Deg(1)))
-        if result.phase != "completed":
-            raise RuntimeError((result.phase, result.reason, result.cleanup_error))
-        
+    async with sdk.AsyncManagedClient("http://192.168.1.103:8080") as robot:
+        actions = (
+            sdk.ArmAction(targets),
+            sdk.ArmJog("elbow", elbow_delta, speed=sdk.Deg(1)),
+        )
+        try:
+            for action in actions:
+                result = await robot.run(action)
+                if result.phase != "completed":
+                    print(result.phase, result.reason_code)
+                    return
+        except (sdk.VerificationError, sdk.ExecutionError, sdk.CleanupError) as error:
+            print(error, error.result.reason_code)
+            raise
+
         state = await robot.get_arm_state()
-        print("Observed:", state.observed)
         if state.observed:
             print("Elbow feedback (degrees):", state.position_deg.elbow)
         else:
@@ -130,7 +137,7 @@ async def main():
 asyncio.run(main())
 ```
 
-If `observed` is true, the output includes the controller-reported elbow angle. See [Read the result](arm.md#read-the-result) if the action does not complete.
+The example reads the elbow angle after a completed jog. See [Read the result](arm.md#read-the-result) to interpret an incomplete action or a missed target.
 
 [^docs/index/#system-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
 [^docs/index/#ssh-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
