@@ -18,11 +18,12 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from lite3._compatibility import check_compatibility
 from . import _records
-from ._diagnostics import diagnose_http_error, report_arm_skip
+from ._diagnostics import DirectDiagnostics, diagnose_http_error, report_decision
+from lite3.protocol.verification import Decision, reason_code
 from ._logging import safe_log
 from ._transport import DeadlineHttpHandler, DeadlineHttpsHandler
 from .angles import Angle
-from ._defaults import get_default_completion_frequency, get_default_tolerance
+from ._defaults import get_default_completion_frequency, get_default_strict, get_default_tolerance
 from lite3.protocol.wire import (
     AcquireRequest, AcquireResponse, ArmJoint, ArmReconnectResponse, ArmState,
     ArmOperation, ArmOperationRequest,
@@ -145,6 +146,7 @@ class DevClient:
         self._lease: Optional[str] = None
         self._dog_action_id: Optional[str] = None
         self._arm_operation_id: Optional[str] = None
+        self._diagnostics = DirectDiagnostics()
         self._sequence = 0
         self._epoch = 0
         self._acquiring = False
@@ -184,6 +186,13 @@ class DevClient:
         terminal = action is not None and action['phase'] in ('completed', 'cancelled', 'fault', 'timed_out')
         if lease is not None:
             with self._lock:
+                if epoch == self._epoch:
+                    self._diagnostics.observe(result)
+                    if self._arm_operation_id is not None:
+                        arm = result['arm']
+                        for item in (arm.get('hardware_operation'), arm.get('elasticity_operation')):
+                            if item and item['operation_id'] == self._arm_operation_id:
+                                self._diagnostics.arm_result(item)
                 owns_action = (action is not None and self._dog_action_id is not None
                                and action['id'] == self._dog_action_id)
                 ended = terminal and (not result['lease_active'] or owns_action)
@@ -327,6 +336,7 @@ class DevClient:
             if epoch != self._epoch or self._lease is None:
                 raise DevClientError('Control operation was superseded by a session change')
             lease = self._lease
+        strict = get_default_strict()
         if motion and (self._target is not None or action in ('dog/action', 'dog/toggle-crawl')):
             status = self._request('status', _records.control_status, epoch=epoch, deadline=deadline)
             if self._target is None:
@@ -337,27 +347,37 @@ class DevClient:
                 decision = None
             else:
                 decision = check_preflight(status, cast(MotionOperation, action), self._target,
-                                           owns_lease=True, parameters=values or {})
+                                           owns_lease=True, strict=strict, parameters=values or {})
             with self._lock:
                 if epoch != self._epoch or self._lease != lease:
                     raise DevClientError('Control operation was superseded by a session change')
                 self._observe_status(status, epoch, lease)
             if decision is not None and not decision['ok']:
-                raise PreflightError(decision)
+                blocked = PreflightError(decision)
+                report_decision(action, Decision.EXECUTION_FAILED, 'fault',
+                                reason_code('fault', decision['reasons'][0]['code']), str(blocked), status=status)
+                raise blocked
         with self._lock:
             if epoch != self._epoch or self._lease != lease:
                 raise DevClientError('Control operation was superseded by a session change')
             sequence = self._sequence + 1 if motion else None
             try:
-                body = _records.owned_request_body(action, values or {}, lease, sequence)
+                body = _records.owned_request_body(action, values or {}, lease, sequence, strict=strict)
             except (TypeError, ValueError) as error:
                 raise DevClientError(str(error)) from None
             if sequence is not None:
                 self._sequence = sequence
-        result = self._request(action, _records.control_status, body, epoch, deadline=deadline)
+        try:
+            result = self._request(action, _records.control_status, body, epoch, deadline=deadline)
+        except DevClientError as error:
+            if motion:
+                report_decision(action, Decision.EXECUTION_FAILED, 'fault', reason_code('fault', error.code), str(error))
+            raise
         with self._lock:
             if epoch != self._epoch:
                 raise DevClientError('Control operation was superseded by a session change')
+            if motion and action.startswith('dog/'):
+                self._diagnostics.dog_request(action, result, strict)
             if action == 'dog/action':
                 dog_action = result['dog']['action']
                 if dog_action is not None:
@@ -401,6 +421,7 @@ class DevClient:
         """
         if self._target is None:
             raise ValueError('Select a target when constructing DevClient to use preflight')
+        strict = get_default_strict()
         with self._lock:
             epoch, lease = self._epoch, self._lease
         if status is None:
@@ -410,7 +431,7 @@ class DevClient:
             owns_lease = lease is not None and self._lease == lease and self._epoch == epoch
             acquisition_busy = self._lease is not None or self._acquiring
         decision = check_preflight(status, operation, self._target,
-                                   owns_lease=owns_lease if operation != 'acquire' else False,
+                                   owns_lease=owns_lease if operation != 'acquire' else False, strict=strict,
                                    parameters=parameters)
         if operation == 'acquire' and acquisition_busy:
             if not any(reason['code'] == 'lease_busy' for reason in decision['reasons']):
@@ -533,7 +554,10 @@ class DevClient:
             return result
 
         body: DogActionStatusRequest = {'id': action_id}
-        return self._request('dog/action/status', validate, body, forget_on_error=False)
+        action = self._request('dog/action/status', validate, body, forget_on_error=False)
+        with self._lock:
+            self._diagnostics.dog_result(action)
+        return action
 
     def forward(self, duration: float = 1.0, *, speed: float = 0.1) -> ControlStatus:
         """Start forward motion at 0 to 1 m/s."""
@@ -616,7 +640,10 @@ class DevClient:
             return operation
 
         body: ArmOperationRequest = {'id': operation_id}
-        return self._request('arm/operation', validate, body, deadline=deadline)
+        result = self._request('arm/operation', validate, body, deadline=deadline)
+        with self._lock:
+            self._diagnostics.arm_result(result)
+        return result
 
     def arm_action(self, targets: Mapping[ArmJoint, Angle], *,
                    speed: Optional[Angle] = None, acceleration: Optional[Angle] = None,
@@ -725,7 +752,7 @@ class DevClient:
                             if (operation['phase'] == 'cancelled' and epoch == self._epoch
                                     and operation_id == self._arm_operation_id):
                                 self._forget_locked()
-                        report_arm_skip(operation)
+                            self._diagnostics.arm_result(operation)
                         return operation
                     next_poll = started + poll_interval
                 renew()

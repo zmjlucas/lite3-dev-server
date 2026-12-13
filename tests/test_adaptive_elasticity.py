@@ -103,17 +103,21 @@ class AdaptiveElasticityTests(unittest.TestCase):
                 self.assertEqual(operation.phase, 'commanded_unverified')
                 self.assertTrue(operation.enabled)
 
-    def test_unverified_mode_stops_a_completed_policy_sequence(self):
-        with patch('lite3.sdk._client.build_opener', return_value=self):
+    def test_failed_mode_write_stops_a_relaxed_sequence(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
+        with patch('lite3.sdk._client.build_opener', return_value=self), \
+                patch.object(self.transport.port, 'write', return_value=1):
             with ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)],
-                                            policy=sdk.Allow(sdk.COMPLETED))
-        self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY, result)
-        self.assertEqual([step.phase for step in result.results], ['commanded_unverified'])
+                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)])
+        self.assertEqual(result.status, sdk.SequenceStatus.FAILED, result)
+        self.assertEqual(result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
+        self.assertEqual([step.phase for step in result.results], ['fault'])
         self.assertIsNone(result.trace[1])
-        self.assertEqual([write['mode'] for write in self.transport.port.writes], [1])
+        self.assertTrue(self.gateway.status()['reconnect_required'])
+        self.assertFalse(self.service.status()['lease_active'])
 
-    def test_default_policy_continues_after_unverified_mode(self):
+    def test_strict_sequence_continues_after_unverified_mode(self):
         with patch('lite3.sdk._client.build_opener', return_value=self):
             with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                 result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)])
@@ -122,7 +126,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
                          ['commanded_unverified', 'commanded_unverified'])
         self.assertEqual([write['mode'] for write in self.transport.port.writes], [1, 0])
 
-    def test_policy_stop_reports_release_failure(self):
+    def test_release_failure_preserves_all_sent_mode_changes(self):
         original = self.open
         for count in (1, 2):
             for conflict in (False, True):
@@ -141,12 +145,10 @@ class AdaptiveElasticityTests(unittest.TestCase):
                         with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                             actions = [sdk.SetAdaptiveElasticity(True)] * count
                             with self.assertRaisesRegex(sdk.CleanupError, 'release') as caught:
-                                robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                                robot.run_sequence(actions)
                             result = caught.exception.result
                     self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
-                    self.assertEqual(result.trace[0].phase, 'commanded_unverified')
-                    if count == 2:
-                        self.assertIsNone(result.trace[1])
+                    self.assertEqual([step.phase for step in result.trace], ['commanded_unverified'] * count)
 
     def test_interruption_during_release_preserves_trace(self):
         original = self.open
@@ -170,18 +172,16 @@ class AdaptiveElasticityTests(unittest.TestCase):
                         with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                             actions = [sdk.SetAdaptiveElasticity(True)] * count
                             if event == 'cancel':
-                                result = robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                                result = robot.run_sequence(actions)
                             else:
                                 reason = 'release response lost' if event.endswith('lost') else 'cleanup timeout'
                                 with self.assertRaisesRegex(sdk.CleanupError, reason) as caught:
-                                    robot.run_sequence(actions, policy=sdk.Allow(sdk.COMPLETED))
+                                    robot.run_sequence(actions)
                                 result = caught.exception.result
                     expected = (sdk.SequenceStatus.INTERRUPTED if event.startswith('cancel') else
                                 sdk.SequenceStatus.TIMED_OUT)
                     self.assertEqual(result.status, expected, result)
-                    self.assertEqual(result.trace[0].phase, 'commanded_unverified')
-                    if count == 2:
-                        self.assertIsNone(result.trace[1])
+                    self.assertEqual([step.phase for step in result.trace], ['commanded_unverified'] * count)
 
     def test_cancellation_during_release_after_action_fault_preserves_trace(self):
         original = self.open
@@ -202,6 +202,8 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
     def test_unverified_single_action_preserves_late_renewal_failure(self):
         from lite3.sdk.managed._managed_execution import _Execution
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
         original = self.open
         original_wait = _Execution.wait_for_renewal
         heartbeat_started, release_heartbeat, joining = threading.Event(), threading.Event(), threading.Event()
@@ -241,34 +243,26 @@ class AdaptiveElasticityTests(unittest.TestCase):
         self.assertIn('heartbeat response lost', result.reason)
         self.assertEqual(result.trace[0].phase, 'commanded_unverified')
 
-    def test_explicit_policies_filter_unverified_mode(self):
+    def test_async_sequences_send_both_mode_changes_with_either_setting(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
         actions = [sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)]
-        policies = ((sdk.Allow(sdk.COMPLETED | sdk.COMMANDED_UNVERIFIED), sdk.SequenceStatus.FINISHED, 2),
-                    (sdk.Disallow(sdk.COMMANDED_UNVERIFIED | sdk.FAULT), sdk.SequenceStatus.STOPPED_BY_POLICY, 1),
-                    (sdk.Allow(sdk.COMPLETED), sdk.SequenceStatus.STOPPED_BY_POLICY, 1))
+
+        async def run_async():
+            async with AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
+                return await robot.run_sequence(actions)
+
         with patch('lite3.sdk._client.build_opener', return_value=self):
-            for policy, phase, count in policies:
-                with self.subTest(policy=policy):
+            for strict in (True, False):
+                with self.subTest(strict=strict):
+                    sdk.set_default_strict(strict)
                     self.transport.port.writes.clear()
-                    with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
-                        result = robot.run_sequence(actions, policy=policy)
-                    self.assertEqual(result.status, phase, result)
-                    self.assertEqual(len(result.results), count)
-                    self.assertEqual(len(result.trace), 2)
-                    self.assertEqual(len(self.transport.port.writes), count)
+                    result = asyncio.run(run_async())
+                    self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
+                    self.assertEqual([step.phase for step in result.trace], ['commanded_unverified'] * 2)
+                    self.assertEqual([write['mode'] for write in self.transport.port.writes], [1, 0])
 
-            async def run_async():
-                async with AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
-                    return await robot.run_sequence(
-                        actions, policy=sdk.Allow(sdk.COMMANDED_UNVERIFIED | sdk.COMPLETED))
-
-            self.transport.port.writes.clear()
-            result = asyncio.run(run_async())
-        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
-        self.assertEqual(len(result.results), 2)
-        self.assertEqual(len(self.transport.port.writes), 2)
-
-    def test_policy_can_continue_after_a_cancelled_arm_operation(self):
+    def test_cancelled_arm_operation_interrupts_both_modes(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
         targets = sdk.ArmTargets(base=sdk.Deg(0), shoulder=sdk.Deg(0), elbow=sdk.Deg(0),
                                  wrist=sdk.Deg(0), hand=sdk.Deg(0))
         actions = [sdk.ArmAction(targets), sdk.SetAdaptiveElasticity(True)]
@@ -281,15 +275,14 @@ class AdaptiveElasticityTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=self), \
                 patch.object(self.transport, 'read_state', side_effect=cancel_operation):
             with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
-                stopped = robot.run_sequence(actions)
-                continued = robot.run_sequence(
-                    actions, policy=sdk.Allow(sdk.CANCELLED | sdk.COMMANDED_UNVERIFIED))
-        self.assertEqual(stopped.status, sdk.SequenceStatus.STOPPED_BY_POLICY, stopped)
-        self.assertEqual(stopped.trace[0].phase, 'cancelled')
-        self.assertIsNone(stopped.trace[1])
-        self.assertEqual(continued.status, sdk.SequenceStatus.FINISHED, continued)
-        self.assertEqual([step.phase for step in continued.trace], ['cancelled', 'commanded_unverified'])
-        self.assertEqual([write['mode'] for write in self.transport.port.writes], [1])
+                for strict in (True, False):
+                    with self.subTest(strict=strict):
+                        sdk.set_default_strict(strict)
+                        stopped = robot.run_sequence(actions)
+                        self.assertEqual(stopped.status, sdk.SequenceStatus.INTERRUPTED, stopped)
+                        self.assertEqual(stopped.trace[0].phase, 'cancelled')
+                        self.assertIsNone(stopped.trace[1])
+                        self.assertEqual(self.transport.port.writes, [])
 
     def test_service_requires_a_lease_and_boolean(self):
         with self.assertRaises(ControlError):
@@ -332,8 +325,7 @@ class AdaptiveElasticityTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=self):
             with ManagedClient('http://127.0.0.1:8080', poll_interval=.001, startup_hook=None) as robot:
                 result = robot.run_sequence([sdk.SetAdaptiveElasticity(True),
-                                             sdk.ArmAction(targets, interpolation='quintic')],
-                                            policy=sdk.Allow(sdk.COMPLETED | sdk.COMMANDED_UNVERIFIED))
+                                             sdk.ArmAction(targets, interpolation='quintic')])
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED)
         self.assertEqual([command['T'] for command in self.transport.port.writes], [112])
 

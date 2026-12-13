@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, Dict, Mapping, Optional, Tuple, cast
+from typing import TYPE_CHECKING, Mapping, Optional, Tuple
 
 from .. import _records
 from .._client import DevClientError
 from .._completion_poll import CompletionPoll
-from .._diagnostics import report_arm_skip
 from ._managed_recovery import wait_for_stop
 from ._managed_lease import _Lease
 from ._managed_types import (
@@ -15,39 +14,12 @@ from ._managed_types import (
     _Abort, SetAdaptiveElasticity, _EnableHolding, _HeartbeatFailure, _POSTURE_PATHS, SetAutonomous, ToggleCrawl,
     _TERMINAL, _arm_parameters, _capabilities,
 )
-from lite3.protocol.wire import ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus
+from lite3.protocol.verification import ReasonCode, balance_lost, feedback_missing, reason_code
+from lite3.protocol.wire import ArmOperation, ControlStatus
+from ._step_evidence import _Step
 
 if TYPE_CHECKING:
     from ._managed_execution import _Execution
-
-
-class _Step:
-    def __init__(self, action: ManagedAction) -> None:
-        self.action = action
-        self.attempted = False
-        self.action_id: Optional[str] = None
-        self.status: Optional[ControlStatus] = None
-        self.operation: Optional[ArmOperation] = None
-        self.arm_operation_kind: Optional[str] = None
-        self.arm_preparation_end: Optional[float] = None
-        self.batch_id: Optional[str] = None
-        self.batch_ids: Optional[Tuple[str, ...]] = None
-        self.batch_status: Optional[ControlStatus] = None
-
-    def check(self, execution: '_Execution') -> None:
-        execution.check()
-        error = execution.lease.error if execution.lease else None
-        if error is not None:
-            raise _HeartbeatFailure(error)
-
-    def result(self, phase: ManagedPhase, reason: Optional[str] = None) -> ActionResult:
-        return ActionResult(phase, self.action_id, reason, self.status, self.operation)
-
-    def dog_terminal(self) -> bool:
-        if not isinstance(self.action, DogAction) or self.status is None or self.action_id is None:
-            return False
-        action = self.status['dog']['action']
-        return action is not None and action['id'] == self.action_id and action['phase'] in _TERMINAL
 
 
 class _StepRunner:
@@ -70,11 +42,12 @@ class _StepRunner:
             _capabilities((step.action,), step.status)
             holding.request_stop()
             holding.join()
+            if not step.status['lease_active']:
+                execution.observe_revocation(step.status)
+                raise _Abort('fault', 'Holding lost its control lease')
             execution.token = holding.token
             if holding.error is not None:
                 raise _HeartbeatFailure(holding.error)
-            if not step.status['lease_active']:
-                raise _Abort('fault', 'Holding lost its control lease')
             execution.lease = _Lease(self._client, holding.token, execution, self._heartbeat_interval,
                                      self._renewal_timeout, interrupt_release, release_on_failure)
             execution.lease.sequence = holding.sequence
@@ -124,16 +97,18 @@ class _StepRunner:
         if preparation is not None:
             values = dict(values or {}, preparation_timeout=preparation)
         try:
-            body = _records.owned_request_body(path, values or {}, execution.lease.token, sequence)
+            body = _records.owned_request_body(path, values or {}, execution.lease.token, sequence, strict=execution.strict)
         except (TypeError, ValueError) as error:
-            raise _Abort('fault', str(error)) from None
+            raise _Abort('fault', str(error), ReasonCode.COMMAND_CONSTRUCTION_FAILED) from None
         execution.lease.sequence = sequence
         try:
             status = execution.request(path, _records.control_status, body)
         except DevClientError as error:
+            if error.code in ('feedback_unavailable', 'dog_unbalanced', 'transport_error'):
+                step.reason_code = ReasonCode(error.code)
             uncertain_ack = error.status is None or 500 <= error.status < 600
             if step.attempted and uncertain_ack and not execution.cancelled.is_set():
-                raise _Abort('unknown', str(error)) from error
+                raise _Abort('unknown', str(error), reason_code('unknown', error.code)) from error
             raise
         if preparation is not None:
             # The gateway started its timer no later than this acknowledgement.
@@ -141,20 +116,37 @@ class _StepRunner:
         return status
 
     def _prepare_dog(self, step: _Step, execution: _Execution) -> None:
-        step.status = self._motion(step, execution, 'dog/stand-up-if-not')
+        options = None if execution.strict else {'prepare_for_motion': True}
+        step.status = self._motion(step, execution, 'dog/stand-up-if-not', options)
         while True:
-            step.check(execution)
             assert step.status is not None
-            _capabilities((step.action,), step.status)
             dog = step.status['dog']
-            if (dog['phase'] == 'ready' and dog['actions_enabled'] and
-                    dog['feedback']['fresh'] and dog['feedback']['standing']):
-                return
-            if dog['phase'] not in ('preparing', 'ready') or not step.status['lease_active']:
+            feedback = dog['feedback']
+            if not step.status['lease_active']:
+                execution.observe_revocation(step.status)
+                posture = dog.get('posture_action')
+                cause = dog.get('stop_reason_code') or (posture and posture.get('reason_code'))
+                raise _Abort('fault', (posture and posture.get('reason')) or 'Dog preparation stopped',
+                             reason_code('fault', cause))
+            step.check(execution)
+            _capabilities((step.action,), step.status)
+            if balance_lost(feedback):
+                raise _Abort('fault', 'Dog lost balance', ReasonCode.DOG_UNBALANCED)
+            if dog['phase'] == 'ready':
+                if dog['actions_enabled'] and feedback['fresh'] and feedback['standing']:
+                    return
+                if not execution.strict and feedback_missing(feedback):
+                    step.reason_code = ReasonCode.FEEDBACK_UNAVAILABLE
+                    execution.warn_missing_feedback(step.status)
+                    return
+            posture = dog.get('posture_action')
+            if posture and posture['phase'] in ('fault', 'commanded_unverified'):
+                raise _Abort('fault', posture['reason'] or 'Dog preparation failed',
+                             reason_code('fault', posture.get('reason_code')))
+            if dog['phase'] not in ('preparing', 'ready'):
                 raise _Abort('fault', 'Dog preparation lost readiness or ownership')
             execution.pause(self._poll_interval)
-            step.check(execution)
-            step.status = execution.request('status', _records.control_status)
+            step.status = execution.request('status', _records.control_status, reconcile=True)
 
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
@@ -171,13 +163,23 @@ class _StepRunner:
                 if isinstance(action, StandStill):
                     assert step.status is not None
                     dog = step.status['dog']
-                    if (not step.status['lease_active'] or dog['phase'] != 'ready'
-                            or not dog['feedback']['fresh'] or not dog['feedback']['standing']):
+                    if not step.status['lease_active'] or dog['phase'] != 'ready':
                         raise _Abort('fault', 'Dog lost standing readiness or ownership')
+                    feedback = dog['feedback']
+                    if balance_lost(feedback):
+                        raise _Abort('fault', 'Dog lost balance', ReasonCode.DOG_UNBALANCED)
+                    if not execution.strict and feedback_missing(feedback):
+                        step.reason_code = ReasonCode.FEEDBACK_UNAVAILABLE
+                        execution.warn_missing_feedback(step.status)
+                    elif not feedback['fresh'] or not feedback['standing']:
+                        raise _Abort('fault', 'Dog lost standing readiness', ReasonCode.FEEDBACK_UNAVAILABLE)
                 remaining = end - execution.monotonic()
                 if remaining <= 0:
                     if action.duration > action.timeout:
+                        step.reason_code = ReasonCode.ACTION_TIMEOUT
                         return step.result('timed_out', 'Managed action timeout elapsed')
+                    if step.reason_code == ReasonCode.FEEDBACK_UNAVAILABLE:
+                        return step.result('commanded_unverified', 'Standing could not be confirmed')
                     return step.result('completed')
                 execution.pause(min(self._poll_interval, remaining))
                 if isinstance(action, StandStill):
@@ -187,6 +189,8 @@ class _StepRunner:
             step.attempted = True
             execution.start_action(action.timeout)
             self._prepare_dog(step, execution)
+            if step.reason_code == ReasonCode.FEEDBACK_UNAVAILABLE:
+                return step.result('commanded_unverified', 'Standing hold could not be confirmed')
             return step.result('completed')
         elif isinstance(action, ToggleCrawl):
             assert step.status is not None
@@ -279,92 +283,14 @@ class _StepRunner:
                   (action.joint, parameters['delta'], parameters['speed'])):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             step.action_id = hardware['operation_id']
-        return self._observed(step, execution)
-
-    def _observed(self, step: _Step, execution: _Execution, *, reconcile: bool = False) -> Optional[ActionResult]:
-        execution.check()
-        result = self._terminal(step)
-        if result is not None or reconcile or execution.stage == 'action' or step.operation is None:
-            return result
-        if step.operation.get('action_started'):
-            execution.start_action()  # The gateway owns the deadline and its final T105 read.
-        elif isinstance(step.action, SetAdaptiveElasticity) and step.operation['phase'] == 'moving':
-            execution.start_action(step.action.timeout)
-        return None
-
-    @staticmethod
-    def _terminal(step: _Step) -> Optional[ActionResult]:
-        phase: str
-        if isinstance(step.action, ToggleCrawl):
-            crawl = step.status['dog'].get('crawl_action') if step.status is not None else None
-            if crawl is None or crawl['id'] != step.action_id:
-                raise _Abort('unknown', 'Acknowledged crawl operation is missing or superseded')
-            phase, reason = crawl['phase'], crawl['reason']
-        elif isinstance(step.action, SetAutonomous):
-            mode = step.status['dog'].get('autonomous_action') if step.status is not None else None
-            if mode is None or mode['id'] != step.action_id or mode['enabled'] is not step.action.enabled:
-                raise _Abort('unknown', 'Acknowledged autonomous mode operation is missing or changed')
-            phase, reason = mode['phase'], mode['reason']
-        elif isinstance(step.action, DogPosture):
-            posture = step.status['dog'].get('posture_action') if step.status is not None else None
-            if posture is None or posture['id'] != step.action_id:
-                raise _Abort('unknown', 'Acknowledged posture operation is missing or superseded')
-            phase, reason = posture['phase'], posture['reason']
-        elif isinstance(step.action, DogAction):
-            action = step.status['dog']['action'] if step.status is not None else None
-            if action is None or action['id'] != step.action_id:
-                raise _Abort('unknown', 'Acknowledged dog action is missing or superseded')
-            phase, reason = action['phase'], action['reason']
-        else:
-            operation = step.operation
-            if operation is None or operation['operation_id'] != step.action_id:
-                raise _Abort('unknown', 'Acknowledged arm operation is missing or superseded')
-            if operation.get('kind') != step.arm_operation_kind:
-                raise _Abort('unknown', 'Acknowledged arm operation changed kind')
-            if isinstance(step.action, SetAdaptiveElasticity) and operation.get('enabled') is not step.action.enabled:
-                raise _Abort('unknown', 'Acknowledged elasticity operation changed mode')
-            phase, reason = operation['phase'], operation['reason']
-            if isinstance(step.action, (ArmAction, ArmJog)) and operation.get('kind') == 'hardware_targets':
-                hardware = cast(ArmHardwareOperation, operation)
-                parameters = _arm_parameters(step.action)
-                if hardware['timeout_s'] != step.action.timeout:
-                    raise _Abort('unknown', 'Arm operation acknowledged a different timeout')
-                if hardware['tolerance_deg'] != parameters['tolerance']:
-                    raise _Abort('unknown', 'Arm operation acknowledged a different tolerance')
-                if isinstance(step.action, ArmAction):
-                    requested = cast(Dict[ArmJoint, float], parameters['targets'])
-                    if (hardware['requested_targets'] != requested or
-                            hardware['interpolation'] != step.action.interpolation):
-                        raise _Abort('unknown', 'Arm operation acknowledged different targets')
-                else:
-                    if ((hardware.get('joint'), hardware.get('delta_deg'), hardware.get('speed_deg_s')) !=
-                            (step.action.joint, parameters['delta'], parameters['speed'])):
-                        raise _Abort('unknown', 'Arm operation acknowledged a different jog')
-                if phase == 'completed':
-                    # Protocol validation checks all five joints against the recorded final goal.
-                    report_arm_skip(hardware)
-        if phase in _TERMINAL:
-            return step.result(cast(ManagedPhase, phase), reason)
-        return None
-
-    def _read(self, step: _Step, execution: _Execution, *, reconcile: bool = False) -> Optional[ActionResult]:
-        if isinstance(step.action, (DogAction, DogPosture, SetAutonomous, ToggleCrawl)):
-            step.status = execution.request('status', _records.control_status, reconcile=reconcile)
-        else:
-            step.operation = execution.request('arm/operation', _records.arm_operation,
-                                               {'id': step.action_id}, reconcile=reconcile)
-        return self._observed(step, execution, reconcile=reconcile)
+        return step.observed(execution)
 
     def _reconcile(self, step: _Step, execution: _Execution, error: DevClientError) -> ActionResult:
         if error.status == 409 and step.action_id is not None:
-            result = self._read(step, execution, reconcile=True)
+            result = step.read(execution, reconcile=True)
             if result is not None:
                 return result
         raise _Abort('unknown', 'Lease renewal failed: {}'.format(error))
-
-    def _perform(self, step: _Step, execution: _Execution) -> ActionResult:
-        self._acquire(step, execution, interrupt_release=True, release_on_failure=False)
-        return self._await_step(step, execution)
 
     def _await_step(self, step: _Step, execution: _Execution) -> ActionResult:
         poll = CompletionPoll(execution.completion_interval)
@@ -378,7 +304,7 @@ class _StepRunner:
                                      if execution.stage == 'preparation' else execution.completion_interval)
                     poll.wait(execution)
                     step.check(execution)
-                    result = self._read(step, execution)
+                    result = step.read(execution)
             except (_Abort, DevClientError) as error:
                 if (execution.stage != 'preparation' or step.arm_preparation_end is None or step.action_id is None
                         or execution.monotonic() < execution.deadline
@@ -388,7 +314,7 @@ class _StepRunner:
                 # Check once after the gateway's deadline before releasing a standing hold.
                 execution.start_cleanup()
                 execution.pause(max(0., step.arm_preparation_end - execution.monotonic()))
-                result = self._read(step, execution)
+                result = step.read(execution)
                 if result is None and execution.stage == 'cleanup':
                     raise _Abort('timed_out', 'Managed preparation timeout elapsed') from error
             if result is not None:
@@ -417,7 +343,7 @@ class _StepRunner:
             execution.remaining_time()
             assert step.status is not None
             if isinstance(step.action, (DogPosture, SetAutonomous, ToggleCrawl)):
-                observed = self._terminal(step)
+                observed = step.terminal()
                 if observed is None:
                     raise _Abort('unknown', 'Completed dog operation lost its terminal state')
                 result = observed
@@ -431,7 +357,7 @@ class _StepRunner:
             if dog['phase'] != 'stopping':
                 raise _Abort('unknown', 'Dog stop recovery was superseded by another controller')
             step.status = execution.poll_cleanup('status', _records.control_status)
-            terminal = self._terminal(step)
+            terminal = step.terminal()
             if terminal is None:
                 raise _Abort('unknown', 'Completed dog action lost its terminal state')
             result = terminal
@@ -444,7 +370,8 @@ class _StepRunner:
         terminal_observed = False
         try:
             try:
-                result = self._perform(step, execution)
+                self._acquire(step, execution, interrupt_release=True, release_on_failure=False)
+                result = self._await_step(step, execution)
             except _HeartbeatFailure as failure:
                 result = self._reconcile(step, execution, failure.error)
             observed = result
@@ -455,13 +382,22 @@ class _StepRunner:
             execution.stop_renewal()
             error = execution.wait_for_renewal()
             if error is not None:
-                if result.phase in ('completed', 'timed_out'):
+                if error.status == 409 and step.status is not None and not step.status['lease_active']:
+                    pass  # The terminal response already recorded the server stop.
+                elif result.phase in ('completed', 'timed_out'):
                     result = self._reconcile(step, execution, error)
                 else:
                     raise _Abort('unknown', 'Lease renewal failed: {}'.format(error))
-            if isinstance(action, DogAction) and result.phase in ('completed', 'timed_out'):
+            if (isinstance(action, DogAction) or (step.status is not None and not step.status['lease_active']
+                                                  and isinstance(action, (DogPosture, ToggleCrawl, SetAutonomous)))):
                 try:
-                    result = self._wait_dog_stop(step, execution, result)
+                    assert step.status is not None
+                    if not step.status['lease_active']:
+                        execution.lease_revoked()
+                    if result.phase in ('completed', 'timed_out'):
+                        result = self._wait_dog_stop(step, execution, result)
+                    elif not step.status['lease_active']:
+                        result = replace(result, status=wait_for_stop(step.status, execution))
                 except _Abort as error:
                     result = replace(step.result(error.phase, error.reason), cleanup_error=error.reason)
                 except DevClientError as error:
@@ -475,6 +411,7 @@ class _StepRunner:
                 execution.check()
         except _Abort as error:
             terminal_observed = False
+            step.reason_code = error.reason_code or reason_code(error.phase)
             result = step.result(error.phase, error.reason)
         except DevClientError as error:
             if error.code == 'incompatible_version' and execution.token is None:
@@ -486,6 +423,7 @@ class _StepRunner:
                 result = step.result(interrupted.phase, interrupted.reason)
             else:
                 phase: ManagedPhase = 'fault' if error.status in (400, 403, 409, 423) else 'unknown'
+                step.reason_code = reason_code(phase, error.code)
                 result = step.result(phase, str(error))
         except BaseException as primary:
             execution.primary_error = primary

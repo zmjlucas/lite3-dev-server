@@ -1,7 +1,7 @@
 """Opt-in, bounded action execution over the HTTP transport.
 
 Single actions use a private lease. Multi-step sequences retain one lease and
-apply a policy to each action outcome. Adjacent dog actions can run together.
+verify each action outcome. Adjacent dog actions can run together.
 Software completion retains evidence about unverified physical stopping.
 """
 import asyncio
@@ -15,15 +15,17 @@ from typing import Callable, Literal, Optional, Sequence, Type, TypeVar
 from ._async_utils import drain
 from .._camera import CameraClient
 from .. import _public_types as public, _records
+from lite3.protocol.verification import Decision, ReasonCode, decide, reason_code
 from .._conversion import _action_result
+from .._defaults import get_default_strict
+from .._diagnostics import report_decision
 from .._client import DevClient, DevClientError, _WaitDeadlineExpired
 from ._managed_camera import ManagedCamera
 from ._managed_execution import _Execution as _Execution, finish
 from ._managed_holding import _Holding
 from ._managed_lease import bounded_request
-from ._policy import Allow, Disallow, COMPLETED, _DEFAULT_POLICY
 from ._managed_types import (
-    ActionResult, ArmAction, LeasePolicy, ManagedAction, SequencePolicy, SetHolding,
+    ActionResult, ArmAction, LeasePolicy, ManagedAction, SetHolding,
     _EnableHolding, _number, _validate,
 )
 from ._observations import ManagedObservations
@@ -34,7 +36,7 @@ _Response = TypeVar('_Response')
 class ManagedClient(ManagedCamera, ManagedObservations):
     """Run explicitly requested actions with bounded preparation, renewal and cleanup.
 
-    Successful adjacent dog steps share a lease. The sequence policy controls continuation.
+    Successful adjacent dog steps share a lease. The execution captures the process strict setting.
     Use lease_policy='wait' to wait for another owner under the preparation budget.
     cancel() signals the current call, and close() waits for its scoped cleanup.
     Use one active call per client. A new explicit call can start a new execution;
@@ -148,16 +150,17 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         """Prepare the action, submit it once, and wait for its result."""
         if isinstance(action, SetHolding):
             return self._set_holding(action.enabled, timeout=action.timeout)
-        return self._reserve((action,), Allow(COMPLETED)).run_action()
+        return self._reserve((action,)).run_action()
 
     def _set_holding(self, flag: bool, *, timeout: float = 30.0,
-                     _preparation_deadline: Optional[float] = None,
+                     _preparation_deadline: Optional[float] = None, _strict: Optional[bool] = None,
                      _cancelled: Optional[threading.Event] = None) -> public.ActionResult:
         """Keep the dog standing between actions until holding is disabled."""
         if type(flag) is not bool:
             raise ValueError('flag must be a boolean')
         if flag:
             return self.run(_EnableHolding(timeout=timeout))
+        strict = get_default_strict() if _strict is None else _strict
         cancelled = _cancelled if _cancelled is not None else threading.Event()
         with self._condition:
             if self._closed or self._active is not None:
@@ -165,13 +168,19 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             self._holding_release_cancel = cancelled
             try:
                 if cancelled.is_set():
-                    return public.ActionResult('cancelled', reason='Managed execution was cancelled')
-                if _preparation_deadline is not None and time.monotonic() >= _preparation_deadline:
-                    return public.ActionResult('timed_out', reason='Managed preparation timeout elapsed')
-                result = self._release_holding(deadline=time.monotonic() + timeout)
-                if cancelled.is_set():
-                    result = replace(result, phase='cancelled', reason='Managed execution was cancelled')
-                return finish(_action_result(result), result.cleanup_error)
+                    result = ActionResult('cancelled', reason='Managed execution was cancelled')
+                elif _preparation_deadline is not None and time.monotonic() >= _preparation_deadline:
+                    result = ActionResult('timed_out', reason='Managed preparation timeout elapsed',
+                                          reason_code=ReasonCode.PREPARATION_TIMEOUT)
+                else:
+                    result = self._release_holding(deadline=time.monotonic() + timeout)
+                    if cancelled.is_set():
+                        result = replace(result, phase='cancelled', reason='Managed execution was cancelled')
+                code = result.reason_code or reason_code(result.phase)
+                decision = decide(result.phase, code, strict)
+                report_decision('SetHolding', decision, result.phase, code, result.reason or result.cleanup_error)
+                return finish(_action_result(replace(result, reason_code=code)), result.cleanup_error,
+                              decision=decision if strict else Decision.PROCEED)
             finally:
                 self._holding_release_cancel = None
 
@@ -218,14 +227,12 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 if error.status is not None or error.code != 'transport_error' or time.monotonic() < cleanup_deadline:
                     return ActionResult('unknown', status=status, cleanup_error=str(error))
 
-    def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> public.SequenceResult:
-        """Validate every step first; advance when the policy allows its result."""
-        return self._reserve(actions, policy).run_sequence()
+    def run_sequence(self, actions: Sequence[ManagedAction]) -> public.SequenceResult:
+        """Validate the steps and run them in order."""
+        return self._reserve(actions).run_sequence()
 
-    def _reserve(self, actions: Sequence[ManagedAction], policy: SequencePolicy) -> _Execution:
+    def _reserve(self, actions: Sequence[ManagedAction]) -> _Execution:
         """Reserve before scheduling, so cancellation also covers a queued worker."""
-        if not isinstance(policy, (Allow, Disallow)):
-            raise ValueError('policy must be Allow or Disallow')
         steps = tuple(actions)
         if not steps:
             raise ValueError('actions must contain at least one step')
@@ -238,7 +245,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
         with self._condition:
             if self._closed or self._active is not None:
                 raise RuntimeError('Managed client is closed or already executing')
-            execution = _Execution(self, steps, time.monotonic, policy)
+            execution = _Execution(self, steps, time.monotonic)
             self._active = execution
         return execution
 

@@ -6,7 +6,6 @@ from typing import Callable, Iterator, Optional, TypeVar, cast
 
 from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName
 from ._client import DevClient, DevClientError, _WaitDeadlineExpired
-from ._diagnostics import report_arm_skip
 from ._validation import validate_arm_jog
 
 
@@ -210,5 +209,4 @@ def _arm_jog(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
         raise _ExecutionError(str(error), operation, error.status) from None
     if operation['phase'] != 'completed':
         raise _ExecutionError('Arm operation {}: {}'.format(operation['phase'], operation['reason']), operation)
-    report_arm_skip(operation)
     return operation

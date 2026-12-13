@@ -217,8 +217,12 @@ class ReadRetryTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient(URL, request_timeout=.02, poll_interval=.001,
                                    read_retries=0, startup_hook=None) as client:
-                result = client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                result = caught.exception.result
         self.assertEqual(result.phase, 'unknown', result)
+        self.assertEqual(result.action_id, 'target-1')
+        self.assertEqual(result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
         self.assertEqual(attempts, {'action': 1, 'operation': 1})
 
     def test_persistent_arm_poll_failure_stays_unknown(self):
@@ -239,8 +243,12 @@ class ReadRetryTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient(URL, request_timeout=.02, poll_interval=.001,
                                    startup_hook=None) as client:
-                result = client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                result = caught.exception.result
         self.assertEqual(result.phase, 'unknown', result)
+        self.assertEqual(result.action_id, 'target-1')
+        self.assertEqual(result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
         self.assertEqual(attempts, {'action': 1, 'operation': 2})
 
     def test_direct_wait_renews_lease_before_retrying_an_arm_read(self):
@@ -311,8 +319,12 @@ class ReadRetryTests(unittest.TestCase):
             with sdk.ManagedClient(URL, request_timeout=.05, preparation_timeout=.01,
                                    startup_hook=None) as client:
                 endpoint.open = peer
-                result = client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                result = caught.exception.result
         self.assertEqual(result.phase, 'timed_out', result)
+        self.assertIsNone(result.action_id)
+        self.assertEqual(result.reason_code, sdk.ReasonCode.PREPARATION_TIMEOUT)
         self.assertEqual(attempts, ['status'])
 
     def test_cancellation_during_read_stops_retry(self):
@@ -367,8 +379,11 @@ class ReadRetryTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient(URL, request_timeout=.05, poll_interval=.001,
                                    heartbeat_interval=.002, startup_hook=None) as client:
-                result = client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                result = caught.exception.result
         self.assertEqual(result.phase, 'unknown', result)
+        self.assertEqual(result.action_id, 'target-1')
         self.assertIn('Lease renewal failed', result.reason)
         self.assertEqual(attempts, {'action': 1, 'operation': 1})
 
@@ -423,8 +438,12 @@ class ReadRetryTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.ManagedClient(URL, request_timeout=.02, poll_interval=.001,
                                    startup_hook=None) as client:
-                result = client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))))
+                result = caught.exception.result
         self.assertEqual(result.phase, 'unknown', result)
+        self.assertIsNone(result.action_id)
+        self.assertEqual(result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
         self.assertEqual(len(actions), 1)
 
 

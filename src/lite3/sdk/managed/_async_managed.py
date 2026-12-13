@@ -9,11 +9,11 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Sequence, Set, Type, TypeVar, Union
 
 from .._public_types import ActionResult, CleanupError, SequenceResult
+from .._defaults import get_default_strict
 from ._managed import ManagedClient
 from ._managed_execution import _Execution
-from ._managed_types import LeasePolicy, ManagedAction, SequencePolicy, SetHolding, _EnableHolding
+from ._managed_types import LeasePolicy, ManagedAction, SetHolding, _EnableHolding
 from ._async_utils import drain as _drain
-from ._policy import Allow, COMPLETED, _DEFAULT_POLICY
 from ._observations import ManagedObservations
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
 from .._camera import CameraClientError, CameraFrame, _camera_timeout
@@ -114,7 +114,7 @@ class AsyncManagedClient(ManagedObservations):
         """Await the action with its configured timeout and finish cleanup."""
         if isinstance(action, SetHolding):
             return await self._set_holding(action.enabled, timeout=action.timeout)
-        return await self._execute((action,), Allow(COMPLETED), _Execution.run_action)
+        return await self._execute((action,), _Execution.run_action)
 
     async def _set_holding(self, flag: bool, *, timeout: float) -> ActionResult:
         """Keep the dog standing between actions while the client is open."""
@@ -128,7 +128,8 @@ class AsyncManagedClient(ManagedObservations):
         deadline = time.monotonic() + self._managed._preparation_timeout
         cancelled = threading.Event()
         pending = loop.run_in_executor(None, partial(self._managed._set_holding, False, timeout=timeout,
-                                                     _preparation_deadline=deadline, _cancelled=cancelled))
+                                                     _preparation_deadline=deadline, _cancelled=cancelled,
+                                                     _strict=get_default_strict()))
         self._holding_pending = pending
         self._holding_cancel = cancelled
         try:
@@ -173,16 +174,16 @@ class AsyncManagedClient(ManagedObservations):
         """Read the camera source catalog without blocking the event loop."""
         return await self._observe(self._managed.camera_sources)
 
-    async def run_sequence(self, actions: Sequence[ManagedAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
-        """Await steps in order and apply the outcome policy."""
-        return await self._execute(actions, policy, _Execution.run_sequence)
+    async def run_sequence(self, actions: Sequence[ManagedAction]) -> SequenceResult:
+        """Await the steps in order."""
+        return await self._execute(actions, _Execution.run_sequence)
 
-    async def _execute(self, actions: Sequence[ManagedAction], policy: SequencePolicy,
+    async def _execute(self, actions: Sequence[ManagedAction],
                        run: Callable[[_Execution], _Outcome]) -> _Outcome:
         loop = self._event_loop()
         if self._closed or self._pending is not None or self._holding_pending is not None:
             raise RuntimeError('Async managed client is closed or already executing')
-        execution = self._managed._reserve(actions, policy)
+        execution = self._managed._reserve(actions)
         try:
             context = copy_context()
             pending = loop.run_in_executor(None, context.run, run, execution)

@@ -11,6 +11,7 @@ else:
 from . import api, _camera, _client
 from .managed import _managed_types as _managed
 from .managed._policy import SequenceStatus
+from lite3.protocol.verification import ReasonCode
 from ._records import dog_action_parameters, joint_to_wire, targets_to_wire, to_wire
 from .angles import Angle
 from ._defaults import get_default_tolerance
@@ -26,7 +27,6 @@ SetAdaptiveElasticity = _managed.SetAdaptiveElasticity
 SetHolding = _managed.SetHolding
 ToggleCrawl = _managed.ToggleCrawl
 LeasePolicy = _managed.LeasePolicy
-SequencePolicy = _managed.SequencePolicy
 ManagedPhase = _managed.ManagedPhase
 DevClientError = _client.DevClientError
 CameraClientError = _camera.CameraClientError
@@ -110,22 +110,31 @@ MotionParameters = Union[DogAction, ArmJog, ArmAction, api.VelocityParameters]
 
 @dataclass(frozen=True)
 class ActionResult:
-    """One managed outcome and the available status and operation evidence."""
+    """The observed outcome of one action, including any check that failed.
+
+    A reason_code can accompany a completed action if feedback was missing.
+    """
 
     phase: ManagedPhase
     action_id: Optional[str] = None
     reason: Optional[str] = None
     status: Optional[api.ControlStatus] = None
     operation: Optional[api.ArmOperation] = None
+    reason_code: Optional[ReasonCode] = None
 
 
 @dataclass(frozen=True)
 class SequenceResult:
-    """Sequence status and one trace entry for each requested action."""
+    """Sequence status and one trace entry for each requested action.
+
+    The sequence reason_code explains why execution stopped. See trace for
+    the checks that failed while the sequence continued.
+    """
 
     status: SequenceStatus
     trace: Tuple[Optional[ActionResult], ...] = ()
     reason: Optional[str] = None
+    reason_code: Optional[ReasonCode] = None
 
     @property
     def results(self) -> Tuple[ActionResult, ...]:
@@ -133,12 +142,30 @@ class SequenceResult:
         return tuple(result for result in self.trace if result is not None)
 
 
-class CleanupError(DevClientError):
+class _ManagedError(DevClientError):
+    def __init__(self, message: str, result: Union[ActionResult, SequenceResult]) -> None:
+        super().__init__(message, code=self._code)
+        self.result = result
+
+    _code: str
+
+
+class ExecutionError(_ManagedError):
+    """The SDK could not complete or confirm command delivery."""
+
+    _code = 'execution_error'
+
+
+class VerificationError(_ManagedError):
+    """The command was sent and the required verification failed."""
+
+    _code = 'verification_error'
+
+
+class CleanupError(_ManagedError):
     """A managed lease release or stop recovery failed. The result retains the available evidence."""
 
-    def __init__(self, message: str, result: Union[ActionResult, SequenceResult]) -> None:
-        super().__init__(message, code='cleanup_error')
-        self.result = result
+    _code = 'cleanup_error'
 
 
 def _wire_action(action: ManagedAction) -> _managed.ManagedAction:

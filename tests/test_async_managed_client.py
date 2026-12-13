@@ -260,8 +260,8 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                         async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                                           poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                             deadline = 1
-                            operation = (robot.run_sequence([sdk.DogAction('forward', timeout=deadline), sdk.DogAction('backward', timeout=deadline)],
-                                                            policy=sdk.Allow(sdk.COMPLETED | sdk.CANCELLED))
+                            operation = (robot.run_sequence([sdk.DogAction('forward', timeout=deadline),
+                                                             sdk.DogAction('backward', timeout=deadline)])
                                          if sequence else robot.run(sdk.DogAction('forward', timeout=deadline)))
                             pending = asyncio.create_task(operation)
                             try:
@@ -288,11 +288,17 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                                 with self.assertRaises(asyncio.CancelledError):
                                     await pending
                             else:
-                                outcome = await pending
+                                if interruption == 'timeout':
+                                    with self.assertRaises(sdk.ExecutionError) as caught:
+                                        await pending
+                                    outcome = caught.exception.result
+                                else:
+                                    outcome = await pending
                                 if sequence:
-                                    expected = (sdk.SequenceStatus.STOPPED_BY_POLICY if interruption == 'timeout'
+                                    expected = (sdk.SequenceStatus.TIMED_OUT if interruption == 'timeout'
                                                 else sdk.SequenceStatus.INTERRUPTED)
                                     self.assertEqual(outcome.status, expected)
+                                    self.assertIsNone(outcome.trace[1])
                                 else:
                                     self.assertEqual(outcome.phase, 'timed_out' if interruption == 'timeout' else 'cancelled')
                             self.assertIsNone(endpoint.lease)
@@ -325,8 +331,8 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                                       poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
-                        operation = (robot.run_sequence([sdk.DogAction('forward', timeout=1), sdk.DogAction('backward', timeout=1)],
-                                                        policy=sdk.Allow(sdk.COMPLETED))
+                        operation = (robot.run_sequence([sdk.DogAction('forward', timeout=1),
+                                                         sdk.DogAction('backward', timeout=1)])
                                      if sequence else robot.run(sdk.DogAction('forward', timeout=1)))
                         pending = asyncio.create_task(operation)
                         try:
@@ -368,8 +374,8 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                 with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                     async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                                       poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
-                        operation = (robot.run_sequence([sdk.DogAction('forward', timeout=1), sdk.DogAction('backward', timeout=1)],
-                                                        policy=sdk.Allow(sdk.COMPLETED))
+                        operation = (robot.run_sequence([sdk.DogAction('forward', timeout=1),
+                                                         sdk.DogAction('backward', timeout=1)])
                                      if sequence else robot.run(sdk.DogAction('forward', timeout=1)))
                         pending = asyncio.create_task(operation)
                         try:
@@ -418,8 +424,8 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                         async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                                           poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                             timeout = 1
-                            operation = (robot.run_sequence([sdk.DogAction('forward', timeout=timeout), sdk.DogAction('backward', timeout=timeout)],
-                                                            policy=sdk.Allow(sdk.COMPLETED))
+                            operation = (robot.run_sequence([sdk.DogAction('forward', timeout=timeout),
+                                                             sdk.DogAction('backward', timeout=timeout)])
                                          if sequence else robot.run(sdk.DogAction('forward', timeout=timeout)))
                             pending = asyncio.create_task(operation)
                             try:
@@ -432,11 +438,17 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
                                     await self.wait_event(released)
                             finally:
                                 allow_submission.set()
-                            outcome = await pending
+                            if interruption == 'timeout':
+                                with self.assertRaises(sdk.ExecutionError) as caught:
+                                    await pending
+                                outcome = caught.exception.result
+                            else:
+                                outcome = await pending
                             if sequence:
                                 expected = (sdk.SequenceStatus.INDETERMINATE if interruption == 'timeout'
                                             else sdk.SequenceStatus.INTERRUPTED)
                                 self.assertEqual(outcome.status, expected)
+                                self.assertIsNone(outcome.trace[1])
                             else:
                                 self.assertEqual(outcome.phase, 'unknown' if interruption == 'timeout' else 'cancelled')
                             self.assertEqual(endpoint.count('dog/action'), 0)
@@ -483,7 +495,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', request_timeout=.2,
                                               poll_interval=.002, heartbeat_interval=.005, startup_hook=None) as robot:
                 pending = asyncio.create_task(robot.run_sequence(
-                    [sdk.DogAction('forward', timeout=1), sdk.DogAction('backward', timeout=1)], policy=sdk.Allow(sdk.COMPLETED)))
+                    [sdk.DogAction('forward', timeout=1), sdk.DogAction('backward', timeout=1)]))
                 try:
                     await self.wait_event(submission_started)
                     robot.cancel()
@@ -607,7 +619,9 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.endpoint.acquisitions, 0)
 
     async def test_autonomous_mode_rejects_older_server_before_acquiring_control(self):
-        result = await self.client.run(sdk.SetAutonomous(True))
+        with self.assertRaises(sdk.ExecutionError) as caught:
+            await self.client.run(sdk.SetAutonomous(True))
+        result = caught.exception.result
         self.assertEqual(result.phase, 'fault')
         self.assertEqual(self.endpoint.acquisitions, 0)
 
@@ -763,7 +777,9 @@ class AsyncAutonomousModeTests(unittest.IsolatedAsyncioTestCase):
             return response
 
         self.endpoint.open = wrong_acknowledgement
-        result = await self.client.run(sdk.SetAutonomous(True, timeout=2))
+        with self.assertRaises(sdk.ExecutionError) as caught:
+            await self.client.run(sdk.SetAutonomous(True, timeout=2))
+        result = caught.exception.result
         self.assertEqual(result.phase, 'unknown')
         self.assertFalse(self.control.status()['lease_active'])
 

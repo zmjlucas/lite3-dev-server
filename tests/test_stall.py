@@ -32,12 +32,12 @@ class StallTests(unittest.TestCase):
         self.assertIsNone(result.action_id)
         self.assertEqual(self.endpoint.calls, [])
 
-    def test_wait_only_sequence_applies_its_policy(self):
-        result = self.client().run_sequence([sdk.Stall(.01), sdk.Stall(.01)],
-                                            policy=sdk.Disallow(sdk.COMPLETED))
-        self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY)
-        self.assertEqual(result.trace[0].phase, 'completed')
-        self.assertIsNone(result.trace[1])
+    def test_wait_only_sequence_completes_both_waits_locally(self):
+        started = time.monotonic()
+        result = self.client().run_sequence([sdk.Stall(.01), sdk.Stall(.01)])
+        self.assertGreaterEqual(time.monotonic() - started, .02)
+        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED)
+        self.assertEqual([step.phase for step in result.trace], ['completed', 'completed'])
         self.assertEqual(self.endpoint.calls, [])
 
     def test_wait_rejects_invalid_durations(self):
@@ -68,9 +68,10 @@ class StallTests(unittest.TestCase):
         self.assertGreater(self.endpoint.count('control/heartbeat'), 0)
 
     def test_timeout_records_the_active_wait(self):
-        result = self.client().run_sequence([sdk.Stall(.2, timeout=.02), sdk.Stall(.01)],
-                                            policy=sdk.Disallow(sdk.TIMED_OUT))
-        self.assertEqual(result.status, sdk.SequenceStatus.STOPPED_BY_POLICY)
+        with self.assertRaises(sdk.ExecutionError) as caught:
+            self.client().run_sequence([sdk.Stall(.2, timeout=.02), sdk.Stall(.01)])
+        result = caught.exception.result
+        self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT)
         self.assertEqual(result.trace[0].phase, 'timed_out')
         self.assertIsNone(result.trace[1])
         self.assertEqual(self.endpoint.calls, [])
@@ -95,7 +96,9 @@ class StallTests(unittest.TestCase):
             return original_open(request, timeout)
 
         self.endpoint.open = fail_heartbeat
-        result = client.run(sdk.Stall(.2, timeout=.5))
+        with self.assertRaises(sdk.ExecutionError) as caught:
+            client.run(sdk.Stall(.2, timeout=.5))
+        result = caught.exception.result
         self.assertEqual(result.phase, 'unknown', result)
         self.assertIn('Lease renewal failed', result.reason)
         self.assertIsNone(self.endpoint.lease)

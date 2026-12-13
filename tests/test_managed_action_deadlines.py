@@ -69,19 +69,27 @@ class ManagedDeadlineTests(unittest.TestCase):
         async def run():
             client = sdk.AsyncManagedClient(URL, startup_hook=None)
             try:
-                return await client.run_sequence(actions)
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    await client.run_sequence(actions)
+                return caught.exception.result
             finally:
                 await client.aclose()
         client = sdk.ManagedClient(URL, startup_hook=None)
         try:
-            sync = client.run_sequence(actions)
+            with self.assertRaises(sdk.ExecutionError) as caught:
+                client.run_sequence(actions)
+            sync = caught.exception.result
         finally:
             client.close()
         for result in (sync, asyncio.run(run())):
-            self.assertEqual(result.status, sdk.SequenceStatus.FINISHED)
-            self.assertEqual([step.phase for step in result.results], ['completed', 'timed_out', 'completed'])
+            self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT)
+            self.assertEqual([step.phase for step in result.results], ['completed', 'timed_out'])
+            self.assertEqual(result.trace[1].reason_code, sdk.ReasonCode.ACTION_TIMEOUT)
+            self.assertIsNone(result.trace[2])
 
-    def test_batch_conflict_retries_only_status_and_requires_matching_timeout(self):
+    def test_batch_conflict_retries_only_status_and_requires_matching_terminal_evidence(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
         cases = ('matched', 'missing', 'batch', 'order', 'cancelled', 'exhausted', 'deadline')
         for asynchronous, evidence in product((False, True), cases):
             with self.subTest(asynchronous=asynchronous, evidence=evidence):
@@ -99,9 +107,6 @@ class ManagedDeadlineTests(unittest.TestCase):
                     if path == 'control/heartbeat' and endpoint.submitted.is_set() and endpoint.acquisitions == 1:
                         conflict.set()
                         raise endpoint.error(path, 409, 'Timed-out batch revoked its lease')
-                    if path == 'control/acquire' and endpoint.acquisitions == 1:
-                        self.assertEqual(polls[-1], 'disarmed')
-                        endpoint.terminal_phase = 'completed'
                     response = original(request, timeout)
                     if path == 'dog/action/sequence' and endpoint.acquisitions == 1:
                         self.assertTrue(conflict.wait(.3))
@@ -145,39 +150,49 @@ class ManagedDeadlineTests(unittest.TestCase):
                             result = client.run_sequence(actions)
                 self.assertTrue(conflict.is_set())
                 batches = endpoint.bodies('dog/action/sequence')
-                if evidence == 'matched':
-                    self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
-                    self.assertEqual([step.phase for step in result.results], ['completed', 'timed_out', 'completed'])
-                    self.assertEqual([step.action_id for step in result.results], ['action-1', 'action-2', 'action-3'])
+                self.assertIsNone(result.trace[-1])
+                self.assertEqual(endpoint.acquisitions, 1)
+                self.assertEqual(len(batches), 1)
+                if evidence in ('matched', 'cancelled'):
+                    interrupted = evidence == 'cancelled'
+                    status = sdk.SequenceStatus.INTERRUPTED if interrupted else sdk.SequenceStatus.TIMED_OUT
+                    self.assertEqual(result.status, status, result)
+                    self.assertEqual([step.phase for step in result.results],
+                                     ['completed', 'cancelled' if interrupted else 'timed_out'])
+                    self.assertEqual([step.action_id for step in result.results], ['action-1', 'action-2'])
                     self.assertEqual(polls[:3], ['stopping', 'stopping', 'disarmed'])
-                    self.assertEqual(endpoint.acquisitions, 2)
-                    self.assertEqual([[item['timeout'] for item in body['actions']] for body in batches],
-                                     [[.2, .3, .4], [.4]])
-                    self.assertEqual(endpoint.bodies('control/release'), [{'lease': 'lease-2'}])
+                    self.assertEqual([item['timeout'] for item in batches[0]['actions']], [.2, .3, .4])
+                    self.assertEqual(endpoint.bodies('control/release'), [])
                 else:
                     self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE)
-                    self.assertIsNone(result.trace[-1])
-                    self.assertEqual(endpoint.acquisitions, 1)
-                    self.assertEqual(len(batches), 1)
                     self.assertEqual(len(attempts), 1 if evidence in ('exhausted', 'deadline') else 2)
 
-    def test_preparation_expiry_before_dispatch_obeys_policy(self):
-        for allow in (False, True):
+    def test_preparation_expiry_stops_before_dispatch_in_both_modes(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        actions = [sdk.DogAction('forward'), sdk.Stall(.001)]
+        for strict in (True, False):
+            sdk.set_default_strict(strict)
             endpoint = ManagedEndpoint()
             endpoint.state['lease_active'] = True
             endpoint.lease = 'other'
-            policy = sdk.Disallow(sdk.FAULT if allow else sdk.TIMED_OUT)
             with patch('lite3.sdk._client.build_opener', return_value=endpoint):
                 with sdk.ManagedClient(URL, startup_hook=None, lease_policy='wait', preparation_timeout=.01,
                                        cleanup_timeout=.1, poll_interval=.002) as client:
-                    result = client.run_sequence([sdk.DogAction('forward'), sdk.Stall(.001)], policy=policy)
-            self.assertEqual(result.status, sdk.SequenceStatus.FINISHED if allow else sdk.SequenceStatus.STOPPED_BY_POLICY)
+                    if strict:
+                        with self.assertRaises(sdk.ExecutionError) as caught:
+                            client.run_sequence(actions)
+                        result = caught.exception.result
+                    else:
+                        result = client.run_sequence(actions)
+            self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT)
+            self.assertEqual(result.reason_code, sdk.ReasonCode.PREPARATION_TIMEOUT)
             self.assertEqual(result.trace[0].phase, 'timed_out')
             self.assertIsNone(result.trace[0].action_id)
             self.assertIn('preparation', result.trace[0].reason.lower())
-            self.assertEqual(result.trace[1].phase if allow else result.trace[1], 'completed' if allow else None)
+            self.assertIsNone(result.trace[1])
+            self.assertEqual(endpoint.submissions, 0)
 
-    def test_cleanup_timeout_preserves_step_and_blocks_policy_continuation(self):
+    def test_cleanup_timeout_preserves_step_and_blocks_continuation(self):
         clock = [0.]
         endpoint = ArmEndpoint(clock, slow_start=True)
         original = endpoint.open
@@ -231,6 +246,8 @@ class ManagedDeadlineTests(unittest.TestCase):
         self.assertIsNone(result.trace[1])
 
     def test_single_arm_step_waits_for_stop_and_preserves_terminal_evidence(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
         for phase in ('completed', 'failed'):
             for dog_stops in (False, True):
                 with self.subTest(phase=phase, dog_stops=dog_stops):
@@ -243,8 +260,11 @@ class ManagedDeadlineTests(unittest.TestCase):
                         response = original(request, timeout)
                         if path == 'arm/action':
                             endpoint.op.update(phase=phase, action_started=True, target_position_deg=endpoint.position,
+                                               writes=1, commanded_position_deg=endpoint.position,
                                                observed_position_deg=dict(endpoint.position, b=2. if phase == 'completed' else 30.),
                                                observed_moving=False, reason='outside tolerance' if phase == 'failed' else None)
+                            if phase == 'failed':
+                                endpoint.op['reason_code'] = 'target_outside_tolerance'
                             return HttpResponse(endpoint.state)
                         if path == 'control/release' or (path == 'status' and endpoint.acquisitions and not endpoint.lease):
                             if path == 'status':
@@ -263,6 +283,8 @@ class ManagedDeadlineTests(unittest.TestCase):
                     self.assertTrue(stop_polls)
                     self.assertEqual(result.trace[0].operation.phase, phase)
                     self.assertEqual(result.trace[0].phase, phase)
+                    if phase == 'failed':
+                        self.assertEqual(result.trace[0].reason_code, sdk.ReasonCode.TARGET_OUTSIDE_TOLERANCE)
                     self.assertEqual(result.status, sdk.SequenceStatus.FINISHED if dog_stops else sdk.SequenceStatus.TIMED_OUT)
 
     def test_cancelled_arm_waits_for_required_stop_recovery(self):
@@ -321,6 +343,8 @@ class ManagedDeadlineTests(unittest.TestCase):
                     self.assertEqual(result.status.dog.phase, 'disarmed')
 
     def test_shared_interruption_observes_stop_and_retains_the_arm_trace(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
         cases = list(product((False, True), (False, True), ('disarmed', 'stopping', 'lost')))
         cases.append((False, True, 'release_lost'))
         for prior_stall, lose_ack, stop in cases:
@@ -463,7 +487,9 @@ class ManagedDeadlineTests(unittest.TestCase):
                     timing.monotonic.side_effect = lambda: time.monotonic() + clock[0]
                     with sdk.ManagedClient(URL, startup_hook=None, preparation_timeout=.15, poll_interval=.001) as client:
                         actions = [sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(2))), sdk.Stall(.001)]
-                        result = client.run_sequence(actions[:count])
+                        with self.assertRaises(sdk.ExecutionError) as caught:
+                            client.run_sequence(actions[:count])
+                        result = caught.exception.result
                 self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE)
                 self.assertEqual(result.trace[0].phase, 'unknown')
                 self.assertIsNone(result.trace[0].action_id)
@@ -533,6 +559,8 @@ class ManagedDeadlineTests(unittest.TestCase):
 
     def test_arm_preparation_and_final_feedback_have_separate_budgets(self):
         from lite3.sdk.managed._managed_execution import _Execution
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
         for slow_start, lose_ack in ((False, False), (True, False), (False, True)):
             with self.subTest(slow_start=slow_start, lose_ack=lose_ack):
                 clock = [0.]
@@ -553,14 +581,18 @@ class ManagedDeadlineTests(unittest.TestCase):
                     self.assertEqual(result.status, sdk.SequenceStatus.INDETERMINATE, result)
                     self.assertEqual(step.phase, 'unknown')
                     self.assertIsNone(step.action_id)
+                    self.assertIsNone(result.trace[1])
                 else:
-                    self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
                     self.assertEqual(step.phase, 'timed_out' if slow_start else 'completed')
                     self.assertEqual(step.action_id, 'target-1')
                     if slow_start:
+                        self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT, result)
+                        self.assertIsNone(result.trace[1])
                         self.assertIn('preparation', step.reason.lower())
                         self.assertEqual(step.operation.phase, 'cancelled')
                     else:
+                        self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
+                        self.assertEqual(result.trace[1].phase, 'completed')
                         self.assertTrue(endpoint.heartbeat_seen.is_set())
                         self.assertTrue(step.operation.observed_moving)
                         self.assertGreater(endpoint.observed[-1], .1)

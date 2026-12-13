@@ -16,7 +16,7 @@ from .._defaults import get_default_tolerance
 from ..limits import ValueRange as _Ranged
 from .._client import DevClientError
 from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action
-from ._policy import SequencePolicy as SequencePolicy
+from lite3.protocol.verification import ReasonCode
 from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName, DogPostureName
 
 ManagedPhase = Literal['completed', 'cancelled', 'fault', 'timed_out', 'unknown', 'commanded_unverified',
@@ -169,6 +169,7 @@ class ActionResult:
     status: Optional[ControlStatus] = None
     operation: Optional[ArmOperation] = None
     cleanup_error: Optional[str] = None
+    reason_code: Optional[ReasonCode] = None
 
     def for_action(self, action: ManagedAction) -> 'ActionResult':
         """Separate command delivery from a verified physical outcome."""
@@ -187,7 +188,7 @@ class SequenceResult:
     results: Tuple[ActionResult, ...] = ()
     reason: Optional[str] = None
     cleanup_error: Optional[str] = None
-    _stopped_by_policy: bool = field(default=False, repr=False, compare=False)
+    reason_code: Optional[ReasonCode] = None
 
     @property
     def permits_holding(self) -> bool:
@@ -199,7 +200,9 @@ class SequenceResult:
 
 
 class _Abort(Exception):
-    def __init__(self, phase: ManagedPhase, reason: str) -> None:
+    def __init__(self, phase: ManagedPhase, reason: str, reason_code: Optional[ReasonCode] = None) -> None:
+        super().__init__(reason)
+        self.reason_code = reason_code
         self.phase = phase
         self.reason = reason
 

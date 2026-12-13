@@ -2,6 +2,8 @@
 from typing import List, Mapping, Optional, get_args
 
 from . import _records
+from ._defaults import get_default_strict
+from lite3.protocol.verification import balance_lost, feedback_missing
 from lite3.protocol.wire import (
     ControlStatus, DogActionName, MotionOperation, PreflightReason,
     PreflightResult, TargetTransport,
@@ -11,7 +13,7 @@ from ._posture import posture_source
 
 
 def check_preflight(status: ControlStatus, operation: MotionOperation, target: TargetTransport, *,
-                    owns_lease: bool = False,
+                    owns_lease: bool = False, strict: Optional[bool] = None,
                     parameters: Optional[Mapping[str, object]] = None) -> PreflightResult:
     """Return blockers without I/O or mutation; a snapshot grants no ownership.
 
@@ -22,6 +24,8 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
     The server validates the current state again when a command arrives.
     ``parameters=None`` checks readiness; a mapping also checks request values.
     """
+    if strict is None:
+        strict = get_default_strict()
     if target not in get_args(TargetTransport):
         raise ValueError('target must be hardware')
     if operation not in get_args(MotionOperation):
@@ -65,6 +69,10 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
         if arm_busy:
             block('arm_busy', 'An arm operation is still active')
     elif operation.startswith('dog/'):
+        feedback = dog['feedback']
+        missing_allowed = not strict and feedback_missing(feedback)
+        if balance_lost(feedback):
+            block('dog_unbalanced', 'Dog lost balance')
         if not dog['motion_enabled']:
             block('capability_unavailable', 'Dog output is unavailable')
         action = dog['action']
@@ -73,7 +81,6 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
         if operation in ('dog/stand', 'dog/stand-up', 'dog/stand-up-if-not', 'dog/lie-down', 'dog/lie-down-if-not'):
             if dog['phase'] not in ('disarmed', 'ready'):
                 block('dog_busy', 'Stop current motion or wait for posture completion')
-            feedback = dog['feedback']
             posture = feedback.get('posture', 'unknown')
             destination = 'lying' if operation.startswith('dog/lie-down') else 'standing'
             if posture_source(feedback, destination) is None:
@@ -84,24 +91,24 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
         elif operation == 'dog/toggle-crawl':
             if dog.get('crawl_supported') is not True:
                 block('capability_unavailable', 'Target does not support crawl switching')
-            feedback = dog['feedback']
-            if dog['phase'] not in ('disarmed', 'ready') or posture_source(feedback) != 'standing':
+            if dog['phase'] not in ('disarmed', 'ready') or (not missing_allowed and posture_source(feedback) != 'standing'):
                 block('dog_not_ready', 'Stationary standing feedback is required to toggle crawl')
         elif operation == 'dog/velocity':
-            if (dog['phase'] not in ('ready', 'moving') or dog.get('raw_velocity_ready') is False
-                    or not dog['feedback']['motion_ready'] or dog['feedback']['gait_state'] != 0):
+            ready = (dog.get('relaxed_velocity_ready', True) if missing_allowed else
+                     dog.get('raw_velocity_ready') is not False and feedback['motion_ready']
+                     and feedback['gait_state'] == 0)
+            if dog['phase'] not in ('ready', 'moving') or not ready:
                 block('dog_not_ready', 'Prepare low-speed autonomous mode before raw velocity')
         else:
             if dog['phase'] != 'ready':
                 block('dog_not_ready', 'Wait for idle readiness after explicit dog preparation')
             caps = dog.get('capabilities')
-            if (not dog['actions_enabled'] or caps is None
+            if ((not dog['actions_enabled'] and not missing_allowed) or caps is None
                     or not any(name in caps['actions'] for name in get_args(DogActionName))):
                 block('capability_unavailable', 'Timed dog actions or their limits are unavailable')
-            feedback = dog['feedback']
             if feedback['simulated']:
                 block('transport_mismatch', 'Dog feedback transport does not match ' + target)
-            if (not feedback['fresh'] or not feedback['standing'] or not feedback['motion_ready']
+            if not missing_allowed and (not feedback['fresh'] or not feedback['standing'] or not feedback['motion_ready']
                     or not feedback['observed']):
                 block('feedback_unavailable', feedback['reason'] or 'Fresh stable standing feedback is required')
     else:

@@ -65,6 +65,7 @@ BUNDLE_FILES = (
     'lite3/sdk/managed/_observations.py',
     'lite3/sdk/managed/_policy.py',
     'lite3/sdk/managed/_startup.py',
+    'lite3/sdk/managed/_step_evidence.py',
     'lite3/sdk/managed/_sync_public_observations.py',
     'lite3/sdk/managed/_public_observations.py',
     'lite3/sdk/managed/async_client.py',

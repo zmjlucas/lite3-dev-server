@@ -4,14 +4,13 @@ from lite3.sdk import (
     ArmCapabilities, ArmJoint, ArmJointValues, ArmOperation, ArmTargets, ControlStatus, DevClient, DevClientError,
     DogActionName, DogActionStatus, DogFeedback, DogPhase,
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, Stall, ToggleCrawl, ManagedClient, ManagedPhase, SequenceResult,
-    Allow, Disallow, SequenceStatus, COMPLETED, FAILED, CANCELLED, FAULT,
+    ExecutionError, VerificationError, ReasonCode, SequenceStatus, get_default_strict, set_default_strict,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
     validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
     CleanupError, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
     ArmState, ArmStatus, DogStatus, Angle, get_default_tolerance, set_default_tolerance,
 )
-
 
 
 def stall_actions(robot: ManagedClient) -> SequenceResult:
@@ -112,10 +111,10 @@ async def async_managed_actions(url: str, name: DogActionName) -> SequenceResult
         if result.phase != 'completed':
             robot.cancel()
             await robot.aclose()
-            return SequenceResult(SequenceStatus.STOPPED_BY_POLICY, (result,), result.reason)
+            status = SequenceStatus.INTERRUPTED if result.phase == 'cancelled' else SequenceStatus.FAILED
+            return SequenceResult(status, (result,), result.reason, result.reason_code)
         sequence: SequenceResult = await robot.run_sequence(
-            [ArmJog('elbow', Deg(.5), timeout=15), ArmJog('elbow', Deg(-.5), timeout=15)],
-            policy=Allow(COMPLETED | FAILED))
+            [ArmJog('elbow', Deg(.5), timeout=15), ArmJog('elbow', Deg(-.5), timeout=15)])
         return sequence
 
 
@@ -123,7 +122,6 @@ def managed_arm_pair(url: str, joint: ArmJoint) -> Tuple[SequenceStatus, Tuple[O
     with ManagedClient(url, startup_hook=None) as robot:
         sequence: SequenceResult = robot.run_sequence(
             [ArmJog(joint, delta=Deg(0.5), timeout=10), ArmJog(joint, delta=Deg(-0.5), timeout=10)],
-            policy=Disallow(CANCELLED | FAULT),
         )
         status: SequenceStatus = sequence.status
         trace: Tuple[Optional[ActionResult], ...] = sequence.trace
@@ -135,8 +133,15 @@ def managed_evidence(result: ActionResult) -> Tuple[
     return result.phase, result.action_id, result.status, result.operation
 
 
-def cleanup_evidence(error: CleanupError) -> Union[ActionResult, SequenceResult]:
-    return error.result
+def managed_evidence_from_error(error: Union[CleanupError, ExecutionError, VerificationError]) -> Tuple[
+        Union[ActionResult, SequenceResult], Optional[ReasonCode]]:
+    return error.result, error.result.reason_code
+
+
+def configure_verification(strict: bool) -> bool:
+    previous: bool = get_default_strict()
+    set_default_strict(strict)
+    return previous
 
 
 def guarded_action(url: str, target: TargetTransport) -> PreflightResult:
@@ -165,8 +170,7 @@ async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
     await robot.run(DogPosture('standUpIfNot'))
     await robot.run(DogPosture('lieDown'))
     await robot.run(DogPosture('lieDownIfNot'))
-    return await robot.run_sequence([DogPosture('standUpIfNot'), DogPosture('lieDown')],
-                                    policy=Allow(COMPLETED))
+    return await robot.run_sequence([DogPosture('standUpIfNot'), DogPosture('lieDown')])
 
 
 def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:
@@ -270,18 +274,18 @@ async def read_async_camera(robot: AsyncManagedClient) -> bytes:
     catalog: CameraSourceCatalog = await robot.camera_sources()
     assert other.image and catalog.sources
     return frame.image
+
+
 def numeric_speed_actions(robot: DevClient, managed: ManagedClient, speed: float) -> SequenceResult:
     robot.forward(.5, speed=speed)
     robot.backward(speed=speed)
     robot.velocity(vx=-speed)
     return managed.run_sequence([DogAction('forward', speed=speed, duration=.5),
-                                 DogAction('turn_left', speed=.2)],
-                                policy=Allow(COMPLETED))
+                                 DogAction('turn_left', speed=.2)])
 
 
 async def async_numeric_speed_actions(robot: AsyncManagedClient, speed: float) -> SequenceResult:
-    return await robot.run_sequence([DogAction('backward', speed=speed), DogAction('turn_right', speed=.2)],
-                                    policy=Allow(COMPLETED))
+    return await robot.run_sequence([DogAction('backward', speed=speed), DogAction('turn_right', speed=.2)])
 
 
 async def set_autonomous_mode(robot: AsyncManagedClient, enabled: bool) -> ActionResult:
@@ -293,7 +297,7 @@ def configure_managed(robot: ManagedClient, enabled: bool) -> None:
     robot.run(SetAutonomous(enabled))
     robot.run(SetAdaptiveElasticity(enabled))
     robot.run(ToggleCrawl())
-    robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy=Allow(COMPLETED))
+    robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')])
 
 
 async def configure_async_managed(robot: AsyncManagedClient, enabled: bool) -> None:
@@ -301,7 +305,7 @@ async def configure_async_managed(robot: AsyncManagedClient, enabled: bool) -> N
     await robot.run(SetAutonomous(enabled))
     await robot.run(SetAdaptiveElasticity(enabled))
     await robot.run(ToggleCrawl())
-    await robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')], policy=Allow(COMPLETED))
+    await robot.run_sequence([ToggleCrawl(), DogPosture('standUpIfNot')])
 
 
 def managed_observations(robot: ManagedClient) -> None:

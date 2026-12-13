@@ -6,6 +6,30 @@ from .angles import Angle, Deg, _degrees
 
 _default_tolerance: Angle = Deg(5)
 _default_completion_frequency = 20.0
+_default_strict = True
+
+
+def get_default_strict() -> bool:
+    """Return the process-wide verification mode for new executions."""
+    return _default_strict
+
+
+def set_default_strict(strict: bool) -> None:
+    """Set verification for subsequent managed executions and direct requests.
+
+    The default is True. In strict mode a managed client raises VerificationError
+    for a failed required check after delivery. It raises ExecutionError if it
+    cannot complete the command. Both exceptions carry the result.
+
+    With False the client logs a failed check and can continue after delivery.
+    Missing inputs, loss of control, and confirmed loss of balance during dog
+    movement still stop the execution. A cleanup failure raises CleanupError
+    in either mode. A change applies to the whole Python process.
+    """
+    if type(strict) is not bool:
+        raise TypeError('strict must be a boolean')
+    global _default_strict
+    _default_strict = strict
 
 
 def get_default_completion_frequency() -> float:

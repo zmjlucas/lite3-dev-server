@@ -113,7 +113,9 @@ class ManagedCrawlClientTests(unittest.IsolatedAsyncioTestCase):
         endpoint = ManagedEndpoint()
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', startup_hook=None) as client:
-                result = await client.run(sdk.ToggleCrawl())
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    await client.run(sdk.ToggleCrawl())
+                result = caught.exception.result
         self.assertEqual(result.phase, 'fault')
         self.assertEqual(endpoint.acquisitions, 0)
 

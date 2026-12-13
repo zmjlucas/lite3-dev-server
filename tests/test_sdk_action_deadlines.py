@@ -29,11 +29,17 @@ class ActionDeadlineTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         action_type(*args, timeout=invalid)
 
-    def test_policies_can_select_each_new_outcome(self):
-        for phase, flag in (('failed', sdk.FAILED), ('timed_out', sdk.TIMED_OUT)):
-            self.assertTrue(sdk.Allow(flag).allows(phase))
-            self.assertFalse(sdk.Disallow(flag).allows(phase))
-            self.assertTrue(sdk.Disallow(sdk.CANCELLED | sdk.FAULT).allows(phase))
+    def test_invalid_strict_setting_preserves_relaxed_timeout_handling(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
+        for invalid in (0, 1, None, 'false'):
+            with self.subTest(invalid=invalid), self.assertRaises(TypeError):
+                sdk.set_default_strict(invalid)
+        client = sdk.ManagedClient('http://127.0.0.1:8080', startup_hook=None)
+        self.addCleanup(client.close)
+        result = client.run(sdk.Stall(.02, timeout=.002))
+        self.assertEqual(result.phase, 'timed_out')
+        self.assertEqual(result.reason_code, sdk.ReasonCode.ACTION_TIMEOUT)
 
     def test_dog_timing_fields_on_single_and_batched_requests(self):
         item = {'name': 'forward', 'duration': 2, 'timeout': 1.5, 'preparation_timeout': 7}
@@ -110,8 +116,11 @@ class ActionDeadlineTests(unittest.TestCase):
             with sdk.ManagedClient('http://127.0.0.1:8080', startup_hook=None, preparation_timeout=.05,
                                    cleanup_timeout=.5, poll_interval=.002) as client:
                 self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
-                result = client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(45)), timeout=2))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(45)), timeout=2))
+                result = caught.exception.result
                 self.assertEqual((result.phase, result.operation.phase), ('timed_out', 'timed_out'))
+                self.assertEqual(result.reason_code, sdk.ReasonCode.PREPARATION_TIMEOUT)
                 self.assertEqual(result.action_id, result.operation.operation_id)
                 self.assertTrue(0 < endpoint.bodies('arm/action')[0]['preparation_timeout'] < .05)
                 self.assertEqual(endpoint.bodies('control/release'), [])

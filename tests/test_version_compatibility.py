@@ -15,7 +15,6 @@ from urllib.error import HTTPError, URLError
 import lite3.sdk as sdk
 from lite3 import _compatibility
 from lite3.protocol.common import PROTOCOL_VERSION
-from lite3.sdk._client import DevClientError as WireDevClientError
 from lite3.tools import launcher
 from tests.test_managed_client import ManagedEndpoint
 
@@ -96,10 +95,13 @@ class ManagedVersionTests(unittest.TestCase):
             server.open = fail
             client = sdk.ManagedClient('http://192.168.1.103:8080', startup_hook=None)
             try:
-                result = client.run(sdk.DogAction('forward'))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.DogAction('forward'))
+                result = caught.exception.result
             finally:
                 client.close()
         self.assertEqual(result.phase, 'unknown')
+        self.assertEqual(result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
         self.assertEqual(len(server.requests), 2)
 
     def test_direct_camera_read_checks_control_protocol_first(self):
@@ -259,18 +261,21 @@ class ManagedVersionTests(unittest.TestCase):
             try:
                 self.assertTrue(started.wait(1))
                 before = time.monotonic()
-                result = client.run(sdk.DogAction('forward'))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run(sdk.DogAction('forward'))
+                result = caught.exception.result
                 elapsed = time.monotonic() - before
                 self.assertEqual(result.phase, 'timed_out')
                 self.assertLess(elapsed, .15)
-                sequence = client.run_sequence([sdk.DogAction('forward'), sdk.Stall(.001)])
-                self.assertEqual(sequence.status, sdk.SequenceStatus.FINISHED)
-                self.assertEqual([step.phase for step in sequence.results], ['timed_out', 'completed'])
-                stopped = client.run_sequence([sdk.DogAction('forward'), sdk.Stall(.001)],
-                                              policy=sdk.Disallow(sdk.TIMED_OUT))
-                self.assertEqual(stopped.status, sdk.SequenceStatus.STOPPED_BY_POLICY)
-                self.assertEqual(stopped.trace[0].phase, 'timed_out')
-                self.assertIsNone(stopped.trace[1])
+                actions = [sdk.DogAction('forward'), sdk.Stall(.001)]
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run_sequence(actions)
+                self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+                sdk.set_default_strict(False)
+                for stopped in (caught.exception.result, client.run_sequence(actions)):
+                    self.assertEqual(stopped.status, sdk.SequenceStatus.TIMED_OUT)
+                    self.assertEqual(stopped.trace[0].phase, 'timed_out')
+                    self.assertIsNone(stopped.trace[1])
             finally:
                 release.set()
                 worker.join(1)
@@ -289,7 +294,7 @@ class ManagedVersionTests(unittest.TestCase):
                     pass
                 sdk.flush_logging(timeout=1)
 
-    def test_policy_rechecks_compatibility_before_the_next_motion(self):
+    def test_new_motion_can_start_after_a_timed_out_compatibility_check(self):
         server = ManagedEndpoint()
         started, release = threading.Event(), threading.Event()
         original_open = server.open
@@ -304,15 +309,7 @@ class ManagedVersionTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=server):
             client = sdk.ManagedClient('http://192.168.1.103:8080', startup_hook=None,
                                        preparation_timeout=.03, poll_interval=.001)
-            original_check = client._managed._check_compatibility
-
-            def check(timeout=None):
-                try:
-                    return original_check(timeout)
-                except WireDevClientError as error:
-                    if error.code == 'transport_error':
-                        release.set()
-                    raise
+            self.addCleanup(client.close)
 
             def observe():
                 try:
@@ -320,18 +317,23 @@ class ManagedVersionTests(unittest.TestCase):
                 except sdk.DevClientError:
                     pass
 
-            with patch.object(client._managed, '_check_compatibility', side_effect=check):
-                worker = threading.Thread(target=observe)
-                worker.start()
-                try:
-                    self.assertTrue(started.wait(1))
-                    result = client.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')])
-                finally:
-                    release.set()
-                    worker.join(1)
-                    client.close()
+            worker = threading.Thread(target=observe)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(1))
+                with self.assertRaises(sdk.ExecutionError) as caught:
+                    client.run_sequence([sdk.DogAction('forward'), sdk.DogAction('backward')])
+            finally:
+                release.set()
+                worker.join(1)
+            stopped = caught.exception.result
+            self.assertEqual(stopped.status, sdk.SequenceStatus.TIMED_OUT)
+            self.assertEqual(stopped.trace[0].phase, 'timed_out')
+            self.assertIsNone(stopped.trace[1])
+            self.assertEqual(server.submissions, 0)
+            result = client.run_sequence([sdk.DogAction('backward'), sdk.Stall(.001)])
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
-        self.assertEqual([step.phase for step in result.results], ['timed_out', 'completed'])
+        self.assertEqual([step.phase for step in result.results], ['completed', 'completed'])
         self.assertEqual([item['name'] for item in server.bodies('dog/action/sequence')[0]['actions']], ['backward'])
 
 

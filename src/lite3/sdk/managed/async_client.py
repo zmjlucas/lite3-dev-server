@@ -6,10 +6,9 @@ from .. import api
 from . import _async_managed as _async
 from .._conversion import _await
 from ._public_observations import _Observations
-from ._policy import _DEFAULT_POLICY
 from ._startup import _print_default_notice, default_async_startup_hook
 from .._public_types import (ActionResult, CameraFrame, LeasePolicy, ManagedAction, SequenceAction,
-                             SequencePolicy, SequenceResult, _wire_action)
+                             SequenceResult, _wire_action)
 from .._records import from_wire
 
 
@@ -30,11 +29,17 @@ class AsyncManagedClient(_Observations):
         self._startup_hook = startup_hook
 
     async def run(self, action: ManagedAction) -> ActionResult:
+        """Run one action with the current strict setting and retain its evidence."""
         return await _await(self._managed.run(_wire_action(action)))
 
-    async def run_sequence(self, actions: Sequence[SequenceAction], *, policy: SequencePolicy = _DEFAULT_POLICY) -> SequenceResult:
+    async def run_sequence(self, actions: Sequence[SequenceAction]) -> SequenceResult:
+        """Capture the strict setting once. Inspect trace for the outcome of each step.
+
+        A finished sequence can contain failed checks in relaxed mode.
+        An empty trace slot indicates that the step has no result.
+        """
         steps = tuple(_wire_action(action) for action in actions)
-        return await _await(self._managed.run_sequence(steps, policy=policy))
+        return await _await(self._managed.run_sequence(steps))
 
     async def get_camera_frame(self, kind: Optional[api.CameraKind] = None, *, source_id: Optional[str] = None,
                                timeout: float = 10.0) -> CameraFrame:
