@@ -1,4 +1,4 @@
-"""Check robot control and preserve an existing deployment over SSH."""
+"""Back up a Lite3 installation and report the running revision over SSH."""
 import json
 import os
 from pathlib import Path
@@ -7,30 +7,7 @@ import signal
 import sys
 import tarfile
 import tempfile
-from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener
-
-
-def check_idle():
-    request = Request('http://127.0.0.1:8080/api/deployment/check', data=b'{}',
-                      headers={'Content-Type': 'application/json'})
-    try:
-        with build_opener(ProxyHandler({})).open(request, timeout=3) as response:
-            if response.headers.get('X-Lite3-Dev-Protocol') != '12':
-                sys.exit('Stop the previous server explicitly before the first upgrade.')
-            approval = json.load(response)
-            if not isinstance(approval, dict) or type(approval.get('pid')) is not int:
-                sys.exit('Deployment stopped: missing server idle check.')
-    except HTTPError as error:
-        if error.code == 409:
-            sys.exit('Deployment stopped: ' + json.load(error)['error'])
-        sys.exit('Deployment check failed. Stop older servers explicitly before upgrading.')
-    except URLError as error:
-        if isinstance(error.reason, ConnectionRefusedError):
-            print('No listener on port 8080. The restart check will verify the service state.')
-            return
-        raise
-    print('Robot control is idle.')
+from urllib.request import ProxyHandler, build_opener
 
 
 def backup(home, systemd):
@@ -73,9 +50,7 @@ def running_commit():
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['idle']:
-        check_idle()
-    elif sys.argv[1:] == ['backup']:
+    if sys.argv[1:] == ['backup']:
         print(json.dumps(backup(Path.home(), Path('/etc/systemd/system'))))
     elif sys.argv[1:] == ['commit']:
         running_commit()

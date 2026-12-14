@@ -29,6 +29,7 @@ BUILD_PREFIX = 'Deployed build: '
 WARNING_PREFIXES = ('Listener conflict:', 'Legacy service conflict:')
 ERROR_PREFIXES = ('access denied', 'permission denied', 'restart refused', 'diagnostic unavailable',
                   'service status failed:', 'service logs failed:', 'service restart failed:',
+                  'service prepare failed:',
                   'deployment stopped:', 'dev server boot service installation failed:',
                   'error:', 'fatal:', 'ssh:')
 

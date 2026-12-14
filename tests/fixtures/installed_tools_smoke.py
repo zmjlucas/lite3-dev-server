@@ -52,7 +52,6 @@ def main():
                 '  *"-O check"*) exit 1 ;;\n'
                 '  *"python3 - idle"*) echo "Robot control is idle." ;;\n'
                 '  *"python3 - backup"*) echo null ;;\n'
-                '  *"systemctl show"*) echo inactive ;;\n'
                 'esac\n', encoding='utf-8')
             ssh.chmod(0o755)
             scp = root / 'scp'

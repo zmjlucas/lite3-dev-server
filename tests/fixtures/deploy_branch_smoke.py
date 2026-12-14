@@ -62,9 +62,7 @@ class DeployBranchTests(unittest.TestCase):
                 "if sys.argv[-1] == 'python3 - idle':\n"
                 "    print('Robot control is idle.')\n"
                 "elif sys.argv[-1] == 'python3 - backup':\n"
-                "    print('null')\n"
-                "elif sys.argv[-1].startswith('systemctl show'):\n"
-                "    print('inactive')\n", encoding='utf-8')
+                "    print('null')\n", encoding='utf-8')
             executable.chmod(0o755)
 
     def run_deploy(self, *args):

@@ -15,6 +15,7 @@ from rich.text import Text
 from lite3._logging import rich_console
 from lite3.tools._deploy_output import (LOG, configure_deploy_logging, log_command,
                                         run_with_logged_stderr, stream_launcher)
+from lite3.tools.launcher import remote_shell
 
 
 REMOTE_HELPER = Path(__file__).resolve().parent / 'remote' / 'deploy_helper.py'
@@ -103,6 +104,7 @@ def deploy(args):
     scp = shutil.which('scp')
     git = None if args.offline else shutil.which('git')
     helper = REMOTE_HELPER.read_text(encoding='utf-8')
+    manager = REMOTE_HELPER.with_name('manage_service.py').read_text(encoding='utf-8')
     code = 1
     temporary_root = '/tmp' if os.name != 'nt' and Path('/tmp').is_dir() else None
     with tempfile.TemporaryDirectory(prefix='lite3-deploy-', dir=temporary_root) as directory:
@@ -170,7 +172,7 @@ def deploy(args):
             LOG.info('Connecting to %s%s.', args.target,
                      ' through ' + args.jump if args.jump else ' directly')
             LOG.info('Checking robot control before deployment...')
-            idle = remote_action(args.target, ssh_route, 'idle', helper, env)
+            idle = remote_action(args.target, ssh_route, 'idle', manager, env)
             LOG.info('%s', idle, extra={'rich_style': 'green' if idle == 'Robot control is idle.' else None})
             LOG.info('Saving the previous deployment...')
             backup = json.loads(remote_action(args.target, ssh_route, 'backup', helper, env))
@@ -190,18 +192,10 @@ def deploy(args):
             if not build:
                 raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
             LOG.info('Checking robot control before restart...')
-            idle = remote_action(args.target, ssh_route, 'idle', helper, env)
-            LOG.info('%s', idle, extra={'rich_style': 'green' if idle == 'Robot control is idle.' else None})
-            legacy = run_with_logged_stderr(['ssh'] + ssh_route + [args.target,
-                                            'systemctl show --property=ActiveState --value '
-                                            'lite3-camera-server.service 2>/dev/null || true'],
-                                            stdout=subprocess.PIPE, text=True, env=env, check=True).stdout.strip()
-            if legacy in ('active', 'activating', 'deactivating', 'reloading'):
-                LOG.warning('Stopping the legacy camera service before starting the dev-server.')
-                stream_launcher(['ssh', '-tt'] + ssh_route + [args.target,
-                                'sudo -v && sudo -n systemctl stop lite3-camera-server.service'], env)
-            elif legacy not in ('inactive', 'failed'):
-                raise RuntimeError('Cannot determine the legacy camera service state: ' + legacy)
+            if not args.offline:
+                # A branch launcher can require a stopped service for the first upgrade.
+                prepare = remote_shell('manage_service.sh', manager, 'prepare', '--expect-build', build)
+                stream_launcher(['ssh', '-tt'] + ssh_route + [args.target, prepare], env, False)
             LOG.info('Restarting the service and checking build %s...', build)
             stream_launcher(restart + ['--expect-build', build], env, args.verbose)
             code = 0

@@ -117,15 +117,13 @@ class DeployOutputTests(unittest.TestCase):
                 print(json.dumps({'path': '/home/ysc/backup.tar.gz', 'size': 137100}))
             elif command == 'python3 - commit':
                 print('8d91c3')
-            elif command.startswith('systemctl show'):
-                print('active' if os.environ.get('LEGACY_ACTIVE') else 'inactive')
-            elif command == 'sudo -v && sudo -n systemctl stop lite3-camera-server.service':
-                pass
             elif command == 'example-remote':
                 print('Remote preparation complete.')
             elif '# Arguments: Python installer source' in command:
                 print('Enabled lite3-dev-server.service for every boot.')
             elif '# Arguments: Python service manager source' in command:
+                if ' prepare --expect-build ' in command:
+                    sys.exit(0)
                 build = re.search(r'sha256:[0-9a-f]{64}', command).group(0)
                 print('Restarted lite3-dev-server.service (PID 5179). HTTP ready on port 8080: '
                       'environment=dist, mode=hardware, build=' + build)
@@ -243,12 +241,6 @@ class DeployOutputTests(unittest.TestCase):
         self.assertIn('HTTP ready on port 8080:', result.stdout)
         self.assertIn('environment=dist', result.stdout)
         self.assertIn('Deployment succeeded.', result.stdout)
-
-    def test_verbose_includes_legacy_service_stop_when_needed(self):
-        result = self.run_deploy('--verbose', env=dict(self.env, LEGACY_ACTIVE='1'))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Stopping the legacy camera service', result.stderr)
-        self.assertIn('sudo -v && sudo -n systemctl stop lite3-camera-server.service', result.stderr)
 
     def test_tty_colors_highlight_requested_information(self):
         code, output = self.run_in_terminal('--verbose')
