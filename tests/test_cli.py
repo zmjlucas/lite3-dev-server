@@ -27,28 +27,28 @@ class CliOfflineTests(unittest.TestCase):
         return code, output.getvalue(), diagnostic.getvalue()
 
     def test_mutation_requires_full_execute_flag_at_every_parser_level(self):
-        command = ['dog', 'forward', '--duration', '1', '--transport', 'real']
+        command = ['dog', 'forward', '--duration', '1']
         cases = [command, ['--exec'] + command, ['dog', '--exec'] + command[1:],
                  command + ['--exec'], command + ['--execut'],
-                 ['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1', '--transport', 'real'],
-                 ['reset', '--revision', 'observed', '--transport', 'real'],
-                 ['dog', 'set-speed', '--transport', 'real']]
+                 ['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1'],
+                 ['reset', '--revision', 'observed'],
+                 ['dog', 'set-speed']]
         for arguments in cases:
             with self.subTest(arguments=arguments):
                 self.assert_argument_error(arguments)
 
     def test_arm_motion_validates_and_sends_converted_degrees(self):
         base = ['arm', 'action', '--base', str(math.pi / 18), '--speed', str(math.pi),
-                '--acceleration', str(1000 * math.pi), '--transport', 'real', '--execute']
+                '--acceleration', str(1000 * math.pi), '--execute']
         self.assert_argument_error(base)
         self.assert_argument_error(base + ['--unit', 'rad', '--tolerance', '-1'])
         self.assert_argument_error(base + ['--unit', 'rad', '--completion-frequency', '0'])
         self.assert_argument_error(['arm', 'action', '--base', '181', '--unit', 'deg',
-                                    '--transport', 'real', '--execute'])
+                                    '--execute'])
         self.assert_argument_error(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '361', '--unit', 'deg',
-                                    '--transport', 'real', '--execute'])
+                                    '--execute'])
         self.assert_argument_error(['arm', 'jog', 'e', '--delta', '1', '--speed', '1', '--unit', 'deg',
-                                    '--transport', 'real', '--execute'])
+                                    '--execute'])
 
         gateway, transport = initialized_gateway()
         control = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
@@ -130,7 +130,7 @@ class CliOfflineTests(unittest.TestCase):
                         patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
                         patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
                     code, output, _ = self.invoke(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1',
-                                                   '--unit', 'deg', '--transport', 'real', '--execute',
+                                                   '--unit', 'deg', '--execute',
                                                    '--timeout', '2', '--wait-timeout', '.15',
                                                    '--completion-frequency', '2'])
                 self.assertEqual(code, 1, output)
@@ -261,7 +261,7 @@ class CliOfflineTests(unittest.TestCase):
                 with patch('lite3.sdk._client.build_opener', return_value=SimpleNamespace(open=respond)), \
                         patch.object(_cli_execution.time, 'monotonic', side_effect=lambda: clock[0]), \
                         patch.object(_cli_execution.time, 'sleep', side_effect=sleep):
-                    code, output, _ = self.invoke(['dog', 'forward', '--duration', '1', '--transport', 'real',
+                    code, output, _ = self.invoke(['dog', 'forward', '--duration', '1',
                                                    '--execute', '--timeout', '.5', '--wait-timeout', '.15',
                                                    '--action-timeout', '2.75',
                                                    '--completion-frequency', '2'])
@@ -299,7 +299,7 @@ class CliOfflineTests(unittest.TestCase):
                     action['phase'] = 'completed'
                 return state
 
-        args = SimpleNamespace(command='dog.forward', transport='real', speed=.1, duration=1, action_timeout=30.,
+        args = SimpleNamespace(command='dog.forward', speed=.1, duration=1, action_timeout=30.,
                                wait_timeout=3, completion_frequency=2)
 
         def sleep(seconds):
@@ -335,7 +335,7 @@ class CliOfflineTests(unittest.TestCase):
                 action['phase'] = 'completed'
                 return state
 
-        args = SimpleNamespace(command='dog.forward', transport='real', speed=.1, duration=1, action_timeout=30.,
+        args = SimpleNamespace(command='dog.forward', speed=.1, duration=1, action_timeout=30.,
                                wait_timeout=3, completion_frequency=.5)
 
         def sleep(seconds):

@@ -42,19 +42,7 @@ class _ExecutionError(DevClientError):
         self.result = result
 
 
-def _check_transport(args: argparse.Namespace, state: ControlStatus) -> None:
-    if args.transport is None:
-        return
-    parts = ('dog',) if args.command.startswith('dog.') else (
-        ('arm',) if args.command.startswith('arm.') else ('dog', 'arm'))
-    for part in parts:
-        simulated = state['dog']['simulated'] if part == 'dog' else state['arm']['simulated']
-        if simulated:
-            raise DevClientError('{} transport mismatch: requested real hardware'.format(part))
-
-
 def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
-    _check_transport(args, state)
     if state['mode'] != 'hardware' or state['estop']:
         raise DevClientError('Motion requires hardware control mode with the emergency stop cleared')
     if args.command.startswith('dog.'):

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from .angles import Deg, Rad, _degrees
 from ._defaults import get_default_completion_frequency, get_default_tolerance
 from ._cli_execution import (_Cancellation, _ExecutionError, _Interrupted, _arm_jog, _check_motion,
-                             _check_transport, _dog_action)
+                             _dog_action)
 
 from lite3.protocol.wire import ArmJoint, DogActionName
 from ._client import DevClient, DevClientError, _WaitDeadlineExpired
@@ -34,8 +34,6 @@ def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
     parser.add_argument('--url', metavar='ORIGIN',
                         default='http://127.0.0.1:8080' if root else argparse.SUPPRESS,
                         help='HTTP(S) service origin (default: http://127.0.0.1:8080)')
-    parser.add_argument('--transport', choices=('real',),
-                        default=None if root else argparse.SUPPRESS, help='required transport for control changes')
     parser.add_argument('--timeout', type=float, metavar='SECONDS', default=2. if root else argparse.SUPPRESS,
                         help='per-request timeout, at most 10 s (default: 2)')
     parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=None if root else argparse.SUPPRESS,
@@ -72,7 +70,7 @@ def _parser() -> argparse.ArgumentParser:
     # Disable abbreviation on every level: --exec must never authorize motion.
     parser = _ArgumentParser(prog='lite3-control', allow_abbrev=False, description=(
         'Query service status by default. Execute one bounded dog action or R5 operation. '
-        'Results are JSON; control changes require --execute and --transport.'))
+        'Results are JSON. Control changes require --execute.'))
     _common(parser, root=True)
     parser.set_defaults(command='status')
     commands = parser.add_subparsers()
@@ -150,8 +148,6 @@ def _validate(args: argparse.Namespace) -> DevClient:
         args.completion_frequency = get_default_completion_frequency()
     _positive(args.completion_frequency, float('inf'), '--completion-frequency')
     if _requires_lease(args) or args.command == 'reset':
-        if args.transport is None:
-            raise ValueError('Control changes require explicit --transport real')
         if not args.execute:
             raise ValueError('Control changes require the full --execute flag')
     if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
@@ -236,7 +232,6 @@ def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancell
     deadline = (time.monotonic() + args.wait_timeout
                 if args.wait_timeout is not None and _requires_lease(args) else float('inf'))
     state = cancellation.call(client.status, deadline=deadline)
-    _check_transport(args, state)
     if args.command == 'status':
         return state
     if _requires_lease(args):
