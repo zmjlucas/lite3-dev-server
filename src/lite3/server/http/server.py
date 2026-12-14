@@ -246,7 +246,8 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             self._json(400, {"error": "One valid Content-Length is required", "code": "invalid_request"})
             return
         size = int(lengths[0])
-        if size > (16384 if action == 'dog/action/sequence' else 4096):
+        # A batch can contain 128 actions with speed, duration and two timeouts each.
+        if size > (32768 if action == 'dog/action/sequence' else 4096):
             self._json(413, {"error": "Control request is too large"})
             return
         if self.headers.get_content_type() != "application/json":

@@ -50,9 +50,11 @@ class ContinuousManagedTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_dog_timeout_ends_the_batch_after_stop_recovery(self):
-        actions = [DogAction('forward', duration=.5, timeout=.05),
-                   DogAction('backward', duration=.05, timeout=.5)]
+    def test_dog_timeout_ends_a_full_batch_after_stop_recovery(self):
+        limit = self.control.status()['dog']['capabilities']['max_sequence_actions']
+        # Exercise the full HTTP request with long JSON representations of valid speeds and durations.
+        actions = [DogAction('forward', duration=.5, timeout=.05)]
+        actions.extend([DogAction('turn_right', speed=1 / 7, duration=1 / 3)] * (limit - 1))
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.003,
                            heartbeat_interval=.005, startup_hook=None) as client:
             with self.assertRaises(sdk.ExecutionError) as caught:
@@ -61,12 +63,12 @@ class ContinuousManagedTests(unittest.TestCase):
         self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT, result)
         self.assertEqual([step.phase for step in result.results], ['timed_out'])
         self.assertEqual(result.reason_code, sdk.ReasonCode.ACTION_TIMEOUT)
-        self.assertIsNone(result.trace[1])
+        self.assertEqual(result.trace[1:], (None,) * (limit - 1))
         self.assertEqual(result.results[0].reason, 'action_timeout')
         self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
         batches = self.endpoint.bodies('dog/action/sequence')
         self.assertEqual([[item['name'] for item in batch['actions']] for batch in batches],
-                         [['forward', 'backward']])
+                         [[action.name for action in actions]])
         self.assertEqual(len(self.endpoint.bodies('dog/stand-up-if-not')), 1)
         self.assertFalse(self.control.status()['lease_active'])
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
