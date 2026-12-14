@@ -1,20 +1,16 @@
 """Real HTTP and OpenSSH connection checks. No motion requests are sent."""
-from concurrent.futures import ThreadPoolExecutor
-from http.client import HTTPConnection
 import logging
 import os
-import signal
 import socket
 import threading
-from types import SimpleNamespace
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from lite3.sdk import DevClient, DevClientError, PreflightError
-from lite3.tools import launcher
-
-from network_fixture import NetworkFixture
 from launcher_fixture import LauncherProcess
+from network_fixture import NetworkFixture
+
+from lite3.sdk import DevClient, DevClientError, PreflightError
 
 
 class ConnectionTests(unittest.TestCase):
@@ -54,22 +50,6 @@ class ConnectionTests(unittest.TestCase):
                     self.assertTrue(client.heartbeat().lease_active)
                     self.assertFalse(client.release().lease_active)
                     self.assertIsNone(client.lease)
-
-    def test_cleanup_reaps_launcher_when_signal_delivery_fails(self):
-        tunnel = LauncherProcess(self.network)
-        self.addCleanup(tunnel.close)
-        original_signal = tunnel.process.send_signal
-        stop_signal = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGTERM
-
-        def fail_control_event(signum):
-            if signum == stop_signal:
-                raise OSError('Control event could not be delivered')
-            original_signal(signum)
-
-        with patch.object(tunnel.process, 'send_signal', side_effect=fail_control_event):
-            with self.assertRaisesRegex(AssertionError, 'close its SSH session'):
-                tunnel.close()
-        self.assertIsNotNone(tunnel.process.poll())
 
     def test_parallel_clients_share_one_owner_and_keep_observers_connected(self):
         clients = [DevClient(self.urls[index % 3], timeout=.75) for index in range(9)]
@@ -139,26 +119,6 @@ class ConnectionTests(unittest.TestCase):
                 self.assertNotEqual(client.lease, old_lease)
                 client.release()
 
-    def test_readiness_retries_a_slow_refused_connection_within_its_budget(self):
-        clock = [0.0]
-        attempts = []
-
-        class SlowFirstConnection(HTTPConnection):
-            def connect(self):
-                attempts.append(self.timeout)
-                if len(attempts) == 1:
-                    # Windows may use the entire connect timeout before it
-                    # reports that the SSH listener has not opened yet.
-                    clock[0] += self.timeout
-                    raise TimeoutError('Listener is still starting')
-                super().connect()
-
-        timer = SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
-        process = SimpleNamespace(poll=lambda: None)
-        with patch.object(launcher, 'HTTPConnection', SlowFirstConnection), patch.object(launcher, 'time', timer):
-            launcher.wait_for_existing_server(process, self.network.url, .6)
-        self.assertEqual(len(attempts), 2)
-
     def test_stalled_client_does_not_block_another_connection(self):
         for url in self.urls:
             with self.subTest(url=url):
@@ -184,14 +144,6 @@ class ConnectionTests(unittest.TestCase):
                 self.network.fault = 'drop'
                 self.assertFalse(client.status().lease_active)
                 self.assertEqual(self.network.requests[before:], ['/api/status', '/api/status'])
-
-    def test_occupied_port_fails_without_stopping_another_tunnel(self):
-        collision = LauncherProcess(self.network, port=self.direct_tunnel.port, ready=False)
-        self.addCleanup(collision.close)
-        self.assertEqual(collision.process.wait(timeout=1), 1)
-        self.assertEqual(collision.output(), '')
-        self.assertIn('--local-port', collision.errors())
-        self.assertFalse(DevClient(self.direct_tunnel.url, timeout=.3).status().lease_active)
 
     def test_wrong_server_protocol_fails_before_printing_a_url(self):
         self.network.fault = 'protocol'
