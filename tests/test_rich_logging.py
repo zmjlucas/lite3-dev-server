@@ -15,6 +15,52 @@ from rich.text import Text
 
 
 class RichLoggingTests(unittest.TestCase):
+    def test_build_ids_keep_one_style_in_deployment_logs(self):
+        from lite3._logging import Lite3RichHandler
+
+        build = 'sha256:' + '6dc1a3f0' * 8
+        for level, color in ((logging.INFO, 10), (logging.WARNING, 3), (logging.ERROR, 1)):
+            with self.subTest(level=level):
+                stream = io.StringIO()
+                handler = Lite3RichHandler(stream, color=True)
+                handler.console.width = 300
+                handler.console.height = 25
+                logger = logging.Logger('lite3.deploy')
+                logger.addHandler(handler)
+                logger.log(level, 'Checking build %s...', build)
+                text = Text.from_ansi(stream.getvalue())
+                offset = text.plain.index(build)
+                styles = {text.get_style_at_offset(handler.console, i)
+                          for i in range(offset, offset + len(build))}
+                self.assertEqual(len(styles), 1)
+                self.assertEqual(styles.pop().color.number, color)
+
+    def test_ssh_users_and_hosts_share_the_address_color(self):
+        from lite3._logging import Lite3RichHandler
+
+        stream = io.StringIO()
+        handler = Lite3RichHandler(stream, color=True)
+        handler.console.width = 300
+        handler.console.height = 25
+        target, jump = 'robot.user-1@robot.local', 'ysc@192.168.2.1'
+        for name, line in (
+                ('lite3.deploy', 'Connecting to {} through {}.'),
+                ('lite3.deploy.command', '[command] scp file {}:lite3-dev-server/ -J {}'),
+                ('lite3.launcher', 'Route to {} via {}.')):
+            logger = logging.Logger(name)
+            logger.addHandler(handler)
+            logger.info(line.format(target, jump))
+        text = Text.from_ansi(stream.getvalue())
+        address = text.get_style_at_offset(handler.console, text.plain.index('192.168.2.1'))
+        self.assertIsNotNone(address.color)
+        for token in (target, jump):
+            matches = list(re.finditer(re.escape(token), text.plain))
+            self.assertEqual(len(matches), 3)
+            for match in matches:
+                for offset in range(*match.span()):
+                    self.assertEqual(text.get_style_at_offset(handler.console, offset), address)
+                self.assertNotEqual(text.get_style_at_offset(handler.console, match.end()), address)
+
     def test_startup_notice_uses_sdk_logging(self):
         from lite3.sdk import flush_logging
         from lite3.sdk.managed._startup import _print_default_notice

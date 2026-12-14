@@ -49,6 +49,10 @@ class Lite3RichHandler(RichHandler):
 
     def render_message(self, record: logging.LogRecord, message: str) -> ConsoleRenderable:
         rendered = super().render_message(record, message)
+        if isinstance(rendered, Text) and record.name in ('lite3.deploy', 'lite3.deploy.command', 'lite3.launcher'):
+            # Rich recognizes only the IP address and treats part of a build ID as IPv6.
+            rendered.highlight_regex(r'(?<![\w./@-])\w[\w.-]*@\w(?:[\w.-]*[\w-])?|\bsha256:[0-9a-f]{64}\b',
+                                     style='repr.ipv4')
         style = getattr(record, 'rich_style', None)
         if style is None and record.levelno >= logging.ERROR:
             style = 'red'

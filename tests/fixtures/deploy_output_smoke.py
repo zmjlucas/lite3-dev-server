@@ -255,6 +255,11 @@ class DeployOutputTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn('\x1b[34mINFO', output)
         rendered = Text.from_ansi(output)
+        for host in ('ysc@192.168.1.103', 'ysc@192.168.2.1'):
+            position = rendered.plain.index(host, rendered.plain.index('Connecting to '))
+            styles = {rendered.get_style_at_offset(Console(), i) for i in range(position, position + len(host))}
+            self.assertEqual(len(styles), 1)
+            self.assertEqual(styles.pop().color.number, 10)
         for message in ('Robot control is idle.', 'Enabled lite3-dev-server.service for every boot.',
                         '✔ Deployment succeeded.'):
             with self.subTest(message=message):
