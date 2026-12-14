@@ -10,7 +10,7 @@ from unittest.mock import patch
 from launcher_fixture import LauncherProcess
 from network_fixture import NetworkFixture
 
-from lite3.sdk import DevClient, DevClientError, PreflightError
+from lite3.sdk import DevClient, DevClientError, PreflightError, __version__
 
 
 class ConnectionTests(unittest.TestCase):
@@ -36,6 +36,24 @@ class ConnectionTests(unittest.TestCase):
         if lease is not None:
             self.network.control.dispatch('control/release', {'lease': lease})
         self.assertEqual(self.network.forbidden, [])
+
+    def test_jump_tunnel_reports_versions_before_the_verified_url(self):
+        logs = self.jump_tunnel.errors()
+        versions = 'client: {}, server: {}'.format(__version__, self.network.http.build_info.version)
+        success = '✔ Successfully created SSH tunnel at ' + self.jump_tunnel.url + '/'
+        self.assertLess(logs.index('Checking the dev server through SSH'), logs.index(versions))
+        self.assertLess(logs.index(versions), logs.index(success))
+        self.assertEqual(self.jump_tunnel.stdout, [self.jump_tunnel.url + '/\n'])
+
+    def test_compatible_release_mismatch_reports_both_versions_once(self):
+        http = self.network.http
+        with patch.object(http, 'build_info', http.build_info._replace(version='8.7.6')):
+            tunnel = LauncherProcess(self.network)
+        self.addCleanup(tunnel.close)
+        logs = tunnel.errors()
+        self.assertIn('WARNING', logs)
+        self.assertEqual(logs.count('client: {}, server: 8.7.6'.format(__version__)), 1)
+        self.assertIn('✔ Successfully created SSH tunnel at ' + tunnel.url + '/', logs)
 
     def test_direct_and_ssh_connections_bypass_host_proxies(self):
         # Explicit proxy injection avoids dependence on runner-wide proxy bypass
