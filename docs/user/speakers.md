@@ -53,6 +53,6 @@ The service receives speaker responses through the dog feedback receiver. The ro
 | --- | --- |
 | `enabled` stays `None` | Check the feedback destination and receiver configuration. Then request the state again. |
 | A switch or query call reports that control is unavailable | Check that the service uses hardware control mode. |
-| An older service rejects the request | Update the SDK and service together. |
+| The SDK reports an incompatible control protocol | [Update the SDK and service together](sdk-cli.md#upgrade-to-0130). |
 
 For the HTTP endpoints and command details, see [Speaker switch](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#speaker-switch).

@@ -1,6 +1,6 @@
 # Managed client startup hooks
 
-`AsyncManagedClient` and `ManagedClient` run a startup hook when you enter their context. The hook reads and prints status before the context body starts.
+`AsyncManagedClient` and `ManagedClient` check the control protocol when you enter their context. The default startup hook then reads and prints status before the context body starts. The camera catalog read also checks the camera protocol. See [Release and protocol headers](maintenance.md#build-identification).
 
 ## Default startup
 
@@ -88,7 +88,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The same argument works with `ManagedClient`. If you skip startup, prepare the robot and check the conditions for each action in your program.
+The same argument works with `ManagedClient`. Setting `startup_hook=None` skips the hook. The control compatibility check and the checks for each action still run. Camera requests check the camera protocol when you use them.
 
 ## Synchronous observation changes
 

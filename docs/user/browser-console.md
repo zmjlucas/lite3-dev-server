@@ -1,12 +1,15 @@
 # Browser console
 
-Open `http://192.168.1.103:8080/` on a network that can reach the service. The `/control` path opens the same console. The launcher can also open it through an SSH tunnel:
+Open [the observation console](http://192.168.1.103:8080/) on the robot network. The console uses the root path `/`. To open it through an SSH tunnel to the running service, use this command and keep the terminal open.
 
 ```bash
-lite3-launcher view ysc@192.168.1.103 --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --existing-only
 ```
 
 The console displays camera frames, dog feedback and R5 arm status. Data updates while the page is open. The page does not acquire control or send motion commands.
+
+!!! tip "After a service upgrade"
+    Open the root URL again and reload the page to get the matching browser files. If a protocol error remains, check the [service headers](maintenance.md#build-identification).
 
 ## Camera
 

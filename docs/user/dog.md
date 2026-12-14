@@ -45,6 +45,17 @@ asyncio.run(main())
 
 Use `DogPosture("lieDownIfNot")` for a conditional lie-down request. The service rejects `DogPosture("standUp")` and `DogPosture("lieDown")` when the dog is already in the requested posture.
 
+For [direct control](sdk-cli.md#check-readiness-with-devclient), acquire a lease before you request a posture change. Choose the call that matches the starting posture.
+
+| Request | Python `DevClient` | JavaScript `Lite3DevClient` | HTTP POST |
+| --- | --- | --- | --- |
+| Stand from lying | `stand_up()` | `stand_up(lease, seq)` | `/api/dog/stand-up` |
+| Stand if needed | `stand_up_if_not()` | `stand_up_if_not(lease, seq)` | `/api/dog/stand-up-if-not` |
+| Lie down from standing | `lie_down()` | `lie_down(lease, seq)` | `/api/dog/lie-down` |
+| Lie down if needed | `lie_down_if_not()` | `lie_down_if_not(lease, seq)` | `/api/dog/lie-down-if-not` |
+
+Python supplies the lease and sequence number. For JavaScript or HTTP, supply the current lease and an increasing `seq` for each motion request. See the [HTTP contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#http-contract).
+
 !!! warning "One toggle controls both directions"
     Stand and lie use the same device command. An explicit `DogPosture` request needs enough feedback to choose the direction in both [verification modes](sdk-cli.md#action-verification). The service also recognizes the guarded first stand from legacy startup state `98`. An unknown posture alone cannot authorize a toggle.
 
@@ -133,7 +144,7 @@ Strict mode requires fresh standing feedback before a walk or turn. The managed 
 
 In [relaxed mode](sdk-cli.md#action-verification), missing or stale feedback can leave the posture unknown. The managed client warns, skips the automatic posture toggle and can still prepare movement. A timed action can finish with `phase="completed"` and `reason_code=ReasonCode.FEEDBACK_UNAVAILABLE`. This means the requested duration elapsed with a gap in feedback.
 
-For direct velocity control, `DevClient.velocity()` still requires an active lease and a prepared drive mode. Velocity limits, command expiry and stop handling apply in both modes.
+For direct velocity control, `DevClient.velocity()` requires an active lease and a prepared autonomous drive mode. Check `dog.raw_velocity_ready` for strict mode. When relaxed mode permits missing feedback, the client checks `dog.relaxed_velocity_ready`. Velocity limits, command expiry and stop handling apply in both modes.
 
 ### Loss of balance
 

@@ -47,7 +47,7 @@ Run mypy on your code after installing the SDK. Computed values are checked at r
 
 ## Set adaptive elasticity
 
-Use `SetAdaptiveElasticity` to request the R5 controller's adaptive elasticity mode.
+Use `SetAdaptiveElasticity` to request the R5 controller's adaptive elasticity mode. To check support, read `arm = await robot.get_arm_status()`. If `arm.capabilities` is available, check `arm.capabilities.adaptive_elasticity_supported`. The operation record can be `None` until the first request.
 
 ```python
 import asyncio
@@ -186,6 +186,10 @@ asyncio.run(main())
 
 When `observed` is true, `position_deg` contains the feedback angles in degrees. Read [Before hardware motion](#before-hardware-motion) before you use these values to plan a command.
 
+To inspect the last sample without requesting a serial read, use `arm = await robot.get_arm_status()`. Check `arm.cached_feedback` for `None` before reading its `position_deg`, `age_s` and `fresh` fields.
+
+In read-only mode, `arm.connected` reports the connection state and `arm.reconnect_required` indicates a transport fault. The observation gateway sets `arm.closed` to `True` when it shuts down. A field can be `None` if the service omits it.
+
 !!! note "Feedback request timeout"
     Managed clients give observation requests 5 seconds. `DevClient` and the CLI use a 2-second request timeout by default. For a slow arm, use `DevClient("http://192.168.1.103:8080", timeout=5)` or add `--timeout 5` to the CLI command. This gives the client more time to receive the reply.
 
@@ -194,7 +198,14 @@ When `observed` is true, `position_deg` contains the feedback angles in degrees.
 
 ## Read the result
 
-For managed actions, inspect `result.phase` and `result.reason_code`. In strict mode, read the same fields on `error.result` when the call raises. Use `result.operation` for the available controller evidence. The table shows the step phase and the corresponding `ReasonCode` member when available.
+For managed actions, inspect `result.phase` and `result.reason_code`. In strict mode, read the same fields on `error.result` when the call raises. If `result.operation` is available, check its `kind` before reading the command details.
+
+| `operation.kind` | Status field | Available evidence |
+| --- | --- | --- |
+| `hardware_targets` | `arm.hardware_operation` | For targets and jogs, compare the goal, last write and measured angles. |
+| `adaptive_elasticity` | `arm.elasticity_operation` | Check the requested `enabled` value and the number of writes. The controller provides no mode readback. |
+
+The next table shows the step phase and the corresponding `ReasonCode` member when available.
 
 | Phase and reason | Evidence and consequence |
 | --- | --- |

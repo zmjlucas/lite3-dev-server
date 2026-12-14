@@ -40,9 +40,21 @@ The SDK and main robot service require Python 3.8 or later. Clone the repository
 
 ## Robot deployment layout
 
-Deployment copies the full `lite3` package to `/home/ysc/lite3-dev-server/lite3/`, with a build manifest in `/home/ysc/lite3-dev-server/_build.json`. It also copies the required Python libraries, including Rich, to `/home/ysc/lite3-dev-server/_lite3_dependencies.zip`. The service loads this archive when it starts.
+Each deployment creates a release directory under `/home/ysc/lite3-dev-server/releases/`. The `current` link selects the installed release. Each release contains the `lite3/` package, the `_build.json` manifest and the `_lite3_dependencies.zip` archive. The service loads its Python dependencies from this archive.
 
-The installed service uses `/home/ysc/lite3-dev-server` as its working directory and starts `python3 -m lite3.server` with its configured options. The arm worker can also run independently on an SSH host.
+The systemd unit uses the selected release directory as its working directory and starts `python3 -m lite3.server` with the configured options. `lite3-launcher deploy` installs the release. The running process keeps its previous build until restart. Use [service status](troubleshooting.md#service-status) to check the running build.
+
+### Deployment and restart
+
+`lite3-deploy` runs installation and restart together. The default source is the installed package. For `--source BRANCH:latest`, the branch must contain `src/lite3/tools/launcher.py`. The deployer uses the selected launcher for both steps.
+
+1. The deployer checks for idle control. If an installation exists, it saves the server directory, systemd unit and drop-ins in one backup archive.
+2. The launcher installs the release and writes its `build_id` to the JSON file specified by `--result-file`. The deployer passes the ID to `service restart` with `--expect-build`.
+3. The service manager checks the installed manifest and the owner of the listening port. A running service must grant a [deployment reservation](system-design.md#control-lifecycle). A stopped service can start when the port is free.
+4. After activation, the manager checks that the new process owns the port and serves the expected build with the [current protocols](maintenance.md#build-identification).
+
+!!! note "Backup retention"
+    The backup step removes earlier `lite3-dev-server-backup-*.tar.gz` archives before it writes the new archive. Save a separate copy first if you need to retain one. See [Deploy on the perception host](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#deploy-on-the-perception-host).
 
 ## Offline tests
 
@@ -109,7 +121,7 @@ Install the development dependencies, then run:
     python -B scripts/check_distribution.py
     ```
 
-This check builds the distribution and does tests on an installed package in a temporary environment. It includes SDK type checks and installed command checks. See the [development guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEVELOPMENT.md#development-and-checks) for the full check commands.
+This check builds the wheel and source distribution. It installs the `0.12.0` wheel in a temporary environment and upgrades `lite3-dev-server` by package name. It checks SDK types, build information, installed commands and the deployment bundle. See the [development guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEVELOPMENT.md#development-and-checks) for the full check commands.
 
 ## Hardware tests
 

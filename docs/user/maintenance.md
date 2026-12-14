@@ -4,7 +4,7 @@
 
 SDK classes and type aliases use `PascalCase`. Functions and methods use `snake_case`; constants use uppercase names. Public structured inputs and results use dataclasses such as `ArmTargets` and `ActionResult`.
 
-The SDK release is in `VERSION`. This checkout uses SDK `0.12.0`, control protocol `12` and camera protocol `1`. Update the SDK, service, deployment tools and browser assets together. See [Action verification](sdk-cli.md#action-verification) for the migration from sequence policies and the [protocol contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#protocol-contract) for the HTTP headers.
+`VERSION` sets the SDK release. `src/lite3/protocol/common.py` defines the control and camera protocol versions. Update the SDK, service, deployment tools and browser assets together. See [Upgrade to 0.13.0](sdk-cli.md#upgrade-to-0130) for changes to existing programs.
 
 ## Change a robot action
 
@@ -28,13 +28,25 @@ Read the installed SDK version and build information:
 python -c "import lite3.sdk as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 ```
 
-The service returns release and build headers. To read them from the robot host:
+Run this command on your computer to read the service headers from the perception host.
 
 ```bash
 curl -sS -D - -o /dev/null http://192.168.1.103:8080/api/status
 ```
 
-The SDK package and the deployed service have separate build identifiers. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the fields and release steps.
+Compare the response headers with the values for this checkout.
+
+| HTTP header | Expected value | What it identifies |
+| --- | --- | --- |
+| `X-Lite3-Release` | `0.13.0` | The service release. |
+| `X-Lite3-Dev-Protocol` | `13` | The control API used by the SDK and browser. |
+| `X-Lite3-Camera-Protocol` | `2` | The camera API used for source and frame requests. |
+| `X-Lite3-Build` | The build ID from deployment | The exact server build that answered the request. |
+
+The SDK package and the deployed service have separate build identifiers. Compare the service header with the deployment result. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the fields and release steps.
+
+!!! note "Compatibility during an upgrade"
+    The deployment check and reservation accept control protocols `12` and `13`. This lets the new tools replace a running `0.12.0` service while control is idle. A new process must report both current protocols to pass the restart check. See [Deployment and restart](development.md#deployment-and-restart).
 
 ## Wiki files and navigation
 

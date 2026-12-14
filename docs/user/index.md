@@ -2,10 +2,7 @@
 
 ## About
 
-Lite3 Dev Server provides high level API/SDK warping around hardware communications on the Lite3 robot.
-It unifies the control and camera interfaces into a single HTTP service.
-Instead of communicating directly with hardwares, your Python program sends requests to the service on the robot.
-The service then sends commands to the devices and returns their state.
+Lite3 Dev Server connects your Python program to the Lite3 dog, the R5 arm and the cameras. The Python SDK sends HTTP requests to one service on the robot. The service sends commands to the devices and returns their state.
 
 [![System overview showing the client computer, robot service, dog, arm, and cameras](assets/images/system-overview.png)](assets/images/system-overview.png)
 
@@ -16,7 +13,12 @@ Figure: System overview[^docs/index/#system-model]. [View full size](assets/imag
 
 ## How to install
 
+!!! note "Install a matching client and server"
+    SDK `0.13.0` uses control protocol `13` and camera protocol `2`. For a new installation or an upgrade from `0.12.0`, install the client first. Deploy the server from the same Python environment. See [Upgrade to 0.13.0](sdk-cli.md#upgrade-to-0130) for changes to existing programs.
+
 The client computer and robot host must have Python 3.8 or later. The client also needs OpenSSH. The robot host needs Bash and the dependencies for its devices. The GitHub installation commands below also need Git and internet access.
+
+The GitHub commands below install the latest code on `main`. To deploy this checkout, activate the virtual environment and run `python -m pip install --upgrade .` from the repository root. Skip the GitHub installation command in that case.
 
 === "macOS / Linux"
 
@@ -36,7 +38,7 @@ The client computer and robot host must have Python 3.8 or later. The client als
 
     The default command is equivalent to `lite3-deploy --source local`. This keeps the client and server on the same version. The command connects to `ysc@192.168.1.103` through `ysc@192.168.2.1`. For a direct connection, use `lite3-deploy --direct`.
 
-    The command saves one backup, installs the new build and restarts the systemd service. It stops the old service automatically when the new build is ready and control is idle. If another client has control, wait for it to release control before you try again.
+    If a Lite3 Dev Server installation exists, the command replaces the previous backup with a backup of that installation. It installs the new build and checks the service before restart. The running service must reserve idle control. After restart, the deployer verifies the build ID.
 
     !!! note "Version check"
         Local deployment works without internet access. If GitHub is available, the command compares the installed client with the release on `main`. A newer release produces an `INFO` message. The selected source stays the same.
@@ -47,7 +49,7 @@ The client computer and robot host must have Python 3.8 or later. The client als
     lite3-deploy --source dev:latest
     ```
 
-    A branch deployment can put the server on a different version from your client. The update check still uses `main`. See [Deploy on the perception host](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#deploy-on-the-perception-host) for backup and restart details.
+    A branch deployment changes the server only. Install the client from the same revision. The branch must include the [packaged launcher](development.md#robot-deployment-layout) with `--result-file` support.
 
 === "Windows"
 
@@ -59,7 +61,7 @@ The client computer and robot host must have Python 3.8 or later. The client als
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Connect to the robot's Wi-Fi. Use the launcher to install the service from the installed package. Start it again after deployment:
+    Connect to the robot's Wi-Fi and make sure the robot is idle. The first command installs the service from the active Python environment. The second command activates the release.
 
     ```powershell
     lite3-launcher deploy ysc@192.168.1.103 --backend realsense --jump ysc@192.168.2.1
@@ -68,14 +70,17 @@ The client computer and robot host must have Python 3.8 or later. The client als
 
     For a direct SSH connection, replace `--jump ysc@192.168.2.1` with `--direct` in both commands.
 
-For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
+After the service starts, check the [release and protocol headers](maintenance.md#build-identification). Reload any open [browser console](browser-console.md) pages. For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
+
+!!! warning "If deployment stops"
+    Check for an active control lease, a running arm operation or another process on port `8080`. The installer leaves a separate camera service under its existing management. See [Deployment and upgrade problems](troubleshooting.md#deployment-and-upgrade-problems) before you try again.
 
 !!! note "Update a development build"
     To replace an installed development build that has the same version, add `--force-reinstall` to the pip command. A release with a higher version can use the normal upgrade command.
 
 ## Set up an SSH tunnel
 
-If you are using USB phone Hotspot, it will change the route to the robot network. Follow the instructions below to setup an SSH tunnel.
+Use an SSH tunnel if your computer needs a jump host to reach the service. This can be useful when you also use a phone for internet access.
 
 [![Direct HTTP access and an SSH tunnel through a jump host](assets/images/ssh-connection-paths.png)](assets/images/ssh-connection-paths.png)
 
@@ -87,7 +92,7 @@ After installing the service, run this command and keep your terminal open:
 lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 --existing-only --url-only --local-port 18080
 ```
 
-Replace `192.168.1.103:8080` with the SSH endpoint it provides. By default, it is `127.0.0.1:18080`. That is to say, write `AsyncManagedClient("http://127.0.0.1:18080")` instead of `AsyncManagedClient("http://192.168.1.103:8080")`.
+Use the printed URL as the client address while the tunnel is open. With the local port in this command, use `AsyncManagedClient("http://127.0.0.1:18080")`.
 
 !!! note "Addresses"
     The IP addresses above are examples. Use your robot's SSH account, host address, and gateway address. On macOS, the launcher can also select a route automatically when `--jump` is omitted.

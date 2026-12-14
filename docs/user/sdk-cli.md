@@ -11,6 +11,24 @@
 
 Start with `AsyncManagedClient` for Python actions. It handles control ownership, renewal, and cleanup. Its [startup hook](startup-hook.md) prints dog status, arm status, and camera sources when you enter the context. See the [low-level client guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control) for direct lifecycle control.
 
+## Upgrade to 0.13.0
+
+[Install the SDK and deploy the matching service](index.md#how-to-install). Reload the browser console after restart. The deployment tools can reserve idle control on a running `0.12.0` service for the upgrade. Use the new service for SDK calls.
+
+| Previous interface | Change for 0.13.0 |
+| --- | --- |
+| `DevClient(url, target=None)` | Use `DevClient(url)`. The client checks the hardware target and [current control state](#check-readiness-with-devclient) automatically. |
+| `stand()` or `POST /api/dog/stand` | Use `stand_up()` or `POST /api/dog/stand-up`. Use [conditional stand-up](dog.md#stand-up-and-lie-down) if the dog may already be standing. |
+| `--transport real` | Remove this option. Keep the full `--execute` flag for motion and reset. |
+| `/control` or the `--console` launcher option | Open the [browser console](browser-console.md) at `/`. Use `lite3-launcher view` without a page selector. |
+| `POST /capture` followed by `GET /frames/{id}` | Use one [named camera read](cameras.md#camera-http-requests) with `POST /frame/read`. |
+| `position_deg` on arm status | Read `position_deg` from an [observed arm state](arm.md#read-arm-feedback) or a cached feedback sample. |
+| `ArmDiagnosticOperation` | Check `operation.kind` before reading [target or elasticity evidence](arm.md#read-the-result). |
+| `ArmCommissioning` | For a read-only gateway, check `arm.connected`, `arm.reconnect_required` and `arm.closed`. |
+| Diagnostic jog limits | Check `arm.capabilities.joints` when capabilities are available. Apply the [joint and speed limits](arm.md#joint-and-speed-limits) to the requested motion. |
+
+The base package includes the command-line tools. Use `python -m pip install .` from a checkout. Remove the `[tools]` extra from installation scripts.
+
 ## Python imports
 
 The public SDK exports clients, actions, and records from `lite3.sdk`.
@@ -31,7 +49,7 @@ from lite3.sdk.records.arm import ArmTargets
     Change imports that use `lite3_dev_server` to `lite3.sdk`. Update the mypy plugin path to `lite3.sdk.mypy_plugin`. Replace dog speed levels with numeric action speeds. Arm speeds must be greater than 0 and less than 360 degrees per second. The former `BaseAngle`, `JointAngle`, `HandAngle`, `ArmSpeed`, and `ArmSpeedDegrees` aliases are removed. See [Dog speed and mode](dog.md#speed-and-mode) and [Static checking](arm.md#static-checking).
 
 !!! note "Managed action migration"
-    Managed posture, autonomous mode, adaptive elasticity, standing hold, and crawl-height commands now use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Change `robot.toggle_crawl()` to `robot.run(ToggleCrawl())`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. `DevClient` keeps its direct methods. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
+    Managed posture, autonomous mode, adaptive elasticity, standing hold, and crawl-height commands use `run`. Replace calls such as `robot.stand_up_if_not()` with `robot.run(DogPosture("standUpIfNot"))`. Change `robot.toggle_crawl()` to `robot.run(ToggleCrawl())`. Use `SetAutonomous`, `SetAdaptiveElasticity`, and `SetHolding` for the other commands. See [Dog control](dog.md#stand-up-and-lie-down) and [Adaptive elasticity](arm.md#set-adaptive-elasticity).
 
 !!! note "Synchronous observation migration"
     `ManagedClient` observation methods now return their records directly. Remove `await` from these calls. `AsyncManagedClient` observations remain awaitable. See [Startup hooks](startup-hook.md#synchronous-observation-changes).
@@ -55,6 +73,27 @@ The context closes the client when the block ends. This example skips startup an
 
 !!! note "Control-read retries"
     The Python clients retry a control read once after a transport failure. This includes arm state and operation status reads. Set `read_retries=0` to disable retries, or use a higher non-negative integer to permit more retries. Each attempt has its own request timeout. Preparation, action, cleanup, and explicit wait deadlines still apply. Commands and lease requests are sent once. HTTP rejections and invalid responses are returned without a retry. Camera reads use a separate transport.
+
+### Check readiness with DevClient
+
+`DevClient(url)` uses `target="hardware"`. Read `status.mode` to distinguish `hardware`, `readonly` and `disabled` services. Use `preflight("acquire")` to check whether control is available without taking a lease.
+
+```python
+from lite3.sdk import DevClient
+
+with DevClient("http://192.168.1.103:8080") as robot:
+    decision = robot.preflight("acquire")
+    print("Ready to acquire:", decision.ok)
+    for reason in decision.reasons:
+        print(reason.code, reason.message)
+```
+
+Pass `status=state` to check a snapshot you already have. This avoids a new request. A successful check leaves control available to other clients.
+
+When you call `acquire()`, the client checks status before the request and checks the returned lease and status again. If it rejects the response, it tries to release that lease. Before each direct motion request, the client reads fresh status and checks ownership, device readiness and limits. If the lease has expired, acquire a new lease before further motion.
+
+!!! note "A busy lease"
+    A local check can raise `PreflightError` before the client sends a command. Read `error.result.reasons` for codes such as `lease_busy` or `deployment_reserved`. If another client acquires control after the check, the service can reject the request with HTTP `409`. Catch `PreflightError` before its parent class, `DevClientError`.
 
 ## Action verification
 
@@ -90,8 +129,8 @@ Both modes enforce parameter limits, device availability, lease ownership, cance
 
 See [Dog feedback during movement](dog.md#feedback-during-movement) and [Starting position for arm commands](arm.md#starting-position-for-arm-commands) for the checks that depend on the action.
 
-!!! note "Upgrade to SDK 0.12.0"
-    Update the SDK, service, browser assets and deployment tools together for control protocol `12`. Remove `Allow`, `Disallow`, the outcome flags and the `policy=` argument from existing sequences. Use `run_sequence(actions)`. Replace checks for `STOPPED_BY_POLICY` with checks of [sequence status and reason](#sequence-results). Both modes stop on a preparation timeout.
+!!! note "Programs with sequence policies"
+    Remove `Allow`, `Disallow`, the outcome flags and the `policy=` argument from existing sequences. Use `run_sequence(actions)`. Replace checks for `STOPPED_BY_POLICY` with checks of [sequence status and reason](#sequence-results). Both modes stop on a preparation timeout.
 
 ## Run actions and read results
 
@@ -180,7 +219,8 @@ async def main():
         dog, arm = await asyncio.gather(robot.get_dog_status(), robot.get_arm_state())
         print("Dog feedback:", dog.feedback)
         print("Arm observed:", arm.observed)
-        print("Arm values:", arm.position_deg)
+        if arm.observed:
+            print("Arm values:", arm.position_deg)
 
 asyncio.run(main())
 ```
@@ -195,14 +235,14 @@ Read status without taking control:
 lite3-control --url http://192.168.1.103:8080 status
 ```
 
-When the robot and work area are ready, use the full `--execute` flag to send the command:
-
-```bash
-lite3-control --url http://192.168.1.103:8080 --transport real dog forward --duration 1 --execute
-```
+Motion and emergency stop reset require the full `--execute` flag. The CLI checks hardware control mode before it acquires a lease.
 
 !!! warning "Motion command"
-    The last command can move the robot. Read [Before motion](dog.md#before-motion) first. Make sure a physical stop works without the service.
+    The next command can move the robot. Read [Before motion](dog.md#before-motion) first. Make sure a physical stop works without the service.
+
+```bash
+lite3-control --url http://192.168.1.103:8080 dog forward --duration 1 --execute
+```
 
 The command prints JSON to standard output. Diagnostics go to standard error. Run `lite3-control --help` for more commands. You can also run the CLI with `python -m lite3.sdk`.
 
