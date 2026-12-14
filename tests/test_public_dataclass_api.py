@@ -1,4 +1,5 @@
 """Public SDK contracts against the hardware control service."""
+import threading
 import unittest
 import warnings
 from dataclasses import is_dataclass
@@ -47,12 +48,16 @@ class PublicDataclassTests(unittest.TestCase):
     def test_managed_arm_poll_recovers_from_one_timeout_without_resubmitting(self):
         request = self.endpoint.open
         lost_reply = False
+        # Keep the operation pending until the client has polled it at least once.
+        self.transport.read_release = threading.Event()
+        self.addCleanup(self.transport.read_release.set)
 
         def drop_first_poll(message, timeout):
             nonlocal lost_reply
             response = request(message, timeout)
             if message.selector == '/api/arm/operation' and not lost_reply:
                 lost_reply = True
+                self.transport.read_release.set()
                 response.close()
                 raise TimeoutError('Lost operation reply')
             return response
