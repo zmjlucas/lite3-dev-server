@@ -39,8 +39,10 @@ class DeployBranchTests(unittest.TestCase):
         launcher = self.repository / 'src' / 'lite3' / 'tools' / 'launcher.py'
         launcher.parent.mkdir(parents=True)
         launcher.write_text("print('MAIN BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
-        run_git('add', 'src/lite3/tools/launcher.py')
+        (self.repository / 'VERSION').write_text('98.76.54\n', encoding='utf-8')
+        run_git('add', 'src/lite3/tools/launcher.py', 'VERSION')
         run_git('commit', '--quiet', '-m', 'main launcher')
+        run_git('tag', 'release')
         run_git('checkout', '--quiet', '-b', 'feature/field-test')
         launcher.write_text("print('FEATURE BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
         run_git('commit', '--quiet', '-am', 'feature launcher')
@@ -73,32 +75,35 @@ class DeployBranchTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
 
-    def test_defaults_to_main_even_when_repository_head_differs(self):
-        result = self.run_deploy()
+    def test_explicit_main_uses_main_even_when_repository_head_differs(self):
+        result = self.run_deploy('--source', 'main:latest')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('MAIN BRANCH LAUNCHER', result.stdout)
         self.assertNotIn('FEATURE BRANCH LAUNCHER', result.stdout)
         self.assertIn('@main', result.stdout)
+        self.assertIn('98.76.54', result.stdout)
 
     def test_uses_the_selected_branch(self):
-        result = self.run_deploy('--branch', 'feature/field-test')
+        result = self.run_deploy('--source', 'feature/field-test:latest')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('FEATURE BRANCH LAUNCHER', result.stdout)
         self.assertNotIn('MAIN BRANCH LAUNCHER', result.stdout)
         self.assertIn('@feature/field-test', result.stdout)
 
     def test_uses_launcher_from_a_legacy_branch(self):
-        result = self.run_deploy('--branch', 'legacy/field-test')
+        result = self.run_deploy('--source', 'legacy/field-test:latest')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('LEGACY BRANCH LAUNCHER', result.stdout)
         self.assertIn('@legacy/field-test', result.stdout)
 
-    def test_unknown_branch_does_not_contact_robot(self):
-        result = self.run_deploy('--branch', 'missing')
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('@missing', result.stdout)
-        self.assertIn('missing', result.stderr)
-        self.assertFalse((self.root / 'ssh.log').exists())
+    def test_missing_branch_or_tag_does_not_contact_robot(self):
+        for name in ('missing', 'release'):
+            with self.subTest(name=name):
+                result = self.run_deploy('--source', name + ':latest')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('@' + name, result.stdout)
+                self.assertIn(name, result.stderr)
+                self.assertFalse((self.root / 'ssh.log').exists())
 
 
 if __name__ == '__main__':

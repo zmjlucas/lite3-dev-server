@@ -145,7 +145,7 @@ class DeployOutputTests(unittest.TestCase):
         path.chmod(0o755)
 
     def run_deploy(self, *args, env=None):
-        return subprocess.run([sys.executable, str(SCRIPT), '--branch', 'dev', *args],
+        return subprocess.run([sys.executable, str(SCRIPT), '--source', 'dev:latest', *args],
                               env=env or self.env, text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=15)
 
@@ -153,7 +153,7 @@ class DeployOutputTests(unittest.TestCase):
         import pty
         master, slave = pty.openpty()
         try:
-            process = subprocess.Popen([sys.executable, str(SCRIPT), '--branch', 'dev', *args],
+            process = subprocess.Popen([sys.executable, str(SCRIPT), '--source', 'dev:latest', *args],
                                        env=env or self.env, stdin=subprocess.DEVNULL,
                                        stdout=slave, stderr=slave)
             os.close(slave)
@@ -297,7 +297,7 @@ class DeployOutputTests(unittest.TestCase):
     def test_password_prompt_is_visible_before_child_waits_for_input(self):
         for arguments in ([], ['--verbose']):
             with self.subTest(arguments=arguments):
-                process = subprocess.Popen([sys.executable, str(SCRIPT)] + arguments,
+                process = subprocess.Popen([sys.executable, str(SCRIPT), '--source', 'dev:latest'] + arguments,
                                            env=dict(self.env, WAIT_FOR_PROMPT='1'), stdin=subprocess.PIPE,
                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 try:

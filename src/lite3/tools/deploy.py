@@ -1,5 +1,6 @@
 """Deploy the Lite3 development server over SSH."""
 import argparse
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -9,9 +10,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.request import Request, urlopen
 
 from rich.text import Text
 
+from lite3._compatibility import local_release
 from lite3._logging import rich_console
 from lite3.tools._deploy_output import (LOG, configure_deploy_logging, log_command,
                                         run_with_logged_stderr, stream_launcher)
@@ -90,6 +93,43 @@ class TracedPopen(subprocess.Popen):
 subprocess.Popen = TracedPopen
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
+
+
+def source_branch(value):
+    """Return the requested branch, or None to deploy the installed package."""
+    if value == 'local':
+        return None
+    branch, _, revision = value.partition(':')
+    if not branch or branch.startswith('-') or revision != 'latest':
+        raise argparse.ArgumentTypeError('use local or BRANCH:latest, for example dev:latest')
+    return branch
+
+
+def report_update(repository, main_checkout=None):
+    """Compare the installed client with main, independently of the deployment source."""
+    try:
+        installed = local_release()
+        if not installed:
+            return
+        if main_checkout is not None:
+            upstream = (main_checkout / 'VERSION').read_text(encoding='utf-8').strip()
+        else:
+            github = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?', repository)
+            if not github:
+                return
+            url = 'https://api.github.com/repos/{}/contents/VERSION?ref=main'.format(github[1])
+            request = Request(url, headers={'Accept': 'application/vnd.github.raw+json'})
+            with urlopen(request, timeout=2) as response:
+                upstream = response.read(64).decode('ascii').strip()
+        if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', upstream):
+            return
+        if tuple(map(int, upstream.split('.'))) > tuple(map(int, installed.split('.'))):
+            LOG.info('Lite3 %s is available on main. The installed client is %s.', upstream, installed)
+    except (OSError, HTTPException, ValueError):
+        # The robot network can have no route to GitHub.
+        return
+
+
 def remote_action(target, route, action, helper, env):
     result = run_with_logged_stderr(['ssh'] + route + [target, 'python3 - ' + action], input=helper,
                                     stdout=subprocess.PIPE, text=True, env=env, check=True)
@@ -102,7 +142,8 @@ def deploy(args):
     ssh_route = ['-o', 'ConnectTimeout=30'] + (['-J', args.jump] if args.jump else [])
     ssh = shutil.which('ssh')
     scp = shutil.which('scp')
-    git = None if args.offline else shutil.which('git')
+    branch = args.branch
+    git = shutil.which('git') if branch else None
     helper = REMOTE_HELPER.read_text(encoding='utf-8')
     manager = REMOTE_HELPER.with_name('manage_service.py').read_text(encoding='utf-8')
     code = 1
@@ -114,8 +155,8 @@ def deploy(args):
         try:
             if not ssh or not scp:
                 raise FileNotFoundError('Install OpenSSH: both ssh and scp are required.')
-            if not args.offline and not git:
-                raise FileNotFoundError('Install Git to fetch the deployment source, or add --offline '
+            if branch and not git:
+                raise FileNotFoundError('Install Git to fetch the deployment source, or use --source local '
                                         'to deploy the installed package.')
             wrappers = work / 'bin'
             wrappers.mkdir()
@@ -132,16 +173,12 @@ def deploy(args):
                        LITE3_DEPLOY_TRACER=str(tracer),
                        LITE3_DEPLOY_VERBOSE='1' if args.verbose else '0')
 
-            if args.offline:
+            source = work / 'source'
+            if branch is None:
                 launcher_path = Path(__file__).resolve().parent / 'launcher.py'
                 source_path = str(launcher_path.parents[2])
                 LOG.info('Using the installed package at %s.', launcher_path.parents[1])
-                if args.branch is not None:
-                    LOG.warning('The --branch option is ignored with --offline; '
-                                'the installed package is deployed.')
             else:
-                branch = args.branch if args.branch is not None else 'main'
-                source = work / 'source'
                 LOG.info('Cloning %s@%s...', repository, branch)
                 clone = [git, 'clone', '--quiet', '--depth', '1', '--branch', branch,
                          '--', repository, str(source)]
@@ -149,18 +186,23 @@ def deploy(args):
                 try:
                     run_with_logged_stderr(clone, env=env, check=True)
                 except subprocess.CalledProcessError:
-                    LOG.warning('If the repository is unreachable, add --offline to deploy '
+                    LOG.warning('If the repository is unreachable, use --source local to deploy '
                                 'the installed package.')
                     raise
-                rev_parse = [git, '-C', str(source), 'rev-parse', 'HEAD']
+                # Git clone --branch also accepts tags. Require a local branch head.
+                rev_parse = [git, '-C', str(source), 'rev-parse', '--verify', 'refs/heads/' + branch]
                 log_command(rev_parse, args.verbose)
-                revision = run_with_logged_stderr(rev_parse, stdout=subprocess.PIPE,
-                                                  text=True, env=env, check=True).stdout.strip()
+                try:
+                    revision = run_with_logged_stderr(rev_parse, stdout=subprocess.PIPE,
+                                                      text=True, env=env, check=True).stdout.strip()
+                except subprocess.CalledProcessError as error:
+                    raise RuntimeError('Cannot verify the upstream branch {}.'.format(branch)) from error
                 LOG.info('Upstream revision: %s', revision[:6])
                 source_path = str(source / 'src')
                 launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
                 if not launcher_path.is_file():
                     launcher_path = source / 'src' / 'launcher.py'
+            report_update(repository, source if branch == 'main' else None)
             env['PYTHONPATH'] = source_path + os.pathsep + env.get('PYTHONPATH', '')
             launcher = [sys.executable, '-B', str(launcher_path)]
             upload = (launcher + ['deploy', args.target] + launcher_route +
@@ -192,7 +234,7 @@ def deploy(args):
             if not build:
                 raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
             LOG.info('Checking robot control before restart...')
-            if not args.offline:
+            if branch is not None:
                 # A branch launcher can require a stopped service for the first upgrade.
                 prepare = remote_shell('manage_service.sh', manager, 'prepare', '--expect-build', build)
                 stream_launcher(['ssh', '-tt'] + ssh_route + [args.target, prepare], env, False)
@@ -257,9 +299,9 @@ def main(argv=None):
         'SSH and sudo can ask for passwords.'))
     parser.add_argument('--target', default='ysc@192.168.1.103', help='perception host SSH target')
     parser.add_argument('--jump', default='ysc@192.168.2.1', help='SSH jump host')
-    parser.add_argument('--branch', help='upstream Git branch to deploy (default: main)')
-    parser.add_argument('--offline', action='store_true',
-                        help='deploy files from the installed package; ignore --branch')
+    parser.add_argument('--source', dest='branch', metavar='SOURCE', type=source_branch,
+                        help='local for the installed package (default), or BRANCH:latest to fetch a branch '
+                             'with Git, for example dev:latest')
     parser.add_argument('--direct', dest='jump', action='store_const', const=None,
                         help='connect without a jump host')
     parser.add_argument('--verbose', action='store_true', help='show executed commands')

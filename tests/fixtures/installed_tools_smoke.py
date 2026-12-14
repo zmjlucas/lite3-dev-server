@@ -18,7 +18,7 @@ def main():
 
     result = subprocess.run([str(deployer), '--help'], check=True, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-    assert '--target' in result.stdout and '--branch' in result.stdout and '--offline' in result.stdout, result.stdout
+    assert '--target' in result.stdout and '--source' in result.stdout, result.stdout
     if os.name != 'nt':
         with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-cli-') as directory:
             root = Path(directory)
@@ -62,7 +62,8 @@ def main():
                        FAKE_LAUNCHER=str(fake_launcher), FAKE_LAUNCHER_LOG=str(launcher_log),
                        FAKE_SSH_LOG=str(ssh_log), FAKE_SCP_LOG=str(scp_log),
                        LITE3_DEV_SERVER_REPOSITORY='fixture-repository')
-            subprocess.run([str(deployer), '--target', 'robot@example.test', '--jump', 'gateway@example.test'],
+            subprocess.run([str(deployer), '--target', 'robot@example.test', '--jump', 'gateway@example.test',
+                            '--source', 'dev:latest'],
                            env=env, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
             deploy, restart = (json.loads(line) for line in launcher_log.read_text().splitlines())
             assert deploy[:4] == ['deploy', 'robot@example.test', '--jump', 'gateway@example.test'], deploy
@@ -76,8 +77,7 @@ def main():
             from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
             from lite3.tools.launcher import BUNDLE_ROOT, read_deploy_source
             git_log = root / 'git.log'
-            result = subprocess.run([str(deployer), '--target', 'robot@example.test', '--direct',
-                                     '--offline', '--verbose'],
+            result = subprocess.run([str(deployer), '--target', 'robot@example.test', '--direct', '--verbose'],
                                     env=dict(env, FAIL_GIT='1', FAKE_GIT_LOG=str(git_log)), check=True,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
             files, missing = read_bundle(BUNDLE_ROOT)
@@ -90,7 +90,7 @@ def main():
             assert 'Deployed build: ' + build in result.stdout, result.stdout
             assert 'Deployment succeeded.' in result.stdout, result.stdout
             assert 'launcher.py deploy' in result.stderr, result.stderr
-            assert not git_log.exists(), 'Offline deployment must not call Git'
+            assert not git_log.exists(), 'Deployment from a wheel must not call Git'
 
             result = subprocess.run([str(launcher), 'deploy', 'robot@example.test', '--direct', '--backend', 'none'],
                                     env=env, check=True, text=True, stdout=subprocess.PIPE,
