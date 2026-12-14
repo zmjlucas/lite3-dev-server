@@ -1,68 +1,72 @@
 # Maintain the project and wiki
 
+Use the [repository map](development.md#repository-map) to locate the files for a change. For a release, [check the build identifiers](#build-identification) before you update the version numbers in the guides. For a documentation change, [preview the site](#preview-and-publish) and follow the links from the affected examples.
+
 ## Public interfaces
 
-SDK classes and type aliases use `PascalCase`. Functions and methods use `snake_case`; constants use uppercase names. Public structured inputs and results use dataclasses such as `ArmTargets` and `ActionResult`.
+Use `PascalCase` for classes and type aliases, `snake_case` for functions and methods, and uppercase names for constants. Give structured inputs and results named fields in dataclasses. For example, `ArmTargets` accepts a field for each joint and `ActionResult` exposes the outcome of one action.
 
-`VERSION` sets the SDK release. `src/lite3/protocol/common.py` defines the control and camera protocol versions. Update the SDK, service, deployment tools and browser assets together. See [Upgrade to 0.13.0](sdk-cli.md#upgrade-to-0130) for changes to existing programs.
+`VERSION` sets the SDK release. [`common.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/protocol/common.py) defines the control and camera protocol versions. For an incompatible change, update the SDK, service, deployment checks and browser assets together. Add migration instructions to the [SDK and command-line reference](sdk-cli.md#upgrade-to-0130).
 
 ## Change a robot action
 
-Find the public action types and records in `src/lite3/sdk/`. Shared wire contracts and request checks are in `src/lite3/protocol/`. The HTTP service routes control requests through `src/lite3/server/http/server.py` and `src/lite3/server/control/application.py` to the control and device modules.
-
-For each action, identify the inputs needed to construct the command and the evidence that confirms delivery. Define which checks verify its effect. Keep the [verification rules](system-design.md#action-verification) consistent across preflight, the device code and the managed clients.
-
-Test both modes with missing feedback, incomplete writes, timeouts, cancellation and cleanup failures. Check that the result preserves the original reason and that repeated status reads do not repeat a warning. The [repository map](development.md#repository-map) gives the main paths.
+1. Define the public input and result in `src/lite3/sdk/`. For a new angle, specify the unit, limits and behavior when the caller omits it.
+2. Update the shared request checks in `src/lite3/protocol/`. Follow the [request path](system-design.md#request-path) from the HTTP handler to the device code.
+3. Identify what the service needs before it can send a command. For example, a jog requires a measured starting angle to calculate the target.
+4. Define how the service records delivery and verifies the result. A complete target command can miss its goal. Record that difference in the [phase and reason code](system-design.md#action-verification).
+5. Update the examples and [run the checks](development.md#offline-tests). Cover strict and relaxed behavior for missing feedback, partial delivery, timeout, cancellation and cleanup failure. Check that the original reason survives cleanup and that reading the same result again keeps the warning count unchanged.
 
 ## Build identification
 
-Build the Python package from a checkout with the development dependencies installed:
+With the [development dependencies](development.md#development-environment) installed, run `python -m build` from the repository root. The wheel and source distribution appear in `dist/`.
 
-```bash
-python -m build
-```
-
-Read the installed SDK version and build information:
+To identify the **installed SDK**, run this command in the environment that runs your program.
 
 ```bash
 python -c "import lite3.sdk as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 ```
 
-Run this command on your computer to read the service headers from the perception host.
+To identify the **running service**, read its response headers. If you use an [SSH tunnel](index.md#set-up-an-ssh-tunnel), replace the host and port with the ones in the printed URL.
 
-```bash
-curl -sS -D - -o /dev/null http://192.168.1.103:8080/api/status
-```
+=== "macOS / Linux"
 
-Compare the response headers with the values for this checkout.
+    ```bash
+    curl -sS -D - -o /dev/null http://192.168.1.103:8080/api/status
+    ```
 
-| HTTP header | Expected value | What it identifies |
+=== "Windows"
+
+    ```powershell
+    curl.exe -sS -D - -o NUL http://192.168.1.103:8080/api/status
+    ```
+
+| HTTP header | Expected for this release | What it identifies |
 | --- | --- | --- |
-| `X-Lite3-Release` | `0.13.0` | The service release. |
-| `X-Lite3-Dev-Protocol` | `13` | The control API used by the SDK and browser. |
-| `X-Lite3-Camera-Protocol` | `2` | The camera API used for source and frame requests. |
-| `X-Lite3-Build` | The build ID from deployment | The exact server build that answered the request. |
+| `X-Lite3-Release` | `0.13.0` | Running service release |
+| `X-Lite3-Dev-Protocol` | `13` | Control API used by the SDK and browser |
+| `X-Lite3-Camera-Protocol` | `2` | Camera API used for sources and frames |
+| `X-Lite3-Build` | The build ID from deployment | Exact server build that answered the request |
 
-The SDK package and the deployed service have separate build identifiers. Compare the service header with the deployment result. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the fields and release steps.
+Compare `X-Lite3-Build` with the **server build ID from deployment**. The installed SDK has its own identifier because it covers a different set of files. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the build fields.
 
-!!! note "Compatibility during an upgrade"
-    The deployment check and reservation accept control protocols `12` and `13`. This lets the new tools replace a running `0.12.0` service while control is idle. A new process must report both current protocols to pass the restart check. See [Deployment and restart](development.md#deployment-and-restart).
+!!! note "Upgrading a running 0.12.0 service"
+    The deployment check and reservation accept control protocols 12 and 13. After restart, the new process must report control protocol 13 and camera protocol 2. If the values differ, check [Deployment and restart](development.md#deployment-and-restart).
 
 ## Wiki files and navigation
 
-The published Markdown pages are in `docs/user/`. The navigation, site URL, and theme settings are in `zensical.toml` at the repository root. Add a page to the navigation when it is ready.
-
-Use relative Markdown links between wiki pages. For repository files outside `docs/user/`, use their GitHub URLs so the published links work. See [Writing the user documentation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/WRITING_USER_DOCS.md).
+Edit Markdown pages in `docs/user/`. Add each new page to the navigation in `zensical.toml`. Use relative Markdown links between published pages. For files elsewhere in the repository, link to the file on GitHub. For example, see [Writing the user documentation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/WRITING_USER_DOCS.md).
 
 ## Images and text
 
-Store wiki images under `docs/user/assets/`. Give each image descriptive alternative text and retain its source and provenance. Before publication, make sure that the arm joint locations and directions agree with the hardware or authoritative material.
+Start a user guide with the task. Place a warning before any command that can move a device. Give the reader an observable result. For example, after a camera read, name the file the program saves and explain how to check the source ID.
 
-For an image that is still needed, leave a callout with a description of the image. Write short sentences and use the same technical name for the same item. Use the project's approved terms and the [ASD-STE100 rules and dictionary](https://www.asd-ste100.org/STE_faq.html) for a full language review.
+Use the same name for an item throughout the site. Match Python identifiers and browser labels exactly. For language review, see the [ASD-STE100 rules and dictionary](https://www.asd-ste100.org/STE_faq.html).
+
+Store images in `docs/user/assets/` and retain their editable sources and attribution. Give each image descriptive alternative text. For a missing illustration, add a callout that describes what the reader needs to see. Verify joint locations and directions against the robot or authoritative material before you publish an arm diagram.
 
 ## Preview and publish
 
-The documentation tools must have Python 3.11 or a newer version. From the repository root, install them in a documentation environment:
+The documentation tools require Python 3.11 or later. Create a separate environment from the repository root.
 
 === "macOS / Linux"
 
@@ -82,10 +86,12 @@ The documentation tools must have Python 3.11 or a newer version. From the repos
     zensical serve
     ```
 
-Open the URL printed by `zensical serve`. To build the static site, run:
+Open the URL that `zensical serve` prints. Check the platform tabs, links, diagrams and code blocks on each changed page. Press Ctrl+C to stop the preview, then build the static site.
 
 ```bash
 zensical build --clean --strict
 ```
 
-The output is in `site/`. The documentation workflow builds and publishes the site for pushes to `main`, or for a selected manual deployment. GitHub Pages must use **GitHub Actions** as its source.
+Verify that `site/index.html` and `site/search.json` both contain data. Open a changed page in the preview and search for one of its new headings.
+
+The [CI workflow](https://github.com/zmjlucas/lite3-dev-server/blob/main/.github/workflows/ci.yml) publishes the site after the connection checks pass on a push to `main`. To publish from a selected branch manually, run **CI** with `deploy_docs` enabled. Set **Settings → Pages → Source** to **GitHub Actions**.

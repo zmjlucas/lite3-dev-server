@@ -1,58 +1,56 @@
 # Speakers
 
-The SDK can turn the robot's speaker on or off and request its switch state. The service must use hardware control mode. These commands do not take a control lease.
+Use `DevClient` to turn the speaker on or off and check the last reported setting. The switch controls whether the speaker is enabled. To play a sound or speech, your application needs a separate audio player.
 
-!!! note "Audio playback"
-    The speaker switch controls the robot's speaker setting. Custom speech and audio files need a separate playback path.
+The service must be in `hardware` mode to send a switch command or request a new reading. Both calls leave the dog and arm control lease available.
 
 ## Turn the speaker on or off
 
-Use `DevClient` to turn the speaker on:
+Run this example to enable the speaker. To disable it, change `True` to `False`.
 
 ```python
 from lite3.sdk import DevClient
 
-robot = DevClient("http://192.168.1.103:8080")
-robot.set_speaker(True)
+with DevClient("http://192.168.1.103:8080") as robot:
+    robot.set_speaker(True)
 ```
 
-Use `robot.set_speaker(False)` to turn it off. Replace the example URL with your service address. For an SSH tunnel, see [Set up an SSH tunnel](index.md#set-up-an-ssh-tunnel).
-
-!!! note "Command and feedback"
-    A successful call means that the local UDP socket accepted the command. Check the speaker state and the robot to confirm the result. The switch and its feedback require validation on your robot.
+When the call returns, the service has sent the request. [Read the speaker state](#read-the-speaker-state) to check the reported setting. Check the speaker on the robot if you need to confirm that sound is audible.
 
 ## Read the speaker state
 
-Request a state update, then read the latest response:
+Send one query, then check for a reply. A reply can arrive after `query_speaker()` returns. This example checks up to ten times with a short delay between reads.
 
 ```python
+import time
 from lite3.sdk import DevClient
 
-robot = DevClient("http://192.168.1.103:8080")
-robot.query_speaker()
-state = robot.speaker_status()
-print("Speaker enabled:", state.enabled)
-print("Feedback age in seconds:", state.age_s)
+with DevClient("http://192.168.1.103:8080") as robot:
+    robot.query_speaker()
+    for _ in range(10):
+        state = robot.speaker_status()
+        if state.enabled is not None:
+            print("Speaker enabled:", state.enabled)
+            print("Feedback age (s):", state.age_s)
+            break
+        time.sleep(0.1)
+    else:
+        print("No speaker reply received.")
 ```
 
-The query returns after the service sends the request. A response can arrive later. If `state.enabled` is `None`, call `robot.speaker_status()` again after a short delay.
+`True` means the last reply reported the switch on. `False` means it reported the switch off. Until a reply arrives, `enabled` and `age_s` are both `None`.
 
-| Value | Meaning |
-| --- | --- |
-| `True` | The last speaker response reported that the switch was on. |
-| `False` | The last speaker response reported that the switch was off. |
-| `None` | The service has no speaker response to report. |
+!!! tip "Wait for the reply"
+    Each successful switch or query clears the previous reading. Repeating `query_speaker()` in the loop can clear the reply you want to read. Call `speaker_status()` for each check.
 
-`state.age_s` is `None` until a response arrives. Its value includes time that the response may have spent in the receive queue. A successful switch or query command clears the previous response. The robot's protocol does not identify which request caused a response.
+Replies carry no request ID. If several programs change the switch, the latest reply can belong to a different request. Check `age_s` and coordinate with the other operator.
 
 ## Connection faults
 
-The service receives speaker responses through the dog feedback receiver. The robot must send its feedback to the service host on the configured UDP port. The default port is `43897`. If ROS uses that port, configure passive capture on the receiving interface. See [Dog feedback](browser-console.md#dog-feedback) and [Connection faults](troubleshooting.md#connection-faults).
-
-| Symptom | Action |
+| Symptom | What to check |
 | --- | --- |
-| `enabled` stays `None` | Check the feedback destination and receiver configuration. Then request the state again. |
-| A switch or query call reports that control is unavailable | Check that the service uses hardware control mode. |
-| The SDK reports an incompatible control protocol | [Update the SDK and service together](sdk-cli.md#upgrade-to-0130). |
+| `enabled` stays `None` | Check [dog feedback](browser-console.md#dog-feedback). Speaker replies use the same receiver. Verify the destination `192.168.1.103` and UDP port `43897`. See [Connection faults](troubleshooting.md#connection-faults) if ROS uses the port. |
+| `Speaker control is unavailable` | Check the [service mode](index.md#check-the-connection). The service needs `hardware` mode to send requests. |
+| Incompatible control protocol | [Update the SDK and service together](sdk-cli.md#upgrade-to-0130). |
 
-For the HTTP endpoints and command details, see [Speaker switch](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#speaker-switch).
+For the HTTP endpoints and reply format, see [Speaker switch](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#speaker-switch).

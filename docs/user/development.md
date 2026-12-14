@@ -1,22 +1,10 @@
 # Develop and test
 
-## Repository map
-
-| Path | Contents |
-| --- | --- |
-| `src/lite3/sdk/` | Public Python SDK, managed clients, records, and validation. |
-| `src/lite3/protocol/` | Shared wire contracts and request validation. |
-| `src/lite3/server/` | Robot service, control, dog, arm, camera, and HTTP modules. |
-| `src/lite3/server/http/web/` | Browser assets and the browser HTTP client. |
-| `src/lite3/tools/` | Deployment tools and remote helpers. |
-| `src/lite3/bundle.py` and `src/lite3/provenance.py` | Deployment bundle and build identification. |
-| `tests/` | Unit tests, integration tests, and browser tests. |
-| `scripts/` | Repository checks and package checks. |
-| `docs/` | User and developer documentation. |
+Set up a development environment on your computer and run the [local checks](#offline-tests) after you change the code. If you change the SDK or the files sent to the robot, also run the [package checks](#package-checks). For documentation changes, follow [Preview and publish](maintenance.md#preview-and-publish).
 
 ## Development environment
 
-The SDK and main robot service require Python 3.8 or later. Clone the repository and make a virtual environment. A maintained Python version is recommended.
+The SDK and the main robot service require Python 3.8 or later. You also need Git. Run the commands for your platform in the directory where you want the checkout.
 
 === "macOS / Linux"
 
@@ -38,27 +26,9 @@ The SDK and main robot service require Python 3.8 or later. Clone the repository
     python -m pip install -e '.[dev]'
     ```
 
-## Robot deployment layout
-
-Each deployment creates a release directory under `/home/ysc/lite3-dev-server/releases/`. The `current` link selects the installed release. Each release contains the `lite3/` package, the `_build.json` manifest and the `_lite3_dependencies.zip` archive. The service loads its Python dependencies from this archive.
-
-The systemd unit uses the selected release directory as its working directory and starts `python3 -m lite3.server` with the configured options. `lite3-launcher deploy` installs the release. The running process keeps its previous build until restart. Use [service status](troubleshooting.md#service-status) to check the running build.
-
-### Deployment and restart
-
-`lite3-deploy` runs installation and restart together. The default source is the installed package. For `--source BRANCH:latest`, the branch must contain `src/lite3/tools/launcher.py`. The deployer uses the selected launcher for both steps.
-
-1. The deployer checks for idle control. If an installation exists, it saves the server directory, systemd unit and drop-ins in one backup archive.
-2. The launcher installs the release and writes its `build_id` to the JSON file specified by `--result-file`. The deployer passes the ID to `service restart` with `--expect-build`.
-3. The service manager checks the installed manifest and the owner of the listening port. A running service must grant a [deployment reservation](system-design.md#control-lifecycle). A stopped service can start when the port is free.
-4. After activation, the manager checks that the new process owns the port and serves the expected build with the [current protocols](maintenance.md#build-identification).
-
-!!! note "Backup retention"
-    The backup step removes earlier `lite3-dev-server-backup-*.tar.gz` archives before it writes the new archive. Save a separate copy first if you need to retain one. See [Deploy on the perception host](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#deploy-on-the-perception-host).
+The editable installation uses the Python files in this checkout. Run the following checks from the repository root with this environment active.
 
 ## Offline tests
-
-Run the syntax checks and offline test suite from the repository root:
 
 === "macOS / Linux"
 
@@ -66,7 +36,7 @@ Run the syntax checks and offline test suite from the repository root:
     make check
     ```
 
-    Run `make test` for the offline tests alone.
+    This runs Python and Bash syntax checks and the core tests. Use `make test` for the core tests alone.
 
 === "Windows"
 
@@ -74,14 +44,13 @@ Run the syntax checks and offline test suite from the repository root:
     python -B scripts/check.py
     ```
 
-    This command omits the Bash syntax check. Add `--shell` if Bash is installed and you want that check.
+    This runs Python syntax checks and the core tests. Add `--shell` if Bash is installed and you also want the Bash syntax check.
 
-!!! note "Test scope"
-    Offline tests use controlled device boundaries and test data. Record hardware results separately.
+The core test runner checks the number of tests, rejects skipped tests and enforces a five-second limit. CI runs separate deployment and connection checks on Linux, macOS and Windows. See the [CI workflow](https://github.com/zmjlucas/lite3-dev-server/blob/main/.github/workflows/ci.yml) for the commands.
 
 ## Browser tests
 
-Run the browser smoke tests with an installed Chrome, Chromium, or Edge browser:
+After changing the [console](browser-console.md), run the browser test with Chrome, Chromium or Edge installed.
 
 === "macOS / Linux"
 
@@ -89,7 +58,7 @@ Run the browser smoke tests with an installed Chrome, Chromium, or Edge browser:
     make browser-test
     ```
 
-    To select a browser, set `BROWSER` to its executable path, for example `make browser-test BROWSER=/usr/bin/google-chrome`.
+    To choose the executable, set `BROWSER`. For example, run `make browser-test BROWSER=/usr/bin/google-chrome` on a Linux computer with Chrome at that path.
 
 === "Windows"
 
@@ -97,9 +66,9 @@ Run the browser smoke tests with an installed Chrome, Chromium, or Edge browser:
     python -B tests/console_browser_smoke.py
     ```
 
-    To select a browser, add `--browser` and the path to its executable to each command.
+    To choose the executable, add `--browser` followed by its full path in quotes.
 
-For the browser client contract test, use Node.js 22 or later:
+To check the JavaScript client against its API contract, run the following command with Node.js 22 or later.
 
 ```bash
 node tests/dev_client_test.js
@@ -107,7 +76,7 @@ node tests/dev_client_test.js
 
 ## Package checks
 
-Install the development dependencies, then run:
+Use the development environment from the [setup steps](#development-environment). The check builds a wheel and source distribution, then tests an upgrade from the 0.12.0 wheel in a temporary environment.
 
 === "macOS / Linux"
 
@@ -121,22 +90,65 @@ Install the development dependencies, then run:
     python -B scripts/check_distribution.py
     ```
 
-This check builds the wheel and source distribution. It installs the `0.12.0` wheel in a temporary environment and upgrades `lite3-dev-server` by package name. It checks SDK types, build information, installed commands and the deployment bundle. See the [development guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEVELOPMENT.md#development-and-checks) for the full check commands.
+The check covers public types and ranges, package build information, the installed commands and the deployment bundle. If a module works in the checkout and fails after installation, inspect the [package configuration](https://github.com/zmjlucas/lite3-dev-server/blob/main/pyproject.toml) and the [deployment file list](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/bundle.py).
+
+## Repository map
+
+| Path | Where to make a change |
+| --- | --- |
+| `src/lite3/sdk/` | Python clients, actions, records, argument checks and the control CLI |
+| `src/lite3/protocol/` | Request and response formats shared by the SDK and service |
+| `src/lite3/server/` | HTTP handling, control ownership and device operations |
+| `src/lite3/server/http/web/` | Browser console and JavaScript client |
+| `src/lite3/tools/` | Deployment commands, launcher and remote helpers |
+| `src/lite3/bundle.py` and `src/lite3/provenance.py` | Files in each deployment and the information used to identify a build |
+| `tests/` and `scripts/` | Test cases, fixtures and commands that run the checks |
+| `docs/user/` and `zensical.toml` | Published pages, navigation and site settings |
+
+For an example that crosses several modules, see [Change a robot action](maintenance.md#change-a-robot-action).
+
+## Robot deployment layout
+
+The perception host runs the service under systemd. It needs Python 3.8 or later, Bash, `sudo` access for installation and permission to use the connected devices.
+
+Each release has a directory under `/home/ysc/lite3-dev-server/releases/`. It contains `lite3/`, the `_build.json` manifest and `_lite3_dependencies.zip`. The archive supplies Rich, its dependencies and `typing_extensions`.
+
+!!! note "Device packages on the robot"
+    The host provides pySerial for the R5 arm. Camera capture uses NumPy and OpenCV. The RealSense backend also needs `pyrealsense2`. Check the `DEPENDENCIES` section of the [host report](troubleshooting.md#inspect-the-robot-host). If the service uses another Python interpreter, check that environment too.
+
+`lite3-launcher deploy` updates the `current` link and the systemd unit to select the installed release. The running process keeps the previous code until restart. Compare the [running build](maintenance.md#build-identification) with the deployment result.
+
+### Deployment and restart
+
+Follow [How to install](index.md#how-to-install) to deploy the package in your environment. On macOS and Linux, `lite3-deploy` combines installation and restart. For a specific branch, run `lite3-deploy --source dev:latest` with the required branch name in place of `dev`.
+
+A branch deployment requires Git and repository access. It updates the server only. Install the client from the same revision. The branch must include `src/lite3/tools/launcher.py` with `--result-file` support.
+
+!!! caution "Backup retention"
+    When an installation exists, `lite3-deploy` removes earlier `lite3-dev-server-backup-*.tar.gz` files before it creates a new archive. If that step fails, you can lose the previous backup. Save a separate copy first if you need it.
+
+To diagnose a deployment failure, identify the last step that succeeded.
+
+1. The deployer checks for idle control. It backs up the existing server directory, service unit and any systemd overrides.
+2. The selected launcher installs the release. It records the build ID in the JSON file given by `--result-file`. The deployer passes that ID to `service restart` with `--expect-build`.
+3. The service manager checks the installed manifest and port owner. An active service must grant a [deployment reservation](system-design.md#control-lifecycle). A stopped service can start if the port is free.
+4. The manager checks that the new process owns the port and reports the expected build and [protocol versions](maintenance.md#build-identification).
+
+If a step fails, use the [deployment troubleshooting table](troubleshooting.md#deployment-and-upgrade-problems).
 
 ## Hardware tests
 
-Prepare a test procedure for the robot, firmware, camera, and arm. Record the service build and the network route. Make sure a physical stop works without the service during motion tests.
-
-Use a record with these fields:
+Before a motion test, check the [dog's path](dog.md#before-motion) or the [arm's work area](arm.md#before-hardware-motion). Prepare an independent physical stop. Record the requested movement and its units, the SDK result and what the operator saw.
 
 ```text
 Date and operator:
 Robot and firmware:
-SDK and service build:
-Device and connection:
-Test input and conditions:
-Observed result:
-Unverified items:
+SDK version and running service build:
+Device and network route:
+Input, units and starting conditions:
+SDK result and device feedback:
+Observed physical movement and stop:
+Items still unverified:
 ```
 
-Use different records for the observed feedback and the physical result. A software completion result does not show that the robot stops.
+For example, record `phase="completed"` under the SDK result. If the operator saw the elbow reach its goal and the hand was out of view, list the hand position as unverified.

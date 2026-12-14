@@ -1,174 +1,13 @@
 # R5 arm control
 
-## Joint names
-
-[![R5 arm joint names, command limits, and positive motion directions](assets/images/r5-joints-overview.svg)](assets/images/r5-joints-overview.svg)
-
-Figure: R5 arm joints and positive command directions[^docs/arm/#model]. [View full size](assets/images/r5-joints-overview.svg).
-
-!!! bug "Base rotation direction"
-    From hardware tests, we discover that a positive `base` target specifies a counterclockwise angle from the zero position, viewed from above. This is different from what the R5 manual states.
-
-## Before hardware motion
-
-Clear the arm's work area and make sure cables can move freely. Use a physical stop procedure that works without the service.
-
-!!! warning "Arm motion"
-    The service has no physical stop or hold command known to stop or hold this arm. Check that target values are safe for your arm and its surroundings.
-
-## Joint and speed limits
-
-| Command | Allowed range |
-| --- | --- |
-| `base` target | $[−180^{\circ}, 180^{\circ}]$ |
-| `shoulder`, `elbow`, `wrist` targets | $[−90^{\circ}, 90^{\circ}]$ |
-| `hand` target | $[−45^{\circ}, 45^{\circ}]$ |
-| Speed | $(0^{\circ}/\mathrm{s}, 360^{\circ}/\mathrm{s})$ |
-
-Command limits apply to each explicit target. A jog adds its delta to the observed joint angle. If the calculated target exceeds a limit, the operation reports `failed` with `ReasonCode.COMMAND_CONSTRUCTION_FAILED` and zero writes. Both [verification modes](sdk-cli.md#action-verification) stop the execution.
-
-The server logs a warning for a finite feedback angle outside a limit and keeps its value. An omitted joint can therefore receive that same angle in a command.
-
-!!! warning "Speed limit compatibility"
-    Arm commands now reject speeds of 0°/s and 360°/s. In radians, use a speed greater than 0 and less than $2\pi$ rad/s. Update existing commands that use either endpoint. Zero-degree joint targets remain valid.
-
-The default speed is 1°/s for a jog and 10°/s for an absolute target action.
-
-### Static checking
-
-`ArmTargets` fields and arm speed parameters carry `typing.Annotated` range metadata. The metadata marks each endpoint as inclusive or exclusive. The SDK also includes an optional mypy plugin that checks literal `Deg(...)` and `Rad(...)` values and simple literal arithmetic. Install mypy and add this to your project's `mypy.ini`:
-
-```ini
-[mypy]
-plugins = lite3.sdk.mypy_plugin
-```
-
-Run mypy on your code after installing the SDK. Computed values are checked at runtime when an action is constructed or submitted. Without the plugin, ordinary type checkers check the underlying `Deg`/`Rad` type and leave the range metadata to other tools. Python 3.8 installations use `typing_extensions` for these annotations.
-
-## Set adaptive elasticity
-
-Use `SetAdaptiveElasticity` to request the R5 controller's adaptive elasticity mode. To check support, read `arm = await robot.get_arm_status()`. If `arm.capabilities` is available, check `arm.capabilities.adaptive_elasticity_supported`. The operation record can be `None` until the first request.
-
-```python
-import asyncio
-from lite3.sdk import AsyncManagedClient, SetAdaptiveElasticity
-
-async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
-        result = await robot.run(SetAdaptiveElasticity(True))
-        print(result.phase, result.reason_code, result.reason)
-
-asyncio.run(main())
-```
-
-This example skips the default startup status output and sends the mode command explicitly. Use `False` to request the disabled mode. Check the arm after a mode change.
-
-!!! warning "Check the arm"
-    A mode change can affect holding torque and cause the arm to move or drop. Both modes accept `commanded_unverified` for this command. The service can confirm delivery. The controller provides no readback of the setting. See the [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md#adaptive-elasticity).
-
-## Set absolute targets
-
-Pass one or more joint angles to `ArmTargets` and give it to `ArmAction`. The default sends a single target when a write is needed. To stream a smooth trajectory from a measured pose, use `interpolation="quintic"`.
-
-```python
-import asyncio
-from lite3.sdk import ArmAction, ArmTargets, AsyncManagedClient, Deg
-
-async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
-        targets = ArmTargets(
-            base=Deg(0),
-            shoulder=Deg(0),
-            elbow=Deg(0),
-            wrist=Deg(0),
-            hand=Deg(0),
-        )
-        result = await robot.run(ArmAction(targets))
-        print(result.phase, result.reason_code, result.reason)
-
-asyncio.run(main())
-```
-
-Use `Deg(...)` for degrees or `Rad(...)` for radians. Targets, speed, and acceleration in one action must use the same unit. Tolerance can use either unit independently. Feedback fields that end in `_deg` use degrees.
-
-!!! note "Angle warnings"
-    `Deg(0)` and `Deg(0.0)` do not trigger a warning. A nonzero degree value with magnitude below $\frac{\pi}{4}$, such as `Deg(0.5)`, or a radian value with magnitude above $4\pi$ triggers a `UserWarning`. Check that the unit is correct. The warning does not reject the action.
-
-## Starting position for arm commands
-
-The R5 requires all five joint angles in a target command (`T=122`). The service first requests a fresh position (`T=105`). Strict mode requires this measurement for every target action and jog. In [relaxed mode](sdk-cli.md#action-verification), the required inputs depend on the command.
-
-| Request | Can relaxed mode proceed without a fresh starting position? |
-| --- | --- |
-| `ArmAction` with all five targets and no interpolation | Yes, if the connection can still write. The service uses the supplied angles and records `initial_feedback_unavailable=True`. |
-| `ArmAction` with one or more omitted joints | No. The service needs the current angles for the omitted joints. |
-| `ArmAction` with `interpolation="quintic"` | No. The service needs a measured starting pose to plan the trajectory, even with all five targets. |
-| `ArmJog` | No. The service needs the current angle to calculate and check the new target. |
-| `SetAdaptiveElasticity` | Yes. The requested setting determines the command in both modes. |
-
-The service never fills a missing angle from a previous command. If the optional query receives no reply, the connection can remain usable. A serial transport failure requires a reconnect. A [preparation timeout](sdk-cli.md#action-timeouts) stops the action in both modes.
-
-!!! example "An absolute target and a jog"
-    If the elbow is at 12°, a jog of +1° gives a target of 13°. Without the measurement, the service cannot calculate that target. A direct command with all five angles already contains every value needed for the write.
-
-## Set completion tolerance
-
-The server compares each of the five feedback angles with its joint goal. The tolerance is the maximum allowed error for each joint, including omitted joints. The default is `Deg(5)`.
-
-The initial read uses the preparation budget. The action timeout normally starts at the first fresh reading. If a complete direct command proceeds without that reading, the clock starts when the service begins the first target write. The default is 30 seconds. For example, `ArmAction(ArmTargets(elbow=Deg(5)), timeout=8)` allows 8 seconds.
-
-For an absolute target already within tolerance, the service can skip the write. A jog still uses its delta. If the controller reports movement, the service keeps polling. The default frequency is 20 Hz. Use `get_default_completion_frequency()` or `set_default_completion_frequency(hz)` from `lite3.sdk` to read or change it.
-
-After a complete target write, the first fresh reading with `move=0` before the deadline decides the result. If the controller continues to report movement, the service starts a final query at the deadline. It checks all five angles even if that sample still reports `move=1`. The SDK warns about the movement flag even when the angles pass. The final read can finish after the deadline. Relaxed mode waits for the same checks.
-
-!!! caution "Check the physical arm"
-    Feedback age starts at the service's query. The controller values can differ from the physical pose. Check the arm to confirm its position and that it has stopped.
-
-Use `set_default_tolerance()` to change the default for your Python process. Use `get_default_tolerance()` to read it:
-
-```python
-from lite3.sdk import Deg, get_default_tolerance, set_default_tolerance
-
-set_default_tolerance(Deg(3))
-print(get_default_tolerance())  # Deg(value=3)
-```
-
-The value must be a finite, nonnegative `Deg(...)` or `Rad(...)`. Call `set_default_tolerance(Deg(5))` to restore the initial default.
-
-`ArmAction` and `ArmJog` store the current default when you create them. Both managed clients use that stored value. Existing action objects retain their tolerance when you change the default. `DevClient.arm_action()` and `DevClient.arm_jog()` use the current default when called with an omitted or `None` tolerance.
-
-To select a tolerance for one action, supply `tolerance=`. This value takes precedence over the global default:
-
-```python
-from lite3.sdk import ArmJog, Deg
-
-action = ArmJog("elbow", delta=Deg(1), speed=Deg(1), tolerance=Deg(1))
-```
-
-!!! note "Setting scope"
-    The setting applies to all SDK clients in the current Python process. A new process starts with `Deg(5)`. Each separately launched CLI command uses 5° unless you supply `--tolerance`. HTTP requests that omit `tolerance` use the server's 5° default.
-
-## Move one joint
-
-A jog adds a relative angle to the new measurement for one joint. Make sure its direction and the full arm movement are safe.
-
-```python
-import asyncio
-from lite3.sdk import ArmJog, AsyncManagedClient, Deg
-
-async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
-        result = await robot.run(ArmJog("elbow", delta=Deg(1), speed=Deg(1)))
-        print(result.phase, result.reason_code, result.reason)
-
-asyncio.run(main())
-```
-
-See [Starting position for arm commands](#starting-position-for-arm-commands) for the measurement required by a jog.
+[Read the joint angles](#read-arm-feedback) first. Choose a [jog](#move-one-joint) to change a joint angle by a given amount, or an [absolute target](#set-absolute-targets) to request a specific angle. For example, a +1° jog from 12° sets the same goal as a 13° target.
 
 ## Read arm feedback
 
-This example skips the default startup status output and reads arm feedback.
+For a quick check, call `arm = await robot.get_arm_status()`. This reads the last available sample without opening the serial connection. If `arm.cached_feedback` is `None`, the service has no sample yet. Otherwise, check its `fresh` and `age_s` fields before using the angles.
+
+!!! caution "Before you request a new reading"
+    `get_arm_state()` asks the controller for a measurement. Opening the serial connection can reset the controller. Clear the work area and make sure a reset is safe before you run the example.
 
 ```python
 import asyncio
@@ -177,49 +16,191 @@ from lite3.sdk import AsyncManagedClient
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
         state = await robot.get_arm_state()
-        print("Observed:", state.observed)
         if state.observed:
-            print("Joint angles in degrees:", state.position_deg)
+            print("Joint angles (degrees):", state.position_deg)
+            print("Controller reports movement:", state.moving)
+        else:
+            print("No arm measurement:", state.reason)
 
 asyncio.run(main())
 ```
 
-When `observed` is true, `position_deg` contains the feedback angles in degrees. Read [Before hardware motion](#before-hardware-motion) before you use these values to plan a command.
+When `observed` is true, read a joint by name, for example `state.position_deg.elbow`. If an operation is in progress, a new read can fail with `Arm gateway is busy`. Use [cached feedback during the action](sdk-cli.md#read-state-during-an-action) and request a new reading after it finishes.
 
-To inspect the last sample without requesting a serial read, use `arm = await robot.get_arm_status()`. Check `arm.cached_feedback` for `None` before reading its `position_deg`, `age_s` and `fresh` fields.
+## Joint names
 
-In read-only mode, `arm.connected` reports the connection state and `arm.reconnect_required` indicates a transport fault. The observation gateway sets `arm.closed` to `True` when it shuts down. A field can be `None` if the service omits it.
+[![R5 arm joints, angle limits and positive directions for each command](assets/images/r5-joints-overview.svg)](assets/images/r5-joints-overview.svg)
 
-!!! note "Feedback request timeout"
-    Managed clients give observation requests 5 seconds. `DevClient` and the CLI use a 2-second request timeout by default. For a slow arm, use `DevClient("http://192.168.1.103:8080", timeout=5)` or add `--timeout 5` to the CLI command. This gives the client more time to receive the reply.
+The arrows show how each joint moves when its target angle increases.[^docs/arm/#model] [View full size](assets/images/r5-joints-overview.svg).
 
-!!! note "Shoulder feedback"
-    A positive shoulder angle moves the arm forward from its zero position. The controller's raw `T=1051` shoulder feedback uses the opposite sign convention to shoulder targets. The service reverses that sign before it uses or returns the feedback. For example, raw `s = -π/4` radians becomes +45° in `position_deg` and the operation's `observed_position_deg`. The magnitude stays the same and can differ from the target. Check the physical arm before you use feedback to plan a movement.
+!!! note "Base and shoulder directions"
+    In a hardware test, a positive `base` angle turned the arm counterclockwise when viewed from above. The R5 manual describes clockwise rotation without specifying the viewing direction. Check the direction on your arm.
+
+    A positive `shoulder` angle moves the arm forward from zero. The SDK already uses the target direction for shoulder feedback. For example, a reading of +45° in `position_deg.shoulder` uses the same sign as `shoulder=Deg(45)`.
+
+## Before hardware motion
+
+!!! warning "Allow space for all five joints"
+    Clear the full path of the arm and check that the cables can move freely. Even a single-joint request sends targets for all five joints. An omitted joint can move if its reported angle differs from its physical position.
+
+    Have an independent way to stop the arm. The service has no verified command to stop or hold it in place. Check the arm itself before each new movement.
+
+The examples use [strict mode](sdk-cli.md#action-verification) and skip the [startup report](startup-hook.md#skip-the-startup-report). Check the direction, target and speed on your robot before you run them.
+
+## Move one joint
+
+A jog adds `delta` to the measured angle. This example requests a 1° increase in the elbow angle at 1°/s. It prints the angle before the jog and the last reading from the operation.
+
+```python
+import asyncio
+from lite3.sdk import ArmJog, AsyncManagedClient, Deg
+
+async def main():
+    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
+        before = await robot.get_arm_state()
+        if not before.observed:
+            print("No starting angle:", before.reason)
+            return
+
+        print("Elbow before jog (degrees):", before.position_deg.elbow)
+        result = await robot.run(ArmJog("elbow", delta=Deg(1), speed=Deg(1)))
+        print(result.phase, result.reason)
+        operation = result.operation
+        if operation is not None and operation.kind == "hardware_targets":
+            angles = operation.observed_position_deg
+            if angles is not None:
+                print("Last elbow reading (degrees):", angles.elbow)
+
+asyncio.run(main())
+```
+
+The jog takes its own starting measurement. For a 1° decrease, use `delta=Deg(-1)`. If the new target is outside the [joint limits](#joint-and-speed-limits), the service stops before it sends a target.
+
+!!! example "A completed jog can have the same reading"
+    Suppose the elbow starts at 12°. A jog of +1° sets a goal of 13°. With the default 5° tolerance, a final reading of 12° still passes. Compare both readings to see the reported change. Check the arm itself before the next move.
+
+## Set absolute targets
+
+Set only the joints you want to change in `ArmTargets`. Omitted joints keep their measured starting angles. An explicit `Deg(0)` requests a move toward zero.
+
+This example requests an elbow angle of 13° with a tolerance of 1°. [Check the entire path](#before-hardware-motion) from the current angle first. For example, starting at −60° would require a 73° change.
+
+```python
+import asyncio
+from lite3.sdk import ArmAction, ArmTargets, AsyncManagedClient, Deg
+
+async def main():
+    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
+        targets = ArmTargets(elbow=Deg(13))
+        action = ArmAction(targets, speed=Deg(1), tolerance=Deg(1))
+        result = await robot.run(action)
+        print(result.phase, result.reason)
+
+asyncio.run(main())
+```
+
+If the elbow already reads 12°, the 1° error is within tolerance. The service can skip this absolute command. A jog still applies its delta.
+
+To set several joints together, replace the assignment with `targets = ArmTargets(elbow=Deg(13), wrist=Deg(5))`. Check both targets and the space for the entire movement first.
+
+For a smooth start and finish, add `interpolation="quintic"` to `ArmAction`. The service sends intermediate targets from the measured pose to the goal. A jog already uses this type of trajectory. With the default `ArmAction` settings, the service sends the final target in one command when a move is necessary.
+
+## Joint and speed limits
+
+| Value | Allowed range | Default |
+| --- | --- | --- |
+| `base` | −180° to 180° | Measured angle |
+| `shoulder`, `elbow`, `wrist` | −90° to 90° | Measured angle |
+| `hand` | −45° to 45° | Measured angle |
+| `speed` | Greater than 0°/s and less than 360°/s | 1°/s for a jog, 10°/s for an absolute target |
+| `acceleration` | Positive and finite | 10°/s² |
+
+The joint ranges include both endpoints. Limits apply to explicit targets and the calculated goal of a jog. If a measured angle is outside a limit, the service logs a warning and keeps that value for an omitted joint. Inspect the arm before you proceed.
+
+Use `Deg` for degrees or `Rad` for radians. Keep the same unit for targets, delta, speed and acceleration in an action. You can specify `tolerance` in either unit. In radians, the speed must be greater than 0 and less than 2π rad/s.
+
+!!! tip "Check the unit if you see a warning"
+    `Deg(0.5)` triggers a warning because it is a small nonzero angle. The SDK warns when the absolute value is between 0 and π/4 degrees, excluding both endpoints, or above 4π radians. Check the units and the limits before you run the action.
+
+## Set completion tolerance
+
+The tolerance is the largest allowed error **for each of the five joints**, including those you omit. The default is 5°. For a hand target of 6°, a reading of 1° passes at the boundary. A reading of 0° misses the goal by 6°.
+
+For one action, set `tolerance` as in the [absolute target example](#set-absolute-targets). To change the default for new actions in this Python process, run the following code before you create them.
+
+```python
+from lite3.sdk import Deg, get_default_tolerance, set_default_tolerance
+
+set_default_tolerance(Deg(3))
+print(get_default_tolerance())  # Deg(value=3)
+```
+
+Existing `ArmAction` and `ArmJog` objects keep their original tolerance. Call `set_default_tolerance(Deg(5))` to restore the initial setting. See [Arm tolerance settings](sdk-cli.md#arm-tolerance-settings) for direct clients and [command-line options](sdk-cli.md#command-line-examples) for the CLI.
+
+At the [action deadline](sdk-cli.md#action-timeouts), the service can make a final check even if the controller still reports movement. The angles can pass this check. If you see a movement warning, watch the arm until it stops.
 
 ## Read the result
 
-For managed actions, inspect `result.phase` and `result.reason_code`. In strict mode, read the same fields on `error.result` when the call raises. If `result.operation` is available, check its `kind` before reading the command details.
+After `run()` returns, check `result.phase` and `result.reason_code`. If the call raises a managed exception, use [`error.result`](sdk-cli.md#run-actions-and-read-results). Save `result.operation` if you need to inspect this command later. Arm status shows the active or most recent operation.
 
-| `operation.kind` | Status field | Available evidence |
-| --- | --- | --- |
-| `hardware_targets` | `arm.hardware_operation` | For targets and jogs, compare the goal, last write and measured angles. |
-| `adaptive_elasticity` | `arm.elasticity_operation` | Check the requested `enabled` value and the number of writes. The controller provides no mode readback. |
+For a target or jog, first check that `result.operation` exists and its `kind` is `"hardware_targets"`. Compare `target_position_deg` (the goal), `commanded_position_deg` (the last target sent) and `observed_position_deg` (the last reading). If `writes` is zero, `commanded_position_deg` is `None`.
 
-The next table shows the step phase and the corresponding `ReasonCode` member when available.
-
-| Phase and reason | Evidence and consequence |
+| Result | What to check |
 | --- | --- |
-| `completed` | All five angles were within tolerance, including the boundary. A verified skip has `writes == 0`. |
-| `failed` with `TARGET_OUTSIDE_TOLERANCE` | The full target was sent. At least one joint missed its goal. Strict mode raises `VerificationError`. Relaxed mode warns and can continue. |
-| `commanded_unverified` with `FEEDBACK_UNAVAILABLE` | The service sent the full target but could not obtain a final reading. The same verification rule applies. |
-| `failed` with `FEEDBACK_UNAVAILABLE` or `COMMAND_CONSTRUCTION_FAILED` | The starting measurement was missing, a skip could not be confirmed, or the calculated jog exceeded its limit. No target was sent. Both modes stop. |
-| `failed` with `INCOMPLETE_COMMAND` | The service never sent the final goal. A trajectory may have ended at an intermediate point, or an initially skipped target moved outside tolerance. Both modes stop. |
-| `timed_out`, `fault`, `cancelled` or `unknown` | Execution stopped. Check the reason, action ID and last available operation before deciding what to do next. |
+| `completed` | All five readings passed. If `writes == 0`, the arm was already within tolerance. |
+| `TARGET_OUTSIDE_TOLERANCE` | At least one measured angle missed its goal. Compare the angles and the tolerance in the error message. |
+| `FEEDBACK_UNAVAILABLE` | With zero writes, the service sent no target. With `commanded_unverified`, it sent the full target and lacks a final reading. The last available angle can predate the command. |
+| `COMMAND_CONSTRUCTION_FAILED` | Check the starting angle plus the jog delta against the joint range. |
+| `INCOMPLETE_COMMAND` | An intermediate target can be the last one sent. A skipped target can also drift outside tolerance before the final check. Inspect `writes` and the actual arm. |
 
-!!! example "A hand target misses by 6°"
-    The hand target is 6° and the controller reports 0°. The 6° error exceeds the 5° tolerance. The step stays `failed` even if a relaxed sequence finishes. See the [example log messages](sdk-cli.md#errors-and-logs).
+If the operation times out, stops or loses its connection, [check the action ID and the last result](troubleshooting.md#troubleshoot-a-stopped-sequence) before you send another command.
 
-!!! caution "After an uncertain result"
-    Compare the full goal (`target_position_deg`), the last actual write (`commanded_position_deg`) and the latest available feedback (`observed_position_deg`, `observed_moving`). If the final reading is missing, the latest available reading can predate the write. With zero writes, `commanded_position_deg` is `None`. Check the physical arm before the next command.
+## Starting position for arm commands
 
-[^docs/arm/#model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
+Strict mode requires fresh feedback for each absolute target and jog. After a restart or reconnect, you can still start with a partial target if the controller supplies the current angles.
+
+| Request | Why it needs a starting position |
+| --- | --- |
+| `ArmJog` | The service adds the delta to the measured angle. |
+| `ArmAction` with omitted joints | The missing angles come from the current measurement. |
+| `ArmAction` with `interpolation="quintic"` | The trajectory starts at the measured pose. |
+
+These three requests need the reading in both modes. In [relaxed mode](sdk-cli.md#action-verification), a direct `ArmAction` with all five targets can proceed after a missing reading if the connection still accepts commands. The operation then records `initial_feedback_unavailable=True`. A preparation timeout stops either mode.
+
+## Set adaptive elasticity
+
+!!! warning "The arm can move or drop"
+    Changing adaptive elasticity can change the torque that holds the arm in place. Check the arm and its load before you change this setting. Keep the work area clear.
+
+The example checks that the service supports the command before it requests the enabled setting. Use `SetAdaptiveElasticity(False)` to request the disabled setting.
+
+```python
+import asyncio
+from lite3.sdk import AsyncManagedClient, SetAdaptiveElasticity
+
+async def main():
+    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
+        arm = await robot.get_arm_status()
+        if arm.capabilities is None or not arm.capabilities.adaptive_elasticity_supported:
+            print("Adaptive elasticity is unavailable.")
+            return
+        result = await robot.run(SetAdaptiveElasticity(True))
+        print(result.phase, result.reason)
+
+asyncio.run(main())
+```
+
+Expect `commanded_unverified` in either mode. The service sent the command. The controller provides no confirmation of this setting. Check the physical arm. The [R5 hardware guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/R5_DIAGNOSTICS.md#adaptive-elasticity) describes the controller command.
+
+## Static checking
+
+To catch out-of-range literals before you run a program, install mypy in the SDK environment and add the following lines to `mypy.ini`.
+
+```ini
+[mypy]
+plugins = lite3.sdk.mypy_plugin
+```
+
+Run `python -m mypy --check-untyped-defs your_program.py` to include functions without type annotations. The plugin checks literal angles and simple arithmetic. For example, it flags `ArmTargets(elbow=Deg(90 + 1))` because the result exceeds 90°. The SDK also checks computed values when you create or submit the action.
+
+[^docs/arm/#model]: The drawing uses the supplied R5 STEP model and additional artwork made with ChatGPT. The [joint diagram metadata](assets/images/r5-joints-overview.svg) identifies the manual and hardware observations used for the directions.

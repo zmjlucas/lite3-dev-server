@@ -1,28 +1,59 @@
 # Start here
 
-## About
+Use the Python SDK on your computer to control the Lite3 dog and R5 arm, read camera frames, or switch the speaker on and off. Your program connects to the service on the robot's perception host.
 
-Lite3 Dev Server connects your Python program to the Lite3 dog, the R5 arm and the cameras. The Python SDK sends HTTP requests to one service on the robot. The service sends commands to the devices and returns their state.
-
-[![System overview showing the client computer, robot service, dog, arm, and cameras](assets/images/system-overview.png)](assets/images/system-overview.png)
-
-Figure: System overview[^docs/index/#system-model]. [View full size](assets/images/system-overview.png).
+For a new setup, [install the SDK and service](#how-to-install) first. With a working installation, connect to the robot's Wi-Fi and run the check below. To view feedback without writing a program, open the [browser console](browser-console.md).
 
 !!! warning "Use a trusted network"
-    The service accepts requests without authentication. Connect it to a trusted network with no public internet access.
+    Anyone who can reach the service can send requests without a password. Keep the robot network isolated from the public internet.
+
+<a id="first-example"></a>
+
+## Check the connection
+
+Save this program as `check_robot.py`. For an [SSH tunnel](#set-up-an-ssh-tunnel), set `url` to the address the launcher prints.
+
+```python
+import asyncio
+from lite3.sdk import AsyncManagedClient
+
+url = "http://192.168.1.103:8080"
+
+async def main():
+    async with AsyncManagedClient(url) as robot:
+        status = await robot.get_status()
+        print("Connected. Control mode:", status.mode)
+
+asyncio.run(main())
+```
+
+Run `python check_robot.py` with the SDK environment active. The [default startup hook](startup-hook.md) prints `Dog status`, `Arm status` and `Camera sources`. The program then prints the control mode.
+
+| What you see | What to do next |
+| --- | --- |
+| `Connected. Control mode: hardware` | The service supports motion. Check the device feedback in the guide for your task before you move the robot. |
+| `readonly` or `disabled` | Motion is unavailable. Ask the operator which service configuration to use. |
+| An empty camera list | The service answered. Check [camera discovery](cameras.md#choose-a-camera) if you need an image. |
+| An error before the final line | Check the [connection](troubleshooting.md#connection-faults) or the [installed versions](troubleshooting.md#deployment-and-upgrade-problems). |
+
+## Choose a task
+
+- [Read dog feedback](dog.md#read-dog-state) before you [stand the dog up](dog.md#stand-up-and-lie-down) or [walk and turn](dog.md#move-and-turn).
+- [Read the arm angles](arm.md#read-arm-feedback) and choose between [a relative jog](arm.md#move-one-joint) and [an absolute target](arm.md#set-absolute-targets).
+- [Save a camera image](cameras.md#save-a-camera-image) or [measure depth at a pixel](cameras.md#read-depth-at-a-pixel).
+- [Switch the speaker on or off](speakers.md) and check the reported setting.
+
+For synchronous Python programs or terminal commands, see the [SDK and command-line reference](sdk-cli.md).
 
 ## How to install
 
-!!! note "Install a matching client and server"
-    SDK `0.13.0` uses control protocol `13` and camera protocol `2`. For a new installation or an upgrade from `0.12.0`, install the client first. Deploy the server from the same Python environment. See [Upgrade to 0.13.0](sdk-cli.md#upgrade-to-0130) for changes to existing programs.
+Install the SDK on each computer that runs your program. If the robot already has a matching service, skip deployment and [choose a connection](#choose-a-connection).
 
-The client computer and robot host must have Python 3.8 or later. The client also needs OpenSSH. The robot host needs Bash and the dependencies for its devices. The GitHub installation commands below also need Git and internet access.
+### Install the SDK on your computer
 
-The GitHub commands below install the latest code on `main`. To deploy this checkout, activate the virtual environment and run `python -m pip install --upgrade .` from the repository root. Skip the GitHub installation command in that case.
+You need Python 3.8 or later, Git and internet access. For deployment and SSH tunnels, install OpenSSH with both `ssh` and `scp`.
 
 === "macOS / Linux"
-
-    Connect to the internet, then make a virtual environment and install the package:
 
     ```bash
     python3 -m venv .venv
@@ -30,30 +61,9 @@ The GitHub commands below install the latest code on `main`. To deploy this chec
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Connect to the robot's Wi-Fi. Make sure the robot is idle, then deploy the package from your active Python environment.
-
-    ```bash
-    lite3-deploy
-    ```
-
-    The default command is equivalent to `lite3-deploy --source local`. This keeps the client and server on the same version. The command connects to `ysc@192.168.1.103` through `ysc@192.168.2.1`. For a direct connection, use `lite3-deploy --direct`.
-
-    If a Lite3 Dev Server installation exists, the command replaces the previous backup with a backup of that installation. It installs the new build and checks the service before restart. The running service must reserve idle control. After restart, the deployer verifies the build ID.
-
-    !!! note "Version check"
-        Local deployment works without internet access. If GitHub is available, the command compares the installed client with the release on `main`. A newer release produces an `INFO` message. The selected source stays the same.
-
-    To deploy the latest commit from a branch, use `--source BRANCH:latest`. This requires Git and access to the repository.
-
-    ```bash
-    lite3-deploy --source dev:latest
-    ```
-
-    A branch deployment changes the server only. Install the client from the same revision. The branch must include the [packaged launcher](development.md#robot-deployment-layout) with `--result-file` support.
-
 === "Windows"
 
-    Install the [OpenSSH Client](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse) if `ssh` or `scp` is unavailable. Connect to the internet, then make a virtual environment and install the package:
+    Open PowerShell. If `ssh` or `scp` is missing, install the [OpenSSH Client](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse).
 
     ```powershell
     py -3 -m venv .venv
@@ -61,90 +71,75 @@ The GitHub commands below install the latest code on `main`. To deploy this chec
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Connect to the robot's Wi-Fi and make sure the robot is idle. The first command installs the service from the active Python environment. The second command activates the release.
+Keep this environment active for deployment and for the Python examples. In a new terminal, run the activation command again.
+
+### Deploy the service on the robot
+
+The perception host needs Python 3.8 or later, Bash, a running systemd service manager and the [packages for the connected devices](development.md#robot-deployment-layout). The account must have `sudo` access.
+
+The commands use SSH through `ysc@192.168.2.1` to reach `ysc@192.168.1.103`. For direct SSH access, use `lite3-deploy --direct` or replace `--jump ysc@192.168.2.1` with `--direct` in each launcher command.
+
+1. Connect your computer to the robot's Wi-Fi.
+2. Make sure control is idle. The current operator must release control, the dog must be disarmed and the arm must finish any operation.
+3. Run the commands below on your computer. At the default SSH or `sudo` password prompt, enter `'` (one single quote).
+
+=== "macOS / Linux"
+
+    `lite3-deploy` installs the package from the active environment and restarts the service. The default setup uses RealSense and receives dog feedback on `eth0`.
+
+    !!! caution "Keep any backup you need"
+        Before it saves the current installation, `lite3-deploy` deletes earlier `lite3-dev-server-backup-*.tar.gz` archives on the robot. Copy any archive you need to another location first.
+
+    ```bash
+    lite3-deploy
+    ```
+
+    Look for `Deployment succeeded`. The summary shows the client and server versions and the running server commit. An `unknown` commit means the tool could not identify that revision.
+
+=== "Windows"
+
+    Run the second command after the first finishes successfully. It restarts the service with the new installation.
 
     ```powershell
     lite3-launcher deploy ysc@192.168.1.103 --backend realsense --jump ysc@192.168.2.1
     lite3-launcher service restart ysc@192.168.1.103 --jump ysc@192.168.2.1
     ```
 
-    For a direct SSH connection, replace `--jump ysc@192.168.2.1` with `--direct` in both commands.
+    Look for `HTTP ready on port 8080` and `mode=hardware`. If ROS already uses UDP port `43897`, add `--dog-state-interface eth0` to the first command when `eth0` receives the dog feedback.
 
-After the service starts, check the [release and protocol headers](maintenance.md#build-identification). Reload any open [browser console](browser-console.md) pages. For another camera backend, see the [camera deployment guide](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot).
+If installation stops, check the [deployment message](troubleshooting.md#deployment-and-upgrade-problems) before you try again. After an upgrade, reload any open browser console pages.
 
-!!! warning "If deployment stops"
-    Check for an active control lease, a running arm operation or another process on port `8080`. The installer leaves a separate camera service under its existing management. See [Deployment and upgrade problems](troubleshooting.md#deployment-and-upgrade-problems) before you try again.
+## Choose a connection
 
-!!! note "Update a development build"
-    To replace an installed development build that has the same version, add `--force-reinstall` to the pip command. A release with a higher version can use the normal upgrade command.
+On the robot network, open [http://192.168.1.103:8080/](http://192.168.1.103:8080/). If the console opens, keep the URL in the [connection check](#check-the-connection). If you need the jump host to reach the service, open a tunnel.
 
-## Set up an SSH tunnel
+### Set up an SSH tunnel
 
-Use an SSH tunnel if your computer needs a jump host to reach the service. This can be useful when you also use a phone for internet access.
-
-[![Direct HTTP access and an SSH tunnel through a jump host](assets/images/ssh-connection-paths.png)](assets/images/ssh-connection-paths.png)
-
-Figure: Direct HTTP and SSH tunnel connections[^docs/index/#ssh-model]. [View full size](assets/images/ssh-connection-paths.png).
-
-After installing the service, run this command and keep your terminal open:
+Run this command in a separate terminal with the SDK environment active.
 
 ```bash
 lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 --existing-only --url-only --local-port 18080
 ```
 
-Use the printed URL as the client address while the tunnel is open. With the local port in this command, use `AsyncManagedClient("http://127.0.0.1:18080")`.
+The launcher prints the client and server versions and a local URL. Keep the terminal open and use `http://127.0.0.1:18080` in your program. If you choose a different local port, copy the URL that the launcher prints. Run the [connection check](#check-the-connection) in a second terminal. When you finish, press Ctrl+C in the tunnel terminal. The service keeps running.
 
-!!! note "Addresses"
-    The IP addresses above are examples. Use your robot's SSH account, host address, and gateway address. On macOS, the launcher can also select a route automatically when `--jump` is omitted.
+[![Direct HTTP access and an SSH tunnel through the jump host](assets/images/ssh-connection-paths.png)](assets/images/ssh-connection-paths.png)
 
-## First example
+Direct access uses the robot's address. A tunnel gives your program a local address.[^docs/index/#ssh-model] [View full size](assets/images/ssh-connection-paths.png).
 
-This example sets five arm targets, requests an elbow jog and reads the controller feedback. Read [Before hardware motion](arm.md#before-hardware-motion) first.
+## Other installation options
 
-The SDK starts in [strict mode](sdk-cli.md#action-verification). If the service sends a target and the required check fails, the client raises `VerificationError`. The example stops before the next command. To change how a show handles missing feedback, see [Action sequences](dog.md#action-sequences).
+The GitHub commands install the latest code on `main`. For a local checkout, replace the GitHub install command with `python -m pip install --upgrade .` in the repository root. Add `--force-reinstall` to replace a build with the same version number.
 
-!!! warning "This will move the arm"
-    Use target values that are safe for your arm. Make sure a physical stop works without the service.
+On macOS and Linux, `lite3-deploy --source local` is the default. It can deploy without internet access. If the tool reports a newer release on `main`, it still uses the installed package. For a branch such as `dev`, see [Deployment and restart](development.md#deployment-and-restart).
 
-```python
-import asyncio
-import lite3.sdk as sdk
+For a different camera setup, see [Camera deployment](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot). When you update an existing program, check the [SDK 0.13.0 upgrade guide](sdk-cli.md#upgrade-to-0130).
 
-targets = sdk.ArmTargets(
-    base=sdk.Deg(0),
-    shoulder=sdk.Deg(0),
-    elbow=sdk.Deg(0),
-    wrist=sdk.Deg(0),
-    hand=sdk.Deg(0),
-)
-elbow_delta = sdk.Deg(0)  # Enter a safe change.
+## About
 
-async def main():
-    async with sdk.AsyncManagedClient("http://192.168.1.103:8080") as robot:
-        actions = (
-            sdk.ArmAction(targets),
-            sdk.ArmJog("elbow", elbow_delta, speed=sdk.Deg(1)),
-        )
-        try:
-            for action in actions:
-                result = await robot.run(action)
-                if result.phase != "completed":
-                    print(result.phase, result.reason_code)
-                    return
-        except (sdk.VerificationError, sdk.ExecutionError, sdk.CleanupError) as error:
-            print(error, error.result.reason_code)
-            raise
+[![Computer running the SDK connected to the service, dog, arm and cameras](assets/images/system-overview.png)](assets/images/system-overview.png)
 
-        state = await robot.get_arm_state()
-        if state.observed:
-            print("Elbow feedback (degrees):", state.position_deg.elbow)
-        else:
-            print("Controller feedback is unavailable.")
+The SDK uses one service address for the dog, arm and cameras.[^docs/index/#system-model] [View full size](assets/images/system-overview.png).
 
-asyncio.run(main())
-```
-
-The example reads the elbow angle after a completed jog. See [Read the result](arm.md#read-the-result) to interpret an incomplete action or a missed target.
-
-[^docs/index/#system-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
-[^docs/index/#ssh-model]: Part of the figure is rendered using publically available model file, with secondary drawings leveraging ChatGPT.
+[^docs/index/#ssh-model]: The figure includes a rendering from a publicly available model and additional drawings made with ChatGPT.
+[^docs/index/#system-model]: The figure includes a rendering from a publicly available model and additional drawings made with ChatGPT.
