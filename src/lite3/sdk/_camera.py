@@ -1,4 +1,4 @@
-"""Synchronous camera HTTP v1 client; Python 3.8+, standard library only."""
+"""Synchronous client for Lite3 camera protocol 2."""
 from email.message import Message
 from dataclasses import dataclass
 from http.client import HTTPException, HTTPMessage, HTTPResponse, IncompleteRead
@@ -343,8 +343,6 @@ class CameraClient:
                         deadline: Optional[float] = None) -> _HTTPResponse:
         response = self._open(path, content_type, body=body, deadline=deadline)
         try:
-            if path == '/frame/read' and _response_status(response) == 404:
-                raise CameraClientError('Direct camera frames require a server update', 404)
             if _response_status(response) != 200:
                 _raise_rejection(_read_json(response), _response_status(response), frame=True)
             _content_type(response.headers, content_type)

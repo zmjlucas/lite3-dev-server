@@ -179,12 +179,8 @@ class CaptureController:
             return self._catalog(detected)
 
     def select(self, source_id):
-        """Select a source for legacy viewer routes, starting it if needed."""
+        """Select a source for the default viewer, starting it if needed."""
         return self._activate(source_id, True)
-
-    def activate(self, source_id):
-        """Start a source for named reads without changing the viewer selection."""
-        return self._activate(source_id, False)
 
     def frames_for(self, source_id):
         return self._captures.frames_for(source_id)

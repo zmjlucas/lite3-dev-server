@@ -119,7 +119,7 @@ class ServiceManager:
                 connection.request("GET", "/api/status")
                 response = connection.getresponse()
                 if (response.status != 200 or response.getheader("X-Lite3-Dev-Protocol") != "12"
-                        or response.getheader("X-Lite3-Camera-Protocol") != "1"):
+                        or response.getheader("X-Lite3-Camera-Protocol") != "2"):
                     raise RuntimeError("HTTP port {} returned status {} with unsupported Lite3 protocol headers".format(
                         self.port, response.status))
                 body = response.read(65537)

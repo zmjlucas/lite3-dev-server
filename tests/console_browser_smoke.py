@@ -201,6 +201,7 @@ def main():
                 self.send_response(code)
                 self.send_header('Content-Type', content_type)
                 self.send_header('X-Lite3-Dev-Protocol', '12')
+                self.send_header('X-Lite3-Camera-Protocol', '2')
                 for name, value in headers:
                     self.send_header(name, str(value))
                 self.send_header('Content-Length', str(len(body)))

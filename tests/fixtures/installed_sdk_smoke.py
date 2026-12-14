@@ -53,7 +53,7 @@ def main():
             assert response.headers['X-Lite3-Source-Commit'] == (expected['source_commit'] or 'unknown')
             assert response.headers['X-Lite3-Build'] == deployed['build_id']
             assert response.headers['X-Lite3-Simulated'] == 'false'
-        for path, content in (('/', b'Observation console'), ('/control', b'Observation console'),
+        for path, content in (('/', b'Observation console'),
                               ('/static/console.js', b'/api/diagnostics'),
                               ('/static/dev_client.js', b'DevClient')):
             with reader.open(origin + path, timeout=2) as response:

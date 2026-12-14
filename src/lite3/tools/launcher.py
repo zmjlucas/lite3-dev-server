@@ -29,7 +29,7 @@ import zlib
 from lite3._logging import configure_application_logging
 from lite3._compatibility import check_compatibility
 from lite3.bundle import BUNDLE_FILES, bundle_path, write_deployment_manifest
-from lite3.protocol.common import PROTOCOL_VERSION
+from lite3.protocol.common import CAMERA_PROTOCOL_VERSION, PROTOCOL_VERSION
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
 from lite3.server.dog.state_capture import validate_interface
 from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
@@ -513,7 +513,7 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
                         ready = response.status == 200
                         if native:
                             ready = (ready and response.geturl() == url and
-                                     response.headers.get("X-Lite3-Camera-Protocol") == "1" and
+                                     response.headers.get("X-Lite3-Camera-Protocol") == CAMERA_PROTOCOL_VERSION and
                                      response.headers.get("X-Lite3-Dev-Protocol") == PROTOCOL_VERSION)
                             if expected_identity is not None:
                                 ready = ready and all(response.headers.get(name) == value
@@ -592,7 +592,6 @@ def parser():
                                  help="print only the verified URL to stdout and keep the tunnel open (requires --existing-only)")
             command.add_argument("--wait-timeout", type=bounded_int(1, 300), metavar="SECONDS",
                                  help="SSH and HTTP readiness timeout for --existing-only (default: 15 seconds)")
-            command.add_argument("--console", action="store_true", help="open the development control console")
             command.add_argument("--no-open", action="store_true", help="do not open a browser automatically")
             command.add_argument("--ros-setup", help="absolute path to the ROS or workspace setup.bash on the perception host")
             command.add_argument("--topic", help="ROS image topic to show (default: show the topic list)")
@@ -663,8 +662,8 @@ def main(argv=None):
                 cli.error(str(error))
             if args.backend not in ("realsense", "v4l2"):
                 cli.error("--wide-angle-host requires --backend realsense or v4l2")
-        if args.backend == "ros" and (control_options(args) or args.env is not None or getattr(args, "console", False)):
-            cli.error("Robot control and --console require a native backend (use --backend none without cameras)")
+        if args.backend == "ros" and (control_options(args) or args.env is not None):
+            cli.error("Robot control requires a native backend (use --backend none without cameras)")
         if args.backend == "ros" and any((args.width, args.height, args.fps, args.quality)):
             cli.error("--width, --height, --fps, and --quality require --backend realsense or v4l2")
         if args.backend != "realsense" and (args.depth or args.serial):
@@ -688,8 +687,6 @@ def main(argv=None):
         if args.command == "service":
             return service(args, jump)
         url = "http://127.0.0.1:{}/".format(args.local_port)
-        if getattr(args, "console", False):
-            url += "control"
         if args.backend == "ros" and args.topic:
             url += "stream_viewer?" + urlencode({"topic": args.topic, "type": "mjpeg", "width": 640, "height": 480, "quality": 70}, safe="/")
         session = existing_session_options() if existing_only else ["-tt"]

@@ -19,7 +19,7 @@ class SlowCameraHandler(BaseHTTPRequestHandler):
             self.wfile.write(b'HTTP/1.1 200 OK\r\nX-Slow: ')
         else:
             self.send_response(503 if section == 'error' else 200)
-            self.send_header('X-Lite3-Camera-Protocol', '1')
+            self.send_header('X-Lite3-Camera-Protocol', '2')
             if section == 'error':
                 self.send_header('Content-Type', 'application/json')
             else:

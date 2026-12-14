@@ -404,7 +404,7 @@ class AsyncManagedVersionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LauncherResponse(Response):
-    def __init__(self, release, control_protocol=PROTOCOL_VERSION, camera_protocol='1'):
+    def __init__(self, release, control_protocol=PROTOCOL_VERSION, camera_protocol='2'):
         super().__init__(release, control_protocol)
         self.status = 200
         self.headers.add_header('X-Lite3-Camera-Protocol', camera_protocol)
@@ -417,7 +417,7 @@ class LauncherResponse(Response):
 
 
 @contextmanager
-def launcher_transport(release, control_protocol=PROTOCOL_VERSION, camera_protocol='1'):
+def launcher_transport(release, control_protocol=PROTOCOL_VERSION, camera_protocol='2'):
     response = LauncherResponse(release, control_protocol, camera_protocol)
     connection = MagicMock()
     connection.getresponse.return_value = response
@@ -445,7 +445,7 @@ class LauncherVersionTests(unittest.TestCase):
                 process.poll.side_effect = [None, 0, 0]
                 process.returncode = 0
                 output = StringIO()
-                with launcher_transport(sdk.__version__, camera_protocol='2'), \
+                with launcher_transport(sdk.__version__, camera_protocol='1'), \
                         patch.object(launcher.subprocess, 'Popen', return_value=process), \
                         redirect_stdout(output):
                     with self.assertRaises(RuntimeError):

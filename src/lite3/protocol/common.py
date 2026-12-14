@@ -11,7 +11,7 @@ PROTOCOL_VERSION = '12'
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
 
 
-CAMERA_PROTOCOL_VERSION = '1'
+CAMERA_PROTOCOL_VERSION = '2'
 
 
 class _OptionalErrorCode(TypedDict, total=False):

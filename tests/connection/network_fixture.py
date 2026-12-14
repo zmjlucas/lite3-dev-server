@@ -33,7 +33,7 @@ class ConnectionHandler(CameraRequestHandler):
             return False
         if fault == 'protocol':
             self.send_response(503)
-            self.send_header('X-Lite3-Camera-Protocol', '1')
+            self.send_header('X-Lite3-Camera-Protocol', '2')
             self.send_header('X-Lite3-Dev-Protocol', '0')
             self.send_header('Content-Length', '0')
             self.end_headers()

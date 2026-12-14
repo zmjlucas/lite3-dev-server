@@ -96,12 +96,10 @@ class DevHttpTests(unittest.TestCase):
         self.assertEqual(status.dog.capabilities.actions.forward.max_speed, 1.0)
         self.assertEqual(status.dog.limits.vx, 1.0)
 
-    def test_browser_entry_points_serve_one_observation_console(self):
+    def test_home_serves_observation_console(self):
         home_status, home = self.get('/')
-        console_status, console = self.get('/control')
         script_status, script = self.get('/static/console.js')
-        self.assertEqual((home_status, console_status, script_status), (200, 200, 200))
-        self.assertEqual(home, console)
+        self.assertEqual((home_status, script_status), (200, 200))
         self.assertIn(b'camera-source', home)
         self.assertTrue(script)
 

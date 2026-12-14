@@ -21,7 +21,9 @@
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, {...options, signal: controller.signal, cache: 'no-store'});
-      if (url.startsWith('/api/') && response.headers.get('X-Lite3-Dev-Protocol') !== '12') {
+      const control = url.startsWith('/api/');
+      const header = control ? 'X-Lite3-Dev-Protocol' : 'X-Lite3-Camera-Protocol';
+      if (response.headers.get(header) !== (control ? '12' : '2')) {
         throw new Error('Unsupported Lite3 protocol');
       }
       if (!response.ok) {
@@ -292,6 +294,9 @@
         let details = {};
         try { details = await response.json(); } catch (_) {}
         throw new Error(safeReason(details.error));
+      }
+      if (response.headers.get('X-Lite3-Camera-Protocol') !== '2') {
+        throw new Error('Unsupported Lite3 camera protocol');
       }
       const bytes = await response.arrayBuffer();
       if (epoch !== state.cameraEpoch || state.stopped) return;

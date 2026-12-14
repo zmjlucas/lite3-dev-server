@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import socket
 from socketserver import TCPServer, ThreadingMixIn
-from urllib.parse import unquote
 
 from lite3.protocol.common import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION
 from lite3.protocol.requests import camera_request_body, request_body
@@ -103,7 +102,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/speaker/status":
             self._json(200, self.server.application.dispatch('speaker/status', {}))
             return
-        if path in ("/", "/control"):
+        if path == "/":
             page = (WEB_DIR / "console.html").read_bytes()
             self._respond(200, "text/html; charset=utf-8", page)
             return
@@ -112,21 +111,6 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/static/dev_client.js":
             self._respond(200, "application/javascript; charset=utf-8", (WEB_DIR / "dev_client.js").read_bytes())
-            return
-        if path.startswith("/frames/"):
-            try:
-                source_id = unquote(path[len("/frames/"):], errors="strict")
-                if not 1 <= len(source_id) <= 128:
-                    raise ValueError("Invalid camera source id")
-            except (ValueError, UnicodeError):
-                self._json(400, {"error": "Invalid camera source id"})
-                return
-            controller = getattr(self.server, "controller", None)
-            frames = controller.frames_for(source_id) if controller else None
-            if frames is None:
-                self._json(404, {"error": "Camera capture is not active"})
-            else:
-                self._camera_frame(frames)
             return
         frames = self.server.frames
         if path not in ("/healthz", "/snapshot.jpg", "/stream.mjpg", "/sources", "/frame"):
@@ -199,7 +183,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             self._control_post()
             return
         path = self.path.partition("?")[0]
-        if path not in ("/source", "/capture", "/frame/read"):
+        if path not in ("/source", "/frame/read"):
             self._json(404, {"error": "Not found"})
             return
         lengths = self.headers.get_all("Content-Length", [])
@@ -233,8 +217,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
                 if (not isinstance(selection, dict) or set(selection) != {"id"}
                         or not isinstance(selection["id"], str) or not 1 <= len(selection["id"]) <= 128):
                     raise ValueError("Select a camera id from the current source list")
-                result = (controller.select(selection["id"]) if path == "/source"
-                          else controller.activate(selection["id"]))
+                result = controller.select(selection["id"])
         except (ValueError, UnicodeError, RecursionError) as error:
             self._json(400, {"error": str(error)})
         except TimeoutError as error:

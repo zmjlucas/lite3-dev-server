@@ -74,9 +74,7 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'camera/stream.mjpg': _GET,
     'camera/frame': _GET,
     'camera/frame/read': _RequestShape(('timeout',), ('kind', 'source_id')),
-    'camera/frames/{id}': _GET,
     'camera/source': _IDENTIFIER_REQUEST,
-    'camera/capture': _IDENTIFIER_REQUEST,
 }
 
 
@@ -103,8 +101,7 @@ def request_body(route: str, value: Optional[Mapping[str, object]]) -> Optional[
 
 
 def camera_request_body(path: str, value: Optional[Mapping[str, object]]) -> Optional[Dict[str, object]]:
-    route = 'camera/frames/{id}' if path.startswith('/frames/') else 'camera' + path
-    return request_body(route, value)
+    return request_body('camera' + path, value)
 
 
 def owned_request_body(route: str, values: Mapping[str, object], lease: str,

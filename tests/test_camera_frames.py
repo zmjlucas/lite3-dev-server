@@ -229,15 +229,6 @@ class CameraFrameIntegrationTests(unittest.TestCase):
             with self.assertRaisesRegex(sdk.CameraClientError, 'identity changed'):
                 sdk.CameraClient(self.url).get_frame(source_id='arm')
 
-    def test_old_server_reports_that_direct_reads_need_an_update(self):
-        def legacy(handler):
-            handler._json(404, {'error': 'Not found'})
-
-        with patch.object(CameraRequestHandler, '_post', legacy):
-            with self.assertRaisesRegex(sdk.CameraClientError, 'server update') as raised:
-                sdk.CameraClient(self.url).get_frame('arm')
-        self.assertEqual(raised.exception.status, 404)
-
     def test_cancelling_an_async_read_preserves_the_shared_capture(self):
         for event in self.ready.values():
             self.assertTrue(event.wait(1))

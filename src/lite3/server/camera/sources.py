@@ -10,8 +10,6 @@ from typing import Dict, Iterable
 
 from lite3.server.camera import wide_angle
 
-SOURCE_LABELS = {"realsense": "RealSense", "v4l2": "V4L2 RGB", "none": "No camera",
-                 "rtsp": wide_angle.LABEL}
 SOURCE_KINDS = {"d435i": "depth", "sxw": "arm", "rtsp": "wide_angle"}
 _DISCOVERY_SESSION = os.urandom(16).hex()
 
