@@ -32,6 +32,7 @@ class DeployOutputTests(unittest.TestCase):
         self.bin.mkdir()
         self.launcher = self.root / 'launcher.py'
         self.launcher.write_text(textwrap.dedent('''\
+            import json
             import os
             import subprocess
             import sys
@@ -53,7 +54,6 @@ class DeployOutputTests(unittest.TestCase):
                 if os.environ.get('WAIT_FOR_PROMPT'):
                     sys.stdin.readline()
                 print()
-                print('Disabled lite3-camera-server.service autostart. Starting lite3-dev-server.service will stop the legacy service.')
                 sys.stdout.write('Enabled lite3-dev-server.service for every boot.\\r')
                 sys.stdout.flush()
                 time.sleep(0.05)
@@ -62,6 +62,8 @@ class DeployOutputTests(unittest.TestCase):
                 print("Run 'service restart <SSH-target>' to apply the deployment now. Use the deployed --remote-port.")
                 print('The launcher reports conflicting processes for you to resolve.')
                 print("Run 'service logs <SSH-target>' to view recent logs.")
+                with open(sys.argv[sys.argv.index('--result-file') + 1], 'w') as result:
+                    json.dump({'build_id': build}, result)
                 print('Deployed build: ' + build, flush=True)
             else:
                 print('Service management uses sudo to inspect all listener owners and the journal.', flush=True)
@@ -122,8 +124,6 @@ class DeployOutputTests(unittest.TestCase):
             elif '# Arguments: Python installer source' in command:
                 print('Enabled lite3-dev-server.service for every boot.')
             elif '# Arguments: Python service manager source' in command:
-                if ' prepare --expect-build ' in command:
-                    sys.exit(0)
                 build = re.search(r'sha256:[0-9a-f]{64}', command).group(0)
                 print('Restarted lite3-dev-server.service (PID 5179). HTTP ready on port 8080: '
                       'environment=dist, mode=hardware, build=' + build)

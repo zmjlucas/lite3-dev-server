@@ -214,8 +214,8 @@ def collect_report(options, module_probe=MODULE_PROBE):
         configuration[name] = options.get(name) or configuration.get(name) or default
     identity = service_identity(service, runtime, options.get('service_user'))
     account = identity.get('account')
-    location = Path(options.get('install_dir') or Path.home() / 'lite3-dev-server')
-    directory = str((location / 'current').resolve() if (location / 'current').is_symlink() else location)
+    location = Path(options.get('install_dir') or Path.home() / 'lite3-dev-server' / 'current')
+    directory = str(location.resolve())
     version = runtime_info.bundle_version(directory)
     installed = {'directory': directory, 'version': version,
                  'state': 'observed' if version['sha256'] else 'incomplete'}

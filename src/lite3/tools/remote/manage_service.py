@@ -14,11 +14,9 @@ import time
 
 
 SERVICE = "lite3-dev-server.service"
-LEGACY_SERVICE = "lite3-camera-server.service"
 PROPERTIES = ("Id", "LoadState", "UnitFileState", "ActiveState", "SubState", "MainPID",
               "ExecMainStartTimestampMonotonic", "ExecMainStatus", "Result",
               "FragmentPath", "DropInPaths", "WorkingDirectory", "ExecStart")
-STATUS_PROTOCOLS = {str(version) for version in range(1, 11)}
 
 
 def installed_build(directory, expected):
@@ -43,19 +41,6 @@ def port_conflicts(state, sockets):
     pid = state.get("MainPID", "0")
     return [line for line in sockets.splitlines() if line.strip()
             and (pid == "0" or socket_pids(line) != {pid})]
-
-
-def require_legacy_idle(status):
-    """Protocols 1 through 10 report control state without a reservation."""
-    if (not isinstance(status, dict) or status.get("lease_active") is not False
-            or not isinstance(status.get("dog"), dict) or status["dog"].get("phase") != "disarmed"
-            or not isinstance(status.get("arm"), dict)):
-        raise RuntimeError("Cannot verify idle control. Check the control lease, dog and arm.")
-    finished = ("completed", "commanded_unverified", "commanded_out_of_tolerance", "cancelled", "fault", "failed")
-    for field in ("operation", "hardware_operation", "elasticity_operation"):
-        operation = status["arm"].get(field)
-        if operation is not None and (not isinstance(operation, dict) or operation.get("phase") not in finished):
-            raise RuntimeError("Cannot verify idle control. Check the R5 arm operation.")
 
 
 @contextmanager
@@ -153,23 +138,17 @@ class ServiceManager:
             connection.close()
 
     def report(self):
-        states = []
-        for name in (SERVICE, LEGACY_SERVICE):
-            state = self.unit(name)
-            states.append(state)
-            print("{}: {}".format(name, ", ".join("{}={}".format(key, state.get(key, ""))
-                                                   for key in PROPERTIES if key != "Id")), flush=True)
+        state = self.unit(SERVICE)
+        print("{}: {}".format(SERVICE, ", ".join("{}={}".format(key, state.get(key, ""))
+                                                  for key in PROPERTIES if key != "Id")), flush=True)
         sockets = self.sockets()
         print("Listeners on port {}:\n{}".format(self.port, sockets.strip() or "none"), flush=True)
         pids = sorted(socket_pids(sockets))
         if pids:
             print(self.command(["ps", "-ww", "-p", ",".join(pids), "-o", "pid=,ppid=,args="]).strip(), flush=True)
-        legacy = states[1]["ActiveState"] == "active"
-        if port_conflicts(states[1] if legacy else states[0], sockets):
+        if port_conflicts(state, sockets):
             print("Listener conflict: a process outside {} owns this port (possibly detached). "
                   "Inspect the PID and command above and resolve it before restart.".format(SERVICE), flush=True)
-        if legacy:
-            print("Restart will stop {} after the control check.".format(LEGACY_SERVICE), flush=True)
         try:
             print(self.http_identity()[0], flush=True)
         except RuntimeError as error:
@@ -177,9 +156,9 @@ class ServiceManager:
 
     def logs(self):
         print(self.command(["journalctl", "--no-pager", "-b", "-n", str(self.lines),
-                            "-o", "short-iso", "-u", SERVICE, "-u", LEGACY_SERVICE]).rstrip(), flush=True)
+                            "-o", "short-iso", "-u", SERVICE]).rstrip(), flush=True)
 
-    def deployment_approval(self, action, legacy=False):
+    def deployment_approval(self, action):
         """Check idle control before upload and immediately before activation."""
         timeout = self.remaining(2)
         connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
@@ -195,20 +174,8 @@ class ServiceManager:
                     return None
                 response = connection.getresponse()
                 protocol = response.getheader("X-Lite3-Dev-Protocol")
-                if response.status == 404 and protocol in STATUS_PROTOCOLS:
-                    connection.close()
-                    connection.request("GET", "/api/status")
-                    status = connection.getresponse()
-                    if status.status != 200 or status.getheader("X-Lite3-Dev-Protocol") != protocol:
-                        raise RuntimeError("Cannot verify idle control on the older Lite3 server.")
-                    require_legacy_idle(json.loads(status.read(65536)))
-                    print("Robot control is idle. Protocol {} has no deployment reservation.".format(protocol))
-                    return None
-                if (response.status == 404 and protocol is None and response.getheader("X-Lite3-Camera-Protocol") == "1"
-                        and (action == "check" or legacy)):
-                    print("The legacy camera server has no robot control.")
-                    return None
-                if protocol not in ("11", "12"):
+                # A 0.12.0 server can reserve idle control for an upgrade.
+                if protocol not in ("12", "13"):
                     raise RuntimeError("Cannot verify idle control. Unsupported Lite3 protocol on port {}.".format(
                         self.port))
                 record = json.loads(response.read(4096))
@@ -224,10 +191,8 @@ class ServiceManager:
         finally:
             connection.close()
 
-    def reserve(self, previous, legacy=False):
-        record = self.deployment_approval("reserve", legacy)
-        if record is None:
-            return None
+    def reserve(self, previous):
+        record = self.deployment_approval("reserve")
         if str(record["pid"]) != previous["MainPID"]:
             raise RuntimeError("The listener does not match the systemd process")
         # The manager and the process use the same monotonic clock.
@@ -236,47 +201,31 @@ class ServiceManager:
             raise RuntimeError("Invalid deployment reservation deadline")
         return expires
 
-    def prepare_activation(self, *, stop_current=False):
-        """Check control before a local restart or a handoff to a branch launcher."""
+    def prepare_activation(self):
+        """Reserve idle control before replacing a running service."""
         previous = self.unit(SERVICE)
         if previous["LoadState"] != "loaded":
             raise RuntimeError("{} has LoadState={}; deploy the service and resolve any mask before restart".format(
                 SERVICE, previous["LoadState"]))
-        if stop_current:
-            # Older branches install in the home directory. Newer ones select a release.
-            directory = previous.get("WorkingDirectory")
-            if not directory:
-                raise RuntimeError("Cannot locate the installed service directory.")
-            installed_build(Path(directory), self.expect_build)
-        legacy = self.unit(LEGACY_SERVICE)
-        migrating = legacy["ActiveState"] not in ("inactive", "failed")
-        if migrating and (previous["ActiveState"] not in ("inactive", "failed") or previous["MainPID"] != "0"):
-            raise RuntimeError("Cannot verify idle control while both Lite3 services are active.")
-        owner = legacy if migrating else previous
         sockets = self.sockets()
-        conflicts = port_conflicts(owner, sockets)
+        conflicts = port_conflicts(previous, sockets)
         if conflicts:
             raise RuntimeError("Restart refused: listener conflict on port {}:\n{}\n"
                                "Inspect and explicitly stop the conflicting process first.".format(
                                    self.port, "\n".join(conflicts)))
         self.deadline = time.monotonic() + self.timeout
-        if owner["ActiveState"] == "active" and owner["MainPID"] != "0":
+        if previous["ActiveState"] == "active" and previous["MainPID"] != "0":
             if not sockets.strip():
                 raise RuntimeError("Cannot reserve idle control without a systemd listener.")
-            expires = self.reserve(owner, migrating)
-            unit = LEGACY_SERVICE if migrating else SERVICE
-            current = self.unit(unit)
-            if current["ActiveState"] != "active" or process_identity(owner) != process_identity(current):
+            expires = self.reserve(previous)
+            current = self.unit(SERVICE)
+            if current["ActiveState"] != "active" or process_identity(previous) != process_identity(current):
                 raise RuntimeError("Server changed during the control check. Inspect it before restarting.")
-            if expires is not None and time.monotonic() >= expires:
+            if time.monotonic() >= expires:
                 raise RuntimeError("Deployment reservation expired before restart")
-            if migrating or stop_current:
-                print("Stopping {} before starting the new build.".format(unit), flush=True)
-                self.command(["systemctl", "stop", unit], timeout=self.timeout)
-                return previous, "start"
             return previous, "restart"
-        elif (owner["ActiveState"] in ("inactive", "failed") and
-              owner["MainPID"] == "0" and not sockets.strip()):
+        elif (previous["ActiveState"] in ("inactive", "failed") and
+              previous["MainPID"] == "0" and not sockets.strip()):
             # A start cannot interrupt a process that appeared after the check.
             return previous, "start"
         raise RuntimeError("Cannot establish a stable service state for release activation")
@@ -320,7 +269,7 @@ class ServiceManager:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("idle", "status", "logs", "prepare", "restart"))
+    parser.add_argument("action", choices=("idle", "status", "logs", "restart"))
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--lines", type=int, default=50)
     parser.add_argument("--timeout", type=int, default=30)
@@ -328,9 +277,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not 1 <= args.lines <= 10000 or not 1 <= args.timeout <= 300:
         parser.error("port, lines or timeout is outside its allowed range")
-    if args.action == "prepare" and not args.expect_build:
-        parser.error("Branch activation requires --expect-build")
-    if args.expect_build is not None and args.action not in ("restart", "prepare"):
+    if args.expect_build is not None and args.action != "restart":
         parser.error("--expect-build requires activation")
     manager = ServiceManager(args.port, args.lines, args.timeout, args.expect_build)
     try:
@@ -346,8 +293,6 @@ def main(argv=None):
             manager.report()
         elif args.action == "logs":
             manager.logs()
-        elif args.action == "prepare":
-            manager.prepare_activation(stop_current=True)
         else:
             selection = Path.home() / "lite3-dev-server" / "current"
             manager.expect_build = installed_build(selection, manager.expect_build)
@@ -357,7 +302,7 @@ def main(argv=None):
             print("Deployment stopped: {}".format(error), file=sys.stderr, flush=True)
             return 1
         print("Service {} failed: {}".format(args.action, error), file=sys.stderr, flush=True)
-        if args.action in ("restart", "prepare"):
+        if args.action == "restart":
             manager.deadline = None
             for diagnostic in (manager.report, manager.logs):
                 try:

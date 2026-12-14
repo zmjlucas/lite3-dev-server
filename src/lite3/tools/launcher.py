@@ -388,6 +388,8 @@ def deploy(args, jump):
             code = subprocess.call(command)
             if code:
                 return code
+        if args.result_file is not None:
+            args.result_file.write_text(json.dumps({"build_id": build.build_id}) + "\n", encoding="utf-8")
         print("Deployed build: {}".format(build.build_id), flush=True)
     return 0
 
@@ -553,6 +555,8 @@ def parser():
                             ("service", "inspect status/logs or explicitly restart the systemd service"),
                             ("view", "start or reuse the remote dev server and open an SSH tunnel")):
         command = commands.add_parser(name, help=help_text)
+        if name == "deploy":
+            command.add_argument("--result-file", type=Path, help="write the installed build ID as JSON")
         if name == "service":
             command.add_argument("service_action", choices=("status", "logs", "restart"))
             command.add_argument("--remote-port", type=bounded_int(1, 65535), default=8080,

@@ -14,7 +14,7 @@ class DeployBackupTests(unittest.TestCase):
             home = Path(directory)
             systemd = home / 'systemd'
             server = home / 'lite3-dev-server' / 'releases' / 'previous' / 'server.py'
-            override = systemd / 'lite3-camera-server.service.d' / 'override.conf'
+            override = systemd / 'lite3-dev-server.service.d' / 'override.conf'
             for path in (server, override):
                 path.parent.mkdir(parents=True)
                 path.write_bytes(b'current')

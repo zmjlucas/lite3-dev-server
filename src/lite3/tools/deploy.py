@@ -18,7 +18,6 @@ from lite3._compatibility import local_release
 from lite3._logging import rich_console
 from lite3.tools._deploy_output import (LOG, configure_deploy_logging, log_command,
                                         run_with_logged_stderr, stream_launcher)
-from lite3.tools.launcher import remote_shell
 
 
 REMOTE_HELPER = Path(__file__).resolve().parent / 'remote' / 'deploy_helper.py'
@@ -201,11 +200,12 @@ def deploy(args):
                 source_path = str(source / 'src')
                 launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
                 if not launcher_path.is_file():
-                    launcher_path = source / 'src' / 'launcher.py'
+                    raise RuntimeError('The selected branch does not contain a packaged Lite3 launcher.')
             report_update(repository, source if branch == 'main' else None)
             env['PYTHONPATH'] = source_path + os.pathsep + env.get('PYTHONPATH', '')
             launcher = [sys.executable, '-B', str(launcher_path)]
-            upload = (launcher + ['deploy', args.target] + launcher_route +
+            result_file = work / 'deployment.json'
+            upload = (launcher + ['deploy', args.target, '--result-file', str(result_file)] + launcher_route +
                       ['--backend', 'realsense', '--wide-angle-host', '192.168.1.120',
                        '--env', 'dist', '--control-mode', 'hardware', '--dog-host', '192.168.1.120',
                        '--dog-state-port', '43897', '--dog-state-interface', 'eth0'])
@@ -230,14 +230,15 @@ def deploy(args):
                 LOG.info('No previous deployment was found.')
 
             LOG.info('Uploading files and installing the service...')
-            build = stream_launcher(upload, env, args.verbose)
-            if not build:
-                raise RuntimeError('Could not identify the deployed build; the service was not restarted.')
+            stream_launcher(upload, env, args.verbose)
+            try:
+                result = json.loads(result_file.read_text(encoding='utf-8'))
+            except (OSError, ValueError) as error:
+                raise RuntimeError('Cannot read the deployment result. Check the launcher version.') from error
+            build = result.get('build_id') if isinstance(result, dict) else None
+            if not isinstance(build, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', build):
+                raise RuntimeError('Invalid deployment result. The service was not restarted.')
             LOG.info('Checking robot control before restart...')
-            if branch is not None:
-                # A branch launcher can require a stopped service for the first upgrade.
-                prepare = remote_shell('manage_service.sh', manager, 'prepare', '--expect-build', build)
-                stream_launcher(['ssh', '-tt'] + ssh_route + [args.target, prepare], env, False)
             LOG.info('Restarting the service and checking build %s...', build)
             stream_launcher(restart + ['--expect-build', build], env, args.verbose)
             code = 0

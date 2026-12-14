@@ -75,8 +75,7 @@ def install_service(home, options, directory):
     unit = "\n".join([
         "[Unit]",
         "Description=Lite3 Dev Server",
-        "After=network.target " + LEGACY_SERVICE,
-        "Conflicts=" + LEGACY_SERVICE,
+        "After=network.target",
         "RequiresMountsFor=" + unit_quote(directory),
         "StartLimitIntervalSec=0",
         "",
@@ -104,6 +103,12 @@ def install_service(home, options, directory):
     legacy_units = subprocess.run(
         ["systemctl", "list-unit-files", "--no-legend", "--no-pager", LEGACY_SERVICE],
         stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
+    if legacy_units.strip():
+        state = subprocess.run(
+            ["systemctl", "show", "--property=ActiveState,UnitFileState", LEGACY_SERVICE],
+            stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
+        if not ({"ActiveState=inactive", "UnitFileState=disabled"} <= set(state.splitlines())):
+            raise RuntimeError("Stop and disable {} before installation.".format(LEGACY_SERVICE))
     privilege = []
     if os.getuid() != 0:
         print("Installing the dev server boot service requires sudo on the perception host.", flush=True)
@@ -126,11 +131,6 @@ def install_service(home, options, directory):
         link.replace(current)
     subprocess.run(privilege + ["systemctl", "daemon-reload"], check=True)
     subprocess.run(privilege + ["systemctl", "enable", SERVICE], check=True)
-    if legacy_units.strip():
-        # Preserve running viewers until an explicit start/restart of the new unit.
-        subprocess.run(privilege + ["systemctl", "disable", LEGACY_SERVICE], check=True)
-        print("Disabled {} autostart. Starting {} will stop the legacy service.".format(
-            LEGACY_SERVICE, SERVICE), flush=True)
     print("Enabled {} for every boot.\n"
           "Use the same launcher with 'service status <SSH-target>' to inspect the service.\n"
           "Run 'service restart <SSH-target>' to apply the deployment now. Use the deployed --remote-port.\n"

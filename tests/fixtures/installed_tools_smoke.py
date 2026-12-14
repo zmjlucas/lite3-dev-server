@@ -28,7 +28,8 @@ def main():
                 'with open(os.environ["FAKE_LAUNCHER_LOG"], "a") as log:\n'
                 '    log.write(json.dumps(sys.argv[1:]) + "\\n")\n'
                 'if sys.argv[1] == "deploy":\n'
-                '    print("Deployed build: sha256:" + "a" * 64)\n', encoding='utf-8')
+                '    with open(sys.argv[sys.argv.index("--result-file") + 1], "w") as result:\n'
+                '        json.dump({"build_id": "sha256:" + "a" * 64}, result)\n', encoding='utf-8')
             git = root / 'git'
             git.write_text(
                 '#!/bin/sh\n'
@@ -66,7 +67,8 @@ def main():
                             '--source', 'dev:latest'],
                            env=env, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
             deploy, restart = (json.loads(line) for line in launcher_log.read_text().splitlines())
-            assert deploy[:4] == ['deploy', 'robot@example.test', '--jump', 'gateway@example.test'], deploy
+            assert deploy[:3] == ['deploy', 'robot@example.test', '--result-file'], deploy
+            assert deploy[4:6] == ['--jump', 'gateway@example.test'], deploy
             assert restart[:5] == ['service', 'restart', 'robot@example.test', '--jump', 'gateway@example.test'], restart
             assert restart[-2:] == ['--expect-build', 'sha256:' + 'a' * 64], restart
             assert 'python3 - idle' in ssh_log.read_text()

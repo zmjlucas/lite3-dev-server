@@ -38,21 +38,20 @@ class DeployBranchTests(unittest.TestCase):
         run_git('symbolic-ref', 'HEAD', 'refs/heads/main')
         launcher = self.repository / 'src' / 'lite3' / 'tools' / 'launcher.py'
         launcher.parent.mkdir(parents=True)
-        launcher.write_text("print('MAIN BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
+        script = """import json, sys
+print('MAIN BRANCH LAUNCHER')
+if sys.argv[1] == 'deploy':
+    with open(sys.argv[sys.argv.index('--result-file') + 1], 'w') as result:
+        json.dump({'build_id': 'sha256:' + 'a' * 64}, result)
+"""
+        launcher.write_text(script, encoding='utf-8')
         (self.repository / 'VERSION').write_text('98.76.54\n', encoding='utf-8')
         run_git('add', 'src/lite3/tools/launcher.py', 'VERSION')
         run_git('commit', '--quiet', '-m', 'main launcher')
         run_git('tag', 'release')
         run_git('checkout', '--quiet', '-b', 'feature/field-test')
-        launcher.write_text("print('FEATURE BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
+        launcher.write_text(script.replace('MAIN BRANCH', 'FEATURE BRANCH'), encoding='utf-8')
         run_git('commit', '--quiet', '-am', 'feature launcher')
-        run_git('checkout', '--quiet', '-b', 'legacy/field-test', 'main')
-        launcher.unlink()
-        legacy = self.repository / 'src' / 'launcher.py'
-        legacy.write_text("print('LEGACY BRANCH LAUNCHER')\nprint('Deployed build: sha256:' + 'a' * 64)\n", encoding='utf-8')
-        run_git('add', '-A')
-        run_git('commit', '--quiet', '-m', 'legacy launcher')
-
         for name in ('ssh', 'scp'):
             executable = self.bin / name
             executable.write_text(
@@ -89,12 +88,6 @@ class DeployBranchTests(unittest.TestCase):
         self.assertIn('FEATURE BRANCH LAUNCHER', result.stdout)
         self.assertNotIn('MAIN BRANCH LAUNCHER', result.stdout)
         self.assertIn('@feature/field-test', result.stdout)
-
-    def test_uses_launcher_from_a_legacy_branch(self):
-        result = self.run_deploy('--source', 'legacy/field-test:latest')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('LEGACY BRANCH LAUNCHER', result.stdout)
-        self.assertIn('@legacy/field-test', result.stdout)
 
     def test_missing_branch_or_tag_does_not_contact_robot(self):
         for name in ('missing', 'release'):

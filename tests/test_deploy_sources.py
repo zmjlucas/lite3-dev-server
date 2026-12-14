@@ -1,9 +1,9 @@
 """Check source selection and failure guidance for the deploy command."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 from types import SimpleNamespace
 import unittest
@@ -17,7 +17,7 @@ BUILD = 'sha256:' + 'a' * 64
 
 class DeploymentSourceTests(unittest.TestCase):
     def run_deploy(self, *arguments, git_available=True, clone_failure=False, ssh_failure=False,
-                   repository='fixture-repository'):
+                   repository='fixture-repository', build=BUILD):
         output, errors = io.StringIO(), io.StringIO()
         launchers = []
 
@@ -43,7 +43,9 @@ class DeploymentSourceTests(unittest.TestCase):
 
         def stream_launcher(command, env, _verbose):
             launchers.append((command, env.copy()))
-            return BUILD
+            if command[3] == 'deploy' and build is not None:
+                result = Path(command[command.index('--result-file') + 1])
+                result.write_text(json.dumps({'build_id': build}), encoding='utf-8')
 
         with patch.dict(os.environ, LITE3_DEV_SERVER_REPOSITORY=repository), \
                 patch.object(deploy.shutil, 'which', side_effect=which), \
@@ -100,15 +102,22 @@ class DeploymentSourceTests(unittest.TestCase):
             self.assertIn('9.0.0 is available on main', output)
             request.assert_not_called()
 
-    def test_branch_launcher_receives_control_after_the_installed_manager_checks_the_build(self):
+    def test_branch_launcher_passes_the_deployed_build_to_restart(self):
         code, _, errors, launchers = self.run_deploy('--source', 'dev:latest')
         self.assertEqual(code, 0, errors)
-        upload, prepare, restart = (command for command, _ in launchers)
+        upload, restart = (command for command, _ in launchers)
         self.assertEqual(upload[3], 'deploy')
-        self.assertEqual(prepare[0], 'ssh')
-        self.assertEqual(shlex.split(prepare[-1])[-3:], ['prepare', '--expect-build', BUILD])
+        self.assertIn('--result-file', upload)
         self.assertEqual(restart[3:5], ['service', 'restart'])
         self.assertEqual(restart[-2:], ['--expect-build', BUILD])
+
+    def test_restart_requires_a_complete_deployment_result(self):
+        for build in (None, 'sha256:abc', 123):
+            with self.subTest(build=build):
+                code, _, errors, launchers = self.run_deploy(build=build)
+                self.assertEqual(code, 1, errors)
+                self.assertIn('deployment result', errors)
+                self.assertEqual([command[3] for command, _ in launchers], ['deploy'])
 
     def test_unavailable_or_older_main_does_not_disrupt_deployment(self):
         for reply in (TimeoutError(), io.BytesIO(b'unknown'), io.BytesIO(b'0.9.9'), io.BytesIO(b'0.10.0')):

@@ -26,10 +26,9 @@ SUPPRESSED_LAUNCHER_LINES = (
 ENABLED_LINE = 'Enabled lite3-dev-server.service for every boot.'
 RESTART_PREFIX = 'Restarted lite3-dev-server.service (PID '
 BUILD_PREFIX = 'Deployed build: '
-WARNING_PREFIXES = ('Listener conflict:', 'Legacy service conflict:')
+WARNING_PREFIXES = ('Listener conflict:',)
 ERROR_PREFIXES = ('access denied', 'permission denied', 'restart refused', 'diagnostic unavailable',
                   'service status failed:', 'service logs failed:', 'service restart failed:',
-                  'service prepare failed:',
                   'deployment stopped:', 'dev server boot service installation failed:',
                   'error:', 'fatal:', 'ssh:')
 
@@ -160,7 +159,6 @@ def _forward_stream(stream, stderr=False, encoding='utf-8'):
     fallback = codecs.getincrementaldecoder(encoding)('replace') if stderr else None
     pending = ''
     emitted = False
-    build = None
     target = sys.stderr if stderr else sys.stdout
     while True:
         try:
@@ -205,10 +203,6 @@ def _forward_stream(stream, stderr=False, encoding='utf-8'):
                         log_launcher_line(line)
                 else:
                     write_launcher_output('\n', stream=target)
-                if not stderr:
-                    match = re.fullmatch(r'Deployed build: (sha256:[0-9a-f]{64})', line)
-                    if match:
-                        build = match.group(1)
                 pending = ''
                 emitted = False
             elif pending and not emitted:
@@ -233,7 +227,6 @@ def _forward_stream(stream, stderr=False, encoding='utf-8'):
         else:
             log_launcher_line(pending.rstrip('\r'))
         target.flush()
-    return build
 
 
 def run_with_logged_stderr(command, **options):
@@ -254,7 +247,7 @@ def run_with_logged_stderr(command, **options):
 
 
 def stream_launcher(command, env, verbose=False):
-    """Show launcher output immediately and capture the deployed build identifier."""
+    """Show launcher output and forward prompts as they arrive."""
     env = dict(env, PYTHONIOENCODING='utf-8')
     if verbose:
         command = command[:2] + [env['LITE3_DEPLOY_TRACER']] + command[2:]
@@ -265,7 +258,7 @@ def stream_launcher(command, env, verbose=False):
                               args=(process.stderr, True, locale.getpreferredencoding(False)), daemon=True)
     errors.start()
     try:
-        build = _forward_stream(process.stdout)
+        _forward_stream(process.stdout)
         returncode = process.wait()
     except BaseException:
         if process.poll() is None:
@@ -282,4 +275,3 @@ def stream_launcher(command, env, verbose=False):
         process.stderr.close()
     if returncode:
         raise subprocess.CalledProcessError(returncode, command)
-    return build

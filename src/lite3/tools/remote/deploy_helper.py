@@ -12,16 +12,15 @@ from urllib.request import ProxyHandler, build_opener
 
 def backup(home, systemd):
     paths = []
-    for name in ('lite3-dev-server', 'lite3-camera-server'):
-        directory = home / name
-        unit = systemd / (name + '.service')
-        overrides = systemd / (name + '.service.d')
-        if directory.is_dir():
-            paths.append(directory)
-        if unit.is_file():
-            paths.append(unit)
-        if overrides.is_dir():
-            paths.append(overrides)
+    directory = home / 'lite3-dev-server'
+    unit = systemd / 'lite3-dev-server.service'
+    overrides = systemd / 'lite3-dev-server.service.d'
+    if directory.is_dir():
+        paths.append(directory)
+    if unit.is_file():
+        paths.append(unit)
+    if overrides.is_dir():
+        paths.append(overrides)
     if not paths:
         return None
 

@@ -1,6 +1,7 @@
 """Verify the full package keeps its files during deployment staging."""
 import contextlib
 import io
+import json
 from zipfile import ZipFile
 from pathlib import Path
 import shutil
@@ -15,7 +16,6 @@ from unittest.mock import patch
 class PackageDeploymentTests(unittest.TestCase):
     def test_doctor_bootstraps_packaged_modules_before_deployment(self):
         import base64
-        import json
         import shlex
         import subprocess
         import sys
@@ -51,6 +51,10 @@ class PackageDeploymentTests(unittest.TestCase):
             units = []
 
             def run(command, **_kwargs):
+                if command[1] == 'list-unit-files':
+                    return SimpleNamespace(stdout=install_service.LEGACY_SERVICE)
+                if command[-1] == install_service.LEGACY_SERVICE:
+                    return SimpleNamespace(stdout='ActiveState=inactive\nUnitFileState=disabled\n')
                 if command[0] == 'install':
                     units.append(Path(command[-2]).read_text(encoding='utf-8'))
                 return SimpleNamespace(stdout='')
@@ -73,6 +77,24 @@ class PackageDeploymentTests(unittest.TestCase):
             self.assertIn('WorkingDirectory={}\n'.format(str(release).replace('%', '%%')),
                           units[0])
             self.assertIn('"-m" "lite3.server"', units[0])
+
+    def test_conflicting_camera_unit_blocks_installation_before_service_changes(self):
+        from lite3.tools.remote import install_service
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            release = root / 'lite3-dev-server' / 'releases' / 'new'
+            entry = release / 'lite3' / 'server' / '__main__.py'
+            entry.parent.mkdir(parents=True)
+            entry.touch()
+            for active, enabled in (('active', 'disabled'), ('inactive', 'enabled')):
+                responses = [SimpleNamespace(stdout=''), SimpleNamespace(stdout=install_service.LEGACY_SERVICE),
+                             SimpleNamespace(stdout=f'ActiveState={active}\nUnitFileState={enabled}\n')]
+                with self.subTest(active=active, enabled=enabled), \
+                        patch.object(install_service.subprocess, 'run', side_effect=responses):
+                    with self.assertRaisesRegex(RuntimeError, 'Stop and disable'):
+                        install_service.install_service(root, [], release)
+                    self.assertFalse((release / install_service.SERVICE).exists())
 
     def test_nested_files_with_the_same_name_keep_their_contents(self):
         try:
@@ -100,14 +122,17 @@ class PackageDeploymentTests(unittest.TestCase):
 
             def manifest(_directory, path, _files):
                 Path(path).write_text('{}', encoding='utf-8')
-                return SimpleNamespace(build_id='sha256:test')
+                return SimpleNamespace(build_id='sha256:' + 'f' * 64)
 
-            args = launcher.parser().parse_args(['deploy', 'robot', '--backend', 'none', '--direct'])
+            result = root / 'deployment.json'
+            args = launcher.parser().parse_args(['deploy', 'robot', '--backend', 'none', '--direct',
+                                                 '--result-file', str(result)])
             with patch.object(launcher, 'SERVER_BUNDLE', bundle), \
                     patch.object(launcher, 'write_deployment_manifest', side_effect=manifest), \
                     patch.object(launcher.subprocess, 'call', side_effect=capture), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(launcher.deploy(args, None), 0)
+            self.assertEqual(json.loads(result.read_text()), {'build_id': 'sha256:' + 'f' * 64})
         self.assertEqual(copied['lite3/one/__init__.py'], b'first')
         self.assertEqual(copied['lite3/one/camera.py'], b'third')
         self.assertEqual(copied['lite3/two/__init__.py'], b'second')
