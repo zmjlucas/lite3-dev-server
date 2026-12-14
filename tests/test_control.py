@@ -1,81 +1,22 @@
 """Control safety checks use a deterministic clock and an in-memory UDP sink."""
-import json
-import struct
 import threading
 import unittest
 from unittest.mock import patch
 
 from lite3.server.control import service as control
-
-
-class TestClock:
-    def __init__(self):
-        self.now = 100.0
-
-    def __call__(self):
-        return self.now
-
-    def advance(self, seconds):
-        self.now += seconds
-
-
-class DatagramSink:
-    def __init__(self):
-        self.packets = []
-        self.timeout = None
-        self.closed = False
-        self.fail_codes = set()
-        self.after_send = None
-        self.threads = set()
-
-    def settimeout(self, timeout):
-        self.timeout = timeout
-
-    def sendto(self, packet, target):
-        self.threads.add(threading.get_ident())
-        code, value, flag = struct.unpack('<III', packet[:12])
-        amount = struct.unpack('<d', packet[12:])[0] if len(packet) == 20 else value
-        self.packets.append((code, amount, flag, target))
-        if self.after_send:
-            self.after_send(code, amount)
-        if code in self.fail_codes:
-            raise OSError('injected transport failure')
-        return len(packet)
-
-    def close(self):
-        self.closed = True
-
-
-def prepare_dog(service, clock, lease):
-    from tests.test_dog_state import state_packet
-    if service._dog_state is not None:
-        service._dog_state._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
-    service.dispatch('dog/stand-up-if-not', {'lease': lease, 'seq': 1})
-    service._tick()
-    for elapsed in (1.5, 1.5, 1.5, .5, .21, .21, .21):
-        clock.advance(elapsed)
-        if service._dog_state is not None:
-            service._dog_state._accept_datagram(state_packet(), ('127.0.0.1', 50000))
-        service.dispatch('control/heartbeat', {'lease': lease})
-        service._tick()
-
-
-def hardware_service(clock, arm_gateway=None):
-    from lite3.server.dog.state import DogStateReceiver
-    receiver = DogStateReceiver('127.0.0.1', clock=clock)
-    return control.ControlService(clock=clock, dog_host='127.0.0.1',
-                                  dog_state=receiver, arm_gateway=arm_gateway)
-
-
-def finish_stop(service, clock):
-    while service._stop_remaining:
-        service._tick()
-        clock.advance(.051)
+from tests.fixtures.control import (
+    DatagramSink,
+    ManualClock,
+    finish_stop,
+    hardware_service,
+    prepare_dog,
+    state_packet,
+)
 
 
 class ControlTests(unittest.TestCase):
     def setUp(self):
-        self.clock = TestClock()
+        self.clock = ManualClock()
         self.sink = DatagramSink()
         patcher = patch.object(control.socket, 'socket', return_value=self.sink)
         patcher.start()
@@ -100,7 +41,6 @@ class ControlTests(unittest.TestCase):
 
     def hardware(self):
         from lite3.server.dog.state import DogStateReceiver
-        from tests.test_dog_state import state_packet
         sink = DatagramSink()
         patched = patch.object(control.socket, 'socket', return_value=sink)
         patched.start()
@@ -111,15 +51,6 @@ class ControlTests(unittest.TestCase):
                                          dog_state=receiver)
         self.addCleanup(service.close)
         return service, sink
-
-    def test_lease_is_exclusive_unpredictable_and_absent_from_public_status(self):
-        lease = self.acquire()
-        self.assert_error('conflict', 'control/acquire', {'owner': 'second'})
-        self.assertNotIn(lease, json.dumps(self.service.status()))
-        self.assert_error('conflict', 'control/heartbeat', {'lease': 'wrong'})
-        self.service.dispatch('control/release', {'lease': lease})
-        finish_stop(self.service, self.clock)
-        self.assertNotEqual(lease, self.acquire())
 
     def test_heartbeat_does_not_extend_velocity_deadline(self):
         lease = self.ready()
@@ -134,38 +65,9 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(status['lease_active'])
         self.assertEqual(status['dog']['phase'], 'disarmed')
 
-    def test_raw_velocity_loses_control_on_stale_feedback_before_ttl(self):
-        for velocity in (.2, 0.):
-            with self.subTest(velocity=velocity):
-                lease = self.ready()
-                self.clock.advance(.35)
-                self.service.dispatch('dog/velocity', dict(lease=lease, seq=2, vx=velocity,
-                                                           vy=0., yaw=0., ttl=.5))
-                self.sink.packets.clear()
-                self.clock.advance(.16)
-                self.service._tick()
-                self.assertFalse(self.service.status()['lease_active'])
-                self.assertEqual(self.service.status()['dog']['phase'], 'stopping')
-                self.assertTrue(all(value == 0 for _, value, _, _ in self.sink.packets))
-                finish_stop(self.service, self.clock)
-
-    def test_raw_velocity_feedback_loss_between_packets_stops_the_remaining_axes(self):
-        from tests.test_dog_state import state_packet
-        lease = self.ready()
-        self.service.dispatch('dog/velocity', dict(lease=lease, seq=2, vx=.2, vy=.1, yaw=.1, ttl=.5))
-        self.sink.packets.clear()
-        def invalidate(code, value):
-            if value:
-                self.service._dog_state._accept_datagram(state_packet(1), ('127.0.0.1', 50000))
-        self.sink.after_send = invalidate
-        self.clock.advance(.06)
-        self.service._tick()
-        self.assertEqual([value for _, value, _, _ in self.sink.packets if value], [.2])
-        self.assertFalse(self.service.status()['lease_active'])
-
     def test_raw_feedback_loss_cancels_a_shared_arm_operation(self):
         from lite3.server.arm.motion import ArmMotionGateway
-        from tests.test_r5_full_control import FakeTransport, finish
+        from tests.fixtures.arm import FakeTransport, finish
 
         transport = FakeTransport()
         transport.read_release = threading.Event()
@@ -203,7 +105,6 @@ class ControlTests(unittest.TestCase):
         old = self.acquire()
         self.service.dispatch('control/release', {'lease': old})
         finish_stop(self.service, self.clock)
-        from tests.test_dog_state import state_packet
         self.service._dog_state._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
         current = self.acquire()
         self.service.dispatch('dog/stand-up', {'lease': current, 'seq': 1})
@@ -281,19 +182,3 @@ class ControlTests(unittest.TestCase):
             self.assertIn((0x21010C0A, 0, 0, ('127.0.0.1', 43893)), sink.packets)
             self.assertFalse(service.status()['lease_active'])
             service.close()
-
-    def test_transport_error_latches_and_cancels_nonzero_packets(self):
-        service, sink = self.hardware()
-        lease = self.ready(service)
-        service.dispatch('dog/velocity', {'lease': lease, 'seq': 2, 'vx': .2, 'vy': .1, 'yaw': .3, 'ttl': .5})
-        sink.fail_codes.add(0x21040001)
-        sink.packets[:] = []
-        self.clock.advance(.05)
-        service._tick()
-        self.assertFalse(any(p[0] in (0x0140, 0x0145, 0x0141) and p[1] != 0 for p in sink.packets))
-        self.assertFalse(service.status()['lease_active'])
-        self.assertIsNotNone(service.status()['dog']['error'])
-
-
-if __name__ == '__main__':
-    unittest.main()

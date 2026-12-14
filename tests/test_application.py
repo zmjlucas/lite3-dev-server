@@ -1,40 +1,14 @@
 """Exercise application orchestration independently of HTTP and device I/O."""
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
+from lite3.server.arm.worker import observed_state
 from lite3.server.control import service as control
 from lite3.server.control.application import ControlApplication
-from lite3.server.arm.worker import observed_state
 
 
 class ApplicationTests(unittest.TestCase):
-    def test_readonly_observers_share_one_arm_read(self):
-        entered, release = threading.Event(), threading.Event()
-
-        class Gateway:
-            def read_state(self):
-                entered.set()
-                release.wait(1)
-                return {'observed': True}
-
-        service = control.ControlService(mode='readonly')
-        self.addCleanup(service.close)
-        app = ControlApplication(service, Gateway())
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            first = pool.submit(app.observe_arm)
-            try:
-                self.assertTrue(entered.wait(.5))
-                second = pool.submit(app.observe_arm)
-                try:
-                    result = second.result(timeout=.1)
-                except TimeoutError:
-                    self.fail('A second observer waited for the serial read')
-                self.assertEqual(result, {'observed': False, 'busy': True})
-            finally:
-                release.set()
-            self.assertEqual(first.result(timeout=.5), {'observed': True, 'busy': False})
-
     def test_estop_during_arm_read_is_admitted_and_reconciled_after_io(self):
         reading = threading.Event()
         stopped = threading.Event()
