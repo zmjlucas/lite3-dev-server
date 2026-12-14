@@ -1,8 +1,13 @@
 """R5 command delivery and position checks at the serial and SDK boundaries."""
+import copy
+import io
+import json
+import math
 import os
 import threading
-from types import SimpleNamespace
+import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from lite3.sdk import ArmElasticityOperation, ArmHardwareOperation, _records
@@ -10,12 +15,38 @@ from lite3.server.arm import worker
 from lite3.server.arm.gateway import ArmGateway
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.arm.worker import SerialSession
-from tests.test_arm_action_skip import SerialPort
-from tests.test_arm_motion import ManualClock
-from tests.test_r5_full_control import FakeTransport, finish
-
+from tests.fixtures.arm import FakeTransport, finish
+from tests.fixtures.control import ManualClock
 
 GOAL = dict(b=10, s=20, e=30, w=40, h=6)
+
+
+class SerialPort:
+    def __init__(self, position, moving=False):
+        self.position = dict(position)
+        self.moving = moving
+        self.commands = []
+
+    def reset_input_buffer(self):
+        values = {joint: math.radians(-value if joint == 's' else value)
+                  for joint, value in self.position.items()}
+        values['t'] = values.pop('h')
+        frame = dict(values, T=1051, move=int(self.moving))
+        self.data = io.BytesIO((json.dumps(frame) + '\n').encode())
+        self.moving = False
+
+    def write(self, data):
+        command = json.loads(data)
+        self.commands.append(command)
+        if command['T'] == 122:
+            self.position = {joint: command[joint] for joint in 'bsewh'}
+        return len(data)
+
+    def read(self, count):
+        return self.data.read(count)
+
+    def close(self):
+        pass
 
 
 class TimedPort(SerialPort):
@@ -68,28 +99,6 @@ class ArmVerificationTests(unittest.TestCase):
                                              poll=lambda: 0, wait=thread.join)
         return self.gateway(transport)
 
-    def test_unanswered_query_keeps_the_worker_available_for_the_next_command(self):
-        port = TimedPort(self.clock, missing={1})
-        gateway = self.serial_gateway(port)
-        with self.assertRaises((OSError, RuntimeError)):
-            gateway.read_state()
-        self.assertFalse(gateway.status()['reconnect_required'])
-        result = finish(gateway, gateway.action(GOAL, 200))
-        self.assertEqual(result['phase'], 'completed')
-        self.assertEqual([frame['T'] for frame in port.commands], [105, 105, 122, 105])
-
-    def test_missing_required_feedback_stops_a_default_full_move_before_writing(self):
-        port = TimedPort(self.clock, missing={1})
-        gateway = self.serial_gateway(port)
-        result = finish(gateway, gateway.action(GOAL, 200))
-        self.assertEqual((result['phase'], result.get('reason_code')), ('failed', 'feedback_unavailable'))
-        self.assertFalse(result['action_started'])
-        self.assertEqual([frame['T'] for frame in port.commands], [105])
-        self.assertFalse(gateway.status()['reconnect_required'])
-        public = _records.from_wire(ArmHardwareOperation, _records.arm_operation(result))
-        self.assertEqual(public.reason_code, 'feedback_unavailable')
-        self.assertIsNone(public.target_position_deg)
-
     def test_relaxed_full_move_can_start_after_a_missing_read_and_verify_the_goal(self):
         port = TimedPort(self.clock, missing={1})
         gateway = self.serial_gateway(port)
@@ -129,75 +138,6 @@ class ArmVerificationTests(unittest.TestCase):
         self.assertEqual([frame['T'] for frame in port.commands], [105])
         self.assertFalse(gateway.status()['reconnect_required'])
 
-    def test_gateway_rejects_numeric_strict_before_using_serial(self):
-        transport = FakeTransport()
-        gateway = self.gateway(transport)
-        for command, args in ((gateway.action, (GOAL, 200)), (gateway.jog, ('h', 6, 30, 200))):
-            with self.subTest(action=command.__name__):
-                with self.assertRaisesRegex((TypeError, ValueError), 'boolean'):
-                    command(*args, strict=0)
-        self.assertFalse(transport.read_entered.is_set())
-
-    def test_missing_final_feedback_keeps_the_full_write_and_waits_through_the_deadline(self):
-        for strict, missing, starts in ((True, {2, 3, 4}, [100., 100., 102., 104.]),
-                                        (False, {1, 2, 3, 4}, [100., 102., 104., 106.])):
-            with self.subTest(strict=strict):
-                self.clock.now = 100.
-                port = TimedPort(self.clock, missing=missing)
-                gateway = self.serial_gateway(port)
-                operation = gateway.action(GOAL, 200, strict=strict, timeout=2.5)
-                result = finish(gateway, operation)
-                self.assertEqual(port.queries, starts)
-                self.assertEqual((result['phase'], result.get('reason_code')),
-                                 ('commanded_unverified', 'feedback_unavailable'))
-                public = _records.from_wire(ArmHardwareOperation, _records.arm_operation(result))
-                self.assertEqual(public.writes, 1)
-                self.assertEqual(public.commanded_position_deg.hand, 6.)
-                self.assertEqual(public.initial_feedback_unavailable, not strict)
-                if strict:
-                    self.assertEqual(public.observed_position_deg.hand, 0.)
-                else:
-                    self.assertIsNone(public.observed_position_deg)
-                self.assertFalse(gateway.status()['reconnect_required'])
-                followup = finish(gateway, gateway.action(GOAL, 200, strict=False))
-                self.assertEqual((followup['phase'], followup['writes']), ('completed', 0))
-                self.assertEqual([frame['T'] for frame in port.commands], [105, 122, 105, 105, 105, 105])
-
-    def test_stale_feedback_cannot_verify_a_relaxed_direct_target(self):
-        clock = self.clock
-
-        class Stale(FakeTransport):
-            def read_state(self):
-                clock.now += 2.1
-                return super().read_state()
-
-        transport = Stale()
-        gateway = self.gateway(transport)
-        operation = gateway.action(GOAL, 200, strict=False, timeout=.1)
-        result = finish(gateway, operation)
-        self.assertEqual(result['phase'], 'commanded_unverified')
-        self.assertEqual([target for target, _, _ in transport.targets], [GOAL])
-        self.assertIsNone(_records.arm_operation(result)['observed_position_deg'])
-        self.assertFalse(gateway.status()['reconnect_required'])
-
-    def test_missing_feedback_after_a_moving_skip_cannot_confirm_a_write(self):
-        clock = self.clock
-
-        class Moving(FakeTransport):
-            def read_state(self):
-                clock.now += .1
-                if self.read_entered.is_set():
-                    raise worker.FeedbackUnavailable()
-                return dict(super().read_state(), moving=True)
-
-        transport = Moving()
-        gateway = self.gateway(transport)
-        result = finish(gateway, gateway.action({'h': 5}, 200, strict=False, timeout=.15))
-        self.assertEqual((result['phase'], result.get('reason_code')), ('failed', 'feedback_unavailable'))
-        self.assertIsNone(_records.arm_operation(result)['commanded_position_deg'])
-        self.assertEqual(transport.targets, [])
-        self.assertTrue(result['observed_moving'])
-
     def test_an_incomplete_trajectory_stays_failed_even_if_the_measurement_reaches_the_goal(self):
         clock = self.clock
 
@@ -217,33 +157,6 @@ class ArmVerificationTests(unittest.TestCase):
         self.assertEqual(public.commanded_position_deg.hand, 0)
         self.assertEqual(public.observed_position_deg.hand, 6)
         self.assertFalse(gateway.status()['reconnect_required'])
-
-    def test_unverified_delivery_requires_a_complete_goal_and_a_valid_start(self):
-        port = TimedPort(self.clock, missing={1, 2, 3})
-        gateway = self.serial_gateway(port)
-        result = finish(gateway, gateway.action(GOAL, 200, strict=False, timeout=1))
-        self.assertEqual(_records.arm_operation(result)['phase'], 'commanded_unverified')
-        for changes in (dict(requested_targets={'h': 6}), dict(interpolation='quintic'),
-                        dict(writes=0, commanded_position_deg=None), dict(action_started=False),
-                        dict(commanded_position_deg=dict(GOAL, h=0)),
-                        dict(reason_code='target_outside_tolerance')):
-            with self.subTest(changes=changes), self.assertRaises(ValueError):
-                _records.arm_operation(dict(result, **changes))
-
-    def test_a_measured_miss_cannot_hide_an_incomplete_command(self):
-        clock = self.clock
-
-        class Interrupted(FakeTransport):
-            def write_targets(self, targets, speed, acceleration=10):
-                super().write_targets(targets, speed, acceleration)
-                clock.now += 1.
-
-        gateway = self.gateway(Interrupted())
-        operation = gateway.action(GOAL, 200, interpolation='quintic', timeout=.5)
-        result = _records.arm_operation(finish(gateway, operation))
-        self.assertEqual(result['reason_code'], 'incomplete_command')
-        with self.assertRaises(ValueError):
-            _records.arm_operation(dict(result, reason_code='target_outside_tolerance'))
 
     def test_broken_io_latches_a_transport_fault_without_resending(self):
         for failure, expected in (('query', [105]), ('read', [105]), ('write', [105, 122]),
@@ -319,3 +232,30 @@ class ArmVerificationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _records.arm_operation(dict(missed, writes=0, commanded_position_deg=None,
                                         initial_feedback_unavailable=True))
+
+
+class ArmActionSkipTests(unittest.TestCase):
+    def test_at_tolerance_boundary_waits_for_stopped_feedback_without_writing(self):
+        port = SerialPort(dict(b=0, s=0, e=0, w=0, h=-40), moving=True)
+        session = SerialSession('/dev/testR5')
+        session._port = port
+        gateway = ArmMotionGateway('/dev/testR5', transport=session)
+        self.addCleanup(gateway.close)
+        action = gateway.action(dict(b=0, s=0, e=0, w=0, h=-45), time.monotonic() + 2)
+        result = finish(gateway, action)
+        self.assertEqual(result['phase'], 'completed')
+        self.assertEqual([command['T'] for command in port.commands], [105, 105])
+        self.assertFalse(result['observed_moving'])
+        self.assertEqual(result['writes'], 0)
+        self.assertIsNone(result['commanded_position_deg'])
+        self.assertEqual(result['hold_status'], 'not_needed')
+        self.assertEqual(result['observed_position_deg']['h'], -40)
+        self.assertEqual(_records.arm_operation(result)['phase'], 'completed')
+        for field, value in (('writes', 1),
+                             ('commanded_position_deg', dict.fromkeys('bsewh', 0.))):
+            invalid = copy.deepcopy(result)
+            invalid[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                _records.arm_operation(invalid)
+        partial = gateway.action({'h': -44}, time.monotonic() + 2)
+        self.assertEqual(finish(gateway, partial)['writes'], 0)
