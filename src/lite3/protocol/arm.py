@@ -28,34 +28,11 @@ class ArmCachedFeedback(_CachedArmSample):
     observed: Literal[True]
 
 
-class ArmCommissioning(TypedDict):
-    state: Literal['unavailable', 'readonly', 'pending_preflight',
-                   'ready', 'recommission_required', 'closed']
-    profile_loaded: bool
-    nonce_consumed: bool
-
-
 class ArmObservationStatus(TypedDict):
     connected: bool
     reconnect_required: bool
-    commissioning: ArmCommissioning
+    closed: bool
     cached_feedback: Optional[ArmCachedFeedback]
-
-
-class ArmDiagnosticOperation(TypedDict):
-    operation_id: str
-    phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled',
-                   'fault', 'commanded_unverified']
-    reason: Optional[str]
-    joint: Literal['b', 'e', 'h']
-    delta_deg: float
-    speed_deg_s: float
-    observed_start: Optional[ArmSample]
-    observed_end: Optional[ArmSample]
-    targets_written: List[Dict[ArmJoint, float]]
-    hold_status: Literal['not_needed', 'requested', 'written', 'unavailable']
-    observed_stationary: Optional[bool]
-    stop_verified: Literal[False]
 
 
 class _OptionalArmReason(TypedDict, total=False):
@@ -75,7 +52,6 @@ class _OptionalArmHardwareFields(_OptionalArmReason, total=False):
 class ArmHardwareOperation(_OptionalArmHardwareFields):
     operation_id: str
     kind: Literal['hardware_targets']
-    simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                    'failed', 'timed_out', 'commanded_unverified']
     action_started: bool
@@ -105,26 +81,21 @@ class ArmElasticityOperation(_OptionalArmReason):
     stop_verified: Literal[False]
 
 
-ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation, ArmElasticityOperation]
+ArmOperation = Union[ArmHardwareOperation, ArmElasticityOperation]
 
 
-class _OptionalArmLimits(TypedDict, total=False):
-    max_delta_deg: Dict[ArmJoint, float]
-    max_speed_deg_s: float
-    max_travel_deg: float
-
-
-class ArmCapabilities(_OptionalArmLimits):
+class ArmCapabilities(TypedDict):
     joints: List[ArmJoint]
     asynchronous: Literal[True]
     stop_verified: Literal[False]
     gripper_feedback: bool
+    adaptive_elasticity_supported: bool
 
 
 class _OptionalArmStatus(TypedDict, total=False):
     connected: bool
     reconnect_required: bool
-    commissioning: ArmCommissioning
+    closed: bool
     cached_feedback: Optional[ArmCachedFeedback]
     capabilities: ArmCapabilities
     hardware_operation: Optional[ArmHardwareOperation]
@@ -134,8 +105,6 @@ class _OptionalArmStatus(TypedDict, total=False):
 class ArmStatus(_OptionalArmStatus):
     motion_enabled: bool
     reason: Optional[str]
-    position_deg: Optional[Dict[ArmJoint, float]]
-    simulated: bool
 
 
 class _OptionalArmSample(TypedDict, total=False):

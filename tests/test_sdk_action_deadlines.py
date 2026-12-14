@@ -153,7 +153,7 @@ class ActionDeadlineTests(unittest.TestCase):
             client = sdk.DevClient('http://127.0.0.1:8080')
             endpoint.response = dict(connected=False, reconnect_required=False, motion_enabled=True, reason=None)
             self.assertTrue(client.arm_reconnect().motion_enabled)
-            endpoint.response = dict(operation_id='jog-1', kind='hardware_targets', simulated=False,
+            endpoint.response = dict(operation_id='jog-1', kind='hardware_targets',
                                      phase='failed', reason='Elbow target exceeds the limit', interpolation='quintic',
                                      requested_targets={}, acceleration_deg_s2=10., target_position_deg=None,
                                      commanded_position_deg=None, tolerance_deg=1.,
@@ -167,7 +167,7 @@ class ActionDeadlineTests(unittest.TestCase):
 
     def test_default_direct_wait_observes_fallback_after_server_action_deadline(self):
         position = dict(b=2, s=0, e=0, w=0, h=0)
-        operation = dict(operation_id='action-1', kind='hardware_targets', simulated=False,
+        operation = dict(operation_id='action-1', kind='hardware_targets',
                          phase='moving', reason=None, interpolation='quintic', requested_targets={'b': 2},
                          acceleration_deg_s2=10., target_position_deg=position, commanded_position_deg=None,
                          tolerance_deg=1., observed_position_deg=position, observed_moving=True,

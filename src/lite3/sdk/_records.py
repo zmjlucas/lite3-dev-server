@@ -25,12 +25,6 @@ from lite3.protocol.speaker import speaker_sent as speaker_sent, speaker_status 
 from lite3.protocol.requests import request_body as request_body, camera_request_body as camera_request_body, owned_request_body as owned_request_body
 
 
-def _arm_operation_type(value: object, path: str) -> Type[Any]:
-    if isinstance(value, dict) and value.get('kind') == 'adaptive_elasticity':
-        return api.ArmElasticityOperation
-    return api.ArmHardwareOperation if arm_records.is_hardware_operation(value, path) else api.ArmDiagnosticOperation
-
-
 def _arm_state_type(value: object, path: str) -> Type[Any]:
     return api.ObservedArmState if arm_records.is_observed_arm(value, path) else api.UnobservedArmState
 
@@ -57,12 +51,10 @@ _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.VelocityLimits: dog_records._VELOCITY_LIMITS,
     api.ArmStatus: arm_records._ARM_STATUS,
     api.ArmCapabilities: arm_records._ARM_CAPABILITIES,
-    api.ArmDiagnosticOperation: arm_records._ARM_DIAGNOSTIC_OPERATION,
     api.ArmHardwareOperation: arm_records._HARDWARE_ARM_OPERATION_FIELDS,
     api.ArmElasticityOperation: arm_records._ARM_ELASTICITY_OPERATION_FIELDS,
     api.ArmSample: arm_records._ARM_SAMPLE,
     api.ArmCachedFeedback: arm_records._ARM_CACHED_FEEDBACK,
-    api.ArmCommissioning: arm_records._ARM_COMMISSIONING,
     api.ArmObservationStatus: arm_records._ARM_OBSERVATION_STATUS,
     api.ArmPosition: arm_records._ARM_POSITION,
     api.ArmJointValues: arm_records._ARM_PARTIAL_POSITION,
@@ -173,7 +165,8 @@ def from_wire(record_type: Type[_T], value: Any) -> _T:
         if len(choices) == 1:
             return cast(_T, from_wire(choices[0], value))
         if api.ArmHardwareOperation in choices:
-            return cast(_T, from_wire(_arm_operation_type(value, 'response'), value))
+            operation_type = api.ArmElasticityOperation if value['kind'] == 'adaptive_elasticity' else api.ArmHardwareOperation
+            return cast(_T, from_wire(operation_type, value))
         if api.ObservedArmState in choices:
             return cast(_T, from_wire(_arm_state_type(value, 'response'), value))
         if api.ArmGatewayReconnect in choices:
@@ -195,7 +188,7 @@ def from_wire(record_type: Type[_T], value: Any) -> _T:
             if name not in value or name not in hints:
                 continue
             item = value[name]
-            if name == 'joint' and record_type in (api.ArmDiagnosticOperation, api.ArmHardwareOperation):
+            if name == 'joint' and record_type is api.ArmHardwareOperation:
                 item = _JOINT_FROM_WIRE[item]
             elif name == 'joints' and record_type is api.ArmCapabilities:
                 item = [_JOINT_FROM_WIRE[joint] for joint in item]
@@ -225,7 +218,7 @@ def to_wire(value: Any) -> Any:
             if item is None and field.default is not MISSING:
                 continue
             key = _JOINT_TO_WIRE[field.name] if record_type in (api.ArmPosition, api.ArmJointValues, api.ArmTargets) else field.name
-            if field.name == 'joint' and record_type in (api.ArmDiagnosticOperation, api.ArmHardwareOperation):
+            if field.name == 'joint' and record_type is api.ArmHardwareOperation:
                 item = joint_to_wire(item)
             elif field.name == 'joints' and record_type is api.ArmCapabilities:
                 item = [joint_to_wire(joint) for joint in item]

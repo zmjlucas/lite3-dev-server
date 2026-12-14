@@ -21,7 +21,8 @@ _DOG_ACTION_CAPABILITIES = _shape({}, {
 _DOG_CAPABILITIES = _shape({
     'actions': _DOG_ACTION_CAPABILITIES,
     'max_duration': _positive,
-}, {'max_sequence_actions': _positive_integer})
+    'max_sequence_actions': _positive_integer,
+})
 
 
 _EULER_ANGLES = _shape(dict.fromkeys(('roll', 'pitch', 'yaw'), _number))
@@ -32,7 +33,6 @@ _MEASURED_VELOCITY = _shape(dict.fromkeys(get_args(VelocityAxis), _number))
 
 _DOG_FEEDBACK = _shape({
     'observed': _boolean,
-    'simulated': _boolean,
     'fresh': _boolean,
     'age_s': _nullable(_number),
     'basic_state': _nullable(_integer),
@@ -115,18 +115,18 @@ _DOG_STATUS = _shape({
     'limits': _VELOCITY_LIMITS,
     'error': _nullable(_string),
     'stop_verified': _literal(False),
-    'simulated': _boolean,
     'motion_enabled': _boolean,
     'feedback': _DOG_FEEDBACK,
     'action': _nullable(_dog_action),
     'actions_enabled': _boolean,
-}, {'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE),
+    'capabilities': _DOG_CAPABILITIES, 'posture_action': _nullable(_DOG_POSTURE),
     'autonomous_action': _nullable(_DOG_AUTONOMOUS), 'crawl_action': _nullable(_DOG_CRAWL),
     'crawl_supported': _boolean,
     'raw_velocity_ready': _boolean,
     'relaxed_velocity_ready': _boolean,
     'sequence': _nullable(_DOG_SEQUENCE), 'stop_revision': _nullable(_lease),
-    'stop_reason_code': _nullable(_choice(*REASON_CODES))})
+    'stop_reason_code': _nullable(_choice(*REASON_CODES)),
+})
 
 
 def dog_capabilities(value: object) -> DogCapabilities:

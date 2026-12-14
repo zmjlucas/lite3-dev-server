@@ -237,7 +237,7 @@ class ManagedClientTests(unittest.TestCase):
         dog_action = client.get_dog_action_status('action-1')
         operation = client.get_arm_operation('operation-1')
         self.assertEqual((state.dog.phase, dog.phase), ('disarmed', 'disarmed'))
-        self.assertIsNone(arm.position_deg)
+        self.assertTrue(arm.motion_enabled)
         self.assertTrue(sample.observed)
         self.assertEqual(sample.position_deg.elbow, 3)
         self.assertEqual(sample.position_deg.hand, -44.3)

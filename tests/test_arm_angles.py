@@ -17,7 +17,7 @@ from lite3.server.control.service import ControlService
 from lite3.server.control.application import ControlApplication
 from lite3.server.arm.motion import ArmMotionGateway
 from tests.test_continuous_managed import ControlEndpoint
-from tests.test_dev_client import Endpoint, HttpResponse, arm_operation as diagnostic_operation
+from tests.test_dev_client import Endpoint, HttpResponse
 from tests.test_r5_full_control import FakeTransport, finish, initialized_gateway
 
 
@@ -427,9 +427,9 @@ class ArmAngleTests(unittest.TestCase):
                             transport.read_release.set()
                         data = json.loads(response.read())
                         original = data['arm']['hardware_operation'] if stage == 'submit' else data
-                        forged = diagnostic_operation()
-                        forged.update(operation_id=original['operation_id'], phase='completed',
-                                      joint='h', delta_deg=1., speed_deg_s=10.)
+                        forged = dict(operation_id=original['operation_id'], kind='adaptive_elasticity',
+                                      enabled=True, phase='commanded_unverified', reason=None, writes=1,
+                                      hold_status='not_needed', stop_verified=False)
                         if stage == 'submit':
                             data['arm']['hardware_operation'] = forged
                             return HttpResponse(data)

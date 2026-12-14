@@ -41,7 +41,7 @@ class _Operation:
         self.cancel = threading.Event()
         self.writing = False
         self.state = {'operation_id': secrets.token_hex(12), 'kind': 'hardware_targets',
-                      'simulated': False, 'phase': 'preflight', 'reason': None,
+                      'phase': 'preflight', 'reason': None,
                       'action_started': False, 'timeout_s': timeout, 'strict': strict,
                       'planned_duration': None, 'requested_targets': dict(requested),
                       'interpolation': interpolation,

@@ -46,7 +46,6 @@ class _OptionalDogFeedback(TypedDict, total=False):
 
 class DogFeedback(_OptionalDogFeedback):
     observed: bool
-    simulated: bool
     fresh: bool
     age_s: Optional[float]
     basic_state: Optional[int]
@@ -116,16 +115,25 @@ class DogCrawlStatus(_OptionalDogReason):
     verified: Literal[False]
 
 
-class _OptionalDogCapabilities(TypedDict, total=False):
+class DogCapabilities(TypedDict):
     max_sequence_actions: int
-
-
-class DogCapabilities(_OptionalDogCapabilities):
     actions: Dict[DogActionName, DogActionCapability]
     max_duration: float
 
 
-class _OptionalDogStatus(TypedDict, total=False):
+class DogStatus(TypedDict):
+    sequence: Optional[DogSequenceStatus]
+    stop_revision: Optional[str]
+    stop_reason_code: Optional[str]
+    phase: DogPhase
+    velocity: Dict[VelocityAxis, float]
+    limits: Dict[VelocityLimit, float]
+    error: Optional[str]
+    stop_verified: Literal[False]
+    motion_enabled: bool
+    feedback: DogFeedback
+    action: Optional[DogActionStatus]
+    actions_enabled: bool
     raw_velocity_ready: bool
     relaxed_velocity_ready: bool
     capabilities: DogCapabilities
@@ -133,22 +141,6 @@ class _OptionalDogStatus(TypedDict, total=False):
     autonomous_action: Optional[DogAutonomousStatus]
     crawl_action: Optional[DogCrawlStatus]
     crawl_supported: bool
-    sequence: Optional[DogSequenceStatus]
-    stop_revision: Optional[str]
-    stop_reason_code: Optional[str]
-
-
-class DogStatus(_OptionalDogStatus):
-    phase: DogPhase
-    velocity: Dict[VelocityAxis, float]
-    limits: Dict[VelocityLimit, float]
-    error: Optional[str]
-    stop_verified: Literal[False]
-    simulated: bool
-    motion_enabled: bool
-    feedback: DogFeedback
-    action: Optional[DogActionStatus]
-    actions_enabled: bool
 
 
 class VelocityRequest(MotionRequest):

@@ -34,16 +34,6 @@ class _SequenceRunner:
         self._request_timeout = owner._request_timeout
         self._poll_interval = owner._poll_interval
 
-    @staticmethod
-    def _batch_limit(steps: Sequence[ManagedAction], state: ControlStatus) -> int:
-        if not any(isinstance(action, DogAction) for action in steps):
-            return 0
-        capabilities = state['dog'].get('capabilities')
-        maximum = capabilities.get('max_sequence_actions') if capabilities else None
-        if maximum is None or maximum < 1 or state.get('server_monotonic') is None:
-            raise _Abort('fault', 'Target does not support continuous dog action sequences')
-        return min(maximum, 128)
-
     def _stationary(self, step: _Step, execution: _Execution, after: Optional[float] = None) -> None:
         """Wait for fresh stationary feedback before a non-dog step or new start."""
         while True:
@@ -53,13 +43,13 @@ class _SequenceRunner:
             feedback = dog['feedback']
             if not step.status['lease_active'] or dog['phase'] != 'ready':
                 raise _Abort('fault', 'Dog lost readiness or ownership',
-                             reason_code('fault', dog.get('stop_reason_code')))
+                             reason_code('fault', dog['stop_reason_code']))
             sample_at = feedback.get('sample_monotonic')
             if balance_lost(feedback):
                 raise _Abort('fault', 'Dog lost balance', ReasonCode.DOG_UNBALANCED)
             if not execution.strict and (feedback_missing(feedback) or
                                          (after is not None and (sample_at is None or sample_at <= after))):
-                sequence = dog.get('sequence')
+                sequence = dog['sequence']
                 if after is not None and sequence and not sequence['actions'][-1].get('reason_code'):
                     report_decision('DogAction [{}/{}]'.format(execution.step_index, len(execution.actions)),
                                     Decision.WARN, 'completed', ReasonCode.FEEDBACK_UNAVAILABLE,
@@ -94,7 +84,7 @@ class _SequenceRunner:
     def _batch_evidence(step: _Step, actions: Sequence[DogAction],
                         batch_id: Optional[str], action_ids: Optional[Tuple[str, ...]]) -> DogSequenceStatus:
         assert step.status is not None
-        sequence = step.status['dog'].get('sequence')
+        sequence = step.status['dog']['sequence']
         if sequence is None or (batch_id is not None and sequence['id'] != batch_id):
             raise _Abort('unknown', 'Acknowledged dog sequence is missing or superseded')
         entries = sequence['actions']
@@ -146,7 +136,7 @@ class _SequenceRunner:
         step.status = execution.request('status', _records.control_status)
         assert step.status is not None
         _capabilities(actions, step.status)
-        previous = step.status['dog'].get('sequence')
+        previous = step.status['dog']['sequence']
         if not execution.strict and feedback_missing(step.status['dog']['feedback']):
             step.reason_code = ReasonCode.FEEDBACK_UNAVAILABLE
             execution.warn_missing_feedback(step.status)
@@ -192,7 +182,7 @@ class _SequenceRunner:
     def _execute_shared(self, actions: Sequence[ManagedAction], execution: _Execution,
                         state: ControlStatus) -> SequenceResult:
         """Run multiple steps under one scoped lease and one renewal worker."""
-        limit = self._batch_limit(actions, state)
+        limit = min(state['dog']['capabilities']['max_sequence_actions'], 128)
         results: List[ActionResult] = []
         step = _Step(actions[0])
         active_batch: Optional[Tuple[DogAction, ...]] = None
@@ -222,9 +212,9 @@ class _SequenceRunner:
                         index += 1
                     active_batch = tuple(batch)
                     batch_offset = len(results)
-                    server_time = step.status.get('server_monotonic') if step.status is not None else None
+                    server_time = step.status['server_monotonic']
                     continuing = bool(previous_dog and last_sequence_id is not None and last_zeroed_at is not None
-                                      and server_time is not None and 0 <= server_time - last_zeroed_at <= 2.0)
+                                      and 0 <= server_time - last_zeroed_at <= 2.0)
                     if previous_dog and not continuing:
                         self._stationary(step, execution, after=last_zeroed_at)
                     else:
@@ -259,7 +249,7 @@ class _SequenceRunner:
                     if last.phase != 'completed':
                         outcome = SequenceResult(last.phase, tuple(results), last.reason, reason_code=last.reason_code)
                         break
-                    last_sequence = step.status['dog'].get('sequence')
+                    last_sequence = step.status['dog']['sequence']
                     assert last_sequence is not None
                     last_zeroed_at = last_sequence['zeroed_at']
                     last_sequence_id = last_sequence['id']

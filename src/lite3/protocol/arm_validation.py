@@ -8,9 +8,6 @@ from .arm import (ArmFeedbackJoint, ArmHardwareOperation, ArmJoint, ArmOperation
                   ArmState)
 
 
-_ARM_DIAGNOSTIC_AXES = ('b', 'e', 'h')
-
-
 _ARM_POSITION = _shape(dict.fromkeys(get_args(ArmJoint), _number))
 
 
@@ -30,32 +27,8 @@ _ARM_CACHED_FEEDBACK = _shape({
 })
 
 
-_ARM_COMMISSIONING = _shape({
-    'state': _choice('unavailable', 'readonly', 'pending_preflight',
-                     'ready', 'recommission_required', 'closed'),
-    'profile_loaded': _boolean, 'nonce_consumed': _boolean,
-})
-
-
-_ARM_DIAGNOSTIC_OPERATION = _shape({
-    'operation_id': _string,
-    'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled',
-                     'fault', 'commanded_unverified'),
-    'reason': _nullable(_string),
-    'joint': _choice(*_ARM_DIAGNOSTIC_AXES),
-    'delta_deg': _number,
-    'speed_deg_s': _number,
-    'observed_start': _nullable(_ARM_SAMPLE),
-    'observed_end': _nullable(_ARM_SAMPLE),
-    'targets_written': _list(_ARM_POSITION),
-    'hold_status': _choice('not_needed', 'requested', 'written', 'unavailable'),
-    'observed_stationary': _nullable(_boolean),
-    'stop_verified': _literal(False),
-})
-
-
 _HARDWARE_ARM_OPERATION_FIELDS = _shape({
-    'operation_id': _string, 'kind': _choice('hardware_targets'), 'simulated': _literal(False),
+    'operation_id': _string, 'kind': _choice('hardware_targets'),
     'phase': _choice('preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                      'failed', 'timed_out', 'commanded_unverified'),
     'action_started': _boolean, 'timeout_s': _positive,
@@ -148,45 +121,25 @@ def _validate_hardware_arm_operation(value: object, path: str) -> None:
         raise ValueError(path + ' has inconsistent terminal feedback')
 
 
-def is_hardware_operation(value: object, path: str = 'response') -> bool:
-    fields = _object(value, path)
-    kind = fields.get('kind')
-    if kind is not None and kind not in ('hardware_targets', 'adaptive_elasticity'):
-        raise ValueError(path + '.kind has an unsupported value')
-    return kind in ('hardware_targets', 'adaptive_elasticity')
-
-
-def _arm_operation(value: object, path: str) -> None:
-    hardware = is_hardware_operation(value, path)
-    if hardware and _object(value, path)['kind'] == 'adaptive_elasticity':
-        _validate_elasticity_operation(value, path)
-    elif hardware:
-        _validate_hardware_arm_operation(value, path)
-    else:
-        _ARM_DIAGNOSTIC_OPERATION(value, path)
-
-
 _ARM_CAPABILITIES = _shape({
     'joints': _list(_choice(*get_args(ArmJoint))),
     'asynchronous': _literal(True),
     'stop_verified': _literal(False),
     'gripper_feedback': _boolean,
-}, {'max_delta_deg': _ARM_PARTIAL_POSITION,
-    'max_speed_deg_s': _number, 'max_travel_deg': _number})
+    'adaptive_elasticity_supported': _boolean,
+})
 
 
 _ARM_FIELDS: _Fields = {
     'motion_enabled': _boolean,
     'reason': _nullable(_string),
-    'position_deg': _nullable(_ARM_POSITION),
-    'simulated': _boolean,
 }
 
 
 _ARM_OPTIONAL: _Fields = {
     'connected': _boolean,
     'reconnect_required': _boolean,
-    'commissioning': _ARM_COMMISSIONING,
+    'closed': _boolean,
     'cached_feedback': _nullable(_ARM_CACHED_FEEDBACK),
     'capabilities': _ARM_CAPABILITIES,
     'hardware_operation': _nullable(_validate_hardware_arm_operation),
@@ -219,7 +172,7 @@ _GATEWAY_RECONNECT = _shape({
 
 _ARM_OBSERVATION_STATUS = _shape({
     'connected': _boolean, 'reconnect_required': _boolean,
-    'commissioning': _ARM_COMMISSIONING, 'cached_feedback': _nullable(_ARM_CACHED_FEEDBACK),
+    'closed': _boolean, 'cached_feedback': _nullable(_ARM_CACHED_FEEDBACK),
 })
 
 
@@ -247,5 +200,8 @@ def arm_reconnect(value: object) -> ArmReconnectResponse:
 
 
 def arm_operation(value: object) -> ArmOperation:
-    _arm_operation(value, 'response')
+    if _object(value, 'response').get('kind') == 'adaptive_elasticity':
+        _validate_elasticity_operation(value, 'response')
+    else:
+        _validate_hardware_arm_operation(value, 'response')
     return cast(ArmOperation, value)

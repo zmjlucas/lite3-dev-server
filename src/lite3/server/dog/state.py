@@ -31,12 +31,12 @@ def posture_source(feedback, destination=None):
     The standalone deployed server has no SDK dependency. Keep the SDK's
     read-only preflight equivalent to this authoritative direction check.
     """
-    if not feedback['fresh'] or not feedback['observed'] or feedback['simulated']:
+    if not feedback['fresh'] or not feedback['observed']:
         return None
     posture = feedback.get('posture', 'unknown')
     if posture in ('lying', 'standing'):
         return posture
-    if (destination == 'standing' and feedback['observed'] and not feedback['simulated']
+    if (destination == 'standing'
             and feedback.get('initialization') == 'awaiting_first_stand'
             and feedback['basic_state'] == 98 and feedback['gait_state'] == 0
             and feedback['motion_state'] == 0 and feedback.get('balanced') is True):
@@ -256,7 +256,6 @@ class DogStateReceiver:
                 reason = 'Dog must be balanced in a supported flat-gait standing or walking state'
         result = {
             'observed': sample is not None,
-            'simulated': False,
             'fresh': fresh,
             'age_s': age,
             'basic_state': sample['basic_state'] if sample else None,

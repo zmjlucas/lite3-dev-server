@@ -258,7 +258,7 @@ class ReadRetryTests(unittest.TestCase):
         calls = []
         timeouts = []
         position = dict(b=2., s=0., e=0., w=0., h=0.)
-        operation = dict(operation_id='operation-1', kind='hardware_targets', simulated=False,
+        operation = dict(operation_id='operation-1', kind='hardware_targets',
                          phase='completed', reason=None, interpolation=None, requested_targets={'b': 2.},
                          acceleration_deg_s2=10., target_position_deg=position, commanded_position_deg=None,
                          tolerance_deg=1., observed_position_deg=position, observed_moving=False,

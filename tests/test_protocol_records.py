@@ -66,11 +66,9 @@ class ProtocolRecordTests(unittest.TestCase):
             (_wire.DogCapabilities, api.DogCapabilities),
             (_wire.ArmStatus, api.ArmStatus),
             (_wire.ArmCapabilities, api.ArmCapabilities),
-            (_wire.ArmDiagnosticOperation, api.ArmDiagnosticOperation),
             (_wire.ArmHardwareOperation, api.ArmHardwareOperation),
             (_wire.ArmSample, api.ArmSample),
             (_wire.ArmCachedFeedback, api.ArmCachedFeedback),
-            (_wire.ArmCommissioning, api.ArmCommissioning),
             (_wire.ObservedArmState, api.ObservedArmState),
             (_wire.UnobservedArmState, api.UnobservedArmState),
             (_wire.ArmGatewayReconnect, api.ArmGatewayReconnect),
@@ -141,7 +139,9 @@ class ProtocolRecordTests(unittest.TestCase):
         self.assertIsNone(public.arm.hardware_operation)
 
         absent = control_status()
-        self.assertIsNone(_records.from_wire(api.ControlStatus, validate(absent)).dog.raw_velocity_ready)
+        del absent['dog']['raw_velocity_ready']
+        with self.assertRaises(ValueError):
+            validate(absent)
         absent['dog']['raw_velocity_ready'] = None
         with self.assertRaises(ValueError):
             validate(absent)
@@ -164,7 +164,8 @@ class ProtocolRecordTests(unittest.TestCase):
         arm = control_status()['arm']
         arm.update(observed=False, hardware_operation=None,
                    capabilities={'joints': ['e'], 'asynchronous': True,
-                                 'stop_verified': False, 'gripper_feedback': True})
+                                 'stop_verified': False, 'gripper_feedback': True,
+                                 'adaptive_elasticity_supported': True})
         for validate in (_records.arm_state, _records.arm_reconnect):
             with self.subTest(validator=validate.__name__):
                 result = _records.from_wire(api.UnobservedArmState, validate(deepcopy(arm)))
@@ -173,7 +174,7 @@ class ProtocolRecordTests(unittest.TestCase):
 
     def test_completed_hardware_evidence_ignores_additive_position_fields(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}
-        operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets', 'simulated': False,
+        operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets',
                      'action_started': True, 'timeout_s': 30.,
                      'phase': 'completed', 'reason': None, 'interpolation': None,
                      'requested_targets': {'h': -45}, 'acceleration_deg_s2': 10.,
@@ -280,12 +281,13 @@ class ProtocolRecordTests(unittest.TestCase):
             client.arm_jog('elbow', sdk.Deg(1))
         self.assertEqual(endpoint.calls[-1][1]['speed'], 1.0)
 
-    def test_public_jog_validator_uses_one_degree_per_second_by_default(self):
+    def test_public_jog_validator_checks_measured_target_against_joint_limit(self):
         capabilities = sdk.ArmCapabilities(joints=['elbow'], asynchronous=True,
                                            stop_verified=False, gripper_feedback=True,
-                                           max_delta_deg=sdk.ArmJointValues(elbow=10.0))
+                                           adaptive_elasticity_supported=True)
         with self.assertRaises(ValueError):
-            sdk.validate_arm_jog('elbow', 6.0, capabilities=capabilities)
+            sdk.validate_arm_jog('elbow', 6.0, capabilities=capabilities,
+                                 position_deg=sdk.ArmPosition(0, 0, 85., 0, 0))
 
     def test_invalid_jog_preserves_lease_and_next_sequence(self):
         endpoint = Endpoint()

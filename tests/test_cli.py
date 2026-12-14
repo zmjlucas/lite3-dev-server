@@ -88,7 +88,7 @@ class CliOfflineTests(unittest.TestCase):
         operation = {'operation_id': 'arm-1', 'phase': 'failed',
                      'reason': 'target outside tolerance'}
         client = SimpleNamespace(arm_action=lambda *args, **kwargs: {
-            'arm': {'simulated': False, 'hardware_operation': operation}})
+            'arm': {'hardware_operation': operation}})
         args = SimpleNamespace(command='arm.action', action_timeout=30., angle_targets={}, interpolation=None,
                                angle_speed=None, angle_acceleration=None,
                                angle_tolerance=cli.Deg(1), wait_timeout=1, completion_frequency=20)
@@ -101,15 +101,15 @@ class CliOfflineTests(unittest.TestCase):
             with self.subTest(route=slow_route):
                 clock = [10.]
                 calls = []
-                operation = dict(operation_id='operation-1', kind='hardware_targets', simulated=False,
+                operation = dict(operation_id='operation-1', kind='hardware_targets',
                                  phase='moving', reason=None, action_started=True, timeout_s=30.,
                                  interpolation=None, requested_targets={'e': 1.}, acceleration_deg_s2=10.,
                                  target_position_deg=None, commanded_position_deg=None, tolerance_deg=5.,
                                  observed_position_deg=None, observed_moving=None, writes=0,
                                  hold_status='not_needed', stop_verified=False)
-                state = control_status(lease_active=True)
-                state['arm'].update(hardware_operation=operation, capabilities=dict(
-                    joints=['e'], asynchronous=True, stop_verified=False, gripper_feedback=True))
+                state = control_status()
+                state['arm'].update(capabilities=dict(
+                    joints=['e'], asynchronous=True, stop_verified=False, gripper_feedback=True, adaptive_elasticity_supported=True))
 
                 def respond(request, timeout):
                     route = request.full_url.split('/api/')[1]
@@ -118,7 +118,10 @@ class CliOfflineTests(unittest.TestCase):
                         clock[0] += timeout
                         raise TimeoutError('socket read timed out')
                     if route == 'control/acquire':
+                        state['lease_active'] = True
                         return HttpResponse(dict(lease='owned', status=state))
+                    if route == 'arm/jog':
+                        state['arm']['hardware_operation'] = operation
                     if route == 'arm/operation':
                         return HttpResponse(operation)
                     return HttpResponse(state)
@@ -278,9 +281,8 @@ class CliOfflineTests(unittest.TestCase):
         clock = [100.]
         polls, heartbeats = [], []
         action = {'id': 'dog-1', 'phase': 'running', 'reason': None}
-        state = {'mode': 'hardware', 'estop': False, 'lease_active': True,
-                 'dog': {'action': action, 'actions_enabled': True, 'motion_enabled': True,
-                         'simulated': False, 'capabilities': {'actions': {}}}}
+        state = control_status(lease_active=True)
+        state['dog'].update(action=action, actions_enabled=True)
 
         class Client:
             def stand_up_if_not(self, *, deadline):
@@ -315,9 +317,8 @@ class CliOfflineTests(unittest.TestCase):
     def test_dog_completion_reported_by_heartbeat_finishes_the_command(self):
         clock = [100.]
         action = {'id': 'dog-1', 'phase': 'running', 'reason': None}
-        state = {'mode': 'hardware', 'estop': False, 'lease_active': True,
-                 'dog': {'action': action, 'actions_enabled': True, 'motion_enabled': True,
-                         'simulated': False, 'capabilities': {'actions': {}}}}
+        state = control_status(lease_active=True)
+        state['dog'].update(action=action, actions_enabled=True)
 
         class Client:
             def stand_up_if_not(self, *, deadline):

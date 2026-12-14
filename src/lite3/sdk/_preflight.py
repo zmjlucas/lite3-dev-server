@@ -45,14 +45,9 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
     dog, arm = status['dog'], status['arm']
     if dog['error'] is not None:
         block('control_error', dog['error'])
-    devices = ('dog', 'arm') if operation == 'acquire' else (operation.split('/')[0],)
-    for device in devices:
-        simulated = dog['simulated'] if device == 'dog' else arm['simulated']
-        if simulated:
-            block('transport_mismatch', '{} transport does not match {}'.format(device, target))
 
     if operation == 'acquire' and not owns_lease:
-        if status.get('deployment_reserved'):
+        if status['deployment_reserved']:
             block('deployment_reserved', 'A release is being activated')
         if status['lease_active']:
             block('lease_busy', 'Control already has an active lease')
@@ -89,42 +84,35 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                 hint = 'lie_down_if_not' if destination == 'lying' else 'stand_up_if_not'
                 block('already_at_target', 'Dog is already {}. Call {}() explicitly.'.format(destination, hint))
         elif operation == 'dog/toggle-crawl':
-            if dog.get('crawl_supported') is not True:
+            if not dog['crawl_supported']:
                 block('capability_unavailable', 'Target does not support crawl switching')
             if dog['phase'] not in ('disarmed', 'ready') or (not missing_allowed and posture_source(feedback) != 'standing'):
                 block('dog_not_ready', 'Stationary standing feedback is required to toggle crawl')
         elif operation == 'dog/velocity':
-            ready = (dog.get('relaxed_velocity_ready', True) if missing_allowed else
-                     dog.get('raw_velocity_ready') is not False and feedback['motion_ready']
+            ready = (dog['relaxed_velocity_ready'] if missing_allowed else
+                     dog['raw_velocity_ready'] and feedback['motion_ready']
                      and feedback['gait_state'] == 0)
             if dog['phase'] not in ('ready', 'moving') or not ready:
                 block('dog_not_ready', 'Prepare low-speed autonomous mode before raw velocity')
         else:
             if dog['phase'] != 'ready':
                 block('dog_not_ready', 'Wait for idle readiness after explicit dog preparation')
-            caps = dog.get('capabilities')
-            if ((not dog['actions_enabled'] and not missing_allowed) or caps is None
+            caps = dog['capabilities']
+            if ((not dog['actions_enabled'] and not missing_allowed)
                     or not any(name in caps['actions'] for name in get_args(DogActionName))):
                 block('capability_unavailable', 'Timed dog actions or their limits are unavailable')
-            if feedback['simulated']:
-                block('transport_mismatch', 'Dog feedback transport does not match ' + target)
             if not missing_allowed and (not feedback['fresh'] or not feedback['standing'] or not feedback['motion_ready']
                     or not feedback['observed']):
                 block('feedback_unavailable', feedback['reason'] or 'Fresh stable standing feedback is required')
     else:
-        if operation == 'arm/adaptive-elasticity' and 'elasticity_operation' not in arm:
-            block('capability_unavailable', 'Target does not support adaptive elasticity')
-        if operation == 'arm/action':
-            if not arm['motion_enabled'] or arm.get('capabilities') is None:
-                block('capability_unavailable', arm['reason'] or 'Arm target actions are unavailable')
-            action_caps = arm.get('capabilities')
-            if action_caps is not None and 'max_delta_deg' in action_caps:
-                block('capability_unavailable', 'This server only supports arm diagnostics')
-        else:
-            arm_caps = arm.get('capabilities')
-            if (not arm['motion_enabled'] or arm_caps is None
-                    or (arm_caps is not None and not arm_caps['joints'])):
-                block('capability_unavailable', arm['reason'] or 'Arm jog capability is unavailable')
+        arm_caps = arm.get('capabilities')
+        if not arm['motion_enabled'] or arm_caps is None:
+            block('capability_unavailable', arm['reason'] or 'Arm motion is unavailable')
+        elif operation == 'arm/adaptive-elasticity':
+            if not arm_caps['adaptive_elasticity_supported']:
+                block('capability_unavailable', 'Target does not support adaptive elasticity')
+        elif not arm_caps['joints']:
+            block('capability_unavailable', 'No arm joints are available')
         if arm_busy:
             block('arm_busy', 'An arm operation is still active')
 

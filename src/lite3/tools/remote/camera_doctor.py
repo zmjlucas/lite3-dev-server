@@ -50,7 +50,7 @@ def fetch_diagnostics(port):
     try:
         connection.request('OPTIONS', '/api/diagnostics')
         response = connection.getresponse()
-        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') != '12':
+        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') != '13':
             raise ValueError('HTTP {}: compatible passive diagnostics unavailable'.format(response.status))
         body = response.read(1024 * 1024 + 1)
         if len(body) > 1024 * 1024:
@@ -99,7 +99,7 @@ def feedback_report(control):
     if not isinstance(control, dict):
         return {'state': 'unverified', 'reason': 'No compatible running service snapshot'}
     dog = control.get('dog') if isinstance(control.get('dog'), dict) else {}
-    if control.get('mode') == 'disabled' or dog.get('simulated') is True:
+    if control.get('mode') == 'disabled':
         return {'state': 'not_applicable', 'reason': 'This control mode has no hardware dog receiver'}
     feedback = dog.get('feedback') if isinstance(dog.get('feedback'), dict) else {}
     reason = feedback.get('reason') if isinstance(feedback.get('reason'), str) else ''

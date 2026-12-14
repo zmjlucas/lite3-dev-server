@@ -4,11 +4,11 @@ from http.client import IncompleteRead
 import logging
 import socket
 import ssl
-from typing import Mapping, Optional, Union, cast
+from typing import Mapping, Optional, Union
 from urllib.error import HTTPError, URLError
 
 from lite3.protocol.verification import Decision, ReasonCode, decide, feedback_missing, reason_code
-from lite3.protocol.wire import (ArmHardwareOperation, ArmOperation, ControlStatus, DogActionStatus,
+from lite3.protocol.wire import (ArmOperation, ControlStatus, DogActionStatus,
                                  DogCrawlStatus, DogPostureStatus)
 from ._logging import safe_log
 from ._records import _JOINT_FROM_WIRE
@@ -30,8 +30,8 @@ def report_decision(label: str, decision: Decision, phase: str, cause: Optional[
                     status: Optional[ControlStatus] = None, remaining: int = 0) -> None:
     """Emit a single message with the available evidence when a step finishes."""
     details = []
-    if operation is not None and operation.get('kind') == 'hardware_targets':
-        arm = cast(ArmHardwareOperation, operation)
+    if operation is not None and operation['kind'] == 'hardware_targets':
+        arm = operation
         if (phase == 'completed' and not arm['writes'] and arm['requested_targets']
                 and not arm['observed_moving']):
             safe_log(_LOGGER, logging.INFO, 'Arm action skipped: requested targets are within tolerance.')
@@ -100,17 +100,17 @@ class DirectDiagnostics:
             return
         self._arm_id = operation['operation_id']
         phase = operation['phase']
-        cause = reason_code(phase, cast(Optional[str], operation.get('reason_code')))
+        cause = reason_code(phase, operation.get('reason_code'))
         decision = decide(phase, cause, operation.get('strict') is not False)
-        label = ('SetAdaptiveElasticity' if operation.get('kind') == 'adaptive_elasticity'
+        label = ('SetAdaptiveElasticity' if operation['kind'] == 'adaptive_elasticity'
                  else 'ArmJog' if operation.get('joint') else 'ArmAction')
         report_decision(label, decision, phase, cause, operation['reason'], operation)
 
     def dog_request(self, route: str, status: ControlStatus, strict: bool) -> None:
         self._route, self._strict = route, strict
         dog = status['dog']
-        action = (dog['action'] if route == 'dog/action' else dog.get('crawl_action')
-                  if route == 'dog/toggle-crawl' else dog.get('posture_action'))
+        action = (dog['action'] if route == 'dog/action' else dog['crawl_action']
+                  if route == 'dog/toggle-crawl' else dog['posture_action'])
         self._dog_id = action['id'] if action and route != 'dog/velocity' else None
         self._warned = not strict and feedback_missing(dog['feedback'])
         if self._warned:
@@ -123,14 +123,14 @@ class DirectDiagnostics:
         dog = status['dog']
         if self._route == 'dog/velocity':
             if not status['lease_active']:
-                cause = dog.get('stop_reason_code')
+                cause = dog['stop_reason_code']
                 if cause in ('dog_unbalanced', 'feedback_unavailable', 'incomplete_command', 'transport_error'):
                     report_decision(self._route, Decision.EXECUTION_FAILED, 'fault', ReasonCode(cause),
                                     'Velocity stopped', status=status)
                 self._route = ''
             return
-        action = (dog['action'] if self._route == 'dog/action' else dog.get('crawl_action')
-                  if self._route == 'dog/toggle-crawl' else dog.get('posture_action'))
+        action = (dog['action'] if self._route == 'dog/action' else dog['crawl_action']
+                  if self._route == 'dog/toggle-crawl' else dog['posture_action'])
         if action is not None:
             self.dog_result(action, status)
 

@@ -12,6 +12,7 @@ class NamingApiTests(unittest.TestCase):
     def test_direct_client_forward_sends_numeric_speed(self):
         self.assertTrue(hasattr(sdk, 'DevClient'))
         endpoint = ManagedEndpoint()
+        endpoint.state['dog'].update(phase='ready', actions_enabled=True)
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             with sdk.DevClient('http://127.0.0.1:8080') as robot:
                 robot.acquire()

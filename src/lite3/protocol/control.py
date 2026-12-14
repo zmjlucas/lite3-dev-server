@@ -11,12 +11,9 @@ class DeploymentApproval(TypedDict):
     expires_at: Optional[float]
 
 
-class _OptionalControlStatus(TypedDict, total=False):
+class ControlStatus(TypedDict):
     deployment_reserved: bool
     server_monotonic: float
-
-
-class ControlStatus(_OptionalControlStatus):
     mode: ControlMode
     environment: Environment
     estop: bool

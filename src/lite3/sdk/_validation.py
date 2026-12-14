@@ -102,14 +102,6 @@ def validate_arm_jog(joint: ArmJoint, delta: float, speed: float = _records.DEFA
         _ARM_CAPABILITIES(capabilities, 'capabilities')
         if joint not in capabilities['joints']:
             raise ValueError('Arm joint is unavailable: ' + _JOINT_FROM_WIRE[joint])
-        limits = capabilities.get('max_delta_deg')
-        if limits is not None and (joint not in limits or abs(delta) > _maximum(limits[joint], 'delta limit')):
-            raise ValueError('Arm jog exceeds the advertised delta limit')
-        max_speed = capabilities.get('max_speed_deg_s')
-        if max_speed is not None and speed > _maximum(max_speed, 'speed limit'):
-            raise ValueError('Arm jog exceeds the advertised speed limit')
-        if limits is not None and (abs(delta) < .1 or abs(delta) > 5. * speed):
-            raise ValueError('Arm jog exceeds the advertised diagnostic duration')
     if position_deg is not None:
         if joint not in position_deg:
             raise ValueError('Missing current joint position')
@@ -151,14 +143,10 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         raise ValueError('Unsupported arm interpolation')
     if operation == 'arm/adaptive-elasticity' and type(parameters['enabled']) is not bool:
         raise ValueError('enabled must be a boolean')
-    if operation == 'dog/toggle-crawl' and status is not None and status['dog'].get('crawl_supported') is not True:
-        raise ValueError('Target does not support crawl switching')
     if operation == 'dog/action':
-        if status is not None and status['dog'].get('capabilities') is None:
-            raise ValueError('Target dog action capability is unavailable')
         validate_dog_action(cast(DogActionName, parameters['name']),
                             cast(Optional[float], parameters.get('speed')), cast(float, parameters['duration']),
-                            capabilities=status['dog'].get('capabilities') if status else None,
+                            capabilities=status['dog']['capabilities'] if status else None,
                             limits=status['dog']['limits'] if status else None)
     elif operation == 'dog/velocity':
         validate_velocity(cast(float, parameters['vx']), cast(float, parameters['vy']),
@@ -172,5 +160,8 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
         targets = parameters['targets']
         if not isinstance(targets, dict) or not targets or set(targets) - set(JOINT_RANGES):
             raise ValueError('targets must contain supported arm joints')
+        capabilities = status['arm'].get('capabilities') if status else None
         for joint, value in cast(Dict[ArmJoint, object], targets).items():
+            if capabilities is not None and joint not in capabilities['joints']:
+                raise ValueError('Arm joint is unavailable: ' + _JOINT_FROM_WIRE[joint])
             check_range(_finite(value, joint), JOINT_RANGES[joint], _JOINT_FROM_WIRE[joint] + ' target')

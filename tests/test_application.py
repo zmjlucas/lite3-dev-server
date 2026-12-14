@@ -44,7 +44,7 @@ class ApplicationTests(unittest.TestCase):
             def status(self):
                 return {'connected': False, 'reconnect_required': False,
                         'motion_enabled': True, 'reason': None,
-                        'commissioning': {'state': 'readonly', 'profile_loaded': False, 'nonce_consumed': False},
+                        'closed': False,
                         'cached_feedback': None}
 
             def read_state(self):

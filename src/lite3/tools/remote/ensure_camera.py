@@ -20,19 +20,18 @@ def camera_available(port, starting=False, environment="dist",
         response = connection.getresponse()
         if (response.status in (200, 503)
                 and response.getheader("X-Lite3-Camera-Protocol") == "2"
-                and response.getheader("X-Lite3-Dev-Protocol") == "12"):
+                and response.getheader("X-Lite3-Dev-Protocol") == "13"):
             actual_environment = response.getheader("X-Lite3-Environment")
-            actual_simulated = response.getheader("X-Lite3-Simulated")
             actual_mode = response.getheader("X-Lite3-Control-Mode")
             actual_diagnostics = response.getheader("X-Lite3-Arm-Diagnostics")
-            if (actual_environment not in ("dev", "dist") or actual_simulated not in ("true", "false")
+            if (actual_environment not in ("dev", "dist")
                     or actual_mode not in ("disabled", "readonly", "hardware")
                     or actual_diagnostics not in ("true", "false")):
-                raise RuntimeError("Cannot verify this server's environment, simulation, control mode and arm diagnostics settings. "
+                raise RuntimeError("Cannot verify this server's environment, control mode and arm diagnostics settings. "
                                    "Deploy and explicitly restart it before reuse.")
-            if (actual_environment != environment or actual_simulated != "false"
+            if (actual_environment != environment
                     or actual_mode != control_mode or actual_diagnostics != ("true" if arm_diagnostics else "false")):
-                raise RuntimeError("The running server's environment, simulation, control mode or arm diagnostics setting differs from this launch. "
+                raise RuntimeError("The running server's environment, control mode or arm diagnostics setting differs from this launch. "
                                    "Explicitly restart it with the requested settings before reuse.")
             return True
         raise RuntimeError("The remote listener does not advertise the required camera and development protocols. "

@@ -14,15 +14,15 @@ if TYPE_CHECKING:
 def wait_for_stop(status: ControlStatus, execution: _Execution,
                   sequence_id: Optional[str] = None, sequence_ids: Optional[Tuple[str, ...]] = None,
                   zeroed_at: Optional[float] = None, terminal_phase: str = 'completed') -> ControlStatus:
-    stop_revision = status['dog'].get('stop_revision')
+    stop_revision = status['dog']['stop_revision']
     while True:
         execution.remaining_time()
         dog = status['dog']
         if dog['error'] or dog['phase'] == 'error' or status['estop']:
             raise _Abort('fault', dog['error'] or 'Dog stop recovery failed or was interrupted')
-        sequence = dog.get('sequence')
+        sequence = dog['sequence']
         if (status['lease_active'] or
-                (stop_revision is not None and dog.get('stop_revision') != stop_revision) or
+                (stop_revision is not None and dog['stop_revision'] != stop_revision) or
                 (sequence_id is not None and
                  (sequence is None or sequence['id'] != sequence_id or sequence['phase'] != terminal_phase or
                   tuple(item['id'] for item in sequence['actions']) != sequence_ids or

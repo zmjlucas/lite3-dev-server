@@ -701,7 +701,6 @@ def main(argv=None):
         expected_identity = None
         if args.backend != "ros":
             expected_identity = {"X-Lite3-Environment": args.env or "dist",
-                                 "X-Lite3-Simulated": "false",
                                  "X-Lite3-Control-Mode": args.control_mode or "hardware",
                                  "X-Lite3-Arm-Diagnostics": "true" if (args.control_mode or "hardware") == "hardware" else "false"}
         return run_foreground(command, url, not args.no_open, native=args.backend != "ros",

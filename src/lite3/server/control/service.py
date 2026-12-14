@@ -264,8 +264,6 @@ class ControlService:
             'arm': {
                 'motion_enabled': False,
                 'reason': ARM_BLOCK_REASON,
-                'position_deg': None,
-                'simulated': False,
                 'connected': False,
                 'reconnect_required': False,
                 'cached_feedback': None,
@@ -280,11 +278,11 @@ class ControlService:
                 'connected': arm['connected'],
                 'reconnect_required': arm['reconnect_required'],
                 'cached_feedback': arm['cached_feedback'],
-                'hardware_operation': operation if operation and operation.get('kind') == 'hardware_targets' else None,
-                'elasticity_operation': operation if operation and operation.get('kind') == 'adaptive_elasticity' else None,
+                'hardware_operation': operation if operation and operation['kind'] == 'hardware_targets' else None,
+                'elasticity_operation': operation if operation and operation['kind'] == 'adaptive_elasticity' else None,
                 'capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
                                  'asynchronous': True, 'stop_verified': False,
-                                 'gripper_feedback': True},
+                                 'gripper_feedback': True, 'adaptive_elasticity_supported': True},
             })
         return result
 

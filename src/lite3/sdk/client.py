@@ -23,7 +23,7 @@ class DevClient:
     """Explicit synchronous control client with configurable control-read retries."""
     MAX_RESPONSE = _client.DevClient.MAX_RESPONSE
 
-    def __init__(self, url: str, timeout: float = 2.0, *, target: Optional[api.TargetTransport] = None,
+    def __init__(self, url: str, timeout: float = 2.0, *, target: api.TargetTransport = 'hardware',
                  read_retries: int = 1) -> None:
         self._client = _client.DevClient(url, timeout, target=target, read_retries=read_retries)
 
@@ -44,7 +44,7 @@ class DevClient:
         self._client.timeout = value
 
     @property
-    def target(self) -> Optional[api.TargetTransport]:
+    def target(self) -> api.TargetTransport:
         return self._client.target
 
     @property

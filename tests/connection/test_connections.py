@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lite3.sdk import DevClient, DevClientError
+from lite3.sdk import DevClient, DevClientError, PreflightError
 from lite3.tools import launcher
 
 from network_fixture import NetworkFixture
@@ -81,14 +81,22 @@ class ConnectionTests(unittest.TestCase):
                 client.acquire('connection-contender')
                 return client, None
             except DevClientError as error:
-                return client, error.status
+                return client, error
 
         with ThreadPoolExecutor(max_workers=len(clients)) as executor:
             results = list(executor.map(acquire, clients))
-            owners = [client for client, status in results if status is None]
+            owners = [client for client in clients if client.lease is not None]
             self.assertEqual(len(owners), 1)
-            self.assertEqual([status for _, status in results if status is not None], [409] * 8)
             owner = owners[0]
+            for client, error in results:
+                if client is owner:
+                    self.assertIsNone(error)
+                elif isinstance(error, PreflightError):
+                    self.assertEqual([reason.code for reason in error.result.reasons], ['lease_busy'])
+                else:
+                    # A contender can pass preflight just before another client acquires control.
+                    self.assertIsInstance(error, DevClientError)
+                    self.assertEqual(error.status, 409)
             self.assertTrue(owner.heartbeat().lease_active)
             self.assertTrue(all(state.lease_active for state in executor.map(lambda c: c.status(), clients)))
             for client in clients:
@@ -118,9 +126,11 @@ class ConnectionTests(unittest.TestCase):
                 self.assertEqual(self.network.requests[before:], ['/api/control/heartbeat'])
                 self.network.now += 1.1
                 contender = DevClient(self.network.url, timeout=.25)
-                with self.assertRaises(DevClientError) as conflict:
+                before = len(self.network.requests)
+                with self.assertRaises(PreflightError) as conflict:
                     contender.acquire('blocked-after-lost-reply')
-                self.assertEqual(conflict.exception.status, 409)
+                self.assertEqual([reason.code for reason in conflict.exception.result.reasons], ['lease_busy'])
+                self.assertEqual(self.network.requests[before:], ['/api/status'])
                 # The heartbeat was applied before its response was lost. Its
                 # renewed lease must expire before another client can acquire.
                 self.network.now += 1

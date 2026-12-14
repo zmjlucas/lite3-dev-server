@@ -153,7 +153,6 @@ class DogTransitions:
             'stop_verified': False,
             'stop_revision': stop_revision,
             'stop_reason_code': self._stop_reason_code,
-            'simulated': False,
             'feedback': feedback,
             'action': self._actions.status(),
             'sequence': self._actions.sequence_status(),

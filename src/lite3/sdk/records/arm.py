@@ -70,41 +70,17 @@ class ArmCachedFeedback(ArmSample):
 
 
 @dataclass(frozen=True)
-class ArmCommissioning:
-    state: Literal['unavailable', 'readonly', 'pending_preflight', 'ready', 'recommission_required', 'closed']
-    profile_loaded: bool
-    nonce_consumed: bool
-
-
-@dataclass(frozen=True)
 class ArmObservationStatus:
     connected: bool
     reconnect_required: bool
-    commissioning: ArmCommissioning
+    closed: bool
     cached_feedback: Optional[ArmCachedFeedback]
-
-
-@dataclass(frozen=True)
-class ArmDiagnosticOperation:
-    operation_id: str
-    phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified']
-    reason: Optional[str]
-    joint: ArmJoint
-    delta_deg: float
-    speed_deg_s: float
-    observed_start: Optional[ArmSample]
-    observed_end: Optional[ArmSample]
-    targets_written: List[ArmPosition]
-    hold_status: Literal['not_needed', 'requested', 'written', 'unavailable']
-    observed_stationary: Optional[bool]
-    stop_verified: Literal[False]
 
 
 @dataclass(frozen=True)
 class ArmHardwareOperation:
     operation_id: str
     kind: Literal['hardware_targets']
-    simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
                    'failed', 'timed_out', 'commanded_unverified']
     action_started: bool
@@ -145,7 +121,7 @@ class ArmElasticityOperation:
     reason_code: Optional[str] = None
 
 
-ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation, ArmElasticityOperation]
+ArmOperation = Union[ArmHardwareOperation, ArmElasticityOperation]
 
 
 @dataclass(frozen=True)
@@ -154,20 +130,16 @@ class ArmCapabilities:
     asynchronous: Literal[True]
     stop_verified: Literal[False]
     gripper_feedback: bool
-    max_delta_deg: Optional[ArmJointValues] = None
-    max_speed_deg_s: Optional[float] = None
-    max_travel_deg: Optional[float] = None
+    adaptive_elasticity_supported: bool
 
 
 @dataclass(frozen=True)
 class ArmStatus:
     motion_enabled: bool
     reason: Optional[str]
-    position_deg: Optional[ArmPosition]
-    simulated: bool
     connected: Optional[bool] = None
     reconnect_required: Optional[bool] = None
-    commissioning: Optional[ArmCommissioning] = None
+    closed: Optional[bool] = None
     cached_feedback: Optional[ArmCachedFeedback] = None
     capabilities: Optional[ArmCapabilities] = None
     hardware_operation: Optional[ArmHardwareOperation] = None

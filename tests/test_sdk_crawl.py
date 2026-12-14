@@ -109,8 +109,9 @@ class ManagedCrawlClientTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 service.close()
 
-    async def test_older_server_is_rejected_before_control_acquisition(self):
+    async def test_unavailable_crawl_is_rejected_before_control_acquisition(self):
         endpoint = ManagedEndpoint()
+        endpoint.state['dog']['crawl_supported'] = False
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', startup_hook=None) as client:
                 with self.assertRaises(sdk.ExecutionError) as caught:
@@ -119,8 +120,9 @@ class ManagedCrawlClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.phase, 'fault')
         self.assertEqual(endpoint.acquisitions, 0)
 
-    async def test_explicit_client_without_target_checks_older_server_before_submission(self):
+    async def test_direct_client_checks_crawl_support_before_submission(self):
         endpoint = ManagedEndpoint()
+        endpoint.state['dog']['crawl_supported'] = False
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             client = sdk.DevClient('http://127.0.0.1:8080')
             client.acquire()

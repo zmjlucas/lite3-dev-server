@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from lite3.sdk import Deg, DevClient, DevClientError, __version__
 
 
-def protocol_headers(versions=('12',)):
+def protocol_headers(versions=('13',)):
     headers = HTTPMessage()
     for version in versions:
         headers.add_header('X-Lite3-Dev-Protocol', version)
@@ -21,7 +21,7 @@ def protocol_headers(versions=('12',)):
 
 
 class HttpResponse(io.BytesIO):
-    def __init__(self, body, versions=('12',)):
+    def __init__(self, body, versions=('13',)):
         super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
         self.headers = protocol_headers(versions)
 
@@ -30,14 +30,19 @@ def control_status(mode='hardware', lease_active=False, environment='dev'):
     return {
         'mode': mode,
         'environment': environment,
+        'deployment_reserved': False,
+        'server_monotonic': 123.4,
         'estop': False,
         'safety_revision': 'safety-revision',
         'lease_active': lease_active,
         'dog': {
             'phase': 'disarmed', 'velocity': {'vx': 0, 'vy': 0, 'yaw': 0},
             'limits': {'vx': 1.0, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5},
-            'error': None, 'stop_verified': False, 'simulated': False,
+            'error': None, 'stop_verified': False,
             'motion_enabled': True, 'actions_enabled': False,
+            'raw_velocity_ready': False, 'relaxed_velocity_ready': False,
+            'posture_action': None, 'autonomous_action': None,
+            'crawl_action': None, 'crawl_supported': True,
             'capabilities': {
                 'max_duration': 10., 'max_sequence_actions': 128,
                 'actions': {
@@ -48,28 +53,34 @@ def control_status(mode='hardware', lease_active=False, environment='dev'):
                 },
             },
             'feedback': {
-                'observed': True, 'simulated': False, 'fresh': True,
+                'observed': True, 'fresh': True,
                 'age_s': 0.0, 'basic_state': 6, 'gait_state': 0, 'motion_state': 0,
-                'standing': True, 'motion_ready': True, 'reason': None,
+                'standing': True, 'posture': 'standing', 'motion_ready': True, 'reason': None,
             },
-            'action': None,
+            'action': None, 'sequence': None, 'stop_revision': None, 'stop_reason_code': None,
         },
         'arm': {
             'motion_enabled': True, 'reason': None,
-            'position_deg': None, 'simulated': False,
+            'hardware_operation': None, 'elasticity_operation': None,
+            'capabilities': {
+                'joints': ['b', 's', 'e', 'w', 'h'], 'asynchronous': True,
+                'stop_verified': False, 'gripper_feedback': True,
+                'adaptive_elasticity_supported': True,
+            },
         },
     }
 
 
 def arm_operation():
-    sample = {'position_deg': dict(b=1, s=2, e=3, w=4, h=5), 'sample_monotonic': 123.4}
+    target = dict(b=1.5, s=2, e=3, w=4, h=0)
     return {
-        'operation_id': 'operation-1', 'phase': 'moving', 'reason': None,
-        'joint': 'b', 'delta_deg': 0.5, 'speed_deg_s': 1,
-        'observed_start': sample, 'observed_end': None,
-        'targets_written': [dict(b=1.5, s=2, e=3, w=4, h=0)],
-        'hold_status': 'not_needed', 'observed_stationary': None,
-        'stop_verified': False,
+        'operation_id': 'operation-1', 'kind': 'hardware_targets', 'phase': 'moving',
+        'action_started': True, 'timeout_s': 30., 'reason': None, 'interpolation': None,
+        'joint': 'b', 'delta_deg': 0.5, 'speed_deg_s': 1., 'requested_targets': {},
+        'acceleration_deg_s2': 10., 'tolerance_deg': 5., 'writes': 1,
+        'target_position_deg': target, 'commanded_position_deg': target,
+        'observed_position_deg': target, 'observed_moving': False,
+        'hold_status': 'not_needed', 'stop_verified': False,
     }
 
 
@@ -78,8 +89,10 @@ class Endpoint:
         self.calls = []
         self.failure = None
         self.response = None
-        self.versions = ('12',)
+        self.versions = ('13',)
         self.lease = 'opaque-lease'
+        self.lease_active = False
+        self.posture = 'standing'
 
     def open(self, request, timeout):
         body = json.loads(request.data) if request.data else None
@@ -90,11 +103,19 @@ class Endpoint:
             return HttpResponse(self.response, self.versions)
         action = request.full_url.split('/api/', 1)[1]
         if action == 'control/acquire':
-            value = {'lease': self.lease, 'status': control_status(lease_active=True)}
+            self.lease_active = True
+        elif action in ('control/release', 'control/stop', 'control/estop'):
+            self.lease_active = False
+        elif action == 'dog/stand-up':
+            self.posture = 'standing'
+        value = control_status(lease_active=self.lease_active)
+        if self.posture == 'standing':
+            value['dog'].update(phase='ready', actions_enabled=True,
+                                raw_velocity_ready=True, relaxed_velocity_ready=True)
         else:
-            value = control_status(lease_active=action in (
-                'control/heartbeat', 'dog/stand-up', 'dog/velocity', 'arm/jog', 'arm/action', 'dog/action',
-            ))
+            value['dog']['feedback'].update(posture='lying', standing=False, motion_ready=False)
+        if action == 'control/acquire':
+            value = {'lease': self.lease, 'status': value}
         return HttpResponse(value, self.versions)
 
 
@@ -125,12 +146,12 @@ class DevClientTests(unittest.TestCase):
         with self.assertRaises(DevClientError):
             self.client.acquire()
         self.assertEqual([call[0].full_url.split('/api/')[1] for call in self.endpoint.calls], ['status'])
-        self.endpoint.versions = ('12',)
+        self.endpoint.versions = ('13',)
         self.assertEqual(self.client.status().mode, 'hardware')
 
     def test_direct_arm_operation_rejects_inconsistent_completed_feedback(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}
-        operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets', 'simulated': False,
+        operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets',
                      'action_started': True, 'timeout_s': 30.,
                      'phase': 'completed', 'reason': None, 'interpolation': None,
                      'requested_targets': {'h': -45}, 'acceleration_deg_s2': 10.,
@@ -160,7 +181,7 @@ class DevClientTests(unittest.TestCase):
 
     def test_out_of_tolerance_operation_requires_out_of_range_feedback(self):
         target = {'b': 0, 's': 0, 'e': 0, 'w': 0, 'h': -45}
-        operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets', 'simulated': False,
+        operation = {'operation_id': 'arm-1', 'kind': 'hardware_targets',
                      'action_started': True, 'timeout_s': 30.,
                      'phase': 'failed', 'reason': 'outside tolerance', 'interpolation': None,
                      'requested_targets': {'h': -45}, 'acceleration_deg_s2': 10.,
@@ -198,6 +219,7 @@ class DevClientTests(unittest.TestCase):
         self.client.timeout = 0.5
         self.client.acquire()
         self.assertEqual(self.endpoint.calls[-1][2], 0.5)
+        self.endpoint.posture = 'lying'
         self.client.stand_up()
         self.assertTrue(self.endpoint.calls[-1][0].full_url.endswith('/api/dog/stand-up'))
         self.client.velocity(vx=0.1, vy=-0.05, yaw=0.2, ttl=0.3)
@@ -230,7 +252,7 @@ class DevClientTests(unittest.TestCase):
 
     def test_missing_incompatible_and_ambiguous_protocol_fail_without_retry(self):
         for versions in ((), ('1',), ('2',), ('3',), ('4',), ('5',), ('6',), ('7',), ('',),
-                         ('8',), ('12, 12',), ('12', '12'), ('8', '12')):
+                         ('8',), ('12',), ('13, 13',), ('13', '13'), ('8', '13')):
             with self.subTest(versions=versions):
                 self.client.acquire()
                 self.endpoint.versions = versions
@@ -241,8 +263,8 @@ class DevClientTests(unittest.TestCase):
                     self.assertIsNone(self.client.lease)
                     self.assertEqual(len(self.endpoint.calls), requests + 1)
                 finally:
-                    self.endpoint.versions = ('12',)
-                    self.client.release()
+                    self.endpoint.versions = ('13',)
+                    self.endpoint.lease_active = False
 
 if __name__ == '__main__':
     unittest.main()

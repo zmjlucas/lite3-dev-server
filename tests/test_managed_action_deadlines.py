@@ -20,7 +20,7 @@ class ArmEndpoint(ManagedEndpoint):
     def __init__(self, clock, *, slow_start=False, lose_ack=False):
         super().__init__()
         self.state['arm']['capabilities'] = dict(joints=['b'], asynchronous=True,
-                                                stop_verified=False, gripper_feedback=True)
+                                                stop_verified=False, gripper_feedback=True, adaptive_elasticity_supported=True)
         self.clock = clock
         self.slow_start = slow_start
         self.lose_ack = lose_ack
@@ -31,7 +31,7 @@ class ArmEndpoint(ManagedEndpoint):
         path = request.full_url.split('/api/')[1]
         if path == 'arm/action':
             body = json.loads(request.data)
-            self.op = dict(operation_id='target-1', kind='hardware_targets', simulated=False,
+            self.op = dict(operation_id='target-1', kind='hardware_targets',
                            phase='preflight', reason=None, interpolation=None, requested_targets={'b': 2.},
                            acceleration_deg_s2=10., target_position_deg=None, commanded_position_deg=None,
                            tolerance_deg=body['tolerance'], observed_position_deg=None, observed_moving=None,

@@ -606,7 +606,7 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
             self.client.get_arm_status(), self.client.get_arm_state(),
             self.client.get_dog_action_status('action-1'), self.client.get_arm_operation('operation-1'))
         self.assertEqual((status.dog.phase, dog.phase), ('disarmed', 'disarmed'))
-        self.assertIsNone(arm.position_deg)
+        self.assertTrue(arm.motion_enabled)
         self.assertEqual(sample.position_deg.elbow, 3)
         self.assertEqual(sample.position_deg.hand, -44.3)
         self.assertTrue(sample.observed)
@@ -616,13 +616,6 @@ class AsyncManagedClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(sdk.DevClientError) as error:
             await self.client.get_dog_action_status('missing')
         self.assertEqual(error.exception.status, 404)
-        self.assertEqual(self.endpoint.acquisitions, 0)
-
-    async def test_autonomous_mode_rejects_older_server_before_acquiring_control(self):
-        with self.assertRaises(sdk.ExecutionError) as caught:
-            await self.client.run(sdk.SetAutonomous(True))
-        result = caught.exception.result
-        self.assertEqual(result.phase, 'fault')
         self.assertEqual(self.endpoint.acquisitions, 0)
 
     async def test_live_arm_read_does_not_block_loop_or_active_run(self):

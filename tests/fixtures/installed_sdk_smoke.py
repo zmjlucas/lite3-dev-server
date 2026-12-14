@@ -52,7 +52,6 @@ def main():
             assert response.headers['X-Lite3-Release'] == expected['version']
             assert response.headers['X-Lite3-Source-Commit'] == (expected['source_commit'] or 'unknown')
             assert response.headers['X-Lite3-Build'] == deployed['build_id']
-            assert response.headers['X-Lite3-Simulated'] == 'false'
         for path, content in (('/', b'Observation console'),
                               ('/static/console.js', b'/api/diagnostics'),
                               ('/static/dev_client.js', b'DevClient')):
@@ -73,7 +72,6 @@ def main():
         with DevClient(origin, target='hardware') as robot:
             status = robot.status()
             assert status.mode == 'disabled' and status.environment == 'dist'
-            assert not status.dog.simulated and not status.arm.simulated
             assert not status.lease_active and not robot.preflight('acquire').ok
             manager = ServiceManager(port=urlsplit(origin).port)
             assert manager.http_identity()[1] == deployed['build_id']

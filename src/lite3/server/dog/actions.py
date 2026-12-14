@@ -201,7 +201,7 @@ class DogActions:
 def feedback_status(provider):
     if provider is not None:
         return provider.snapshot()
-    return dict(observed=False, simulated=False, fresh=False, age_s=None,
+    return dict(observed=False, fresh=False, age_s=None,
                 basic_state=None, gait_state=None, motion_state=None,
                 standing=False, motion_ready=False, posture='unknown',
                 sample_monotonic=None, reason='Dog state feedback is unavailable')

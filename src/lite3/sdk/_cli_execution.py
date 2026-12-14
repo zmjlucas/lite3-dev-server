@@ -6,7 +6,7 @@ from typing import Callable, Iterator, Optional, TypeVar, cast
 
 from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus, DogActionName
 from ._client import DevClient, DevClientError, _WaitDeadlineExpired
-from ._validation import validate_arm_jog
+from ._validation import validate_arm_jog, validate_dog_action
 
 
 _Result = TypeVar('_Result')
@@ -48,8 +48,11 @@ def _check_motion(args: argparse.Namespace, state: ControlStatus) -> None:
     if args.command.startswith('dog.'):
         if not state['dog']['motion_enabled']:
             raise DevClientError('Dog motion is unavailable')
-        if args.command in ('dog.forward', 'dog.backward') and state['dog'].get('capabilities') is None:
-            raise DevClientError('Speed level capability is unavailable')
+        try:
+            validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration,
+                                capabilities=state['dog']['capabilities'], limits=state['dog']['limits'])
+        except ValueError as error:
+            raise DevClientError(str(error)) from None
     else:
         arm = state['arm']
         if not arm['motion_enabled']:

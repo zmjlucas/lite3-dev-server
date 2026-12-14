@@ -1,6 +1,6 @@
 """Public SDK contracts against the hardware control service."""
 import asyncio
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from pathlib import Path
 import sys
 from typing import get_args, get_type_hints
@@ -62,7 +62,6 @@ class PublicDataclassTests(unittest.TestCase):
         with sdk.DevClient('http://127.0.0.1:8080') as client:
             acquired = client.acquire('public-contract')
             self.assertTrue(is_dataclass(acquired))
-            self.assertIsNone(acquired.status.arm.position_deg)
             status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)),
                                        speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
             self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
@@ -127,7 +126,6 @@ class PublicDataclassTests(unittest.TestCase):
             result = client.preflight('acquire', status=status)
             self.assertTrue(is_dataclass(result))
             self.assertTrue(result.ok)
-            self.assertIsNone(result.status.arm.position_deg)
             self.assertEqual(client.arm_state().position_deg.hand, 0)
 
     def test_preflight_parameters_and_validators_accept_records(self):
@@ -145,11 +143,15 @@ class PublicDataclassTests(unittest.TestCase):
             self.assertTrue(is_dataclass(velocity))
             self.assertEqual((velocity.vx, velocity.vy, velocity.yaw), (0., 0., -.1))
             sdk.validate_arm_jog('wrist', 1., capabilities=status.arm.capabilities,
-                                 position_deg=status.arm.position_deg)
+                                 position_deg=client.arm_state().position_deg)
             limited = sdk.ArmCapabilities(joints=['base'], asynchronous=True,
-                                          stop_verified=False, gripper_feedback=True)
+                                          stop_verified=False, gripper_feedback=True, adaptive_elasticity_supported=True)
             with self.assertRaisesRegex(ValueError, 'elbow'):
                 sdk.validate_arm_jog('elbow', 1., capabilities=limited)
+            restricted = replace(status, arm=replace(status.arm, capabilities=limited))
+            decision = client.preflight('arm/action', status=restricted, parameters=action)
+            self.assertFalse(decision.ok)
+            self.assertIn('wrist', decision.reasons[0].message)
 
     def test_timeout_retains_typed_operation_and_can_be_stopped(self):
         with sdk.DevClient('http://127.0.0.1:8080') as client:

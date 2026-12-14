@@ -37,7 +37,7 @@ class ControlApplication:
             status["arm"].update({
                 "connected": observation["connected"],
                 "reconnect_required": observation["reconnect_required"],
-                "commissioning": observation["commissioning"],
+                "closed": observation["closed"],
                 "cached_feedback": observation["cached_feedback"],
             })
         return status

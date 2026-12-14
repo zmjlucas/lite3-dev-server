@@ -62,7 +62,7 @@ class _StepRunner:
             stopping = (step.status['dog']['phase'] == 'stopping' or
                         (operation is not None and operation['phase'] in ('preflight', 'moving', 'stopping')) or
                         (elasticity is not None and elasticity['phase'] in ('preflight', 'moving', 'stopping')))
-            if step.status.get('deployment_reserved'):
+            if step.status['deployment_reserved']:
                 if self._lease_policy == 'fail':
                     raise _Abort('fault', 'Control is reserved for release activation')
             elif step.status['lease_active']:
@@ -124,8 +124,8 @@ class _StepRunner:
             feedback = dog['feedback']
             if not step.status['lease_active']:
                 execution.observe_revocation(step.status)
-                posture = dog.get('posture_action')
-                cause = dog.get('stop_reason_code') or (posture and posture.get('reason_code'))
+                posture = dog['posture_action']
+                cause = dog['stop_reason_code'] or (posture and posture.get('reason_code'))
                 raise _Abort('fault', (posture and posture.get('reason')) or 'Dog preparation stopped',
                              reason_code('fault', cause))
             step.check(execution)
@@ -139,7 +139,7 @@ class _StepRunner:
                     step.reason_code = ReasonCode.FEEDBACK_UNAVAILABLE
                     execution.warn_missing_feedback(step.status)
                     return
-            posture = dog.get('posture_action')
+            posture = dog['posture_action']
             if posture and posture['phase'] in ('fault', 'commanded_unverified'):
                 raise _Abort('fault', posture['reason'] or 'Dog preparation failed',
                              reason_code('fault', posture.get('reason_code')))
@@ -196,10 +196,10 @@ class _StepRunner:
             assert step.status is not None
             execution.check()
             execution.start_action(action.timeout)
-            previous_crawl = step.status['dog'].get('crawl_action')
+            previous_crawl = step.status['dog']['crawl_action']
             step.attempted = True
             step.status = self._motion(step, execution, 'dog/toggle-crawl')
-            accepted_crawl = step.status['dog'].get('crawl_action')
+            accepted_crawl = step.status['dog']['crawl_action']
             if (accepted_crawl is None or not accepted_crawl['id'] or
                     (previous_crawl is not None and accepted_crawl['id'] == previous_crawl['id'])):
                 raise _Abort('unknown', 'Crawl submission did not acknowledge a new operation')
@@ -208,10 +208,10 @@ class _StepRunner:
             assert step.status is not None
             execution.check()
             execution.start_action(action.timeout)
-            previous_mode = step.status['dog'].get('autonomous_action')
+            previous_mode = step.status['dog']['autonomous_action']
             step.attempted = True
             step.status = self._motion(step, execution, 'dog/set-autonomous', {'enabled': action.enabled})
-            accepted_mode = step.status['dog'].get('autonomous_action')
+            accepted_mode = step.status['dog']['autonomous_action']
             if (accepted_mode is None or not accepted_mode['id'] or accepted_mode['enabled'] is not action.enabled or
                     (previous_mode is not None and accepted_mode['id'] == previous_mode['id'])):
                 raise _Abort('unknown', 'Autonomous mode submission did not acknowledge a new matching operation')
@@ -220,10 +220,10 @@ class _StepRunner:
             assert step.status is not None
             execution.check()
             execution.start_action(action.timeout)
-            previous_posture = step.status['dog'].get('posture_action')
+            previous_posture = step.status['dog']['posture_action']
             step.attempted = True
             step.status = self._motion(step, execution, _POSTURE_PATHS[action.name])
-            accepted_posture = step.status['dog'].get('posture_action')
+            accepted_posture = step.status['dog']['posture_action']
             if (accepted_posture is None or not accepted_posture['id'] or
                     accepted_posture['name'] != action.name or
                     (previous_posture is not None and accepted_posture['id'] == previous_posture['id'])):
@@ -272,7 +272,7 @@ class _StepRunner:
             step.status = self._motion(step, execution, path, parameters)
             hardware = step.status['arm'].get('hardware_operation')
             step.operation = hardware
-            if (step.status['arm']['simulated'] or hardware is None or not hardware['operation_id'] or
+            if (hardware is None or not hardware['operation_id'] or
                     (previous_arm is not None and hardware['operation_id'] == previous_arm['operation_id'])):
                 raise _Abort('unknown', 'Arm submission did not acknowledge a new matching operation')
             if isinstance(action, ArmAction):
@@ -327,7 +327,7 @@ class _StepRunner:
                                              else released['arm'].get('hardware_operation'))
         while True:
             if operation is not None and operation['operation_id'] == step.action_id:
-                if operation.get('kind') != step.arm_operation_kind:
+                if operation['kind'] != step.arm_operation_kind:
                     raise _Abort('unknown', 'Arm stop recovery observed a different operation kind')
                 step.operation = operation
                 if operation['phase'] in _TERMINAL:

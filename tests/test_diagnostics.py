@@ -19,8 +19,8 @@ class DiagnosticOutputTests(unittest.TestCase):
 
         class Response:
             status = 200
-            headers = {'X-Lite3-Dev-Protocol': '12', 'X-Lite3-Camera-Protocol': '2',
-                       'X-Lite3-Environment': 'dist', 'X-Lite3-Simulated': 'false',
+            headers = {'X-Lite3-Dev-Protocol': '13', 'X-Lite3-Camera-Protocol': '2',
+                       'X-Lite3-Environment': 'dist',
                        'X-Lite3-Control-Mode': 'hardware', 'X-Lite3-Arm-Diagnostics': 'false'}
 
             def getheader(self, name):
@@ -75,7 +75,7 @@ class DiagnosticOutputTests(unittest.TestCase):
     def test_readonly_dog_receiver_reports_feedback_and_bind_failures(self):
         from lite3.tools.remote.camera_doctor import feedback_report
 
-        control = {'mode': 'readonly', 'dog': {'simulated': False,
+        control = {'mode': 'readonly', 'dog': {
                    'feedback': {'observed': True, 'fresh': True}}}
         self.assertEqual(feedback_report(control)['state'], 'feedback_fresh')
         control['dog']['feedback'] = {'observed': False, 'fresh': False,

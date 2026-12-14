@@ -12,7 +12,7 @@
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const number = (value, digits = 2) => finite(value) ? value.toFixed(digits) : '—';
   const set = (id, value) => { $(id).textContent = value; };
-  const safeReason = value => typeof value === 'string' && !/simulat|仿真/i.test(value)
+  const safeReason = value => typeof value === 'string'
     ? value.slice(0, 240) : 'Check the connection and try again.';
   const elapsed = since => Math.max(0, (performance.now() - since) / 1000);
 
@@ -23,7 +23,7 @@
       const response = await fetch(url, {...options, signal: controller.signal, cache: 'no-store'});
       const control = url.startsWith('/api/');
       const header = control ? 'X-Lite3-Dev-Protocol' : 'X-Lite3-Camera-Protocol';
-      if (response.headers.get(header) !== (control ? '12' : '2')) {
+      if (response.headers.get(header) !== (control ? '13' : '2')) {
         throw new Error('Unsupported Lite3 protocol');
       }
       if (!response.ok) {
@@ -45,7 +45,7 @@
     const dogObserved = feedback.observed === true;
     const dogAge = dogObserved && finite(feedback.age_s) ? feedback.age_s + elapsed(state.statusStarted) : null;
     const dogFresh = dogObserved && feedback.fresh === true && dogAge !== null && dogAge <= .5;
-    const dogReason = feedback.simulated !== true && typeof feedback.reason === 'string' ? feedback.reason : '';
+    const dogReason = typeof feedback.reason === 'string' ? feedback.reason : '';
     const dogError = dogReason && !/waiting for dog state feedback|receiver has not started/i.test(dogReason);
     const dogStatus = !online ? 'Unavailable' : dogFresh ? 'Live' : dogObserved ? 'Stale' : dogError ? 'Unavailable' : 'Waiting';
     set('dog-status', dogStatus);

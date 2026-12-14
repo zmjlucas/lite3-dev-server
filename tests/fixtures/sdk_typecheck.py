@@ -6,7 +6,7 @@ from lite3.sdk import (
     Environment, ActionResult, ArmJog, AsyncManagedClient, Deg, DogAction, DogPosture, SetAutonomous, SetAdaptiveElasticity, SetHolding, Stall, ToggleCrawl, ManagedClient, ManagedPhase, SequenceResult,
     ExecutionError, VerificationError, ReasonCode, SequenceStatus, get_default_strict, set_default_strict,
     PreflightError, PreflightResult, TargetTransport, check_preflight, validate_dog_action,
-    validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback, ArmCommissioning,
+    validate_velocity, validate_arm_jog, BUILD_INFO, BuildInfo, ArmCachedFeedback,
     CleanupError, DevClientTimeout, CameraClient, CameraClientError, CameraFrame, CameraFrameUnavailable,
     CameraHealth, CameraHealthStatus, CameraKind, CameraSource, CameraSourceCatalog, CameraStream, DepthFrame,
     ArmState, ArmStatus, DogStatus, Angle, get_default_tolerance, set_default_tolerance,
@@ -51,15 +51,14 @@ def arm_elbow(robot: DevClient) -> Optional[float]:
         if error.status == 503:
             return None
         raise
-    positions = state.position_deg
-    if state.observed and positions is not None:
-        return positions.elbow
+    if state.observed:
+        return state.position_deg.elbow
     return None
 
 
 def arm_diagnostics_capabilities(robot: DevClient) -> Optional[ArmCapabilities]:
     state = robot.status()
-    if state.mode == 'hardware' and state.environment == 'dev' and not state.arm.simulated:
+    if state.mode == 'hardware' and state.environment == 'dev':
         return state.arm.capabilities
     return None
 
@@ -198,8 +197,7 @@ def installed_build() -> BuildInfo:
 
 def cached_arm_feedback(robot: DevClient) -> Optional[ArmCachedFeedback]:
     arm = robot.status().arm
-    commissioning: Optional[ArmCommissioning] = arm.commissioning
-    if commissioning is None or arm.reconnect_required:
+    if arm.closed or arm.reconnect_required:
         return None
     return arm.cached_feedback
 

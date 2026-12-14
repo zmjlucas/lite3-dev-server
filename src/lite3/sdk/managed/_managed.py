@@ -201,7 +201,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 return ActionResult('timed_out', reason='Managed action timeout elapsed', cleanup_error=str(error))
             return ActionResult('unknown', cleanup_error=str(error))
         action_expired = deadline is not None and time.monotonic() >= deadline
-        revision = status['dog'].get('stop_revision')
+        revision = status['dog']['stop_revision']
         while True:
             remaining = cleanup_deadline - time.monotonic()
             if remaining <= 0:
@@ -211,7 +211,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
             if dog['error'] or dog['phase'] == 'error' or status['estop']:
                 reason = dog['error'] or 'Dog stop recovery failed'
                 return ActionResult('fault', reason=reason, status=status, cleanup_error=reason)
-            if status['lease_active'] or dog.get('stop_revision') != revision:
+            if status['lease_active'] or dog['stop_revision'] != revision:
                 reason = 'Dog stop recovery was superseded by another controller'
                 return ActionResult('unknown', reason=reason, status=status, cleanup_error=reason)
             if dog['phase'] == 'disarmed':

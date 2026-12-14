@@ -260,8 +260,6 @@ def _arm_parameters(action: Union[ArmJog, ArmAction]) -> Dict[str, object]:
 def _available(state: ControlStatus) -> None:
     if state['mode'] != 'hardware':
         raise _Abort('fault', 'Target control mode does not permit actions')
-    if state['dog']['simulated'] or state['arm']['simulated']:
-        raise _Abort('fault', 'Target must use hardware transport')
     if state['estop'] or state['dog']['error']:
         raise _Abort('fault', 'Control is latched; explicit caller reset is required')
 
@@ -275,46 +273,32 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
         if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, SetAutonomous, ToggleCrawl)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
-            if isinstance(action, (StandStill, _EnableHolding)):
-                continue
-            if isinstance(action, DogPosture):
-                if 'posture_action' not in state['dog']:
-                    raise _Abort('fault', 'Target does not support posture operations')
-                continue
-            if isinstance(action, SetAutonomous):
-                if 'autonomous_action' not in state['dog']:
-                    raise _Abort('fault', 'Target does not support autonomous mode switching')
+            if isinstance(action, (StandStill, _EnableHolding, DogPosture, SetAutonomous)):
                 continue
             if isinstance(action, ToggleCrawl):
-                if state['dog'].get('crawl_supported') is not True:
+                if not state['dog']['crawl_supported']:
                     raise _Abort('fault', 'Target does not support crawl switching')
                 continue
-            dog_caps = state['dog'].get('capabilities')
-            if dog_caps is None:
-                raise _Abort('fault', 'Target dog action capability is unavailable')
             try:
                 validate_dog_action(action.name, action.speed, action.duration,
-                                    capabilities=dog_caps, limits=state['dog']['limits'])
+                                    capabilities=state['dog']['capabilities'], limits=state['dog']['limits'])
             except ValueError as error:
                 raise _Abort('fault', str(error)) from None
         else:
             arm = state['arm']
             if not arm['motion_enabled']:
                 raise _Abort('fault', arm['reason'] or 'Arm motion is disabled on this target')
+            caps = arm.get('capabilities')
+            if caps is None:
+                raise _Abort('fault', 'Arm capabilities are unavailable on this target')
             if isinstance(action, SetAdaptiveElasticity):
-                if 'elasticity_operation' not in arm:
+                if not caps['adaptive_elasticity_supported']:
                     raise _Abort('fault', 'Target does not support adaptive elasticity')
                 continue
             if isinstance(action, ArmAction):
-                caps = arm.get('capabilities')
-                if caps is None or 'max_delta_deg' in caps:
-                    raise _Abort('fault', 'Arm target actions are unavailable on this target')
                 if any(joint not in caps['joints'] for joint in action.targets):
                     raise _Abort('fault', 'Arm joint is unavailable on this target')
                 continue
-            caps = arm.get('capabilities')
-            if caps is None:
-                raise _Abort('fault', 'Arm capabilities are unavailable')
             try:
                 parameters = _arm_parameters(action)
                 validate_arm_jog(action.joint, cast(float, parameters['delta']),

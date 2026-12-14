@@ -1,4 +1,4 @@
-"""Small synchronous Lite3 Dev Server SDK (Python 3.8+, standard library only).
+"""Synchronous Lite3 Dev Server client for Python 3.8 and later.
 
 Control reads retry transport failures. Commands do not retry or acquire ownership
 automatically. Explicit operation waits can renew an existing lease. Velocity TTL
@@ -126,7 +126,7 @@ class DevClient:
     MAX_RESPONSE = 65536
 
     def __init__(self, url: str, timeout: float = 2.0, *,
-                 target: Optional[TargetTransport] = None, read_retries: int = 1) -> None:
+                 target: TargetTransport = 'hardware', read_retries: int = 1) -> None:
         parsed = urlsplit(url)
         if (parsed.scheme not in ('http', 'https') or not parsed.hostname or
                 parsed.username is not None or parsed.password is not None or
@@ -135,7 +135,7 @@ class DevClient:
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or
                 not math.isfinite(timeout) or not 0 < timeout <= 10):
             raise ValueError('timeout must be finite, positive and at most 10 seconds')
-        if target is not None and target != 'hardware':
+        if target != 'hardware':
             raise ValueError('target must be hardware')
         if type(read_retries) is not int or read_retries < 0:
             raise ValueError('read_retries must be a non-negative integer')
@@ -157,8 +157,8 @@ class DevClient:
                                    DeadlineHttpHandler(), DeadlineHttpsHandler())
 
     @property
-    def target(self) -> Optional[TargetTransport]:
-        """Explicit motion transport, or None for the original request lifecycle."""
+    def target(self) -> TargetTransport:
+        """Motion transport used for every preflight check."""
         return self._target
 
     @property
@@ -195,9 +195,8 @@ class DevClient:
                                 self._diagnostics.arm_result(item)
                 owns_action = (action is not None and self._dog_action_id is not None
                                and action['id'] == self._dog_action_id)
-                ended = terminal and (not result['lease_active'] or owns_action)
-                inactive = self._target is not None and not result['lease_active']
-                if epoch == self._epoch and self._lease == lease and (ended or inactive):
+                ended = terminal and owns_action
+                if epoch == self._epoch and self._lease == lease and (ended or not result['lease_active']):
                     self._forget_locked()
 
     def _request(self, action: str, validate: Callable[[object], _Response],
@@ -337,22 +336,15 @@ class DevClient:
                 raise DevClientError('Control operation was superseded by a session change')
             lease = self._lease
         strict = get_default_strict()
-        if motion and (self._target is not None or action in ('dog/action', 'dog/toggle-crawl')):
+        if motion:
             status = self._request('status', _records.control_status, epoch=epoch, deadline=deadline)
-            if self._target is None:
-                try:
-                    _validate_parameters(cast(MotionOperation, action), values or {}, status)
-                except ValueError as error:
-                    raise DevClientError(str(error)) from None
-                decision = None
-            else:
-                decision = check_preflight(status, cast(MotionOperation, action), self._target,
-                                           owns_lease=True, strict=strict, parameters=values or {})
+            decision = check_preflight(status, cast(MotionOperation, action), self._target,
+                                       owns_lease=True, strict=strict, parameters=values or {})
             with self._lock:
                 if epoch != self._epoch or self._lease != lease:
                     raise DevClientError('Control operation was superseded by a session change')
                 self._observe_status(status, epoch, lease)
-            if decision is not None and not decision['ok']:
+            if not decision['ok']:
                 blocked = PreflightError(decision)
                 report_decision(action, Decision.EXECUTION_FAILED, 'fault',
                                 reason_code('fault', decision['reasons'][0]['code']), str(blocked), status=status)
@@ -416,11 +408,8 @@ class DevClient:
                   parameters: Optional[Mapping[str, object]] = None) -> PreflightResult:
         """Inspect readiness without POSTs; supplied snapshots avoid network I/O.
 
-        An explicit constructor target is required. Automatic motion checks always
-        fetch a fresh status even after a successful manual preflight.
+        Automatic motion checks always fetch fresh status.
         """
-        if self._target is None:
-            raise ValueError('Select a target when constructing DevClient to use preflight')
         strict = get_default_strict()
         with self._lock:
             epoch, lease = self._epoch, self._lease
@@ -450,25 +439,19 @@ class DevClient:
         body: AcquireRequest = {'owner': owner}
         try:
             status = self._request('status', _records.control_status, epoch=epoch, deadline=deadline)
-            if self._target is None and (status['dog']['simulated'] or status['arm']['simulated']
-                                         or status['dog']['feedback']['simulated']):
-                raise DevClientError('Target must use hardware transport')
-            if self._target is not None:
-                decision = check_preflight(status, 'acquire', self._target)
-                if not decision['ok']:
-                    raise PreflightError(decision)
+            decision = check_preflight(status, 'acquire', self._target)
+            if not decision['ok']:
+                raise PreflightError(decision)
             with self._lock:
                 if epoch != self._epoch:
                     raise DevClientError('Control acquisition was superseded by a session change')
             result = self._request('control/acquire', _records.acquire, body, epoch, deadline=deadline)
-            response_decision = None
-            if self._target is not None:
-                response_decision = check_preflight(result['status'], 'acquire', self._target, owns_lease=True)
+            response_decision = check_preflight(result['status'], 'acquire', self._target, owns_lease=True)
             with self._lock:
                 rejection: DevClientError
                 if epoch != self._epoch:
                     rejection = DevClientError('Control acquisition was superseded by a session change')
-                elif response_decision is not None and not response_decision['ok']:
+                elif not response_decision['ok']:
                     rejection = PreflightError(response_decision)
                 else:
                     # Reads started during acquisition belong to the pending attempt.
@@ -477,14 +460,11 @@ class DevClient:
                     self._sequence = 0
                     self._acquiring = False
                     return result
-            if self._target is not None:
-                # Release only the returned capability, outside the ownership
-                # mutex, also when close/stop superseded this acquisition.
-                try:
-                    self._request('control/release', _records.control_status,
-                                  {'lease': result['lease']}, epoch)
-                except DevClientError as cleanup_error:
-                    raise rejection from cleanup_error
+            # Release the returned lease even if another call superseded acquisition.
+            try:
+                self._request('control/release', _records.control_status, {'lease': result['lease']}, epoch)
+            except DevClientError as cleanup_error:
+                raise rejection from cleanup_error
             raise rejection
         except (DevClientError, _WaitDeadlineExpired):
             self._forget(epoch)
@@ -738,7 +718,7 @@ class DevClient:
                         self._forget(epoch)
                         raise DevClientError('Arm operation response identified a different operation')
                     operation = candidate
-                    if timeout is None and operation.get('kind') in ('hardware_targets', 'adaptive_elasticity'):
+                    if timeout is None:
                         # The gateway owns preparation, action timing, and the final feedback read.
                         deadline = float('inf')
                     remaining()

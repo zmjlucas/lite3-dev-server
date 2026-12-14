@@ -45,7 +45,6 @@ class DogStateTests(unittest.TestCase):
         state = self.accept()
         self.assertEqual((state['basic_state'], state['gait_state'], state['motion_state']), (6, 0, 0))
         self.assertTrue(state['observed'])
-        self.assertFalse(state['simulated'])
         self.assertTrue(state['fresh'])
         self.assertTrue(state['standing'])
         self.assertTrue(state['motion_ready'])

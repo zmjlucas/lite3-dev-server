@@ -88,8 +88,7 @@ class ArmGateway:
             connected = self._connected and not self._failed and not self._closed
             return {
                 "connected": connected, "reconnect_required": self._failed,
-                "commissioning": {"state": "closed" if self._closed else "readonly",
-                                  "profile_loaded": False, "nonce_consumed": False},
+                "closed": self._closed,
                 "cached_feedback": cached_feedback(
                     self._sample, "ssh_serial" if self.host else "local_serial", self._clock(), connected),
             }

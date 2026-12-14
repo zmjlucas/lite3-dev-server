@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Dict, Optional, Tuple, cast
 
 from lite3.protocol.verification import ReasonCode, reason_code
-from lite3.protocol.wire import ArmHardwareOperation, ArmJoint, ArmOperation, ControlStatus
+from lite3.protocol.wire import ArmJoint, ArmOperation, ControlStatus
 from .. import _records
 from ._managed_types import (
     ActionResult, ArmAction, ArmJog, DogAction, DogPosture, ManagedAction, ManagedPhase,
@@ -60,19 +60,19 @@ class _Step:
         phase: str
         code: Optional[str]
         if isinstance(self.action, ToggleCrawl):
-            crawl = self.status['dog'].get('crawl_action') if self.status is not None else None
+            crawl = self.status['dog']['crawl_action'] if self.status is not None else None
             if crawl is None or crawl['id'] != self.action_id:
                 raise _Abort('unknown', 'Acknowledged crawl operation is missing or superseded')
             phase, reason = crawl['phase'], crawl['reason']
             code = crawl.get('reason_code')
         elif isinstance(self.action, SetAutonomous):
-            mode = self.status['dog'].get('autonomous_action') if self.status is not None else None
+            mode = self.status['dog']['autonomous_action'] if self.status is not None else None
             if mode is None or mode['id'] != self.action_id or mode['enabled'] is not self.action.enabled:
                 raise _Abort('unknown', 'Acknowledged autonomous mode operation is missing or changed')
             phase, reason = mode['phase'], mode['reason']
             code = mode.get('reason_code')
         elif isinstance(self.action, DogPosture):
-            posture = self.status['dog'].get('posture_action') if self.status is not None else None
+            posture = self.status['dog']['posture_action'] if self.status is not None else None
             if posture is None or posture['id'] != self.action_id:
                 raise _Abort('unknown', 'Acknowledged posture operation is missing or superseded')
             phase, reason = posture['phase'], posture['reason']
@@ -87,14 +87,14 @@ class _Step:
             operation = self.operation
             if operation is None or operation['operation_id'] != self.action_id:
                 raise _Abort('unknown', 'Acknowledged arm operation is missing or superseded')
-            if operation.get('kind') != self.arm_operation_kind:
+            if operation['kind'] != self.arm_operation_kind:
                 raise _Abort('unknown', 'Acknowledged arm operation changed kind')
             if isinstance(self.action, SetAdaptiveElasticity) and operation.get('enabled') is not self.action.enabled:
                 raise _Abort('unknown', 'Acknowledged elasticity operation changed mode')
             phase, reason = operation['phase'], operation['reason']
-            code = cast(Optional[str], operation.get('reason_code'))
-            if isinstance(self.action, (ArmAction, ArmJog)) and operation.get('kind') == 'hardware_targets':
-                hardware = cast(ArmHardwareOperation, operation)
+            code = operation.get('reason_code')
+            if isinstance(self.action, (ArmAction, ArmJog)) and operation['kind'] == 'hardware_targets':
+                hardware = operation
                 parameters = _arm_parameters(self.action)
                 if hardware['timeout_s'] != self.action.timeout:
                     raise _Abort('unknown', 'Arm operation acknowledged a different timeout')
