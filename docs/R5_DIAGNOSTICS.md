@@ -43,14 +43,15 @@ with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
     # Supply the intended absolute values for all five joints.
     accepted = robot.arm_action(ArmTargets(base=Deg(0), shoulder=Deg(0), elbow=Deg(0), wrist=Deg(0), hand=Deg(45)),
                                 speed=Deg(10), acceleration=Deg(10), timeout=10)
-    operation = accepted.arm.operation
+    operation = accepted.arm.hardware_operation
     assert operation is not None
     result = robot.wait_arm_operation(operation.operation_id)
-    print(result.phase, result.commanded_position_deg)
+    if result.kind == 'hardware_targets':
+        print(result.phase, result.commanded_position_deg)
     if result.phase != 'completed':
         raise RuntimeError((result.phase, result.reason))
     accepted = robot.arm_jog('shoulder', delta=Deg(5), speed=Deg(2), acceleration=Deg(10))
-    operation = accepted.arm.operation
+    operation = accepted.arm.hardware_operation
     assert operation is not None
     print(robot.wait_arm_operation(operation.operation_id))
 ```
@@ -58,9 +59,9 @@ with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
 The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(5)`. Use `set_default_tolerance()` and `get_default_tolerance()` to configure the current Python process; see [Set completion tolerance](user/arm.md#set-completion-tolerance). The SDK warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units and target examples](DEV_SERVER.md#arm-actions-and-waiting). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`. Their default sequence policy permits `failed` and `timed_out`. To stop on either outcome and on faults or cancellation, use `Disallow(FAILED | TIMED_OUT | FAULT | CANCELLED)`. The observation console displays arm status. Use the command-line interface for arm operations:
 
 ```bash
-lite3-control --url http://192.168.1.103:8080 --transport real arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
+lite3-control --url http://192.168.1.103:8080 arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
   --speed 10 --acceleration 10 --action-timeout 10 --execute
-lite3-control --url http://192.168.1.103:8080 --transport real arm jog shoulder --unit deg --delta 5 --speed 2 --acceleration 10 --execute
+lite3-control --url http://192.168.1.103:8080 arm jog shoulder --unit deg --delta 5 --speed 2 --acceleration 10 --execute
 ```
 
 These commands can move the arm. Check the work area first. The CLI renews its lease through preparation, the configured action timeout, and the final feedback read. To limit the wait, use `--wait-timeout`. A shorter wait can trigger lease cleanup before a terminal result. The separate `--timeout` limits each HTTP request. See [SDK and CLI](user/sdk-cli.md#command-line-examples).

@@ -27,9 +27,9 @@ Managed sequences use `Disallow(CANCELLED | FAULT)` by default. Use `Allow` or `
 
 `ManagedClient` remains available for synchronous callers. `DevClient` exposes each HTTP operation for explicit lifecycle control. [Synchronous compatibility](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#synchronous-compatibility) · [Low-level SDK](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control)
 
-Select `DevClient(url, target="hardware")` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
+`DevClient(url)` checks control mode and ownership during acquisition. It checks fresh status and capabilities before each motion request. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
 
-Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion requires an explicit `--transport real` and the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
+Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion and reset require the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
 The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
@@ -52,10 +52,10 @@ The RealSense/V4L2 viewer has a **Source** dropdown for the Lite3's D435i RGB ca
 Connect the computer to the robot network. Install the tools from this checkout, deploy the service, then open the console through an SSH tunnel:
 
 ```bash
-python -m pip install '.[tools]'
+python -m pip install .
 lite3-launcher deploy ysc@192.168.1.103 --direct
 lite3-launcher service restart ysc@192.168.1.103 --direct
-lite3-launcher view ysc@192.168.1.103 --direct --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --direct --existing-only
 ```
 
 The console is also available at `http://192.168.1.103:8080/` when the service is reachable directly.
@@ -163,7 +163,7 @@ Multiple clients can run `view` against the same native server and remote port. 
 To connect to an existing service, including one managed by systemd, use `--existing-only`:
 
 ```bash
-lite3-launcher view ysc@192.168.1.103 --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --existing-only
 lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
   --jump ysc@192.168.2.1 --local-port 18081 --remote-port 8080
 ```
@@ -184,11 +184,10 @@ The camera endpoints below and the [control API](https://github.com/zmjlucas/lit
 | `/stream.mjpg` | MJPEG stream |
 | `/snapshot.jpg` | The latest valid JPEG frame |
 | `/frame` | The latest RGB JPEG and paired raw depth, when available, for SDK clients |
-| `/frames/<source-id>` | The latest frame for an active source, with the same binary format as `/frame` |
+| `/frame/read` | POST with `timeout` and either `kind` or `source_id`. The response uses the binary format of `/frame`. The shared selection stays the same. |
 | `/healthz` | JSON status and frame age at the server. Returns HTTP 503 when no valid frame is available. |
 | `/sources` | JSON catalog of supported detected cameras and the selected source ID. |
 | `/source` | POST with JSON `{"id": "<catalog source ID>"}` to change the default viewer source. Returns the updated catalog. |
-| `/capture` | POST with the same JSON to start or retry a source without changing the default. Returns the catalog. |
 
 The `frame_age_s` field measures the time since the server captured the latest frame. It does not measure video delay from the camera to the browser.
 
