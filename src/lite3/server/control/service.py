@@ -423,11 +423,13 @@ class ControlService:
             elif action == 'arm/adaptive-elasticity':
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'enabled', 'preparation_timeout', 'strict'), ('lease', 'seq', 'enabled'))
+                self._fields(body, ('lease', 'seq', 'enabled', 'timeout', 'preparation_timeout', 'strict'),
+                             ('lease', 'seq', 'enabled'))
                 sequence = self._motion_locked(body)
                 try:
                     self._arm_gateway.set_adaptive_elasticity(
-                        body['enabled'], self._lease_deadline, preparation_timeout=body.get('preparation_timeout', 30.0))
+                        body['enabled'], self._lease_deadline, timeout=body.get('timeout', 30.0),
+                        preparation_timeout=body.get('preparation_timeout', 30.0))
                 except ValueError as error:
                     raise ControlError('invalid_request', str(error)) from None
                 except RuntimeError as error:

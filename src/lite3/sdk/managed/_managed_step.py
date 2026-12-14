@@ -251,7 +251,8 @@ class _StepRunner:
             previous_elasticity = step.status['arm'].get('elasticity_operation')
             step.arm_operation_kind = 'adaptive_elasticity'
             step.attempted = True
-            step.status = self._motion(step, execution, 'arm/adaptive-elasticity', {'enabled': action.enabled})
+            step.status = self._motion(step, execution, 'arm/adaptive-elasticity',
+                                       {'enabled': action.enabled, 'timeout': action.timeout})
             elasticity = step.status['arm'].get('elasticity_operation')
             step.operation = elasticity
             if (elasticity is None or elasticity['enabled'] is not action.enabled or not elasticity['operation_id'] or

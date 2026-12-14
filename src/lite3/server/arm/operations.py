@@ -59,8 +59,9 @@ class _Operation:
 
 
 class _ElasticityOperation:
-    def __init__(self, enabled, lease_deadline):
+    def __init__(self, enabled, lease_deadline, timeout):
         self.enabled = enabled
+        self.timeout = _positive(timeout, 'timeout')
         self.lease_deadline = lease_deadline
         self.preparation_deadline = float('inf')
         self.cancel = threading.Event()

@@ -64,8 +64,13 @@ def _validate_preparation_failure(value: object, path: str) -> None:
 
 def _validate_elasticity_operation(value: object, path: str) -> None:
     _ARM_ELASTICITY_OPERATION_FIELDS(value, path)
-    if _object(value, path)['phase'] == 'timed_out':
-        _validate_preparation_failure(value, path)
+    operation = _object(value, path)
+    if operation['phase'] == 'timed_out':
+        if operation.get('reason_code') == 'action_timeout':
+            if operation['writes'] != 1 or operation['hold_status'] != 'unavailable' or not operation['reason']:
+                raise ValueError(path + ' is missing the late elasticity write')
+        else:
+            _validate_preparation_failure(value, path)
 
 
 def _validate_hardware_arm_operation(value: object, path: str) -> None:

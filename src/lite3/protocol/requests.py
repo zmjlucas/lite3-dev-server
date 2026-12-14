@@ -61,7 +61,7 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'arm/action': _RequestShape(('lease', 'seq', 'targets'),
                                 ('speed', 'acceleration', 'tolerance', 'interpolation', 'completion_frequency',
                                  'timeout', 'preparation_timeout', 'strict')),
-    'arm/adaptive-elasticity': _RequestShape(('lease', 'seq', 'enabled'), ('preparation_timeout', 'strict')),
+    'arm/adaptive-elasticity': _RequestShape(('lease', 'seq', 'enabled'), ('timeout', 'preparation_timeout', 'strict')),
     'arm/operation': _IDENTIFIER_REQUEST,
     'arm/state': _EMPTY,
     'arm/observe': _EMPTY,

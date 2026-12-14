@@ -192,10 +192,10 @@ class ArmMotionGateway:
                                completion_interval=interval, timeout=timeout, strict=strict)
         return self._start(operation, preparation_timeout)
 
-    def set_adaptive_elasticity(self, enabled, lease_deadline, *, preparation_timeout=30.0):
+    def set_adaptive_elasticity(self, enabled, lease_deadline, *, preparation_timeout=30.0, timeout=30.0):
         if type(enabled) is not bool:
             raise ValueError('enabled must be a boolean')
-        return self._start(_ElasticityOperation(enabled, lease_deadline), preparation_timeout)
+        return self._start(_ElasticityOperation(enabled, lease_deadline, timeout), preparation_timeout)
 
     def jog(self, joint, delta, speed, lease_deadline, acceleration=10.0, tolerance=5.0,
             completion_frequency=_DEFAULT_COMPLETION_FREQUENCY, timeout=30.0, preparation_timeout=30.0, *,
@@ -282,8 +282,10 @@ class ArmMotionGateway:
         try:
             if isinstance(operation, _ElasticityOperation):
                 self._transport.set_adaptive_elasticity(operation.enabled)
+                on_time = self._clock() - now < operation.timeout
             else:
                 self._transport.write_targets(targets, speed, operation.acceleration)
+                on_time = True
         except Exception:
             with self._gate:
                 operation.writing = False
@@ -299,7 +301,7 @@ class ArmMotionGateway:
             operation.state['hold_status'] = 'unavailable'
             self._check(operation)
 
-        return True
+        return on_time
 
     def _wait_for_next_read(self, operation, query_started):
         deadline = operation.deadline if operation.deadline is not None else operation.preparation_deadline
@@ -421,8 +423,11 @@ class ArmMotionGateway:
                 if self._failed:
                     raise ArmGatewayError('Arm transport failed; explicit reconnect required.')
             if isinstance(operation, _ElasticityOperation):
-                self._write(operation, None, None)
-                reason = 'Adaptive elasticity command sent; controller state is unverified.'
+                if self._write(operation, None, None):
+                    reason = 'Adaptive elasticity command sent. Controller state is unverified.'
+                else:
+                    phase, code = 'timed_out', 'action_timeout'
+                    reason = 'Adaptive elasticity write acknowledged after the action deadline.'
                 return
             phase, reason, code = self._run_targets(operation)
         except _Cancelled:

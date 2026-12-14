@@ -1,5 +1,6 @@
 """Adaptive elasticity through the real control path and a serial boundary."""
 import asyncio
+import time
 import unittest
 from unittest.mock import patch
 
@@ -37,6 +38,27 @@ class AdaptiveElasticityTests(unittest.TestCase):
             {'T': 112, 'mode': 1, 'b': 60, 's': 100, 'e': 35, 'w': 35, 'h': 35},
             {'T': 112, 'mode': 0, 'b': 1000, 's': 1000, 'e': 1000, 'w': 1000, 'h': 1000},
         ])
+
+    def test_late_mode_write_stops_the_sequence_even_if_polling_misses_the_write(self):
+        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
+        sdk.set_default_strict(False)
+        start = time.monotonic()
+
+        def clock():
+            return start + (.2 if self.transport.port.writes else 0.)
+
+        with patch('lite3.sdk._client.build_opener', return_value=self.endpoint), \
+                patch.object(self.gateway, '_clock', clock), \
+                ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
+            result = robot.run_sequence([sdk.SetAdaptiveElasticity(True, timeout=.1),
+                                         sdk.SetAdaptiveElasticity(False)])
+
+        self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT)
+        self.assertEqual(result.reason_code, sdk.ReasonCode.ACTION_TIMEOUT)
+        self.assertEqual(result.trace[0].operation.writes, 1)
+        self.assertIsNone(result.trace[1])
+        self.assertEqual(len(self.transport.port.writes), 1)
+        self.assertFalse(self.service.status()['lease_active'])
 
     def test_failed_mode_write_stops_a_relaxed_sequence(self):
         self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())

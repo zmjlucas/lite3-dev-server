@@ -122,9 +122,9 @@ def _validate_parameters(operation: MotionOperation, parameters: Mapping[str, ob
     required = set(fields[operation])
     optional = {'speed', 'timeout', 'preparation_timeout'} if operation == 'dog/action' else set()
     if operation.startswith('arm/'):
-        optional.add('preparation_timeout')
+        optional.update(('preparation_timeout', 'timeout'))
     if operation in ('arm/action', 'arm/jog'):
-        optional.update(('acceleration', 'tolerance', 'completion_frequency', 'timeout'))
+        optional.update(('acceleration', 'tolerance', 'completion_frequency'))
     if operation == 'arm/action':
         optional.update(('speed', 'interpolation'))
     if not required.issubset(parameters) or set(parameters) - required - optional:

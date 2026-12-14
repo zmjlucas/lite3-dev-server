@@ -50,10 +50,8 @@ class _Step:
         result = self.terminal()
         if result is not None or reconcile or execution.stage == 'action' or self.operation is None:
             return result
-        if self.operation.get('action_started'):
-            execution.start_action()  # The gateway owns the deadline and its final T105 read.
-        elif isinstance(self.action, SetAdaptiveElasticity) and self.operation['phase'] == 'moving':
-            execution.start_action(self.action.timeout)
+        if self.operation.get('action_started') or self.operation['phase'] == 'moving':
+            execution.start_action()  # The gateway times the write independently of SDK polling.
         return None
 
     def terminal(self) -> Optional[ActionResult]:
