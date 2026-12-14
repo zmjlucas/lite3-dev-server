@@ -335,7 +335,7 @@ Use `view --existing-only` for a service whose lifecycle is managed separately, 
 # Open the observation console through the existing automatic SSH route.
 lite3-launcher view ysc@192.168.1.103 --existing-only
 
-# Select a jump host and ports; stdout contains the URL for an SDK client.
+# Select a jump host and ports for an SDK client.
 lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
   --jump ysc@192.168.2.1 --local-port 18081 --remote-port 8081
 ```
@@ -344,7 +344,9 @@ lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
 
 Connection setup and readiness have a 15-second timeout. Use `--wait-timeout 30` for a longer SSH login or service restart (valid range: 1–300 seconds). While the remote listener is unavailable, the launcher retries the HTTP check. Expiry or an SSH failure exits with a nonzero status and cleans up the local tunnel. A protocol mismatch fails immediately. Run the command again after resolving the reported problem.
 
-This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available sources and feedback. `--no-open` verifies readiness and prints the viewer URL. `--url-only` requires `--existing-only`, suppresses browser opening and prints one URL to stdout after verification; diagnostics go to stderr. The process stays running to maintain the tunnel, so read or copy the URL while it runs instead of waiting for command substitution to finish. The base URL opens the console at `/` and also works with `DevClient`.
+This mode accepts connection options and rejects server launch options, including `--backend`, `--env`, `--control-mode`, camera capture options and R5 settings. The running service's configuration determines the available sources and feedback.
+
+After verification, the launcher logs the client and server versions and the tunnel URL. Use `--no-open` to skip the browser. For scripts, `--url-only` requires `--existing-only` and also skips the browser. Redirected stdout contains only the URL. The logs go to stderr. Read the URL while the process runs to keep the tunnel open. The base URL opens the console at `/` and also works with `DevClient`.
 
 Ctrl+C closes only the local tunnel; the existing service continues running.
 

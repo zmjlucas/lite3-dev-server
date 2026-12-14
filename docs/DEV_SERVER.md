@@ -52,6 +52,8 @@ Before upload, the command checks for idle control. If there is an installation 
 
 The selected launcher uploads the release and writes the build ID to a JSON file. The deployer passes that ID to the same launcher for restart. The launcher checks the installed build, reserves idle control on a running service and verifies the new process and HTTP build. Branch deployments require the packaged launcher in `src/lite3/tools/launcher.py` with support for `--result-file`.
 
+The deployment summary shows the installed client version, the running server version and the server commit. If the service does not report a value, the summary shows `unknown` for that field.
+
 Use a new installation or upgrade from SDK 0.12.0. The deployment checks accept control protocols 12 and 13. If the service is busy, the port has another owner or the protocol is unknown, resolve the conflict before activation.
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands as log records on standard error. Each command has a `[command]` marker. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
@@ -94,7 +96,9 @@ lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
   --local-port 18081 --remote-port 8080
 ```
 
-Pass the second command's URL to `DevClient`, for example `DevClient("http://127.0.0.1:18081/")`. The tunnel checks `/healthz` for compatible camera and development protocol headers before printing a URL or opening the console. HTTP 503 is accepted because the control API remains available during camera outages. The check uses the service's existing environment, control and arm settings. Server launch options are rejected in this mode. `--no-open` keeps the readiness check and prints the usual viewer message; `--url-only` prints just the URL to stdout and skips browser opening. Both retain the foreground tunnel until Ctrl+C. See [timeouts and connection failures](CAMERA_STREAM.md#connect-to-an-existing-service).
+Pass the second command's URL to `DevClient`, for example `DevClient("http://127.0.0.1:18081/")`. The tunnel checks `/healthz` for compatible camera and development protocol headers before printing a URL or opening the console. HTTP 503 is accepted because the control API remains available during camera outages. The check uses the service's existing environment, control and arm settings. Server launch options are rejected in this mode.
+
+After the check, the launcher logs the client and server versions and the tunnel URL. Both `--no-open` and `--url-only` skip the browser. To read the URL in a script, use `--url-only` and redirect stdout. It contains only the verified URL. The tunnel stays open until you press Ctrl+C. See [timeouts and connection failures](CAMERA_STREAM.md#connect-to-an-existing-service).
 
 ## Hardware capabilities
 
