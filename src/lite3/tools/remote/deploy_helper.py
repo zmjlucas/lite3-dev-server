@@ -1,8 +1,7 @@
-"""Back up a Lite3 installation and report the running revision over SSH."""
+"""Back up a Lite3 installation and report the running release and revision over SSH."""
 import json
 import os
 from pathlib import Path
-import re
 import signal
 import sys
 import tarfile
@@ -40,18 +39,18 @@ def backup(home, systemd):
     return {'path': filename, 'size': os.path.getsize(filename)}
 
 
-def running_commit():
+def running_identity():
     signal.signal(signal.SIGALRM, lambda *_: sys.exit(1))
     signal.alarm(5)
     with build_opener(ProxyHandler({})).open('http://127.0.0.1:8080/api/status', timeout=3) as response:
-        commit = response.headers.get('X-Lite3-Source-Commit', '')
-    print(commit[:6] if re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit) else 'unknown')
+        print(json.dumps({'commit': response.getheader('X-Lite3-Source-Commit'),
+                          'release': response.getheader('X-Lite3-Release')}))
 
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['backup']:
         print(json.dumps(backup(Path.home(), Path('/etc/systemd/system'))))
-    elif sys.argv[1:] == ['commit']:
-        running_commit()
+    elif sys.argv[1:] == ['identity']:
+        running_identity()
     else:
         sys.exit('Unknown deployment helper action.')

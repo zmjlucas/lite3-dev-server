@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ BUILD = 'sha256:' + 'a' * 64
 
 
 class DeploymentSourceTests(unittest.TestCase):
-    def run_deploy(self, *arguments, git_available=True, build=BUILD):
+    def run_deploy(self, *arguments, git_available=True, build=BUILD, identity=None):
         output, errors = io.StringIO(), io.StringIO()
         launchers = []
 
@@ -30,6 +31,12 @@ class DeploymentSourceTests(unittest.TestCase):
                     (source / 'src' / 'lite3' / 'tools' / 'launcher.py').touch()
                     (source / 'VERSION').write_text('9.0.0', encoding='utf-8')
                 return SimpleNamespace(returncode=0, stdout='a' * 40)
+            if '-O' in command and 'check' in command:
+                if identity is None:
+                    raise subprocess.CalledProcessError(1, command)
+                return SimpleNamespace(returncode=0)
+            if command[-1] == 'python3 - identity':
+                return SimpleNamespace(returncode=0, stdout=json.dumps(identity))
             return SimpleNamespace(returncode=1, stdout='')
 
         def remote_action(_target, _route, action, _helper, _env):
@@ -62,10 +69,14 @@ class DeploymentSourceTests(unittest.TestCase):
                                  launcher.parents[2])
                 self.assertEqual(launchers[1][0][-2:], ['--expect-build', BUILD])
                 self.assertIn('installed package', output.lower())
+                self.assertIn('client: {}, server: unknown'.format(deploy.local_release()), output)
 
     def test_branch_launcher_passes_the_deployed_build_to_restart(self):
-        code, _, errors, launchers = self.run_deploy('--source', 'dev:latest')
+        identity = {'commit': 'bcd123' + '0' * 34, 'release': '8.7.6'}
+        code, output, errors, launchers = self.run_deploy('--source', 'dev:latest', identity=identity)
         self.assertEqual(code, 0, errors)
+        self.assertIn('client: {}, server: 8.7.6'.format(deploy.local_release()), output)
+        self.assertIn('Running dev-server commit: bcd123', output)
         upload, restart = (command for command, _ in launchers)
         self.assertEqual(upload[3], 'deploy')
         self.assertIn('--result-file', upload)

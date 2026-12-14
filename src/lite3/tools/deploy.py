@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 from rich.text import Text
 
-from lite3._compatibility import local_release
+from lite3._compatibility import ReleaseVersions, local_release, parse_release
 from lite3._logging import rich_console
 from lite3.tools._deploy_output import (LOG, configure_deploy_logging, log_command,
                                         run_with_logged_stderr, stream_launcher)
@@ -104,10 +104,9 @@ def source_branch(value):
     return branch
 
 
-def report_update(repository, main_checkout=None):
+def report_update(repository, installed, main_checkout=None):
     """Compare the installed client with main, independently of the deployment source."""
     try:
-        installed = local_release()
         if not installed:
             return
         if main_checkout is not None:
@@ -120,7 +119,7 @@ def report_update(repository, main_checkout=None):
             request = Request(url, headers={'Accept': 'application/vnd.github.raw+json'})
             with urlopen(request, timeout=2) as response:
                 upstream = response.read(64).decode('ascii').strip()
-        if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', upstream):
+        if not parse_release(upstream):
             return
         if tuple(map(int, upstream.split('.'))) > tuple(map(int, installed.split('.'))):
             LOG.info('Lite3 %s is available on main. The installed client is %s.', upstream, installed)
@@ -136,6 +135,7 @@ def remote_action(target, route, action, helper, env):
 
 
 def deploy(args):
+    client_release = local_release()
     repository = os.environ.get('LITE3_DEV_SERVER_REPOSITORY') or DEFAULT_REPOSITORY
     launcher_route = ['--jump', args.jump] if args.jump else ['--direct']
     ssh_route = ['-o', 'ConnectTimeout=30'] + (['-J', args.jump] if args.jump else [])
@@ -201,7 +201,7 @@ def deploy(args):
                 launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
                 if not launcher_path.is_file():
                     raise RuntimeError('The selected branch does not contain a packaged Lite3 launcher.')
-            report_update(repository, source if branch == 'main' else None)
+            report_update(repository, client_release, source if branch == 'main' else None)
             env['PYTHONPATH'] = source_path + os.pathsep + env.get('PYTHONPATH', '')
             launcher = [sys.executable, '-B', str(launcher_path)]
             result_file = work / 'deployment.json'
@@ -252,28 +252,32 @@ def deploy(args):
             LOG.warning('Deployment interrupted.')
         finally:
             running = 'unknown'
+            server_release = None
             if ssh:
                 control = [ssh, '-o', 'ControlPath=' + control_path] + ssh_route
                 try:
                     check = control + ['-O', 'check', args.target]
                     log_command(check, args.verbose)
-                    checked = subprocess.run(check,
-                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-                    if checked.returncode == 0:
-                        commit = control + ['-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
-                                            '-o', 'ConnectTimeout=5', args.target, 'python3 - commit']
-                        log_command(commit, args.verbose)
-                        result = subprocess.run(commit,
-                                                input=helper, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                                text=True, timeout=7)
-                        if result.returncode == 0 and re.fullmatch(r'[0-9a-f]{6}', result.stdout.strip()):
-                            running = result.stdout.strip()
-                except (OSError, subprocess.TimeoutExpired):
+                    subprocess.run(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=5, check=True)
+                    probe = control + ['-o', 'ControlMaster=no', '-o', 'BatchMode=yes',
+                                       '-o', 'ConnectTimeout=5', args.target, 'python3 - identity']
+                    log_command(probe, args.verbose)
+                    result = subprocess.run(probe, input=helper, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                            text=True, timeout=7, check=True)
+                    identity = json.loads(result.stdout)
+                    if isinstance(identity, dict):
+                        server_release = parse_release(identity.get('release'))
+                        commit = identity.get('commit')
+                        if isinstance(commit, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit):
+                            running = commit[:6]
+                except (OSError, ValueError, subprocess.SubprocessError):
                     pass
             if code == 0:
                 LOG.info('✔ Deployment succeeded.', extra={'rich_style': 'green'})
             else:
                 LOG.error('❌ Deployment failed (exit %s).', code)
+            LOG.info('%s', ReleaseVersions(client_release, server_release))
             if code == 0 and running == 'unknown':
                 LOG.warning('The running dev-server commit could not be verified.')
             LOG.info('Running dev-server commit: %s', running)
