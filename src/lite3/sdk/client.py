@@ -82,9 +82,6 @@ class DevClient:
     def heartbeat(self) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(self._client.heartbeat))
 
-    def stand(self) -> api.ControlStatus:
-        return from_wire(api.ControlStatus, _call(self._client.stand))
-
     def stand_up(self) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(self._client.stand_up))
 

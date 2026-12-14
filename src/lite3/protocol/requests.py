@@ -45,7 +45,6 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'control/release': _LEASE_REQUEST,
     'control/estop': _EMPTY,
     'control/reset': _RequestShape(('revision',)),
-    'dog/stand': _MOTION_REQUEST,
     'dog/stand-up': _MOTION_REQUEST,
     'dog/stand-up-if-not': _RequestShape(('lease', 'seq'), ('strict', 'prepare_for_motion')),
     'dog/lie-down': _MOTION_REQUEST,

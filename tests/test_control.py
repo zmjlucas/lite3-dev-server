@@ -206,7 +206,7 @@ class ControlTests(unittest.TestCase):
         from tests.test_dog_state import state_packet
         self.service._dog_state._accept_datagram(state_packet(basic=1), ('127.0.0.1', 50000))
         current = self.acquire()
-        self.service.dispatch('dog/stand', {'lease': current, 'seq': 1})
+        self.service.dispatch('dog/stand-up', {'lease': current, 'seq': 1})
         self.assert_error('conflict', 'dog/stop', {'lease': old})
         self.assertTrue(self.service.status()['lease_active'])
         self.assertEqual(self.service.status()['dog']['phase'], 'preparing')
@@ -240,7 +240,7 @@ class ControlTests(unittest.TestCase):
             with self.subTest(failed_code=hex(failed_code)):
                 service, sink = self.hardware()
                 lease = self.acquire(service)
-                service.dispatch('dog/stand', {'lease': lease, 'seq': 1})
+                service.dispatch('dog/stand-up', {'lease': lease, 'seq': 1})
                 service._tick()
                 service.dispatch('dog/stop', {})
                 sink.packets[:] = []

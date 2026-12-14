@@ -234,7 +234,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         action = self.path.partition("?")[0][5:]
         allowed = {"deployment/check", "deployment/reserve",
                    "speaker/set", "speaker/query", "control/acquire", "control/heartbeat", "control/release", "control/estop",
-                   "control/reset", "dog/stand", "dog/set-autonomous", "dog/toggle-crawl", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
+                   "control/reset", "dog/set-autonomous", "dog/toggle-crawl", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
                    "dog/stop", "arm/jog", "arm/state", "arm/observe", "arm/reconnect", "arm/action", "arm/operation", "arm/adaptive-elasticity",
                    "arm/stop", "dog/stand-up", "dog/stand-up-if-not", "dog/lie-down", "dog/lie-down-if-not"}
         if action not in allowed:

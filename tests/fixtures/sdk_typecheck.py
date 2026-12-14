@@ -150,9 +150,9 @@ def guarded_action(url: str, target: TargetTransport) -> PreflightResult:
         if not decision.ok:
             return decision
         acquired = robot.acquire('guarded-client')
-        decision = robot.preflight('dog/stand', status=acquired.status)
+        decision = robot.preflight('dog/stand-up', status=acquired.status)
         if decision.ok:
-            robot.stand()
+            robot.stand_up()
         return decision
 
 

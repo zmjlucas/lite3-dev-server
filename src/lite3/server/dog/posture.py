@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 POSTURE_TIMEOUT = 10.0
 DRIVE_PREPARE_TIMEOUT = 3.0
 POSTURE_ROUTES: 'Dict[str, Tuple[DogPostureName, str, bool]]' = {
-    'dog/stand': ('standUp', 'standing', False),
     'dog/stand-up': ('standUp', 'standing', False),
     'dog/stand-up-if-not': ('standUpIfNot', 'standing', True),
     'dog/lie-down': ('lieDown', 'lying', False),

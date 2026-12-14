@@ -196,14 +196,14 @@ class DogTransitionSafetyTests(unittest.TestCase):
     def test_lease_expiring_before_feedback_guard_prevents_posture_toggle(self):
         self.clock.advance(1.8)
         self.observe(basic=1)
-        self.service.dispatch('dog/stand', {'lease': self.lease, 'seq': 1})
+        self.service.dispatch('dog/stand-up', {'lease': self.lease, 'seq': 1})
         self.advance_before_feedback_guard(.3)
         self.assertFalse(any(packet[0] == 0x21010202 for packet in self.sink.packets))
         self.assertFalse(self.service.status()['lease_active'])
 
     def test_posture_deadline_expiring_at_feedback_guard_prevents_toggle(self):
         self.observe(basic=1)
-        self.service.dispatch('dog/stand', {'lease': self.lease, 'seq': 1})
+        self.service.dispatch('dog/stand-up', {'lease': self.lease, 'seq': 1})
         for _ in range(6):
             self.clock.advance(1.5)
             self.service.dispatch('control/heartbeat', {'lease': self.lease})

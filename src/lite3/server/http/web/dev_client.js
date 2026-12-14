@@ -42,7 +42,6 @@
     release(lease, options) { return this.request('control/release', {lease}, options); }
     estop(options) { return this.request('control/estop', {}, options); }
     reset(revision, options) { return this.request('control/reset', {revision}, options); }
-    stand(lease, seq) { return this.stand_up(lease, seq); }
     stand_up(lease, seq) { return this.request('dog/stand-up', {lease, seq}); }
     stand_up_if_not(lease, seq) { return this.request('dog/stand-up-if-not', {lease, seq}); }
     lie_down(lease, seq) { return this.request('dog/lie-down', {lease, seq}); }

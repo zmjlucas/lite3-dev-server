@@ -468,10 +468,13 @@ class DogTransitions:
             zero_action = not any(values.values())
         # Clear unused axes before starting the next axis. Batch completion also
         # requires zero writes on both command families.
-        packets = ([(packet, False) for packet in self.zero_packets()] if finishing else [
-            (_command(code, (32767 if values[name] > 0 else -32767) if values[name] else 0)
-             if manual else _velocity(code, values[name]), values[name] != 0)
-            for name, code in sorted(MANUAL_AXES if manual else AXES, key=lambda axis: values[axis[0]] != 0)])
+        if finishing:
+            packets = [(packet, False) for packet in self.zero_packets()]
+        elif manual:
+            packets = [(_command(code, 0), False) for _, code in MANUAL_AXES]
+        else:
+            packets = [(_velocity(code, values[name]), values[name] != 0)
+                       for name, code in sorted(AXES, key=lambda axis: values[axis[0]] != 0)]
         for packet, nonzero in packets:
             start_action = first_output and (nonzero or zero_action)
             if not self._context.send(packet, generation,

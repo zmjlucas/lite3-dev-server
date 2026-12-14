@@ -45,8 +45,8 @@ class DogPostureTests(unittest.TestCase):
             self.advance(basic=basic)
         return self.service.status()['dog']['posture_action']
 
-    def test_legacy_stand_uses_one_posture_toggle_and_observed_completion(self):
-        self.request('stand')
+    def test_stand_up_uses_one_posture_toggle_and_observed_completion(self):
+        self.request('stand-up')
         self.service._tick()
         self.assertEqual(self.toggles(), [(0x21010202, 0, 0, ('127.0.0.1', 43893))])
         self.assertNotIn((0x21010C0A, 1, 0, ('127.0.0.1', 43893)), self.sink.packets)
@@ -57,7 +57,6 @@ class DogPostureTests(unittest.TestCase):
 
     def test_strict_target_conflicts_name_explicit_conditional_function(self):
         for basic, route, hint, managed in [(6, 'stand-up', 'stand_up_if_not', 'standUpIfNot'),
-                                             (6, 'stand', 'stand_up_if_not', 'standUpIfNot'),
                                              (1, 'lie-down', 'lie_down_if_not', 'lieDownIfNot')]:
             with self.subTest(route=route):
                 self.observe(basic)

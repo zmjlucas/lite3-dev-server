@@ -23,8 +23,6 @@ async function main() {
     await client.dog_action('owned', 10, action.wire);
     assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 10, ...action.wire});
   }
-  await client.stand('owned', 5);
-  assert.equal(calls.at(-1).url, '/api/dog/stand-up', 'legacy alias must fail closed on old voice-based servers');
   for (const [method, route] of [['stand_up', 'stand-up'], ['stand_up_if_not', 'stand-up-if-not'],
                                 ['lie_down', 'lie-down'], ['lie_down_if_not', 'lie-down-if-not']]) {
     await client[method]('owned', 6);
@@ -89,7 +87,7 @@ async function main() {
     attempts++;
     return reply({error: 'Lease expired', code: 'conflict'}, 409);
   });
-  await assert.rejects(rejected.stand('stale', 1), error => error.status === 409 && error.message === 'Lease expired');
+  await assert.rejects(rejected.stand_up('stale', 1), error => error.status === 409 && error.message === 'Lease expired');
   assert.equal(attempts, 1, 'commands must never retry automatically');
   const timed_out = new Lite3DevClient((url, options) => new Promise((resolve, reject) => {
     options.signal.addEventListener('abort', () => reject(new Error('aborted')));

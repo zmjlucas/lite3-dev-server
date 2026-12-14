@@ -198,7 +198,7 @@ class DevClientTests(unittest.TestCase):
         self.client.timeout = 0.5
         self.client.acquire()
         self.assertEqual(self.endpoint.calls[-1][2], 0.5)
-        self.client.stand()
+        self.client.stand_up()
         self.assertTrue(self.endpoint.calls[-1][0].full_url.endswith('/api/dog/stand-up'))
         self.client.velocity(vx=0.1, vy=-0.05, yaw=0.2, ttl=0.3)
         self.client.arm_jog('base', Deg(-1), speed=Deg(2))

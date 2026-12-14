@@ -493,10 +493,6 @@ class DevClient:
     def heartbeat(self, *, deadline: Optional[float] = None) -> ControlStatus:
         return self._owned('control/heartbeat', deadline=deadline)
 
-    def stand(self) -> ControlStatus:
-        """Compatibility alias for strict stand_up; already standing is a conflict."""
-        return self.stand_up()
-
     def stand_up(self) -> ControlStatus:
         """Start standing from confirmed lying; already standing raises an error."""
         return self._owned('dog/stand-up', motion=True)

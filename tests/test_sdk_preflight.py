@@ -42,7 +42,7 @@ class GuardedClientTests(unittest.TestCase):
         return sdk.DevClient('http://127.0.0.1:8080', target=target)
 
     def prepare(self, client):
-        client.stand()
+        client.stand_up()
         self.service._tick()
         for elapsed in (1.5, 1.5, 1.5, .5, .21, .21, .21):
             self.clock.advance(elapsed)

@@ -78,7 +78,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
         action = dog['action']
         if action is not None and action['phase'] == 'running':
             block('action_running', 'Stop the current timed dog action before further motion')
-        if operation in ('dog/stand', 'dog/stand-up', 'dog/stand-up-if-not', 'dog/lie-down', 'dog/lie-down-if-not'):
+        if operation in ('dog/stand-up', 'dog/stand-up-if-not', 'dog/lie-down', 'dog/lie-down-if-not'):
             if dog['phase'] not in ('disarmed', 'ready'):
                 block('dog_busy', 'Stop current motion or wait for posture completion')
             posture = feedback.get('posture', 'unknown')
