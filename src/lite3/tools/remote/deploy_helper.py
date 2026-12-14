@@ -48,6 +48,10 @@ def backup(home, systemd):
     if not paths:
         return None
 
+    for previous in home.glob('lite3-dev-server-backup-*.tar.gz'):
+        if previous.is_file() and not previous.is_symlink():
+            previous.unlink()
+
     descriptor, filename = tempfile.mkstemp(prefix='lite3-dev-server-backup-', suffix='.tar.gz', dir=str(home))
     try:
         with os.fdopen(descriptor, 'wb') as stream:
