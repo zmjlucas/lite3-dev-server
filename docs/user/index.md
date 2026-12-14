@@ -28,24 +28,26 @@ The client computer and robot host must have Python 3.8 or later. The client als
     python -m pip install --upgrade 'git+https://github.com/zmjlucas/lite3-dev-server.git@main'
     ```
 
-    Connect to the robot's Wi-Fi. If GitHub is still available, install the service with `lite3-deploy`:
+    Connect to the robot's Wi-Fi. Make sure the robot is idle, then deploy the package from your active Python environment.
 
     ```bash
-    lite3-deploy --target ysc@192.168.1.103 --jump ysc@192.168.2.1 --branch main
+    lite3-deploy
     ```
 
-    This command downloads the selected branch, installs the service, and starts it again. Use `--branch BRANCH` to select another branch, or `--direct` for a direct SSH connection.
+    The default command is equivalent to `lite3-deploy --source local`. This keeps the client and server on the same version. The command connects to `ysc@192.168.1.103` through `ysc@192.168.2.1`. For a direct connection, use `lite3-deploy --direct`.
 
-    !!! note "Deploy without internet access"
-        If the robot's Wi-Fi cannot reach GitHub, deploy the package you installed before switching networks:
+    The command saves one backup, installs the new build and restarts the systemd service. It stops the old service automatically when the new build is ready and control is idle. If another client has control, wait for it to release control before you try again.
 
-        ```bash
-        lite3-deploy --offline --direct
-        ```
+    !!! note "Version check"
+        Local deployment works without internet access. If GitHub is available, the command compares the installed client with the release on `main`. A newer release produces an `INFO` message. The selected source stays the same.
 
-        This command uses the installed package and connects directly to the robot over SSH. Git and internet access are not needed for this deployment. The client still needs `ssh` and `scp`. For a connection through a jump host, replace `--direct` with `--jump ysc@192.168.2.1`.
+    To deploy the latest commit from a branch, use `--source BRANCH:latest`. This requires Git and access to the repository.
 
-        The `--offline` option uses the installed version and ignores `--branch`. Install the version you want before you switch networks.
+    ```bash
+    lite3-deploy --source dev:latest
+    ```
+
+    A branch deployment can put the server on a different version from your client. The update check still uses `main`. See [Deploy on the perception host](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#deploy-on-the-perception-host) for backup and restart details.
 
 === "Windows"
 

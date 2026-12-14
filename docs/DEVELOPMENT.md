@@ -152,7 +152,7 @@ lite3-launcher service restart ysc@192.168.1.103
 lite3-launcher service restart ysc@192.168.1.103 --expect-build sha256:YOUR_DEPLOYED_DIGEST
 ```
 
-These commands support `--jump` and `--direct`, with the usual SSH/sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and HTTP readiness, including `--backend none` deployments. It reports active legacy services and conflicting listeners for the operator to resolve. Deployment preserves the running process; restart interrupts its viewers and control sessions.
+These commands support `--jump` and `--direct`, with the usual SSH and sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and idle control. It stops the old Lite3 systemd service automatically. Resolve any detached listener before you restart. Viewers disconnect during the restart. The launcher verifies HTTP readiness, including for `--backend none` deployments.
 
 On Windows with robot Wi-Fi and a phone USB hotspot connected together, select the robot gateway explicitly if the direct route goes through the phone: `lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1`. Use the same `--jump` option for `doctor`, `deploy`, and `service`. Windows automatic route detection is not implemented.
 

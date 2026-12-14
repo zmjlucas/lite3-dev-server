@@ -30,23 +30,29 @@ The observation console shows camera frames, dog feedback and R5 arm status. Cam
 
 ## Deploy on the perception host
 
-The launcher captures and uploads the server, control modules, fixed arm helper and browser assets. It installs/enables the system service without interrupting the running process.
-
-After installing the Python package, use `lite3-deploy` to fetch the upstream branch, deploy the RealSense and ROS2 profile, and restart the service. It checks that robot control is idle and saves a backup of the previous deployment. On macOS and Linux, the development computer needs Python 3.8 or later, `ssh` and `scp`. The perception host needs Python 3.8 or later and Bash. The default command also needs Git and access to the upstream repository. All deployments need access to the robot.
+Use `lite3-deploy` to install the RealSense and ROS2 profile and restart the service. The default source is the package in your active Python environment. This keeps the server on the same version as the client.
 
 ```bash
 lite3-deploy
 ```
 
-The branch defaults to `main`; use `--branch BRANCH` to select another upstream branch. The default target is `ysc@192.168.1.103` through `ysc@192.168.2.1`. Add `--direct` for a direct connection. Use `--target` or `--jump` to select a different SSH target or jump host. SSH and sudo can ask for passwords.
+The development computer needs Python 3.8 or later, `ssh` and `scp`. The perception host needs Python 3.8 or later and Bash. By default, the command connects to `ysc@192.168.1.103` through `ysc@192.168.2.1`. Use `--target` or `--jump` to change these addresses. SSH and sudo can ask for passwords.
 
-If the robot's Wi-Fi cannot reach the upstream repository, install the package before connecting to that Wi-Fi. Then deploy the installed package:
+| Command | Files sent to the robot |
+| --- | --- |
+| `lite3-deploy --source local --direct` | Installed package, with a direct SSH connection. Git and internet access are optional. |
+| `lite3-deploy --source main:latest` | Latest commit on `main`. |
+| `lite3-deploy --source dev:latest` | Latest commit on `dev`. |
 
-```bash
-lite3-deploy --offline --direct
-```
+To fetch another branch, use `--source BRANCH:latest`, for example `--source feature/field-test:latest`. Supply the full branch name. Branch deployments require Git and repository access. If the fetch fails, the command exits before it connects to the robot.
 
-This option does not need Git or an internet connection. It still needs SSH and SCP access to the robot. If you also supply `--branch`, the command ignores that option and deploys the installed package.
+For every source, the update check compares the installed client version with `VERSION` on `main`. A higher release number produces an `INFO` message. If the check is unavailable, deployment continues silently. The check leaves the installed client and the selected source unchanged.
+
+Before upload, the command checks for idle control. If there is an installation to save, it deletes the old `~/lite3-dev-server-backup-*.tar.gz` archives and creates one backup. The archive includes both server directories, their systemd units and their drop-ins when present. A failed backup stops deployment and can leave no archive. The release directories remain available for manual recovery.
+
+After the upload, the deployer verifies the new build and checks control again. It stops the old systemd service automatically and verifies the running build. For a branch deployment, the installed deployer stops the old service before the branch launcher starts the new build. If the start fails, the service can remain stopped.
+
+Protocols 11 and 12 reserve idle control during the restart. Protocols 1 through 10 only report status. Keep other clients idle until the upgrade finishes. If control is busy or its state is unknown, the launcher leaves the running service in place.
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands as log records on standard error. Each command has a `[command]` marker. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
@@ -67,7 +73,7 @@ lite3-launcher service restart ysc@192.168.1.103
 lite3-launcher service logs ysc@192.168.1.103
 ```
 
-Restart reports active legacy units and conflicting listeners for you to resolve using the [service lifecycle guide](CAMERA_STREAM.md#boot-service). It verifies systemd and HTTP readiness, including camera-free instances. Add the matching `--remote-port` for custom ports, and use `--expect-build` with the identifier printed by deploy to verify the target code. Deployment leaves the current process running until explicit activation.
+`lite3-launcher deploy` leaves the current process running until you activate the release. The restart command checks port ownership and idle control. It stops the legacy camera service automatically when that service owns the port. For a detached listener, follow the [service lifecycle guide](CAMERA_STREAM.md#boot-service). Restart verifies systemd and HTTP readiness, including camera-free instances. Add the matching `--remote-port` for custom ports, and use `--expect-build` with the identifier printed by deploy to verify the target code.
 
 From the development computer:
 
