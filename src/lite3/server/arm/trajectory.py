@@ -6,7 +6,6 @@ from lite3.server.arm.operations import _number
 
 
 JOINTS = frozenset('bsewh')
-MAX_PLANNED_SPEED_DEG_S = 359.0
 PEAK_PROFILE_SPEED = 1.875
 PEAK_PROFILE_ACCELERATION = 10.0 / math.sqrt(3.0)
 MAX_FLOAT_LOG = math.log(sys.float_info.max)
@@ -36,24 +35,17 @@ def _finite_exp(value, name):
         raise ValueError('{} cannot be represented'.format(name)) from None
 
 
-def _motion_profile(start, goal, duration, speed, acceleration):
+def _trajectory_duration(start, goal, duration, speed, acceleration):
     distance_log = _largest_distance_log(start, goal)
     if distance_log is None:
-        return duration, speed if speed is not None else 1.0
+        return duration
     acceleration_duration = _finite_exp(
         (math.log(PEAK_PROFILE_ACCELERATION) + distance_log - math.log(acceleration)) / 2.0,
         'planned duration')
     duration = max(duration, acceleration_duration)
-    planning_speed = speed if speed is not None else MAX_PLANNED_SPEED_DEG_S
     speed_duration = _finite_exp(
-        math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(planning_speed), 'planned duration')
-    duration = max(duration, speed_duration)
-    if speed is None:
-        speed = min(MAX_PLANNED_SPEED_DEG_S, _finite_exp(
-            math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(duration), 'speed'))
-        if speed == 0:
-            speed = 1.0
-    return duration, speed
+        math.log(PEAK_PROFILE_SPEED) + distance_log - math.log(speed), 'planned duration')
+    return max(duration, speed_duration)
 
 
 def _smooth_fraction(fraction):

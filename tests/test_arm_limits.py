@@ -15,7 +15,7 @@ else:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 import lite3.sdk as sdk
-from lite3.server.arm.motion import ArmMotionGateway, _motion_profile
+from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.control.service import ControlError, ControlService
 from lite3.server.arm.worker import SerialSession, motion_targets
 from lite3.sdk._preflight import check_preflight
@@ -199,14 +199,6 @@ class ArmLimitTests(unittest.TestCase):
             self.assertEqual(finish(gateway, op)['phase'], 'completed')
         self.assertEqual(transport.targets[-1][0]['s'], 89)
         self.assertTrue(all(speed == 180 for _, speed, _ in transport.targets[writes:]))
-
-    def test_motion_planner_caps_derived_speed(self):
-        start = dict(b=-180, s=0, e=0, w=0, h=0)
-        goal = dict(b=180, s=0, e=0, w=0, h=0)
-        duration, speed = _motion_profile(start, goal, .01, None, 1000000)
-        self.assertGreater(speed, 0)
-        self.assertLess(speed, 360)
-        self.assertGreaterEqual(duration, 1.875)
 
     def test_interpolation_keeps_other_joints_at_their_boundaries(self):
         clock = ManualClock()

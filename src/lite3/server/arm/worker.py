@@ -99,8 +99,7 @@ def decode_json(data):
 class SerialSession:
     """Keep one serial port open until an I/O or protocol fault."""
 
-    def __init__(self, device, timeout=2.0, strict_feedback=False):
-        self.strict_feedback = strict_feedback
+    def __init__(self, device, timeout=2.0):
         self.device = validate_device(device)
         self.timeout = finite_angle(timeout, 10.0)
         if self.timeout <= 0:
@@ -166,11 +165,7 @@ class SerialSession:
             line.clear()
             if (not isinstance(value, dict) or type(value.get("T")) is not int or
                     value["T"] != 1051):
-                if self.strict_feedback:
-                    raise ValueError("Unexpected arm feedback frame.")
                 continue
-            if self.strict_feedback and self._port.in_waiting:
-                raise ValueError("Ambiguous additional arm feedback.")
             position: 'Dict[ArmFeedbackJoint, float]' = {}
             for axis in LIMITS_DEG:
                 radians = finite_number(value.get("t" if axis == "h" else axis))

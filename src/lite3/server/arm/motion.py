@@ -6,7 +6,7 @@ import time
 
 from lite3.server.arm.gateway import ArmGateway, ArmGatewayError, FEEDBACK_FRESH_S, warn_observed_limits
 from lite3.server.arm.operations import _ElasticityOperation, _Operation, _number, _positive
-from lite3.server.arm.trajectory import JOINTS, _interpolate, _motion_profile, _smooth_fraction
+from lite3.server.arm.trajectory import JOINTS, _interpolate, _trajectory_duration, _smooth_fraction
 from lite3.server.arm.worker import FeedbackUnavailable, command_speed, command_target, validate_device
 
 
@@ -211,7 +211,8 @@ class ArmMotionGateway:
         duration = abs(delta) / speed
         if not math.isfinite(duration):
             raise ValueError('Arm duration must be finite')
-        operation = _Operation({}, duration, lease_deadline, joint, delta, speed, acceleration, tolerance,
+        operation = _Operation({}, duration, lease_deadline, joint=joint, delta=delta, speed=speed,
+                               acceleration=acceleration, tolerance=tolerance,
                                interpolation='quintic', completion_interval=interval, timeout=timeout, strict=strict)
         return self._start(operation, preparation_timeout)
 
@@ -354,7 +355,7 @@ class ArmMotionGateway:
             goal.update(operation.requested)
         duration, speed = operation.duration, operation.speed
         if operation.interpolation is not None:
-            duration, speed = _motion_profile(start, goal, duration, speed, operation.acceleration)
+            duration = _trajectory_duration(start, goal, duration, speed, operation.acceleration)
         skip = operation.joint is None and start is not None and _within_tolerance(start, goal, operation.tolerance)
         if start is not None:
             with self._gate:

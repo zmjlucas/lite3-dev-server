@@ -20,8 +20,8 @@ def _positive(value, name):
 
 
 class _Operation:
-    def __init__(self, requested, duration, lease_deadline, joint=None, delta=None, speed=None,
-                 acceleration=10.0, tolerance=5.0, *, interpolation, completion_interval, timeout, strict):
+    def __init__(self, requested, duration, lease_deadline, *, speed, acceleration, tolerance,
+                 interpolation, completion_interval, timeout, strict, joint=None, delta=None):
         if type(strict) is not bool:
             raise ValueError('strict must be a boolean')
         self.start_optional = not strict and interpolation is None and requested.keys() == LIMITS_DEG.keys()
