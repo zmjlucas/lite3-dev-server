@@ -44,7 +44,6 @@ class VelocityLimits:
 @dataclass(frozen=True)
 class DogFeedback:
     observed: bool
-    simulated: bool
     fresh: bool
     age_s: Optional[float]
     basic_state: Optional[int]
@@ -61,6 +60,7 @@ class DogFeedback:
     angular_velocity_rad_s: Optional[EulerAngles] = None
     velocity_world: Optional[Velocity] = None
     velocity_body: Optional[Velocity] = None
+    balance_lost: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -69,9 +69,10 @@ class DogActionStatus:
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
+    reason_code: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -80,15 +81,16 @@ class DogSequenceActionStatus:
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault']
+    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
+    reason_code: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class DogSequenceStatus:
     id: str
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     actions: List[DogSequenceActionStatus]
     zeroed_at: Optional[float]
 
@@ -113,8 +115,9 @@ class DogActionCapabilities:
 class DogPostureStatus:
     id: str
     name: DogPostureName
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'commanded_unverified', 'cancelled', 'fault']
     reason: Optional[str]
+    reason_code: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,7 @@ class DogAutonomousStatus:
     enabled: bool
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
+    reason_code: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -135,13 +139,14 @@ class DogCrawlStatus:
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
     verified: Literal[False]
+    reason_code: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class DogCapabilities:
     actions: DogActionCapabilities
     max_duration: float
-    max_sequence_actions: Optional[int] = None
+    max_sequence_actions: int
 
 
 @dataclass(frozen=True)
@@ -151,19 +156,20 @@ class DogStatus:
     limits: VelocityLimits
     error: Optional[str]
     stop_verified: Literal[False]
-    simulated: bool
     motion_enabled: bool
     feedback: DogFeedback
     action: Optional[DogActionStatus]
     actions_enabled: bool
-    raw_velocity_ready: Optional[bool] = None
-    capabilities: Optional[DogCapabilities] = None
-    posture_action: Optional[DogPostureStatus] = None
-    autonomous_action: Optional[DogAutonomousStatus] = None
-    sequence: Optional[DogSequenceStatus] = None
-    stop_revision: Optional[str] = None
-    crawl_action: Optional[DogCrawlStatus] = None
-    crawl_supported: Optional[bool] = None
+    raw_velocity_ready: bool
+    relaxed_velocity_ready: bool
+    capabilities: DogCapabilities
+    posture_action: Optional[DogPostureStatus]
+    autonomous_action: Optional[DogAutonomousStatus]
+    crawl_action: Optional[DogCrawlStatus]
+    crawl_supported: bool
+    sequence: Optional[DogSequenceStatus]
+    stop_revision: Optional[str]
+    stop_reason_code: Optional[str]
 
 
 @dataclass(frozen=True)

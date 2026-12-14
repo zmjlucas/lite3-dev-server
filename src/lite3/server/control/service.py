@@ -6,6 +6,7 @@ The dog and R5 share ownership and stop handling.
 """
 import ipaddress
 import math
+import os
 import secrets
 import socket
 import threading
@@ -19,18 +20,21 @@ from lite3.server.dog.speaker import SpeakerSwitch
 
 if TYPE_CHECKING:
     from typing import Any, Literal, Optional, Union
+    from lite3.protocol.control import DeploymentApproval
     from lite3.protocol.wire import (
         AcquireResponse, ControlMode, ControlStatus, Environment as EnvironmentType,
         ArmOperation, DogActionStatus,
     )
 
-    ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable']
+    ControlErrorCode = Literal['invalid_request', 'not_found', 'conflict', 'locked', 'unavailable',
+                               'dog_unbalanced', 'feedback_unavailable']
 
 ARM_BLOCK_REASON = 'Arm motion is unavailable.'
 PERIOD = 0.05
 LEASE_SECONDS = 2.0
 SEND_TIMEOUT = 0.01
 STOP_BURSTS = 10
+DEPLOYMENT_SECONDS = 10.0
 
 
 class ControlError(ValueError):
@@ -97,11 +101,11 @@ class _DogControlContext:
     def expire(self):
         self._owner._expire_locked()
 
-    def stop(self, reason, action_phase='cancelled'):
-        self._owner._stop_locked(reason, action_phase)
+    def stop(self, reason, action_phase='cancelled', reason_code=None):
+        self._owner._stop_locked(reason, action_phase, reason_code)
 
-    def send(self, packet, generation=None, posture=None, *, mode=False):
-        return self._owner._send(packet, generation, posture, mode=mode)
+    def send(self, packet, generation=None, posture=None, *, mode=False, on_dispatch=None):
+        return self._owner._send(packet, generation, posture, mode=mode, on_dispatch=on_dispatch)
 
 
 class ControlService:
@@ -156,6 +160,7 @@ class ControlService:
         self._error = None
         self._safety_revision = secrets.token_urlsafe(32)
         self._lease: 'Optional[str]' = None
+        self._deployment_deadline = 0.0
         self._lease_deadline = 0.0
         self._sequence = 0
         self._generation = 0
@@ -250,6 +255,7 @@ class ControlService:
             'estop': self._estop,
             'safety_revision': self._safety_revision,
             'lease_active': self._lease is not None,
+            'deployment_reserved': self._clock() < self._deployment_deadline,
             'dog': self._dog.status(
                 feedback, self._error, self._stop_revision,
                 self._dog_enabled and self.mode == 'hardware' and not self._closed
@@ -258,8 +264,6 @@ class ControlService:
             'arm': {
                 'motion_enabled': False,
                 'reason': ARM_BLOCK_REASON,
-                'position_deg': None,
-                'simulated': False,
                 'connected': False,
                 'reconnect_required': False,
                 'cached_feedback': None,
@@ -274,13 +278,11 @@ class ControlService:
                 'connected': arm['connected'],
                 'reconnect_required': arm['reconnect_required'],
                 'cached_feedback': arm['cached_feedback'],
-                'targets_initialized': arm.get('targets_initialized', False),
-                'gripper_initialized': arm.get('gripper_initialized', False),
-                'hardware_operation': operation if operation and operation.get('kind') == 'hardware_targets' else None,
-                'elasticity_operation': operation if operation and operation.get('kind') == 'adaptive_elasticity' else None,
-                'hardware_capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
-                                          'asynchronous': True, 'stop_verified': False,
-                                          'gripper_feedback': True},
+                'hardware_operation': operation if operation and operation['kind'] == 'hardware_targets' else None,
+                'elasticity_operation': operation if operation and operation['kind'] == 'adaptive_elasticity' else None,
+                'capabilities': {'joints': ['b', 's', 'e', 'w', 'h'],
+                                 'asynchronous': True, 'stop_verified': False,
+                                 'gripper_feedback': True, 'adaptive_elasticity_supported': True},
             })
         return result
 
@@ -311,6 +313,8 @@ class ControlService:
 
     def _motion_locked(self, body):
         self._owner_locked(body)
+        if type(body.get('strict', True)) is not bool:
+            raise ControlError('invalid_request', 'strict must be a boolean')
         sequence = body.get('seq')
         if type(sequence) is not int or sequence < 1:
             raise ControlError('invalid_request', 'seq must be a positive integer')
@@ -320,7 +324,17 @@ class ControlService:
             raise ControlError('locked', 'Control is latched; explicit reset is required')
         return sequence
 
-    def dispatch(self, action: str, body: 'Any') -> 'Union[AcquireResponse, ControlStatus, ArmOperation, DogActionStatus]':
+    def _require_idle_locked(self):
+        if self._clock() < self._deployment_deadline:
+            raise ControlError('conflict', 'Control is reserved for release activation')
+        if self._lease is not None or self._stop_remaining or self._dog.phase != 'disarmed':
+            raise ControlError('conflict', 'Control is owned or the dog is not disarmed')
+        if self._arm_gateway is not None:
+            active = self._arm_gateway.status()['active_operation']
+            if active:
+                raise ControlError('conflict', 'R5 {} is {}'.format(active['kind'], active['phase']))
+
+    def dispatch(self, action: str, body: 'Any') -> 'Union[AcquireResponse, ControlStatus, ArmOperation, DogActionStatus, DeploymentApproval]':
         """Dispatch an allowlisted operation from a trusted LAN client."""
         with self._lock:
             # Observers leave expiry and stopping to the independently scheduled writer.
@@ -333,6 +347,13 @@ class ControlService:
                 except KeyError:
                     raise ControlError('not_found', 'Unknown or expired dog action') from None
             self._expire_locked()
+            if not self._closed and action in ('deployment/check', 'deployment/reserve'):
+                self._fields(body, ())
+                self._require_idle_locked()
+                if action == 'deployment/reserve':
+                    self._deployment_deadline = self._clock() + DEPLOYMENT_SECONDS
+                    return {'pid': os.getpid(), 'expires_at': self._deployment_deadline}
+                return {'pid': os.getpid(), 'expires_at': None}
             if self._closed or self.mode in ('disabled', 'readonly'):
                 raise ControlError('unavailable', 'Control service is unavailable')
             self._fields(body, body.keys() if isinstance(body, dict) else ())
@@ -354,9 +375,7 @@ class ControlService:
                     raise ControlError('invalid_request', 'owner must be a short nonempty label')
                 if self._estop or self._error:
                     raise ControlError('locked', 'Control is latched; explicit reset is required')
-                if (self._lease is not None or self._stop_remaining or
-                        (self._arm_gateway is not None and self._arm_gateway.status()['active_operation'])):
-                    raise ControlError('conflict', 'Control is owned or a stop is still in progress')
+                self._require_idle_locked()
                 self._lease = secrets.token_urlsafe(32)
                 self._lease_deadline = self._clock() + LEASE_SECONDS
                 self._sequence = 0
@@ -404,10 +423,13 @@ class ControlService:
             elif action == 'arm/adaptive-elasticity':
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
-                self._fields(body, ('lease', 'seq', 'enabled'), ('lease', 'seq', 'enabled'))
+                self._fields(body, ('lease', 'seq', 'enabled', 'timeout', 'preparation_timeout', 'strict'),
+                             ('lease', 'seq', 'enabled'))
                 sequence = self._motion_locked(body)
                 try:
-                    self._arm_gateway.set_adaptive_elasticity(body['enabled'], self._lease_deadline)
+                    self._arm_gateway.set_adaptive_elasticity(
+                        body['enabled'], self._lease_deadline, timeout=body.get('timeout', 30.0),
+                        preparation_timeout=body.get('preparation_timeout', 30.0))
                 except ValueError as error:
                     raise ControlError('invalid_request', str(error)) from None
                 except RuntimeError as error:
@@ -418,14 +440,14 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'targets', 'speed', 'acceleration', 'tolerance',
-                                    'interpolation', 'completion_frequency'),
+                                    'interpolation', 'completion_frequency', 'timeout', 'preparation_timeout', 'strict'),
                              ('lease', 'seq', 'targets'))
                 sequence = self._motion_locked(body)
                 targets = body['targets']
                 if not isinstance(targets, dict) or not targets:
                     raise ControlError('invalid_request', 'targets must contain supported arm joints')
                 options = {key: body[key] for key in ('speed', 'acceleration', 'tolerance', 'interpolation',
-                                                       'completion_frequency') if key in body}
+                                                       'completion_frequency', 'timeout', 'preparation_timeout', 'strict') if key in body}
                 try:
                     self._arm_gateway.action(targets, self._lease_deadline,
                                              speed_is_explicit='speed' in body, **options)
@@ -440,10 +462,11 @@ class ControlService:
                 if self._arm_gateway is None:
                     raise ControlError('locked', ARM_BLOCK_REASON)
                 self._fields(body, ('lease', 'seq', 'joint', 'delta', 'speed', 'acceleration', 'tolerance',
-                                    'completion_frequency'),
+                                    'completion_frequency', 'timeout', 'preparation_timeout', 'strict'),
                              ('lease', 'seq', 'joint', 'delta', 'speed'))
                 sequence = self._motion_locked(body)
-                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency') if key in body}
+                options = {key: body[key] for key in ('acceleration', 'tolerance', 'completion_frequency', 'timeout', 'preparation_timeout', 'strict')
+                           if key in body}
                 try:
                     self._arm_gateway.jog(body['joint'], body['delta'], body['speed'], self._lease_deadline,
                                           **options)
@@ -459,15 +482,18 @@ class ControlService:
             self._wake.set()
             return self._status_locked()
 
-    def _stop_locked(self, reason='stop', action_phase='cancelled'):
+    def _stop_locked(self, reason='stop', action_phase='cancelled', reason_code=None):
         self._stop_revision = secrets.token_urlsafe(12)
         stopping = self.mode == 'hardware' and self._dog_enabled
-        self._dog.stop(reason, action_phase)
+        self._dog.stop(reason, action_phase, reason_code)
         self._generation += 1
         self._lease = None
         self._lease_deadline = 0.0
         if self._arm_gateway is not None:
-            self._arm_gateway.stop(reason)
+            if reason_code == 'dog_unbalanced':
+                self._arm_gateway.stop(reason, reason_code=reason_code)
+            else:
+                self._arm_gateway.stop(reason)
         if stopping:
             self._stop_remaining = STOP_BURSTS
             self._next_stop = self._clock()
@@ -488,9 +514,9 @@ class ControlService:
             self._safety_revision = secrets.token_urlsafe(32)
         self._error = 'Dog UDP send failed'
         if not self._stop_remaining:
-            self._stop_locked('Dog UDP send failed', 'fault')
+            self._stop_locked('Dog UDP send failed', 'fault', 'transport_error')
 
-    def _send(self, packet, generation=None, posture=None, *, mode=False):
+    def _send(self, packet, generation=None, posture=None, *, mode=False, on_dispatch=None):
         """Only the writer calls this; guarded writes cannot outlive their lease."""
         with self._lock:
             if generation is not None:
@@ -536,11 +562,13 @@ class ControlService:
                             self._stop_locked(reason, 'fault')
                         return False
                 else:
+                    if on_dispatch is not None:
+                        on_dispatch()
                     sent = self._socket.sendto(packet, self._target)
                 if sent != len(packet):
                     raise OSError('Incomplete UDP datagram')
             except ValueError as error:
-                self._stop_locked(str(error), 'fault')
+                self._stop_locked(str(error), 'fault', 'command_construction_failed')
                 return False
             except OSError:
                 self._failure_locked()

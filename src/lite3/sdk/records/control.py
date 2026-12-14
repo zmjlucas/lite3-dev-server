@@ -23,7 +23,8 @@ class ControlStatus:
     lease_active: bool
     dog: DogStatus
     arm: ArmStatus
-    server_monotonic: Optional[float] = None
+    server_monotonic: float
+    deployment_reserved: bool
 
 
 @dataclass(frozen=True)

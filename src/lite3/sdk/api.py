@@ -6,9 +6,7 @@ from .records import ArmJoint as ArmJoint
 from .records import ArmFeedbackJoint as ArmFeedbackJoint
 from .records import ArmSample as ArmSample
 from .records import ArmCachedFeedback as ArmCachedFeedback
-from .records import ArmCommissioning as ArmCommissioning
 from .records import ArmObservationStatus as ArmObservationStatus
-from .records import ArmDiagnosticOperation as ArmDiagnosticOperation
 from .records import ArmHardwareOperation as ArmHardwareOperation
 from .records import ArmElasticityOperation as ArmElasticityOperation
 from .records import ArmOperation as ArmOperation

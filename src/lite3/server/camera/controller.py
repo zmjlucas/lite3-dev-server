@@ -8,7 +8,7 @@ import time
 from lite3.server.camera import wide_angle
 from lite3.server.camera.capture import capture, realsense_serial_for_source
 from lite3.server.camera.sessions import _CaptureSessions
-from lite3.server.camera.sources import discover_sources
+from lite3.server.camera.sources import discover_sources, source_for_id
 
 
 class CaptureController:
@@ -16,7 +16,8 @@ class CaptureController:
 
     def __init__(self, options, discover=None, capture_fn=None, stop_timeout=3.0):
         self.options = options
-        self.discover = discover or discover_sources
+        ports = tuple(getattr(options, "camera_port", ()))
+        self.discover = discover or (lambda: discover_sources(camera_ports=ports))
         self.capture_fn = capture_fn or capture
         self.stop_timeout = stop_timeout
         self._lock = threading.RLock()
@@ -40,12 +41,16 @@ class CaptureController:
         public = []
         for entry in detected:
             session = self._captures.find(entry["id"])
-            live = session is not None and session.frames.snapshot()[0]["status"] == "live"
-            public.append({"id": entry["id"], "label": entry["label"], "device": entry["device"],
-                           "backend": self._captures.backend_for(entry), "available": live or entry["available"],
-                           "error": None if live else entry["error"], "kind": self._captures.kind_for(entry)})
+            live = (not entry.get("ambiguous") and session is not None
+                    and session.frames.snapshot()[0]["status"] == "live")
+            source = {"id": entry["id"], "label": entry["label"], "device": entry["device"],
+                      "backend": self._captures.backend_for(entry), "available": live or entry["available"],
+                      "error": None if live else entry["error"], "kind": self._captures.kind_for(entry)}
+            if entry.get("usb_port"):
+                source["usb_port"] = entry["usb_port"]
+            public.append(source)
         source_id = self.frames.snapshot()[0]["source_id"]
-        selected = source_id if any(entry["id"] == source_id for entry in detected) else None
+        selected = source_id if sum(entry["id"] == source_id for entry in detected) == 1 else None
         return {"sources": public, "selected": selected}
 
     def _switchable_sources(self):
@@ -97,13 +102,16 @@ class CaptureController:
                     self._captures.launch(options, entry["id"] if entry else None, self._usb_sources, initial=True)
                 sources = self._usb_sources + self._wide_sources
                 self._changed.notify_all()
+            if once:
+                # A named read starts only its requested capture after rediscovery.
+                return
             arms = [entry for entry in sources if entry["kind"] == "sxw"]
             if len(arms) == 1 and arms[0]["available"]:
                 try:
                     self._activate(arms[0]["id"], False, sources)
                 except (OSError, RuntimeError, ValueError):
                     pass
-            if once or not getattr(self.options, "retry_camera", False) or self._stopping.wait(5):
+            if not getattr(self.options, "retry_camera", False) or self._stopping.wait(5):
                 return
 
     def _prewarm_wide(self, once=False):
@@ -171,12 +179,8 @@ class CaptureController:
             return self._catalog(detected)
 
     def select(self, source_id):
-        """Select a source for legacy viewer routes, starting it if needed."""
+        """Select a source for the default viewer, starting it if needed."""
         return self._activate(source_id, True)
-
-    def activate(self, source_id):
-        """Start a source for named reads without changing the viewer selection."""
-        return self._activate(source_id, False)
 
     def frames_for(self, source_id):
         return self._captures.frames_for(source_id)
@@ -221,18 +225,22 @@ class CaptureController:
                               ((kind == "depth" and initial.options.source == "realsense" and
                                 bool(getattr(self.options, "serial", None))) or
                                (initial.options.source == "v4l2" and initial.frames.kind == kind)))
-                known = self._captures.find(source_id) if source_id is not None else None
+                target_id = initial.frames.snapshot()[0]["source_id"] if configured else source_id
+                match = source_for_id(sources, target_id) if target_id else None
+                known = self._captures.find(target_id) if target_id is not None else None
                 if known is not None and known.usable():
                     frames = known.frames
-                    selected_id = source_id
+                    selected_id = target_id
                     activate = False
-                elif configured:
+                elif configured and target_id is None:
                     frames = initial.frames
                     selected_id = None
                     activate = False
                 else:
-                    matches = ([entry for entry in sources if entry["id"] == source_id] if source_id else
-                               [entry for entry in sources if self._captures.kind_for(entry) == kind])
+                    if target_id:
+                        matches = [match] if match else []
+                    else:
+                        matches = [entry for entry in sources if self._captures.kind_for(entry) == kind]
                     pending = ((not self._wide_ready if kind == "wide_angle" else not self._usb_ready)
                                if kind else not (self._usb_ready and self._wide_ready))
                     if not matches and pending:
@@ -253,9 +261,8 @@ class CaptureController:
                     if kind == "depth" and self._captures.backend_for(entry) != "realsense":
                         raise RuntimeError("Depth data requires the RealSense backend")
                     selected_id = entry["id"]
-                    session = self._captures.find(selected_id)
-                    if session is None:
-                        session = self._captures.unidentified_initial(entry)
+                    identified = self._captures.find(selected_id)
+                    session = identified or self._captures.unidentified_initial(entry)
                     needs_identity = (session is initial and session is not None and
                                       session.frames.snapshot()[0]["source_id"] is None and
                                       session.options.source == "realsense" and bool(self.options.serial) and
@@ -275,7 +282,7 @@ class CaptureController:
                                 self._refresh(True)
                                 retried_wide = True
                                 continue
-                        if not entry["available"] and entry["kind"] != "rtsp":
+                        if entry["kind"] != "rtsp" and (not entry["available"] or identified is not None):
                             if not self._usb_ready:
                                 self._changed.wait(max(0, deadline - time.monotonic()))
                                 continue

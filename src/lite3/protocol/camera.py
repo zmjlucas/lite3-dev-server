@@ -13,6 +13,7 @@ CameraKind = Literal['wide_angle', 'arm', 'depth']
 
 class _OptionalCameraSource(TypedDict, total=False):
     kind: CameraKind
+    usb_port: str
 
 
 class CameraSource(_OptionalCameraSource):

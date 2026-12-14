@@ -47,42 +47,44 @@ class DogActions:
     def __init__(self, clock):
         self._clock = clock
         self._current = None
+        self.strict = True
         self._terminal = OrderedDict()
-        self.deadline = None
+        self.duration_deadline = None
         self._sequence = None
         self._sequence_index = -1
         self._sequence_owner = None
-        self.sequence_deadline = None
+        self.timeout_deadline = None
         self.sequence_finishing = False
 
     @property
     def running(self):
         return self._current is not None and self._current['phase'] == 'running'
 
-    def start(self, name, speed, duration):
+    def _activate(self, action):
+        self._current = action
+        action['phase'] = 'running'
+        self.duration_deadline = None
+        self.timeout_deadline = self._clock() + action['preparation_timeout']
+
+    def start(self, action, strict):
         self.prune()
+        self.strict = strict
         self._sequence = None
         self._sequence_index = -1
         self._sequence_owner = None
-        self.sequence_deadline = None
         self.sequence_finishing = False
-        self.deadline = None
-        self._current = dict(id=secrets.token_urlsafe(12), name=name, speed=float(speed),
-                             duration=float(duration), phase='running', reason=None)
+        self._activate(dict(action, id=secrets.token_urlsafe(12), reason=None))
 
-    def start_sequence(self, actions, owner, deadline):
+    def start_sequence(self, actions, owner, strict):
         self.prune()
-        records = [dict(id=secrets.token_urlsafe(12), name=action['name'],
-                        speed=float(action['speed']), duration=float(action['duration']),
-                        phase='queued', reason=None) for action in actions]
+        self.strict = strict
+        records = [dict(action, id=secrets.token_urlsafe(12), phase='queued', reason=None)
+                   for action in actions]
         self._sequence = dict(id=secrets.token_urlsafe(12), phase='running', actions=records, zeroed_at=None)
         self._sequence_index = 0
         self._sequence_owner = owner
-        self.sequence_deadline = deadline
         self.sequence_finishing = False
-        self._current = records[0]
-        self._current['phase'] = 'running'
-        self.deadline = None
+        self._activate(records[0])
 
     @property
     def sequence_running(self):
@@ -107,9 +109,7 @@ class DogActions:
             return None
         self.finish('completed', 'duration_elapsed')
         self._sequence_index += 1
-        self._current = self._sequence['actions'][self._sequence_index]
-        self._current['phase'] = 'running'
-        self.deadline = None
+        self._activate(self._sequence['actions'][self._sequence_index])
         return self._current
 
     def complete_sequence_zeroed(self):
@@ -121,36 +121,48 @@ class DogActions:
         self._sequence['phase'] = 'completed'
         self._sequence['zeroed_at'] = self._clock()
         self.sequence_finishing = False
-        self.sequence_deadline = None
 
     def mark_started(self):
-        if self.running and self.deadline is None:
-            self.deadline = self._clock() + self._current['duration']
+        if self.running and self.duration_deadline is None:
+            now = self._clock()
+            self.duration_deadline = now + self._current['duration']
+            self.timeout_deadline = now + self._current['timeout']
 
-    def finish(self, phase, reason):
+    def timeout_reason(self, now):
+        if self.timeout_deadline is None or now < self.timeout_deadline:
+            return None
+        if self.duration_deadline is None:
+            return 'preparation_timeout'
+        if self.timeout_deadline < self.duration_deadline:
+            return 'action_timeout'
+        return None
+
+    def note_missing_feedback(self):
+        self._current['reason_code'] = 'feedback_unavailable'
+
+    def finish(self, phase, reason, reason_code=None):
         if self.running:
+            if reason_code is not None:
+                self._current['reason_code'] = reason_code
+            elif phase == 'completed' and self._current.get('reason_code') == 'feedback_unavailable':
+                reason = 'Duration elapsed with missing dog feedback'
             self._current.update(phase=phase, reason=reason)
-            self.deadline = None
+            self.duration_deadline = None
+            self.timeout_deadline = None
             self._terminal[self._current['id']] = (self._clock(), self.status())
             if self.sequence_running and phase != 'completed':
                 self._sequence['phase'] = phase
         self.prune()
 
-    def stop(self, phase, reason):
-        self.finish(phase, reason)
+    def stop(self, phase, reason, reason_code):
+        self.finish(phase, reason, reason_code)
         self.invalidate_continuation()
-        self.sequence_deadline = None
         self.sequence_finishing = False
 
     def sequence_status(self):
         if self._sequence is None:
             return None
-        actions = []
-        for item in self._sequence['actions']:
-            if item is self._current:
-                actions.append(self.status())
-            else:
-                actions.append(dict(item, remaining_s=item['duration'] if item['phase'] == 'queued' else 0.0))
+        actions = [self._action_status(item) for item in self._sequence['actions']]
         return dict(id=self._sequence['id'], phase=self._sequence['phase'], actions=actions,
                     zeroed_at=self._sequence['zeroed_at'])
 
@@ -171,18 +183,25 @@ class DogActions:
         return dict(self._terminal[action_id][1])
 
     def status(self):
-        if self._current is None:
-            return None
-        result = dict(self._current)
-        result['remaining_s'] = (self._current['duration'] if self.deadline is None
-                                 else max(0.0, self.deadline - self._clock())) if self.running else 0.0
+        return self._action_status(self._current) if self._current else None
+
+    def _action_status(self, action):
+        result = {key: action[key] for key in ('id', 'name', 'speed', 'duration', 'phase', 'reason')}
+        if 'reason_code' in action:
+            result['reason_code'] = action['reason_code']
+        if action['phase'] == 'running' and self.duration_deadline is not None:
+            result['remaining_s'] = max(0.0, self.duration_deadline - self._clock())
+        elif action['phase'] in ('running', 'queued'):
+            result['remaining_s'] = action['duration']
+        else:
+            result['remaining_s'] = 0.0
         return result
 
 
 def feedback_status(provider):
     if provider is not None:
         return provider.snapshot()
-    return dict(observed=False, simulated=False, fresh=False, age_s=None,
+    return dict(observed=False, fresh=False, age_s=None,
                 basic_state=None, gait_state=None, motion_state=None,
                 standing=False, motion_ready=False, posture='unknown',
                 sample_monotonic=None, reason='Dog state feedback is unavailable')

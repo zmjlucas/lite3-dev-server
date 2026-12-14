@@ -2,7 +2,7 @@
 from typing import Any, Awaitable, Callable, Type, TypeVar, cast
 
 from . import api, _camera, _client
-from .managed import _managed
+from .managed import _managed_types as _managed
 from .managed._policy import SequenceStatus
 from ._records import from_wire
 from ._public_types import (ActionResult, SequenceResult, DevClientError, CameraClientError,
@@ -25,19 +25,17 @@ def _action_result(value: _managed.ActionResult) -> ActionResult:
     return ActionResult(value.phase, value.action_id, value.reason,
                         from_wire(api.ControlStatus, value.status) if value.status is not None else None,
                         _arm_operation_record(value.operation) if value.operation is not None else None,
-                        value.cleanup_error)
+                        value.reason_code)
 
 
 def _sequence_result(value: _managed.SequenceResult, action_count: int) -> SequenceResult:
-    if value._stopped_by_policy:
-        status = SequenceStatus.STOPPED_BY_POLICY
-    else:
-        status = {'completed': SequenceStatus.FINISHED, 'cancelled': SequenceStatus.INTERRUPTED,
-                  'timed_out': SequenceStatus.TIMED_OUT, 'fault': SequenceStatus.FAILED}.get(
-                      value.phase, SequenceStatus.INDETERMINATE)
+    status = {'completed': SequenceStatus.FINISHED, 'cancelled': SequenceStatus.INTERRUPTED,
+              'timed_out': SequenceStatus.TIMED_OUT, 'fault': SequenceStatus.FAILED,
+              'commanded_unverified': SequenceStatus.FAILED, 'failed': SequenceStatus.FAILED}.get(
+                  value.phase, SequenceStatus.INDETERMINATE)
     results = tuple(_action_result(item) for item in value.results)
     trace = results + (None,) * (action_count - len(results))
-    return SequenceResult(status, trace, value.reason, value.cleanup_error)
+    return SequenceResult(status, trace, value.reason, value.reason_code)
 
 
 def _convert_error(error: Exception) -> Exception:

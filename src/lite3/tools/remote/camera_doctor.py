@@ -50,7 +50,7 @@ def fetch_diagnostics(port):
     try:
         connection.request('OPTIONS', '/api/diagnostics')
         response = connection.getresponse()
-        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') != '8':
+        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') != '13':
             raise ValueError('HTTP {}: compatible passive diagnostics unavailable'.format(response.status))
         body = response.read(1024 * 1024 + 1)
         if len(body) > 1024 * 1024:
@@ -82,6 +82,9 @@ def fetch_diagnostics(port):
         if any(config.get(key) is not None and (not isinstance(config[key], str) or '\0' in config[key])
                for key in ('dog_host', 'arm_device', 'arm_host')):
             raise ValueError('Invalid runtime device configuration')
+        ports = config.get('camera_port')
+        if ports is not None and (not isinstance(ports, list) or any(not isinstance(p, str) for p in ports)):
+            raise ValueError('Invalid runtime camera ports')
         port = config.get('dog_state_port')
         if port is not None and (type(port) is not int or not 1 <= port <= 65535):
             raise ValueError('Invalid runtime UDP port')
@@ -96,7 +99,7 @@ def feedback_report(control):
     if not isinstance(control, dict):
         return {'state': 'unverified', 'reason': 'No compatible running service snapshot'}
     dog = control.get('dog') if isinstance(control.get('dog'), dict) else {}
-    if control.get('mode') == 'disabled' or dog.get('simulated') is True:
+    if control.get('mode') == 'disabled':
         return {'state': 'not_applicable', 'reason': 'This control mode has no hardware dog receiver'}
     feedback = dog.get('feedback') if isinstance(dog.get('feedback'), dict) else {}
     reason = feedback.get('reason') if isinstance(feedback.get('reason'), str) else ''
@@ -211,7 +214,8 @@ def collect_report(options, module_probe=MODULE_PROBE):
         configuration[name] = options.get(name) or configuration.get(name) or default
     identity = service_identity(service, runtime, options.get('service_user'))
     account = identity.get('account')
-    directory = options.get('install_dir') or str(Path.home() / 'lite3-dev-server')
+    location = Path(options.get('install_dir') or Path.home() / 'lite3-dev-server' / 'current')
+    directory = str(location.resolve())
     version = runtime_info.bundle_version(directory)
     installed = {'directory': directory, 'version': version,
                  'state': 'observed' if version['sha256'] else 'incomplete'}
@@ -226,9 +230,9 @@ def collect_report(options, module_probe=MODULE_PROBE):
     installed['hint'] = 'Fingerprints cover the deployment bundle. A mismatch means installed files differ from the startup snapshot; plan an explicit restart to load them.'
 
     try:
-        sources = camera_sources.discover_sources()
+        sources = camera_sources.discover_sources(camera_ports=configuration.get('camera_port') or ())
         cameras = {'state': 'observed' if sources else 'not_detected', 'sources': sources}
-    except (OSError, RuntimeError, ImportError) as error:
+    except (OSError, RuntimeError, ImportError, ValueError) as error:
         sources = []
         cameras = {'state': 'unverified', 'error': str(error), 'sources': []}
     cameras['health'] = snapshot.get('camera')

@@ -8,7 +8,7 @@ Install or upgrade the Python SDK from this checkout with `python -m pip install
 
 Use snake_case for project functions, methods and ordinary variables. Classes and SDK type aliases use PascalCase, and constants use uppercase names. Framework callbacks, third-party APIs and HTTP protocol names follow their external contracts.
 
-Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. The default [startup hook](user/startup-hook.md) sends an adaptive elasticity command when you enter the context; this can make the arm move or drop. Prepare the arm before you run this example:
+Use `AsyncManagedClient` as the default Python interface for robot actions. It handles lease acquisition, preparation, heartbeats, result polling and cleanup. Awaiting an action leaves the event loop available for other work and returns its outcome after cleanup. The default [startup hook](user/startup-hook.md) prints dog status, arm status, and camera sources before the context body starts:
 
 ```python
 import asyncio
@@ -23,15 +23,17 @@ async def main():
 asyncio.run(main())
 ```
 
-Managed sequences use `Disallow(CANCELLED | FAULT)` by default. Use `Allow` or `Disallow` with outcome flags to select which action results advance the sequence. The result has a sequence `status` and a `trace` with one entry for each requested action. Multi-step sequences hold one lease; consecutive dog actions are scheduled together on the server for continuous transitions when the policy permits. The server must advertise `dog.capabilities.max_sequence_actions` for a multi-step sequence containing dog actions. The client waits for the dog's stop instruction sequence before it reports a finished sequence. Physical stopping remains unverified. Cancelling an awaiting Task requests lease-scoped cleanup and waits for it before propagating `CancelledError`. [Async actions, sequences and cancellation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#managed-actions-and-sequences)
+Use `await robot.run_sequence(actions)` to run a sequence. Strict mode is the default. A required check that fails after delivery raises `VerificationError`. If the client cannot complete a command or confirm delivery, it raises `ExecutionError`. A release or stop recovery failure raises `CleanupError` in either mode. Read `error.result` for the sequence `status` and the `trace` of requested steps. See [Action verification](user/sdk-cli.md#action-verification) for relaxed mode.
+
+Consecutive dog actions share a lease and run in batches up to `dog.capabilities.max_sequence_actions`. A timeout ends the sequence. The client waits for stop recovery during cleanup. Physical stopping remains unverified. Cancelling the awaiting task requests cleanup before `CancelledError` reaches the caller. See [Managed actions and sequences](DEV_SERVER.md#managed-actions-and-sequences).
 
 `ManagedClient` remains available for synchronous callers. `DevClient` exposes each HTTP operation for explicit lifecycle control. [Synchronous compatibility](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#synchronous-compatibility) · [Low-level SDK](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control)
 
-Select `DevClient(url, target="hardware")` to enable automatic transport and capability checks before acquiring control and submitting motion. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
+`DevClient(url)` checks control mode and ownership during acquisition. It checks fresh status and capabilities before each motion request. Read-only `preflight()` returns structured blockers. Public parameter validators support offline SDK and CLI input checks. [Target preflight and validation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#target-preflight-and-offline-validation)
 
-Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion requires an explicit `--transport real` and the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
+Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion and reset require the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
-The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
+The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, standing preparation and continuing lease heartbeats. Strict mode also requires fresh standing feedback. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
 Use `robot.run(DogPosture('standUp'))` and `robot.run(DogPosture('lieDown'))` for strict managed posture changes. Use `standUpIfNot` or `lieDownIfNot` to accept an already correct posture. `DevClient` retains its direct posture methods. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. Managed timed actions prepare through the conditional stand-up operation when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
 
@@ -39,11 +41,11 @@ Use `await robot.run(SetAutonomous(True))` or `await robot.run(SetAutonomous(Fal
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-`arm_action(targets, speed=..., acceleration=...)` accepts absolute joint targets. The first hardware action must provide all five joint targets. Later actions can select `interpolation='quintic'`. Use `wait_arm_operation(id)` to poll and renew an existing lease; hardware returns `completed` after controller feedback confirms the requested joints within the selected tolerance. The default is `Deg(5)`; the [tolerance guide](user/arm.md#set-completion-tolerance) describes the global SDK functions and explicit overrides. See [arm actions and waiting](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#arm-actions-and-waiting).
+Use `arm_action(targets, timeout=30)` for one or more joint targets. The service requests a fresh five-joint sample. A jog, partial target or quintic trajectory needs that sample. In relaxed mode, a direct target for all five joints can proceed without it. The default `wait_arm_operation(id)` renews the caller’s lease through the final feedback check. Inspect the phase and all five feedback angles. See [arm actions and waiting](DEV_SERVER.md#arm-actions-and-waiting) and [completion tolerance](user/arm.md#set-completion-tolerance).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 
-The launcher and tests use the Python standard library. The distribution includes `lite3-launcher`. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
+The SDK, launcher and server use Rich for log output. The distribution includes `lite3-launcher`. R5 hardware control additionally needs pySerial on its host. The client does not need ROS.
 
 The RealSense/V4L2 viewer has a **Source** dropdown for the Lite3's D435i RGB camera and arm-mounted **SXW USB Camera**. It discovers their usable `/dev/videoN` capture nodes and labels each camera. The motion host's wide-angle camera is also available by default; use `--wide-angle-host IPV4` to select another host. A console source choice applies only to that page. The shared stream selection stays unchanged. See [camera selection](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#switch-camera-sources) and [wide-angle setup](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#lite3-wide-angle-camera).
 
@@ -52,15 +54,15 @@ The RealSense/V4L2 viewer has a **Source** dropdown for the Lite3's D435i RGB ca
 Connect the computer to the robot network. Install the tools from this checkout, deploy the service, then open the console through an SSH tunnel:
 
 ```bash
-python -m pip install '.[tools]'
+python -m pip install .
 lite3-launcher deploy ysc@192.168.1.103 --direct
 lite3-launcher service restart ysc@192.168.1.103 --direct
-lite3-launcher view ysc@192.168.1.103 --direct --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --direct --existing-only
 ```
 
 The console is also available at `http://192.168.1.103:8080/` when the service is reachable directly.
 
-The wheel includes the server modules, remote scripts and browser assets. The `tools` extra adds no dependencies; these tools also ship with a base SDK installation. Hardware dependencies are optional:
+The base package includes the command-line tools, server modules, remote scripts and browser assets. Select hardware dependencies for the device that uses them.
 
 | Install from this checkout | Packages selected |
 | --- | --- |
@@ -132,13 +134,13 @@ lite3-launcher view ysc@192.168.1.103
 | RealSense | A camera that is not in use, compatible `pyrealsense2`, `numpy`, and `cv2` | Run `lite3-launcher deploy ysc@192.168.1.103`. Restart the service, then run `lite3-launcher view ysc@192.168.1.103 --backend realsense`. |
 | V4L2 RGB | Linux, OpenCV with V4L2 support, and a confirmed RGB device node that is not in use | Run `lite3-launcher deploy ysc@192.168.1.103 --backend v4l2 --device /dev/video4`. Restart the service, then run `lite3-launcher view ysc@192.168.1.103 --backend v4l2 --device /dev/video4`. |
 
-Restart the boot service with `lite3-launcher service restart ysc@192.168.1.103`. If a detached server owns the port, stop it before the restart; see [Detached and foreground servers](CAMERA_STREAM.md#detached-and-foreground-servers). Replace `/dev/video4` with the host's confirmed RGB device node. Camera dependencies must match the device architecture, Python version, and vendor SDK. The package extras above select optional Python dependencies; deployment uses the packages already installed on the device. The server and test suite require Python 3.8 or later.
+Restart the boot service with `lite3-launcher service restart ysc@192.168.1.103`. If a detached server owns the port, stop it before the restart; see [Detached and foreground servers](CAMERA_STREAM.md#detached-and-foreground-servers). Replace `/dev/video4` with the host's confirmed RGB device node. Camera dependencies must match the device architecture, Python version, and vendor SDK. The package extras above select optional Python dependencies. The deployed server uses camera and arm packages installed on the device. Deployment also copies the Rich dependencies from the client. The server and test suite require Python 3.8 or later.
 
 On macOS, `doctor`, `deploy`, `service`, and `view` read local routes and Wi-Fi interfaces to select a path to `192.168.1.*` targets. If the target route uses robot Wi-Fi, the launcher connects directly. If the target route uses another interface or gateway, the launcher checks for a direct Wi-Fi link to `192.168.2.1`. If that link is available, the launcher uses `192.168.2.1` as an SSH jump host. When the phone and robot subnets overlap, the launcher uses robot Wi-Fi. The same commands work with robot Wi-Fi alone or with a phone USB hotspot, without changes to system routes.
 
 To select a jump host manually, use `--jump ysc@192.168.2.1`. To use your existing SSH configuration without automatic route selection, use `--direct`.
 
-Automatic selection applies only on macOS when the target is an explicit IPv4 address in `192.168.1.*`. SSH aliases, other subnets, and other operating systems use the existing SSH configuration. After a network change, run the command again. The `deploy` command uploads the server, control modules, arm helper and viewer pages to `~/lite3-dev-server/` and installs/enables the systemd service `lite3-dev-server.service`. The remote host needs systemd and root or sudo access; sudo can prompt in the SSH terminal.
+Automatic selection applies only on macOS when the target is an explicit IPv4 address in `192.168.1.*`. SSH aliases, other subnets, and other operating systems use the existing SSH configuration. After a network change, run the command again. The `deploy` command uploads the server, control modules, arm helper and viewer pages to a new directory under `~/lite3-dev-server/releases/`. It updates `~/lite3-dev-server/current` and enables the systemd service `lite3-dev-server.service`. The remote host needs systemd and root or sudo access; sudo can prompt in the SSH terminal.
 
 The service starts at every boot without an SSH login, using the deployment account and its Python interpreter. Its defaults are RealSense, port 8080, 640 x 480, 15 fps, and quality 70. For V4L2, deploy with `--backend v4l2 --device /dev/v4l/by-id/NAME`, replacing `NAME` with the confirmed RGB camera link. `deploy` also accepts `--remote-port`, `--width`, `--height`, `--fps`, `--quality`, `--wide-angle-host`, and RealSense `--depth`/`--serial` to save boot settings. New settings take effect at the next boot or an explicit service restart. See [boot service management](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#boot-service) for migration, logs, and disabling autostart.
 
@@ -152,7 +154,7 @@ lite3-launcher service restart ysc@192.168.1.103
 lite3-launcher service restart ysc@192.168.1.103 --expect-build sha256:YOUR_DEPLOYED_DIGEST
 ```
 
-These commands support `--jump` and `--direct`, with the usual SSH/sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and HTTP readiness, including `--backend none` deployments. It reports active legacy services and conflicting listeners for the operator to resolve. Deployment preserves the running process; restart interrupts its viewers and control sessions.
+These commands support `--jump` and `--direct`, with the usual SSH and sudo prompts. Use `--remote-port` when deployment uses a port other than 8080. Restart checks systemd, port ownership and idle control. It stops the old Lite3 systemd service automatically. Resolve any detached listener before you restart. Viewers disconnect during the restart. The launcher verifies HTTP readiness, including for `--backend none` deployments.
 
 On Windows with robot Wi-Fi and a phone USB hotspot connected together, select the robot gateway explicitly if the direct route goes through the phone: `lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1`. Use the same `--jump` option for `doctor`, `deploy`, and `service`. Windows automatic route detection is not implemented.
 
@@ -163,12 +165,14 @@ Multiple clients can run `view` against the same native server and remote port. 
 To connect to an existing service, including one managed by systemd, use `--existing-only`:
 
 ```bash
-lite3-launcher view ysc@192.168.1.103 --existing-only --console
+lite3-launcher view ysc@192.168.1.103 --existing-only
 lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
   --jump ysc@192.168.2.1 --local-port 18081 --remote-port 8080
 ```
 
-This mode creates only an SSH forward and checks the dev server's HTTP protocols. The service keeps its current environment, control, diagnostics and camera settings. Supply connection options; explicit server launch options such as `--backend` and `--env` are rejected. `--url-only` prints the verified URL to stdout, keeps diagnostics on stderr and leaves the tunnel running for SDK clients. Keep the terminal open until finished. Readiness checks run even with `--no-open`; the default timeout is 15 seconds, configurable with `--wait-timeout SECONDS` (1–300). An unavailable or incompatible listener produces a diagnostic and a failure exit status. See [existing-service connections](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-an-existing-service) for details.
+This mode creates only an SSH forward and checks the dev server's HTTP protocols. The service keeps its current environment, control, diagnostics and camera settings. Supply connection options only. The launcher rejects server launch options such as `--backend` and `--env`.
+
+After the check, the terminal shows the client and server versions and the tunnel URL. With `--url-only`, a script can read just the URL from redirected stdout. The logs go to stderr. Keep the terminal open until finished. Readiness checks run even with `--no-open`. The default timeout is 15 seconds, configurable with `--wait-timeout SECONDS` (1–300). An unavailable or incompatible listener produces a diagnostic and a failure exit status. See [existing-service connections](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-an-existing-service) for details.
 
 See [shared server lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#shared-server-lifecycle) for stopping, restarting and updating the server. A manual foreground server can use `--bind 127.0.0.1` to listen only on loopback. Requests carrying an Origin header must still match the request's origin. ROS mode continues to use the upstream `web_video_server` and its foreground SSH lifecycle.
 
@@ -184,11 +188,10 @@ The camera endpoints below and the [control API](https://github.com/zmjlucas/lit
 | `/stream.mjpg` | MJPEG stream |
 | `/snapshot.jpg` | The latest valid JPEG frame |
 | `/frame` | The latest RGB JPEG and paired raw depth, when available, for SDK clients |
-| `/frames/<source-id>` | The latest frame for an active source, with the same binary format as `/frame` |
+| `/frame/read` | POST with `timeout` and either `kind` or `source_id`. The response uses the binary format of `/frame`. The shared selection stays the same. |
 | `/healthz` | JSON status and frame age at the server. Returns HTTP 503 when no valid frame is available. |
 | `/sources` | JSON catalog of supported detected cameras and the selected source ID. |
 | `/source` | POST with JSON `{"id": "<catalog source ID>"}` to change the default viewer source. Returns the updated catalog. |
-| `/capture` | POST with the same JSON to start or retry a source without changing the default. Returns the catalog. |
 
 The `frame_age_s` field measures the time since the server captured the latest frame. It does not measure video delay from the camera to the browser.
 

@@ -12,7 +12,7 @@
   const finite = value => typeof value === 'number' && Number.isFinite(value);
   const number = (value, digits = 2) => finite(value) ? value.toFixed(digits) : '—';
   const set = (id, value) => { $(id).textContent = value; };
-  const safeReason = value => typeof value === 'string' && !/simulat|仿真/i.test(value)
+  const safeReason = value => typeof value === 'string'
     ? value.slice(0, 240) : 'Check the connection and try again.';
   const elapsed = since => Math.max(0, (performance.now() - since) / 1000);
 
@@ -21,6 +21,11 @@
     const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(url, {...options, signal: controller.signal, cache: 'no-store'});
+      const control = url.startsWith('/api/');
+      const header = control ? 'X-Lite3-Dev-Protocol' : 'X-Lite3-Camera-Protocol';
+      if (response.headers.get(header) !== (control ? '13' : '2')) {
+        throw new Error('Unsupported Lite3 protocol');
+      }
       if (!response.ok) {
         let details = {};
         try { details = await response.json(); } catch (_) {}
@@ -40,7 +45,7 @@
     const dogObserved = feedback.observed === true;
     const dogAge = dogObserved && finite(feedback.age_s) ? feedback.age_s + elapsed(state.statusStarted) : null;
     const dogFresh = dogObserved && feedback.fresh === true && dogAge !== null && dogAge <= .5;
-    const dogReason = feedback.simulated !== true && typeof feedback.reason === 'string' ? feedback.reason : '';
+    const dogReason = typeof feedback.reason === 'string' ? feedback.reason : '';
     const dogError = dogReason && !/waiting for dog state feedback|receiver has not started/i.test(dogReason);
     const dogStatus = !online ? 'Unavailable' : dogFresh ? 'Live' : dogObserved ? 'Stale' : dogError ? 'Unavailable' : 'Waiting';
     set('dog-status', dogStatus);
@@ -83,7 +88,7 @@
     if (online && (arm.reconnect_required || state.armError)) armStatus = 'Unavailable';
     set('arm-status', armStatus);
     const positions = armObserved ? sample.position_deg || {} : {};
-    const operation = arm.hardware_operation || {};
+    const operation = arm.hardware_operation || arm.elasticity_operation || {};
     const targets = operation.target_position_deg || operation.requested_targets || {};
     for (const axis of ['b', 's', 'e', 'w', 'h']) {
       set('joint-' + axis, finite(positions[axis]) ? number(positions[axis], 1) + '°' : '—');
@@ -99,8 +104,11 @@
     set('arm-detail', armDetail);
     const phases = {preflight: 'Preparing', moving: 'Moving', stopping: 'Stopping', completed: 'Completed',
       cancelled: 'Cancelled', fault: 'Fault', commanded_unverified: 'Completion unverified',
-      commanded_out_of_tolerance: 'Out of tolerance'};
-    set('arm-operation', phases[operation.phase] ? 'Last operation: ' + phases[operation.phase] : 'No recent arm operation.');
+      failed: 'Failed', timed_out: 'Timed out'};
+    const operationName = operation.kind === 'adaptive_elasticity' ? 'Adaptive elasticity' : 'Last operation';
+    const reason = operation.reason ? ' · ' + safeReason(operation.reason) : '';
+    set('arm-operation', phases[operation.phase] ?
+      operationName + ': ' + phases[operation.phase] + reason : 'No recent arm operation.');
   }
 
   async function pollStatus(epoch = state.lifecycle) {
@@ -125,9 +133,10 @@
     if (state.stopped || epoch !== state.lifecycle) return;
     const control = state.online && state.status && state.status.control;
     const arm = control && control.arm;
-    const phase = arm && arm.hardware_operation && arm.hardware_operation.phase;
+    const phase = (arm?.hardware_operation || arm?.elasticity_operation)?.phase;
     if (state.armEnabled && !state.armInFlight && control && ['readonly', 'hardware'].includes(control.mode) &&
-        !control.lease_active && arm && !arm.reconnect_required && !['preflight', 'moving', 'stopping'].includes(phase)) {
+        !control.lease_active && !control.deployment_reserved && arm && !arm.reconnect_required &&
+        !['preflight', 'moving', 'stopping'].includes(phase)) {
       state.armInFlight = true;
       try {
         const result = await request('/api/arm/observe', {
@@ -185,7 +194,8 @@
       selector.add(option);
     }
     for (const source of state.sources) {
-      const label = typeof source.label === 'string' ? source.label : 'Camera';
+      const label = (typeof source.label === 'string' ? source.label : 'Camera') +
+        (source.usb_port ? ' · USB ' + source.usb_port : '');
       const option = new Option(source.available ? label : label + ' — unavailable', source.id);
       option.disabled = !source.available;
       selector.add(option);
@@ -284,6 +294,9 @@
         let details = {};
         try { details = await response.json(); } catch (_) {}
         throw new Error(safeReason(details.error));
+      }
+      if (response.headers.get('X-Lite3-Camera-Protocol') !== '2') {
+        throw new Error('Unsupported Lite3 camera protocol');
       }
       const bytes = await response.arrayBuffer();
       if (epoch !== state.cameraEpoch || state.stopped) return;

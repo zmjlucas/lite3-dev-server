@@ -9,7 +9,7 @@ _CAMERA_SOURCE = _shape({
     'id': _lease, 'label': _string, 'device': _string,
     'backend': _choice(*get_args(CameraBackend)), 'available': _boolean,
     'error': _nullable(_string),
-}, {'kind': _choice(*get_args(CameraKind))})
+}, {'kind': _choice(*get_args(CameraKind)), 'usb_port': _lease})
 
 
 _CAMERA_CATALOG = _shape({'sources': _list(_CAMERA_SOURCE), 'selected': _nullable(_string)})

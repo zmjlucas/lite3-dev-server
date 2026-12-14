@@ -1,7 +1,7 @@
 """Preflight and supervised JPEG capture for the Lite3 vendor RTSP stream."""
 import ipaddress
+import logging
 import os
-from pathlib import Path
 import re
 import selectors
 import socket
@@ -34,6 +34,7 @@ WORKER_ERRORS = {
     READ_FAILED: "cannot read a frame from the vendor RTSP stream",
     ENCODE_FAILED: "cannot encode the wide-angle frame as JPEG",
 }
+LOG = logging.getLogger('lite3.server.camera.wide_angle')
 
 
 def validate_host(value):
@@ -177,7 +178,7 @@ def capture_frames(host, quality, stop, report_error):
         if os.name != "posix":
             raise RuntimeError("the RTSP decoder requires a POSIX host with selectable subprocess pipes")
         process = subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), validate_host(host), str(quality)],
+            [sys.executable, '-m', 'lite3.server.camera.wide_angle', validate_host(host), str(quality)],
             stdout=subprocess.PIPE, bufsize=0,
         )
         with selectors.DefaultSelector() as selector:
@@ -214,10 +215,10 @@ def _decode(host, quality):
         params = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, OPEN_TIMEOUT_MS,
                   cv2.CAP_PROP_READ_TIMEOUT_MSEC, READ_TIMEOUT_MS]
         if not cv2.videoio_registry.hasBackend(backend):
-            print("The OpenCV FFmpeg backend is unavailable", file=sys.stderr)
+            LOG.error("The OpenCV FFmpeg backend is unavailable")
             return MISSING_OPENCV
     except (ImportError, AttributeError) as error:
-        print("Cannot load OpenCV FFmpeg support: {}".format(error), file=sys.stderr)
+        LOG.error("Cannot load OpenCV FFmpeg support: %s", error)
         return MISSING_OPENCV
 
     camera = cv2.VideoCapture()
@@ -226,20 +227,20 @@ def _decode(host, quality):
             if not camera.open(endpoint(host), backend, params):
                 return OPEN_FAILED
         except cv2.error as error:
-            print("Cannot open the vendor RTSP stream: {}".format(error), file=sys.stderr)
+            LOG.error("Cannot open the vendor RTSP stream: %s", error)
             return OPEN_FAILED
         while True:
             try:
                 ready, image = camera.read()
             except cv2.error as error:
-                print("Cannot read the vendor RTSP stream: {}".format(error), file=sys.stderr)
+                LOG.error("Cannot read the vendor RTSP stream: %s", error)
                 return READ_FAILED
             if not ready or image is None:
                 return READ_FAILED
             try:
                 encoded, buffer = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])
             except cv2.error as error:
-                print("Cannot encode the wide-angle frame: {}".format(error), file=sys.stderr)
+                LOG.error("Cannot encode the wide-angle frame: %s", error)
                 return ENCODE_FAILED
             if not encoded or not 0 < buffer.nbytes <= MAX_JPEG:
                 return ENCODE_FAILED
@@ -254,4 +255,7 @@ def _decode(host, quality):
 
 
 if __name__ == "__main__":
+    from lite3.server._logging import configure_logging
+
+    configure_logging()
     raise SystemExit(_decode(validate_host(sys.argv[1]), int(sys.argv[2])))

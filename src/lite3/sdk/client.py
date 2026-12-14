@@ -20,11 +20,12 @@ from .limits import ValueRange as _Ranged
 
 
 class DevClient:
-    """Explicit synchronous control client with dataclass inputs and results."""
+    """Explicit synchronous control client with configurable control-read retries."""
     MAX_RESPONSE = _client.DevClient.MAX_RESPONSE
 
-    def __init__(self, url: str, timeout: float = 2.0, *, target: Optional[api.TargetTransport] = None) -> None:
-        self._client = _client.DevClient(url, timeout, target=target)
+    def __init__(self, url: str, timeout: float = 2.0, *, target: api.TargetTransport = 'hardware',
+                 read_retries: int = 1) -> None:
+        self._client = _client.DevClient(url, timeout, target=target, read_retries=read_retries)
 
     @property
     def url(self) -> str:
@@ -43,7 +44,7 @@ class DevClient:
         self._client.timeout = value
 
     @property
-    def target(self) -> Optional[api.TargetTransport]:
+    def target(self) -> api.TargetTransport:
         return self._client.target
 
     @property
@@ -81,9 +82,6 @@ class DevClient:
     def heartbeat(self) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(self._client.heartbeat))
 
-    def stand(self) -> api.ControlStatus:
-        return from_wire(api.ControlStatus, _call(self._client.stand))
-
     def stand_up(self) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(self._client.stand_up))
 
@@ -100,9 +98,11 @@ class DevClient:
         """Request one crawl/normal toggle while retaining the control lease."""
         return from_wire(api.ControlStatus, _call(self._client.toggle_crawl))
 
-    def toggle_adaptive_elasticity(self, enabled: bool) -> api.ControlStatus:
-        """Request the documented R5 elasticity mode; inspect the arm operation."""
-        return from_wire(api.ControlStatus, _call(lambda: self._client.toggle_adaptive_elasticity(enabled)))
+    def toggle_adaptive_elasticity(self, enabled: bool, *,
+                                   preparation_timeout: Optional[float] = None) -> api.ControlStatus:
+        """Select the R5 elasticity mode. Preparation can wait up to 30 seconds by default."""
+        return from_wire(api.ControlStatus, _call(lambda: self._client.toggle_adaptive_elasticity(
+            enabled, preparation_timeout=preparation_timeout)))
 
     def velocity(self, vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0,
                  vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
@@ -115,14 +115,16 @@ class DevClient:
 
     def dog_action(self, name: api.DogActionName,
                    speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None,
-                   duration: float = 1.0) -> api.ControlStatus:
+                   duration: float = 1.0, *, timeout: Optional[float] = None,
+                   preparation_timeout: Optional[float] = None) -> api.ControlStatus:
         """Start an action with its requested speed.
 
         Args:
             speed: Translation speed is 0 to 1 m/s, inclusive. Turn speed is
                 0 to 0.3 rad/s. Defaults are 0.1 m/s and 0.2 rad/s.
         """
-        return from_wire(api.ControlStatus, _call(lambda: self._client.dog_action(name, speed, duration)))
+        return from_wire(api.ControlStatus, _call(lambda: self._client.dog_action(
+            name, speed, duration, timeout=timeout, preparation_timeout=preparation_timeout)))
 
     def dog_action_status(self, action_id: str) -> api.DogActionStatus:
         return from_wire(api.DogActionStatus, _call(lambda: self._client.dog_action_status(action_id)))
@@ -178,42 +180,50 @@ class DevClient:
 
     def arm_jog(self, joint: api.ArmJoint, delta: Angle,
                 speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None, *,
-                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None) -> api.ControlStatus:
+                acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
+                timeout: float = 30.0, preparation_timeout: Optional[float] = None) -> api.ControlStatus:
         """Submit a relative joint motion with explicit angular units.
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
             tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
+            timeout: Server action time limit in seconds after the first fresh sample.
+            preparation_timeout: Seconds to wait for that sample. The server default is 30.
         """
         wire_joint = joint_to_wire(joint)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_jog(
-            wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance)))
+            wire_joint, delta, speed, acceleration=acceleration, tolerance=tolerance, timeout=timeout,
+            preparation_timeout=preparation_timeout)))
 
     def arm_action(self, targets: api.ArmTargets, *,
                    speed: Optional[Annotated[Angle, _Ranged(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)]] = None,
                    acceleration: Optional[Angle] = None, tolerance: Optional[Angle] = None,
-                   interpolation: Optional[Literal['quintic']] = None) -> api.ControlStatus:
-        """Submit absolute targets. The first hardware action requires all five joints.
+                   interpolation: Optional[Literal['quintic']] = None, timeout: float = 30.0,
+                   preparation_timeout: Optional[float] = None) -> api.ControlStatus:
+        """Submit absolute targets. Omitted joints use their measured starting positions.
 
-        Omitted joints retain their last submitted targets. Hardware completion
-        checks controller movement and the chosen tolerance.
+        The server checks all five joints against the selected angular tolerance.
 
         Args:
             speed: Greater than 0 and less than 360 degrees per second. Use ``Deg`` or ``Rad``.
             tolerance: ``None`` uses the current SDK default, initially ``Deg(5)``.
+            timeout: Server action time limit in seconds after the first fresh sample.
+            preparation_timeout: Seconds to wait for that sample. The server default is 30.
         """
         values = targets_to_wire(targets)
         return from_wire(api.ControlStatus, _call(lambda: self._client.arm_action(
-            values, speed=speed, acceleration=acceleration, tolerance=tolerance, interpolation=interpolation)))
+            values, speed=speed, acceleration=acceleration, tolerance=tolerance, interpolation=interpolation,
+            timeout=timeout, preparation_timeout=preparation_timeout)))
 
     def arm_operation(self, operation_id: str) -> api.ArmOperation:
         return _arm_operation_record(_call(lambda: self._client.arm_operation(operation_id)))
 
-    def wait_arm_operation(self, operation_id: str, timeout: float = 30.0, poll_interval: Optional[float] = None,
+    def wait_arm_operation(self, operation_id: str, timeout: Optional[float] = None, poll_interval: Optional[float] = None,
                            renew_lease: bool = True, heartbeat_interval: float = .5) -> api.ArmOperation:
         """Poll one operation and optionally renew the lease until it terminates.
 
-        A timeout raises DevClientTimeout with the latest available snapshot.
+        The default wait follows a hardware target operation through its final feedback read.
+        An explicit wait timeout raises DevClientTimeout with the latest available snapshot.
         """
         return _arm_operation_record(_call(lambda: self._client.wait_arm_operation(
             operation_id, timeout, poll_interval, renew_lease, heartbeat_interval)))

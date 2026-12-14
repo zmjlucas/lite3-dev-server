@@ -4,11 +4,13 @@ import argparse
 import base64
 from http.client import HTTPConnection, HTTPException
 import ipaddress
-from itertools import groupby
+import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import signal
 import socket
@@ -21,18 +23,21 @@ import time
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, build_opener
 import webbrowser
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
+from lite3._logging import configure_application_logging
+from lite3._compatibility import checked_versions
 from lite3.bundle import BUNDLE_FILES, bundle_path, write_deployment_manifest
-from lite3.protocol.common import PROTOCOL_VERSION
+from lite3.protocol.common import CAMERA_PROTOCOL_VERSION, PROTOCOL_VERSION
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
 from lite3.server.dog.state_capture import validate_interface
+from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
 
 
 BUNDLE_ROOT = Path(__file__).resolve().parents[2]
 SERVER = BUNDLE_ROOT / "lite3" / "server" / "__main__.py"
 REMOTE_SCRIPTS = Path(__file__).resolve().parent / "remote"
-# Upload new dependencies before changing existing files, then replace the entry point last.
 SERVER_BUNDLE = tuple((bundle_path(BUNDLE_ROOT, name),
                        (Path("lite3-dev-server") / Path(name).parent).as_posix() + "/")
                       for name in BUNDLE_FILES)
@@ -40,6 +45,7 @@ SSH_OPTIONS = ["-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
                "-o", "ServerAliveCountMax=3"]
 ROBOT_NETWORK = ipaddress.IPv4Network("192.168.1.0/24")
 ROBOT_GATEWAY = "192.168.2.1"
+LOG = logging.getLogger('lite3.launcher')
 
 
 def target(value):
@@ -161,16 +167,16 @@ def resolve_jump(args):
         if direct_link or (robot_link and
                 destination.get("gateway") == ROBOT_GATEWAY and
                 destination["interface"] == gateway["interface"]):
-            print("Route: direct to {} ({})".format(host, path), file=sys.stderr)
+            LOG.info("Route: direct to %s (%s)", host, path)
             return None
     if robot_link:
         jump = (username + separator if separator else "") + ROBOT_GATEWAY
-        print("Route: {} ({}). SSH jump host: {} on {}".format(
-            host, path, jump, gateway["interface"]), file=sys.stderr)
+        LOG.info("Route: %s (%s). SSH jump host: %s on %s",
+                 host, path, jump, gateway["interface"])
         return jump
-    print("Route: direct to {} ({}). The launcher did not find a robot gateway on a local Wi-Fi link. "
-          "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.".format(host, path),
-          file=sys.stderr)
+    LOG.warning("Route: direct to %s (%s). The launcher did not find a robot gateway on a local Wi-Fi link. "
+                "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.",
+                host, path)
     return None
 
 
@@ -237,6 +243,8 @@ def camera_options(args):
         values.append("--depth")
     if args.serial:
         values.extend(["--serial", args.serial])
+    for binding in args.camera_port or ():
+        values.extend(["--camera-port", binding])
     if args.device:
         values.extend(["--device", args.device])
     if args.wide_angle_host is not None:
@@ -349,43 +357,39 @@ def read_windows_deploy_source(path):
 
 
 def deploy(args, jump):
-    # Capture all allowlisted files before SSH can wait for login or another process can change the checkout.
+    # Snapshot the package before the first command can wait for an SSH login.
     installer = remote_source("install_service.py")
     with tempfile.TemporaryDirectory(prefix="lite3-dev-deploy-") as directory:
-        sources = []
-        captured = []
-        for path, destination in SERVER_BUNDLE:
-            content = read_deploy_source(path)
-            name = (Path(destination).relative_to('lite3-dev-server') / path.name).as_posix()
-            captured.append((name, content))
-            staged = Path(directory) / name
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            staged.write_bytes(content)
-            if os.name != "nt":
-                staged.chmod(0o600)
-            sources.append((staged, destination))
-        manifest = Path(directory) / '_build.json'
+        captured = [((Path(folder).relative_to('lite3-dev-server') / path.name).as_posix(),
+                     read_deploy_source(path)) for path, folder in SERVER_BUNDLE]
+        root = Path(directory)
+        dependencies = root / ARCHIVE_NAME
+        write_dependency_archive(dependencies, read_deploy_source)
+        captured.append((ARCHIVE_NAME, dependencies.read_bytes()))
+        manifest = root / '_build.json'
         build = write_deployment_manifest(BUNDLE_ROOT, manifest, captured)
-        # Install provenance immediately before replacing the entry point.
-        sources.insert(len(sources) - 1, (manifest, 'lite3-dev-server/'))
-        folders = sorted({Path(destination).relative_to('lite3-dev-server').as_posix()
-                          for _, destination in sources
-                          if Path(destination).relative_to('lite3-dev-server').as_posix() != '.'})
-        commands = [ssh_command(args.target, remote_shell("prepare_deploy.sh", *folders), jump)]
+        upload = root / (secrets.token_hex(16) + '.zip')
+        with ZipFile(upload, 'w', compression=ZIP_DEFLATED) as archive:
+            for name, data in captured:
+                archive.writestr(name, data, compress_type=ZIP_STORED if name == ARCHIVE_NAME else ZIP_DEFLATED)
+            archive.write(manifest, manifest.name)
+        digest = hashlib.sha256(upload.read_bytes()).hexdigest()
         # Win32 scp interprets a bare single-letter alias plus ':' as a drive letter.
         scp_target = "[{}]".format(args.target) if len(args.target) == 1 else args.target
-        for destination, files in groupby(sources, key=lambda item: item[1]):
-            commands.append(["scp"] + ssh_options(jump) + [str(path) for path, _ in files]
-                            + [scp_target + ":" + destination])
         options = (["--source", args.backend, "--port", str(args.remote_port)] + camera_options(args)
                    + environment_options(args) + control_options(args))
-        # A remote terminal lets sudo prompt normally; no password crosses our Python process.
-        commands.append(["ssh"] + ssh_options(jump) + ["-tt", args.target,
-                        remote_shell("install_service.sh", installer, *options)])
+        commands = [
+            ssh_command(args.target, remote_shell("prepare_deploy.sh"), jump),
+            ["scp"] + ssh_options(jump) + [str(upload), scp_target + ":lite3-dev-server/"],
+            ["ssh"] + ssh_options(jump) + ["-tt", args.target, remote_shell(
+                "install_service.sh", installer, upload.name, digest, build.build_id, *options)],
+        ]
         for command in commands:
             code = subprocess.call(command)
             if code:
                 return code
+        if args.result_file is not None:
+            args.result_file.write_text(json.dumps({"build_id": build.build_id}) + "\n", encoding="utf-8")
         print("Deployed build: {}".format(build.build_id), flush=True)
     return 0
 
@@ -434,13 +438,15 @@ def wait_for_existing_server(process, url, timeout):
                 if time.monotonic() >= deadline:
                     last_error = "HTTP response exceeded the readiness deadline"
                     break
-                if (response.status not in (200, 503)
-                        or response.getheader("X-Lite3-Camera-Protocol") != "1"
-                        or response.getheader("X-Lite3-Dev-Protocol") != PROTOCOL_VERSION):
-                    raise RuntimeError("The forwarded listener does not advertise compatible camera and development "
-                                       "protocols at /healthz (HTTP {}). Check the target and --remote-port.".format(response.status))
+                if response.status not in (200, 503):
+                    raise RuntimeError("The forwarded listener returned HTTP {} at /healthz. "
+                                       "Check the target and --remote-port.".format(response.status))
+                try:
+                    versions = checked_versions(response.headers, camera=True)
+                except ValueError as error:
+                    raise RuntimeError(str(error)) from error
                 if process.poll() is None:
-                    return
+                    return versions
         except (OSError, HTTPException) as error:
             last_error = str(error)
         finally:
@@ -467,7 +473,7 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
             listener.listen(1)
         except OSError as exc:
             raise OSError("Cannot use the local dev server port. Select another port with --local-port: " + str(exc)) from exc
-    if not existing_only:
+    if not existing_only and not native:
         print("Viewer: " + url + "\nKeep this terminal open. To disconnect, press Ctrl+C.", flush=True)
     previous_handlers = {}
 
@@ -481,14 +487,23 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
             signum = getattr(signal, name, None)
             if signum is not None:
                 previous_handlers[signum] = signal.signal(signum, stop_session)
+        if existing_only or native:
+            timeout = wait_timeout if existing_only else 60
+            LOG.info("Checking the dev server through SSH (timeout: %s seconds)...", timeout)
+            versions = wait_for_existing_server(process, url, timeout)
+            warning = versions.warning
+            if warning:
+                LOG.warning("%s", warning)
+            else:
+                LOG.info("%s", versions)
+            LOG.info("✔ Successfully created SSH tunnel at %s", url, extra={"rich_style": "green"})
+            # Show the URL once in a terminal. Keep stdout usable when a script redirects either stream.
+            if url_only and not (sys.stdout.isatty() and sys.stderr.isatty()):
+                print(url, flush=True)
+            LOG.info("Keep this terminal open. To disconnect, press Ctrl+C.")
         if existing_only:
-            print("Checking the existing dev server through SSH (timeout: {} seconds)...".format(wait_timeout),
-                  file=sys.stderr, flush=True)
-            wait_for_existing_server(process, url, wait_timeout)
-            print(url if url_only else "Viewer: " + url, flush=True)
-            print("Keep this terminal open. To disconnect, press Ctrl+C.", file=sys.stderr, flush=True)
             if open_browser and not url_only and not webbrowser.open(url):
-                print("Open the viewer: " + url, file=sys.stderr, flush=True)
+                LOG.warning("Open the viewer: %s", url)
             opened = True
         else:
             # Readiness checks use the loopback tunnel and bypass HTTP proxies.
@@ -502,7 +517,7 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
                         ready = response.status == 200
                         if native:
                             ready = (ready and response.geturl() == url and
-                                     response.headers.get("X-Lite3-Camera-Protocol") == "1" and
+                                     response.headers.get("X-Lite3-Camera-Protocol") == CAMERA_PROTOCOL_VERSION and
                                      response.headers.get("X-Lite3-Dev-Protocol") == PROTOCOL_VERSION)
                             if expected_identity is not None:
                                 ready = ready and all(response.headers.get(name) == value
@@ -544,6 +559,8 @@ def parser():
                             ("service", "inspect status/logs or explicitly restart the systemd service"),
                             ("view", "start or reuse the remote dev server and open an SSH tunnel")):
         command = commands.add_parser(name, help=help_text)
+        if name == "deploy":
+            command.add_argument("--result-file", type=Path, help="write the installed build ID as JSON")
         if name == "service":
             command.add_argument("service_action", choices=("status", "logs", "restart"))
             command.add_argument("--remote-port", type=bounded_int(1, 65535), default=8080,
@@ -576,10 +593,10 @@ def parser():
             command.add_argument("--existing-only", action="store_true",
                                  help="forward to an existing dev server and verify its HTTP protocols")
             command.add_argument("--url-only", action="store_true",
-                                 help="print only the verified URL to stdout and keep the tunnel open (requires --existing-only)")
+                                 help="skip the browser and write only the verified URL to redirected stdout "
+                                      "(requires --existing-only)")
             command.add_argument("--wait-timeout", type=bounded_int(1, 300), metavar="SECONDS",
                                  help="SSH and HTTP readiness timeout for --existing-only (default: 15 seconds)")
-            command.add_argument("--console", action="store_true", help="open the development control console")
             command.add_argument("--no-open", action="store_true", help="do not open a browser automatically")
             command.add_argument("--ros-setup", help="absolute path to the ROS or workspace setup.bash on the perception host")
             command.add_argument("--topic", help="ROS image topic to show (default: show the topic list)")
@@ -590,6 +607,8 @@ def parser():
             command.add_argument("--remote-port", type=bounded_int(1, 65535), default=8080)
             command.add_argument("--depth", action="store_true", help="show a RealSense depth preview with false colors")
             command.add_argument("--serial", help="RealSense serial number")
+            command.add_argument("--camera-port", action="append", metavar="KIND=PORT",
+                                 help="assign a serial-less camera to a USB port, e.g. arm=2-9 (repeatable)")
             command.add_argument("--device", type=video_device, help="confirmed V4L2 RGB device path on the perception host")
             command.add_argument("--wide-angle-host", metavar="IPV4", help="motion host's RTSP camera address (default: 192.168.1.120)")
             command.add_argument("--width", type=bounded_int(1, 4096))
@@ -611,6 +630,7 @@ def parser():
 
 
 def main(argv=None):
+    configure_application_logging('lite3.launcher', sys.stderr)
     cli = parser()
     args = cli.parse_args(argv)
     if args.command == "service" and args.expect_build is not None and args.service_action != "restart":
@@ -618,7 +638,7 @@ def main(argv=None):
     existing_only = args.command == "view" and args.existing_only
     if args.command == "view":
         if existing_only:
-            launch_options = ("backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
+            launch_options = ("camera_port", "backend", "ros_setup", "topic", "depth", "serial", "device", "wide_angle_host",
                               "width", "height", "fps", "quality", "env", "control_mode",
                               "dog_host", "dog_state_port", "dog_state_interface", "arm_device", "arm_host")
             supplied = ["--" + name.replace("_", "-") for name in launch_options
@@ -632,6 +652,14 @@ def main(argv=None):
                 cli.error("--wait-timeout requires --existing-only")
             args.backend = args.backend or "ros"
     if args.command in ("view", "deploy") and not existing_only:
+        if args.camera_port:
+            from lite3.server.camera.sources import validate_camera_ports
+            if args.backend not in ("realsense", "v4l2"):
+                cli.error("--camera-port requires --backend realsense or v4l2")
+            try:
+                validate_camera_ports(args.camera_port)
+            except ValueError as error:
+                cli.error(str(error))
         if args.wide_angle_host is not None:
             try:
                 validate_wide_angle_host(args.wide_angle_host)
@@ -639,8 +667,8 @@ def main(argv=None):
                 cli.error(str(error))
             if args.backend not in ("realsense", "v4l2"):
                 cli.error("--wide-angle-host requires --backend realsense or v4l2")
-        if args.backend == "ros" and (control_options(args) or args.env is not None or getattr(args, "console", False)):
-            cli.error("Robot control and --console require a native backend (use --backend none without cameras)")
+        if args.backend == "ros" and (control_options(args) or args.env is not None):
+            cli.error("Robot control requires a native backend (use --backend none without cameras)")
         if args.backend == "ros" and any((args.width, args.height, args.fps, args.quality)):
             cli.error("--width, --height, --fps, and --quality require --backend realsense or v4l2")
         if args.backend != "realsense" and (args.depth or args.serial):
@@ -664,8 +692,6 @@ def main(argv=None):
         if args.command == "service":
             return service(args, jump)
         url = "http://127.0.0.1:{}/".format(args.local_port)
-        if getattr(args, "console", False):
-            url += "control"
         if args.backend == "ros" and args.topic:
             url += "stream_viewer?" + urlencode({"topic": args.topic, "type": "mjpeg", "width": 640, "height": 480, "quality": 70}, safe="/")
         session = existing_session_options() if existing_only else ["-tt"]
@@ -680,7 +706,6 @@ def main(argv=None):
         expected_identity = None
         if args.backend != "ros":
             expected_identity = {"X-Lite3-Environment": args.env or "dist",
-                                 "X-Lite3-Simulated": "false",
                                  "X-Lite3-Control-Mode": args.control_mode or "hardware",
                                  "X-Lite3-Arm-Diagnostics": "true" if (args.control_mode or "hardware") == "hardware" else "false"}
         return run_foreground(command, url, not args.no_open, native=args.backend != "ros",
@@ -688,7 +713,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         return 130
     except (OSError, RuntimeError) as exc:
-        print("Launcher command failed: " + str(exc), file=sys.stderr)
+        LOG.error("Launcher command failed: %s", exc)
         return 1
 
 

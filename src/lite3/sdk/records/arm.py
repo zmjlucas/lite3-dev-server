@@ -17,7 +17,7 @@ ArmFeedbackJoint = ArmJoint
 
 @dataclass(frozen=True)
 class ArmTargets:
-    """Absolute joint targets. Omit a joint to keep its previous target.
+    """Absolute joint targets. Omitted joints use their measured starting positions.
 
     Bounds are inclusive and expressed in degrees. Use ``Deg`` or ``Rad``.
 
@@ -70,43 +70,21 @@ class ArmCachedFeedback(ArmSample):
 
 
 @dataclass(frozen=True)
-class ArmCommissioning:
-    state: Literal['unavailable', 'readonly', 'pending_preflight', 'ready', 'recommission_required', 'closed']
-    profile_loaded: bool
-    nonce_consumed: bool
-
-
-@dataclass(frozen=True)
 class ArmObservationStatus:
     connected: bool
     reconnect_required: bool
-    commissioning: ArmCommissioning
+    closed: bool
     cached_feedback: Optional[ArmCachedFeedback]
-
-
-@dataclass(frozen=True)
-class ArmDiagnosticOperation:
-    operation_id: str
-    phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault', 'commanded_unverified']
-    reason: Optional[str]
-    joint: ArmJoint
-    delta_deg: float
-    speed_deg_s: float
-    observed_start: Optional[ArmSample]
-    observed_end: Optional[ArmSample]
-    targets_written: List[ArmPosition]
-    hold_status: Literal['not_needed', 'requested', 'written', 'unavailable']
-    observed_stationary: Optional[bool]
-    stop_verified: Literal[False]
 
 
 @dataclass(frozen=True)
 class ArmHardwareOperation:
     operation_id: str
     kind: Literal['hardware_targets']
-    simulated: Literal[False]
     phase: Literal['preflight', 'moving', 'stopping', 'completed', 'cancelled', 'fault',
-                   'commanded_out_of_tolerance']
+                   'failed', 'timed_out', 'commanded_unverified']
+    action_started: bool
+    timeout_s: float
     reason: Optional[str]
     interpolation: Optional[Literal['quintic']]
     requested_targets: ArmJointValues
@@ -124,6 +102,9 @@ class ArmHardwareOperation:
     speed_deg_s: Optional[float] = None
     controller_speed: Optional[float] = None
     planned_duration: Optional[float] = None
+    reason_code: Optional[str] = None
+    initial_feedback_unavailable: bool = False
+    strict: bool = True
 
 
 @dataclass(frozen=True)
@@ -132,14 +113,15 @@ class ArmElasticityOperation:
     operation_id: str
     kind: Literal['adaptive_elasticity']
     enabled: bool
-    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified']
+    phase: Literal['preflight', 'moving', 'stopping', 'cancelled', 'fault', 'commanded_unverified', 'timed_out']
     reason: Optional[str]
     writes: int
     hold_status: Literal['not_needed', 'unavailable']
     stop_verified: Literal[False]
+    reason_code: Optional[str] = None
 
 
-ArmOperation = Union[ArmDiagnosticOperation, ArmHardwareOperation, ArmElasticityOperation]
+ArmOperation = Union[ArmHardwareOperation, ArmElasticityOperation]
 
 
 @dataclass(frozen=True)
@@ -148,28 +130,20 @@ class ArmCapabilities:
     asynchronous: Literal[True]
     stop_verified: Literal[False]
     gripper_feedback: bool
-    max_delta_deg: Optional[ArmJointValues] = None
-    max_speed_deg_s: Optional[float] = None
-    max_travel_deg: Optional[float] = None
+    adaptive_elasticity_supported: bool
 
 
 @dataclass(frozen=True)
 class ArmStatus:
     motion_enabled: bool
     reason: Optional[str]
-    position_deg: Optional[ArmPosition]
-    simulated: bool
     connected: Optional[bool] = None
     reconnect_required: Optional[bool] = None
-    commissioning: Optional[ArmCommissioning] = None
+    closed: Optional[bool] = None
     cached_feedback: Optional[ArmCachedFeedback] = None
-    operation: Optional[ArmOperation] = None
     capabilities: Optional[ArmCapabilities] = None
-    hardware_capabilities: Optional[ArmCapabilities] = None
     hardware_operation: Optional[ArmHardwareOperation] = None
     elasticity_operation: Optional[ArmElasticityOperation] = None
-    targets_initialized: Optional[bool] = None
-    gripper_initialized: Optional[bool] = None
 
 
 @dataclass(frozen=True)
@@ -194,8 +168,8 @@ ArmState = Union[ObservedArmState, UnobservedArmState]
 class ArmGatewayReconnect:
     connected: Literal[False]
     reconnect_required: Literal[False]
-    motion_enabled: Literal[False]
-    reason: str
+    motion_enabled: bool
+    reason: Optional[str]
 
 
 ArmReconnectResponse = Union[ArmGatewayReconnect, UnobservedArmState]

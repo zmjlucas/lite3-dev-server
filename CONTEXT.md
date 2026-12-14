@@ -4,23 +4,40 @@ This context covers shared control and observation of the Lite3 dog and R5 arm, 
 
 ## Language
 
+**Camera source**:
+The camera that supplies frames to a capture session, identified by its unique serial number when available. For cameras without serial numbers, an explicit port assignment lets a compatible replacement retain the same source identity.
+
 **Capture session**:
 The server's shared capture of one camera source, including its latest frame and lifetime. A session can start before the source identity is known.
 
 **Control lease**:
 Time-limited exclusive ownership of robot control, shared by the dog and R5 arm. Expiry revokes ownership and starts stop handling.
 
-**Managed execution**:
-One caller-requested action or ordered sequence coordinated by a managed client, from validation and preparation through its outcome and cleanup.
+**Idle control**:
+The state in which no control lease is active, the dog is disarmed, and the R5 arm has no active operation. Arm movement and elasticity changes count as active from preparation through stopping.
 
-**Sequence policy**:
-A selection of step outcomes that lets an ordered managed sequence continue. The default stops on cancellation or fault.
+**Deployment reservation**:
+A short period of idle control that the server reserves for release activation. The server blocks new control leases until activation or expiry.
+
+**Managed execution**:
+One action or ordered sequence that a managed client coordinates from validation through cleanup. Each action has an independent execution time limit.
+
+**Strict mode**
+
+The default SDK setting. Each managed execution uses the setting captured at its start. A failed required check stops the execution. Commands that have no supported readback can still finish.
+
+**Relaxed mode**
+
+The SDK can continue after a failed check if the server sent the complete command and control remains available. A missing input that is necessary to construct the command still blocks it. For example, a relative arm jog needs a fresh starting position. Confirmed loss of balance stops ordinary dog movement in both modes.
+
+**Unverified command**:
+A command that the server confirms it sent but whose physical effect it cannot confirm.
 
 **Step outcome**:
-The available evidence for one action attempted in a managed sequence. A step can report completion while the sequence's lease cleanup remains uncertain.
+The phase, reason code, and available evidence for one requested action. Preparation can time out before submission. In that case the step has a result without an action ID. A known ID stays with its step through cleanup.
 
 **Sequence outcome**:
-The overall status and ordered step trace of a managed sequence, including its lease cleanup. The status can remain uncertain even when every attempted step reports completion.
+The overall status and ordered step trace of a managed sequence, including its lease cleanup. A finished sequence can include a failed check. Each step that has no result keeps an empty trace entry.
 
 **Stop recovery**:
 The control lifecycle after a stop request while the server finishes its stop commands and reaches a disarmed or error state. Completion describes the software lifecycle; physical stopping remains unverified.

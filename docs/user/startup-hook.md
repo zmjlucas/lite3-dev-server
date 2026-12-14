@@ -1,83 +1,42 @@
 # Managed client startup hooks
 
-`AsyncManagedClient` and `ManagedClient` run a startup hook when you enter their context. The hook finishes before the context body starts. It checks the service and sends the default mode commands.
+When you enter `async with AsyncManagedClient(...)` or `with ManagedClient(...)`, the SDK checks the connection and then runs a startup hook. The hook is a function that runs before the first line inside the block.
 
-!!! warning "Prepare the arm"
-    The default hook sends the adaptive elasticity command. This command can change holding torque and cause the arm to move or drop. Clear the work area and prepare an independent physical stop before you enter the context. The command also clears the saved arm targets. Send all five targets again before a jog or a partial target action.
+Keep the default hook to [see the startup report](#default-startup). To print only your program's output, [skip the hook](#skip-the-startup-report). If your program needs a particular device, [add a check](#customize-the-hook) that stops startup when the device is unavailable.
 
 ## Default startup
 
-The default hook performs these steps in order:
-
-1. Read and print the dog status.
-2. Read and print the arm status.
-3. Read and print the camera source catalog.
-4. Send `SetAdaptiveElasticity(True)` and report the result.
-5. Send `SetAutonomous(True)` and report the result.
-
-The client then prints a notice with a link to this page. The notice names the client in use. An empty camera catalog passes the startup check.
+Run this example to see which requests finish before your program starts.
 
 ```python
 import asyncio
 from lite3.sdk import AsyncManagedClient
 
 async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080") as robot:
+    async with AsyncManagedClient("http://192.168.1.103:8080"):
         print("Startup finished")
 
 asyncio.run(main())
 ```
 
-Use `with ManagedClient(...)` for a synchronous program. It runs the same checks before the body starts. Creating a client without entering its context does not run the hook.
+The SDK prints three records to standard output in this order.
 
-!!! note "Check the mode"
-    A successful mode command usually returns `commanded_unverified`. This confirms that the service sent the command. The available feedback cannot confirm the selected physical mode. The hook prints this result and continues. Each later action still has its own preflight checks.
+| Output label | What to look for |
+| --- | --- |
+| `Dog status` | `feedback.fresh` and `feedback.reason` show whether you have current dog feedback. |
+| `Arm status` | `cached_feedback` holds the last available sample. The hook leaves the arm's serial connection alone. |
+| `Camera sources` | `sources` lists the detected cameras. An empty list is a valid reply. |
 
-## Replace the hook
+If you see `Startup finished`, the service answered all three requests. A device can still be unavailable. For example, a disconnected camera can leave the list empty. Each action has its own checks.
 
-Pass a callable as `startup_hook`. It receives the client. An asynchronous client requires an `async def` hook. This example runs the default steps, then checks that dog output is available:
+!!! note "Why the SDK prints a link to this page"
+    The default hook also produces an `INFO` message on standard error. It can appear after `Startup finished`. To keep the three status records and hide informational messages, [set the log level to `WARNING`](sdk-cli.md#errors-and-logs).
 
-```python
-import asyncio
-from lite3.sdk import AsyncManagedClient, default_async_startup_hook
+<a id="skip-startup"></a>
 
-async def startup(robot):
-    await default_async_startup_hook(robot)
-    dog = await robot.get_dog_status()
-    if not dog.motion_enabled:
-        raise RuntimeError("Dog output is unavailable")
+## Skip the startup report
 
-async def main():
-    async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=startup) as robot:
-        print("Custom startup finished")
-
-asyncio.run(main())
-```
-
-The custom hook replaces the default selection. Call `default_async_startup_hook(robot)` inside it when you want the default steps. The default notice appears only when the client selects the built-in hook directly.
-
-For a synchronous client, use a regular function and call the synchronous default hook:
-
-```python
-from lite3.sdk import ManagedClient, default_sync_startup_hook
-
-def startup(robot):
-    default_sync_startup_hook(robot)
-    dog = robot.get_dog_status()
-    if not dog.motion_enabled:
-        raise RuntimeError("Dog output is unavailable")
-
-with ManagedClient("http://192.168.1.103:8080", startup_hook=startup) as robot:
-    print("Custom startup finished")
-```
-
-A synchronous client rejects a hook that returns an awaitable. Use a regular function for `ManagedClient`.
-
-A hook passes when it returns. Raise an exception to stop startup. The client closes and passes the exception to the caller. The default hook also stops on a failed query, a failed command result, or a cleanup error. Commands already sent to the robot remain in effect.
-
-## Skip startup
-
-Pass `startup_hook=None` when your program must enter the context without the default commands. For example, this reads dog state without taking control:
+Pass `startup_hook=None` to skip the three status requests and the notice. The initial control compatibility check still runs. The SDK checks camera compatibility when you request a camera.
 
 ```python
 import asyncio
@@ -85,21 +44,64 @@ from lite3.sdk import AsyncManagedClient
 
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
-        print(await robot.get_dog_status())
+        dog = await robot.get_dog_status()
+        print("Posture:", dog.feedback.posture)
 
 asyncio.run(main())
 ```
 
-The same argument works with `ManagedClient`. If you skip startup, prepare the robot and check the conditions for each action in your program.
+This program requests only the dog status after the connection check. The same argument works with `ManagedClient`.
 
-## Synchronous observation changes
+## Customize the hook
 
-`ManagedClient` now returns observations directly. Remove `await` from calls to `get_status()`, `get_dog_status()`, `get_arm_status()`, `get_arm_state()`, `get_dog_action_status()`, and `get_arm_operation()` on this client. These calls block the calling thread. The observation methods of `AsyncManagedClient` continue to use `await`.
+A custom hook replaces the default hook. It receives the client. Return from the function to start the program, or raise an exception to stop startup. In this example, the program requires an available arm camera.
+
+```python
+import asyncio
+from lite3.sdk import AsyncManagedClient
+
+async def require_arm_camera(robot):
+    catalog = await robot.camera_sources()
+    if not any(source.kind == "arm" and source.available for source in catalog.sources):
+        raise RuntimeError("Connect the arm camera and check the source list.")
+
+async def main():
+    async with AsyncManagedClient(
+        "http://192.168.1.103:8080", startup_hook=require_arm_camera
+    ) as robot:
+        frame = await robot.get_camera_frame("arm")
+        print("Received an image from", frame.source_id)
+
+asyncio.run(main())
+```
+
+The final line shows which camera supplied an image. If several arm cameras appear in the list, [choose a source ID](cameras.md#choose-a-camera).
+
+To keep the default report too, import `default_async_startup_hook` from `lite3.sdk` and put `await default_async_startup_hook(robot)` at the start of your hook. The SDK prints the link to this page only when it selects the built-in hook directly.
+
+<a id="synchronous-observation-changes"></a>
+
+### Synchronous programs
+
+Use a regular function with `ManagedClient`. The following hook prints the default report and checks that the service allows dog commands.
+
+```python
+from lite3.sdk import ManagedClient, default_sync_startup_hook
+
+def require_dog_control(robot):
+    default_sync_startup_hook(robot)
+    dog = robot.get_dog_status()
+    if not dog.motion_enabled:
+        raise RuntimeError("Dog control is unavailable.")
+
+with ManagedClient("http://192.168.1.103:8080", startup_hook=require_dog_control):
+    print("Startup finished")
+```
+
+If a hook fails, the client closes and passes the exception to the caller. The body of the `with` block stays unexecuted. Any commands the hook already sent can still affect the robot. Keep motion commands in the main program so you can check the startup result first.
+
+For scripts that still use `await` with `ManagedClient`, see [Synchronous observation changes](sdk-cli.md#synchronous-observation-changes).
 
 ## Default hook source
 
-The SDK module below contains the two default hooks and their shared reporting code. The context manager calls the notice function when it selects a default hook directly. Use the examples above to customize startup in your program.
-
-```python
---8<-- "src/lite3/sdk/managed/_startup.py"
-```
+The [two default functions](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/sdk/managed/_startup.py) show which calls produce each line of the report. Use them as a starting point if you want to print only selected fields.

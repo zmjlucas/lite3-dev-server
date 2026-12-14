@@ -16,7 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PREVIOUS_RELEASE = ROOT / 'tests/fixtures/lite3_dev_server-0.7.0-py3-none-any.whl'
+PREVIOUS_RELEASE = ROOT / 'tests/fixtures/lite3_dev_server-0.12.0-py3-none-any.whl'
 
 
 def run(arguments, **kwargs):
@@ -28,19 +28,23 @@ def wheel_provenance(path, package='lite3'):
         return json.loads(wheel.read(package + '/_build.json'))
 
 
-def stage_annotation_backport(directory):
-    """Make the installed Python 3.8 backport available to the offline upgrade."""
-    if sys.version_info >= (3, 9):
-        return
-    distribution = metadata.distribution('typing-extensions')
-    files = distribution.files or ()
-    info = next(path.parent for path in files
-                if path.name == 'WHEEL' and path.parent.name.startswith('typing_extensions-'))
-    wheel_name = info.name[:-len('.dist-info')] + '-py3-none-any.whl'
-    selected = [path for path in files if str(path) == 'typing_extensions.py' or info in path.parents]
-    with zipfile.ZipFile(str(directory / wheel_name), 'w', zipfile.ZIP_DEFLATED) as wheel:
-        for path in selected:
-            wheel.write(str(distribution.locate_file(path)), str(path))
+def stage_dependencies(directory):
+    """Make the installed pure Python dependencies available to the offline upgrade."""
+    dependencies = (('rich', 'rich'), ('markdown-it-py', 'markdown_it'),
+                    ('mdurl', 'mdurl'), ('pygments', 'pygments'),
+                    ('typing-extensions', 'typing_extensions'))
+    for name, module in dependencies:
+        distribution = metadata.distribution(name)
+        files = distribution.files or ()
+        info = next(path.parent for path in files if path.name == 'WHEEL' and path.parent.name.endswith('.dist-info'))
+        wheel_name = info.name[:-len('.dist-info')] + '-py3-none-any.whl'
+        selected = [path for path in files if str(path) == module + '.py' or
+                    (path.parts and path.parts[0] == module) or info in path.parents]
+        with zipfile.ZipFile(str(directory / wheel_name), 'w', zipfile.ZIP_DEFLATED) as wheel:
+            for path in selected:
+                source = distribution.locate_file(path)
+                if source.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc':
+                    wheel.write(str(source), str(path))
 
 
 def main():
@@ -71,25 +75,23 @@ def main():
         run([sys.executable, '-m', 'build', '--wheel', '--no-isolation', '--outdir', rebuilt, source], cwd=temporary)
         rebuilt_wheel, = rebuilt.glob('*.whl')
         assert wheel_provenance(rebuilt_wheel) == provenance, 'Source distribution lost SDK provenance'
-        environment = temporary / 'environment'
+        # Exercise the installed deployer's SSH and SCP wrappers with a spaced interpreter path.
+        environment = temporary / 'Lite3 SDK'
         # Managed macOS interpreters resolve libpython relative to their real executable.
         venv.EnvBuilder(with_pip=True, symlinks=os.name != 'nt').create(str(environment))
         python = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
-        # The Python 3.8 annotation backport is already installed with the dev tools.
-        stage_annotation_backport(rebuilt)
+        stage_dependencies(rebuilt)
         run([python, '-I', '-m', 'pip', 'install', '--no-index', '--find-links', rebuilt,
              PREVIOUS_RELEASE], cwd=temporary)
-        run([python, '-I', '-c', 'import lite3_dev_server, lite3_dev_server_tools; '
+        run([python, '-I', '-c', 'import lite3.sdk; '
              'from importlib.metadata import version; '
-             'assert version("lite3-dev-server") == "0.7.0"'], cwd=temporary)
+             'assert version("lite3-dev-server") == "0.12.0"'], cwd=temporary)
         # Exercise the upgrade by name with the package index disabled.
         run([python, '-I', '-m', 'pip', 'install', '--upgrade', '--no-index',
-             '--find-links', rebuilt, 'lite3-dev-server[tools]'], cwd=temporary)
-        run([python, '-I', '-c', 'import importlib.util; import lite3.sdk; '
+             '--find-links', rebuilt, 'lite3-dev-server'], cwd=temporary)
+        run([python, '-I', '-c', 'import lite3.sdk; '
              'from importlib.metadata import version; '
-             'assert version("lite3-dev-server") == {!r}; '
-             'assert importlib.util.find_spec("lite3_dev_server") is None; '
-             'assert importlib.util.find_spec("lite3_dev_server_tools") is None'.format(provenance['version'])],
+             'assert version("lite3-dev-server") == {!r}'.format(provenance['version'])],
             cwd=temporary)
 
         consumer = temporary / 'consumer'

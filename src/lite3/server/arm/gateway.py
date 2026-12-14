@@ -1,5 +1,6 @@
 """Serialized local/SSH access to the R5 serial worker."""
 import json
+import logging
 import math
 import os
 import re
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
     )
     from lite3.protocol.arm import _CachedArmSample
 
-from lite3.server.arm.worker import (LIMITS_DEG, MAX_LINE, MOTION_BLOCK_REASON,
+from lite3.server.arm.worker import (FeedbackUnavailable, LIMITS_DEG, MAX_LINE, MOTION_BLOCK_REASON,
                                      decode_json, finite_angle, finite_number, motion_targets, observed_state,
                                      validate_device)
 
@@ -28,6 +29,13 @@ class ArmGatewayError(RuntimeError):
 
 
 FEEDBACK_FRESH_S = 2.0
+LOG = logging.getLogger(__name__)
+
+
+def warn_observed_limits(positions):
+    for joint, value in positions.items():
+        if abs(value) > LIMITS_DEG[joint]:
+            LOG.warning('Observed arm joint %s at %s degrees exceeds its command limit.', joint, value)
 
 
 def cached_feedback(sample: 'Optional[_CachedArmSample]', source: 'Literal["local_serial", "ssh_serial"]',
@@ -52,7 +60,7 @@ def _validate_host(host):
 
 
 class ArmGateway:
-    """One lazy worker owner; failures require explicit reconnect, never retry.
+    """One lazy worker owner. Transport faults require explicit reconnect.
 
     This lock is private to arm reads. Neither the dog watchdog nor stop handling
     should acquire it. A queued read shares its time budget with lock acquisition.
@@ -80,8 +88,7 @@ class ArmGateway:
             connected = self._connected and not self._failed and not self._closed
             return {
                 "connected": connected, "reconnect_required": self._failed,
-                "commissioning": {"state": "closed" if self._closed else "readonly",
-                                  "profile_loaded": False, "nonce_consumed": False},
+                "closed": self._closed,
                 "cached_feedback": cached_feedback(
                     self._sample, "ssh_serial" if self.host else "local_serial", self._clock(), connected),
             }
@@ -147,7 +154,12 @@ class ArmGateway:
                     raise ValueError("Unsolicited arm worker output.")
                 value = decode_json(bytes(response))
                 if (not isinstance(value, dict) or type(value.get("id")) is not int or
-                        value["id"] != self._request_id or value.get("ok") is not True):
+                        value["id"] != self._request_id):
+                    raise ArmGatewayError("Invalid arm worker reply; explicit reconnect required.")
+                if (action == "read_state" and value.get("ok") is False
+                        and value.get("error") == "feedback_unavailable"):
+                    raise FeedbackUnavailable("Arm feedback timed out.")
+                if value.get("ok") is not True:
                     raise ArmGatewayError("Arm worker request failed; explicit reconnect required.")
                 return self._validate_reply(value) if action == "read_state" else None
 
@@ -181,11 +193,16 @@ class ArmGateway:
                 if self._process is None:
                     self._start()
                 state = self._exchange(deadline)
+                warn_observed_limits(state['position_deg'])
                 with self._state_lock:
                     self._sample = {"position_deg": dict(state["position_deg"]), "moving": state["moving"],
                                     "sample_monotonic": started}
                     self._connected = True
                 return state
+            except FeedbackUnavailable:
+                with self._state_lock:
+                    self._connected = True
+                raise
             except Exception:
                 with self._state_lock:
                     self._failed = True

@@ -2,18 +2,22 @@
 """Lite3 development server: shared cameras and bounded robot communications."""
 import argparse
 from contextlib import ExitStack
+import logging
 import re
 import signal
 import sys
 
 from lite3.server.camera import wide_angle
+from lite3.server._logging import configure_logging
 from lite3.server.camera.controller import CaptureController
 from lite3.server.camera.sessions import LatestFrame
+from lite3.server.camera.sources import validate_camera_ports
 from lite3.server.dog.state_capture import validate_interface
 from lite3.server.http.server import DEFAULT_BIND, CameraHttpServer
 from lite3.server.runtime_info import runtime_identity
 
 STARTUP_SOURCES = ("realsense", "v4l2", "none")
+LOG = logging.getLogger('lite3.server')
 
 
 def parse_args(argv):
@@ -27,6 +31,8 @@ def parse_args(argv):
     parser.add_argument("--quality", type=int, default=70, help="camera JPEG quality (1 to 100)")
     parser.add_argument("--depth", action="store_true", help="show RealSense depth with false colors beside RGB")
     parser.add_argument("--serial", help="select a RealSense camera by serial number")
+    parser.add_argument("--camera-port", action="append", default=[], metavar="KIND=PORT",
+                        help="assign a USB port to a camera without a serial number, e.g. arm=2-1.3 or depth=2-7")
     parser.add_argument("--retry-camera", action="store_true",
                         help="retry failed capture every 5 seconds (used by the boot service)")
     parser.add_argument("--device", help="V4L2 RGB device path (required for --source v4l2)")
@@ -42,6 +48,12 @@ def parse_args(argv):
     parser.add_argument("--arm-device", default="/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")
     parser.add_argument("--arm-host", help="optional SSH host for the R5 serial gateway")
     options = parser.parse_args(argv)
+    if options.camera_port and options.source == "none":
+        parser.error("--camera-port requires --source realsense or v4l2")
+    try:
+        validate_camera_ports(options.camera_port)
+    except ValueError as error:
+        parser.error(str(error))
     if options.wide_angle_host is None and options.source in ("realsense", "v4l2"):
         options.wide_angle_host = "192.168.1.120"
     if not 1 <= options.dog_state_port <= 65535:
@@ -95,12 +107,13 @@ def development_services(options):
 
 
 def main(argv=None):
+    configure_logging()
     options = parse_args(argv)
     identity = runtime_identity(options)
     try:
         control, arm_gateway = development_services(options)
     except (OSError, ValueError) as error:
-        print("Invalid development server configuration: {}".format(error), file=sys.stderr)
+        LOG.error("Invalid development server configuration: %s", error)
         return 2
     controller = None
     stopping = False
@@ -128,7 +141,7 @@ def main(argv=None):
                                               control=control, arm_gateway=arm_gateway,
                                               runtime_info=identity)
                 except OSError as error:
-                    print("Cannot listen on {}:{}: {}".format(options.bind, options.port, error), file=sys.stderr)
+                    LOG.error("Cannot listen on %s:%s: %s", options.bind, options.port, error)
                     return 1
 
                 listener.enter_context(server)
@@ -141,7 +154,7 @@ def main(argv=None):
         finally:
             stopped = controller.shutdown() if controller else True
     if not stopped:
-        print("Camera shutdown timed out", file=sys.stderr)
+        LOG.error("Camera shutdown timed out")
         return 1
     return 0
 

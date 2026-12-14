@@ -1,4 +1,4 @@
-"""Synchronous camera HTTP v1 client; Python 3.8+, standard library only."""
+"""Synchronous client for Lite3 camera protocol 2."""
 from email.message import Message
 from dataclasses import dataclass
 from http.client import HTTPException, HTTPMessage, HTTPResponse, IncompleteRead
@@ -19,6 +19,7 @@ from ._diagnostics import diagnose_http_error
 from ._logging import safe_log
 from lite3.protocol.wire import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, CameraHealth, CameraKind, CameraSourceCatalog
 from ._client import _NoRedirect, _parse_json_float, _unique_json_object
+from ._transport import DeadlineHttpHandler, DeadlineHttpsHandler
 
 
 _Reply = TypeVar('_Reply')
@@ -59,6 +60,15 @@ def _camera_timeout(timeout: float) -> float:
             not math.isfinite(timeout) or not 0 < timeout <= 60):
         raise ValueError('Camera timeout must be finite, positive and at most 60 seconds')
     return float(timeout)
+
+
+def _camera_selection(kind: Optional[CameraKind], source_id: Optional[str]) -> None:
+    if (kind is None) == (source_id is None):
+        raise ValueError('Choose one camera kind or source ID')
+    if kind is not None and kind not in ('wide_angle', 'arm', 'depth'):
+        raise ValueError('Camera kind must be wide_angle, arm, or depth')
+    if source_id is not None and (not isinstance(source_id, str) or not 1 <= len(source_id) <= 128):
+        raise ValueError('Camera source ID must contain 1 to 128 characters')
 
 
 @dataclass(frozen=True)
@@ -102,7 +112,7 @@ def _content_type(headers: Message, expected: str) -> None:
         raise ValueError('Expected ' + expected + ' response')
 
 
-def _read_bounded(response: _HTTPResponse, maximum: int, deadline: Optional[float] = None) -> bytes:
+def _read_bounded(response: _HTTPResponse, maximum: int) -> bytes:
     expected = None
     if response.headers.get_all('Content-Length') is not None:
         length = _single_header(response.headers, 'Content-Length')
@@ -111,18 +121,7 @@ def _read_bounded(response: _HTTPResponse, maximum: int, deadline: Optional[floa
         expected = int(length)
     data = bytearray()
     while len(data) <= maximum:
-        if deadline is not None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError('Timed out waiting for the camera frame')
-            underlying = response.fp if isinstance(response, HTTPError) else response
-            stream = getattr(underlying, 'fp', None)
-            sock = getattr(getattr(stream, 'raw', None), '_sock', None)
-            if sock is not None:
-                sock.settimeout(remaining)
-            chunk = getattr(response, 'read1', response.read)(min(65536, maximum + 1 - len(data)))
-        else:
-            chunk = response.read(min(65536, maximum + 1 - len(data)))
+        chunk = response.read(min(65536, maximum + 1 - len(data)))
         if not chunk:
             if expected is not None and len(data) != expected:
                 raise IncompleteRead(bytes(data), expected - len(data))
@@ -131,9 +130,9 @@ def _read_bounded(response: _HTTPResponse, maximum: int, deadline: Optional[floa
     raise ValueError('Camera response exceeds the size limit')
 
 
-def _read_json(response: _HTTPResponse, deadline: Optional[float] = None) -> object:
+def _read_json(response: _HTTPResponse) -> object:
     _content_type(response.headers, 'application/json')
-    raw = _read_bounded(response, _MAX_JSON, deadline)
+    raw = _read_bounded(response, _MAX_JSON)
     return json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_json_object,
                       parse_constant=_parse_json_float, parse_float=_parse_json_float)
 
@@ -238,8 +237,8 @@ class CameraStream(Iterator[bytes]):
 class CameraClient:
     """Explicit camera calls, independent of robot control ownership.
 
-    timeout bounds blocking socket operations, including stream reads. It is
-    finite, positive and at most 10 seconds. max_frame_bytes bounds each JPEG;
+    timeout limits each request and each period of inactivity on a stream.
+    get_frame has its own deadline. max_frame_bytes bounds each JPEG;
     max_depth_bytes independently bounds raw depth (both default to 16 MiB).
     JPEG bytes are delivered directly for application decoding.
     """
@@ -262,11 +261,13 @@ class CameraClient:
         self.timeout = float(timeout)
         self.max_frame_bytes = max_frame_bytes
         self.max_depth_bytes = max_depth_bytes
-        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+        self._opener = build_opener(ProxyHandler({}), _NoRedirect(),
+                                    DeadlineHttpHandler(), DeadlineHttpsHandler())
+        self._stream_opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     def _open(self, path: str, accept: str,
               body: Optional[Mapping[str, object]] = None,
-              request_timeout: Optional[float] = None) -> _HTTPResponse:
+              deadline: Optional[float] = None) -> _HTTPResponse:
         response: Optional[_HTTPResponse] = None
         try:
             body = _records.camera_request_body(path, body)
@@ -277,9 +278,15 @@ class CameraClient:
                 headers['Content-Type'] = 'application/json'
                 data = json.dumps(body, allow_nan=False).encode('utf-8')
             request = Request(self.url + path, data=data, headers=headers)
+            opener = self._stream_opener if path == '/stream.mjpg' else self._opener
+            timeout = self.timeout
+            if deadline is not None:
+                timeout = deadline - time.monotonic()
+                if timeout <= 0:
+                    raise TimeoutError('Timed out waiting for the camera frame')
+                setattr(request, '_lite3_deadline', deadline)
             try:
-                response = cast(HTTPResponse, self._opener.open(
-                    request, timeout=self.timeout if request_timeout is None else request_timeout))
+                response = cast(HTTPResponse, opener.open(request, timeout=timeout))
             except HTTPError as rejected:
                 response = rejected
             if _single_header(response.headers, CAMERA_PROTOCOL_HEADER) != CAMERA_PROTOCOL_VERSION:
@@ -287,10 +294,12 @@ class CameraClient:
             safe_log(_LOGGER, logging.DEBUG, 'Camera request %s returned HTTP %s', path, _response_status(response))
             return response
         except _FAILURES as error:
-            diagnose_http_error(self.url, error)
             status = _response_status(response) if response is not None else None
             if response is not None:
                 response.close()
+            if deadline is not None and time.monotonic() >= deadline:
+                raise CameraClientError('Timed out waiting for the camera frame', status) from None
+            diagnose_http_error(self.url, error)
             raise CameraClientError('Camera request failed: ' + str(error), status) from None
 
     def _json(self, path: str, validate: Callable[[object], _Reply],
@@ -329,20 +338,19 @@ class CameraClient:
             raise ValueError('Select a camera id from the current source list (1 to 128 characters)')
         return self._json('/source', _records.camera_sources, {'id': source_id})
 
-    def _image_response(self, path: str, content_type: str,
-                        request_timeout: Optional[float] = None, *,
+    def _image_response(self, path: str, content_type: str, *,
                         body: Optional[Mapping[str, object]] = None,
                         deadline: Optional[float] = None) -> _HTTPResponse:
-        response = self._open(path, content_type, body=body, request_timeout=request_timeout)
+        response = self._open(path, content_type, body=body, deadline=deadline)
         try:
-            if path == '/frame/read' and _response_status(response) == 404:
-                raise CameraClientError('Direct camera frames require a server update', 404)
             if _response_status(response) != 200:
-                _raise_rejection(_read_json(response, deadline), _response_status(response), frame=True)
+                _raise_rejection(_read_json(response), _response_status(response), frame=True)
             _content_type(response.headers, content_type)
             return response
         except BaseException as error:
             response.close()
+            if deadline is not None and time.monotonic() >= deadline and isinstance(error, Exception):
+                raise CameraClientError('Timed out waiting for the camera frame', _response_status(response)) from None
             if isinstance(error, _FAILURES):
                 if _response_status(response) == 200:
                     diagnose_http_error(self.url, error)
@@ -364,16 +372,16 @@ class CameraClient:
                                         _response_status(response)) from None
 
     def _frame(self, expected_kind: Optional[CameraKind], source_id: Optional[str],
-               timeout: float, deadline: float) -> CameraFrame:
-        body: Dict[str, object] = {'timeout': timeout}
+               deadline: float) -> CameraFrame:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CameraClientError('Timed out waiting for the camera frame')
+        body: Dict[str, object] = {'timeout': remaining}
         if expected_kind is not None:
             body['kind'] = expected_kind
         else:
             body['source_id'] = source_id
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise CameraClientError('Timed out waiting for the camera frame')
-        with self._image_response('/frame/read', 'application/x-lite3-camera-frame', remaining,
+        with self._image_response('/frame/read', 'application/x-lite3-camera-frame',
                                   body=body, deadline=deadline) as response:
             try:
                 kind_text = _single_header(response.headers, 'X-Camera-Kind')
@@ -391,7 +399,7 @@ class CameraClient:
                 image_length = int(length)
                 if not 0 < image_length <= self.max_frame_bytes:
                     raise ValueError('Invalid or oversized image')
-                data = _read_bounded(response, self.max_frame_bytes + self.max_depth_bytes, deadline)
+                data = _read_bounded(response, self.max_frame_bytes + self.max_depth_bytes)
                 if len(data) < image_length:
                     raise ValueError('Truncated image')
                 raw_depth = data[image_length:]
@@ -423,16 +431,11 @@ class CameraClient:
     def get_frame(self, kind: Optional[CameraKind] = None, *, source_id: Optional[str] = None,
                   timeout: float = 10.0) -> CameraFrame:
         """Read the latest frame by kind or source ID without changing the viewer."""
-        if (kind is None) == (source_id is None):
-            raise ValueError('Choose one camera kind or source ID')
-        if kind is not None and kind not in ('wide_angle', 'arm', 'depth'):
-            raise ValueError('Camera kind must be wide_angle, arm, or depth')
-        if source_id is not None and (not isinstance(source_id, str) or not 1 <= len(source_id) <= 128):
-            raise ValueError('Camera source ID must contain 1 to 128 characters')
+        _camera_selection(kind, source_id)
         timeout = _camera_timeout(timeout)
         deadline = time.monotonic() + timeout
         try:
-            frame = self._frame(kind, source_id, timeout, deadline)
+            frame = self._frame(kind, source_id, deadline)
         except CameraFrameUnavailable as error:
             if source_id is not None and error.health['source_id'] not in (None, source_id):
                 raise CameraClientError('Camera source identity changed', error.status) from None

@@ -1,20 +1,16 @@
 """Real HTTP and OpenSSH connection checks. No motion requests are sent."""
-from concurrent.futures import ThreadPoolExecutor
-from http.client import HTTPConnection
 import logging
 import os
-import signal
 import socket
 import threading
-from types import SimpleNamespace
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from lite3.sdk import DevClient, DevClientError
-from lite3.tools import launcher
-
-from network_fixture import NetworkFixture
 from launcher_fixture import LauncherProcess
+from network_fixture import NetworkFixture
+
+from lite3.sdk import DevClient, DevClientError, PreflightError, __version__
 
 
 class ConnectionTests(unittest.TestCase):
@@ -41,6 +37,24 @@ class ConnectionTests(unittest.TestCase):
             self.network.control.dispatch('control/release', {'lease': lease})
         self.assertEqual(self.network.forbidden, [])
 
+    def test_jump_tunnel_reports_versions_before_the_verified_url(self):
+        logs = self.jump_tunnel.errors()
+        versions = 'client: {}, server: {}'.format(__version__, self.network.http.build_info.version)
+        success = '✔ Successfully created SSH tunnel at ' + self.jump_tunnel.url + '/'
+        self.assertLess(logs.index('Checking the dev server through SSH'), logs.index(versions))
+        self.assertLess(logs.index(versions), logs.index(success))
+        self.assertEqual(self.jump_tunnel.stdout, [self.jump_tunnel.url + '/\n'])
+
+    def test_compatible_release_mismatch_reports_both_versions_once(self):
+        http = self.network.http
+        with patch.object(http, 'build_info', http.build_info._replace(version='8.7.6')):
+            tunnel = LauncherProcess(self.network)
+        self.addCleanup(tunnel.close)
+        logs = tunnel.errors()
+        self.assertIn('WARNING', logs)
+        self.assertEqual(logs.count('client: {}, server: 8.7.6'.format(__version__)), 1)
+        self.assertIn('✔ Successfully created SSH tunnel at ' + tunnel.url + '/', logs)
+
     def test_direct_and_ssh_connections_bypass_host_proxies(self):
         # Explicit proxy injection avoids dependence on runner-wide proxy bypass
         # lists, including macOS System Configuration settings.
@@ -55,22 +69,6 @@ class ConnectionTests(unittest.TestCase):
                     self.assertFalse(client.release().lease_active)
                     self.assertIsNone(client.lease)
 
-    def test_cleanup_reaps_launcher_when_signal_delivery_fails(self):
-        tunnel = LauncherProcess(self.network)
-        self.addCleanup(tunnel.close)
-        original_signal = tunnel.process.send_signal
-        stop_signal = signal.CTRL_BREAK_EVENT if os.name == 'nt' else signal.SIGTERM
-
-        def fail_control_event(signum):
-            if signum == stop_signal:
-                raise OSError('Control event could not be delivered')
-            original_signal(signum)
-
-        with patch.object(tunnel.process, 'send_signal', side_effect=fail_control_event):
-            with self.assertRaisesRegex(AssertionError, 'close its SSH session'):
-                tunnel.close()
-        self.assertIsNotNone(tunnel.process.poll())
-
     def test_parallel_clients_share_one_owner_and_keep_observers_connected(self):
         clients = [DevClient(self.urls[index % 3], timeout=.75) for index in range(9)]
         barrier = threading.Barrier(len(clients))
@@ -81,14 +79,22 @@ class ConnectionTests(unittest.TestCase):
                 client.acquire('connection-contender')
                 return client, None
             except DevClientError as error:
-                return client, error.status
+                return client, error
 
         with ThreadPoolExecutor(max_workers=len(clients)) as executor:
             results = list(executor.map(acquire, clients))
-            owners = [client for client, status in results if status is None]
+            owners = [client for client in clients if client.lease is not None]
             self.assertEqual(len(owners), 1)
-            self.assertEqual([status for _, status in results if status is not None], [409] * 8)
             owner = owners[0]
+            for client, error in results:
+                if client is owner:
+                    self.assertIsNone(error)
+                elif isinstance(error, PreflightError):
+                    self.assertEqual([reason.code for reason in error.result.reasons], ['lease_busy'])
+                else:
+                    # A contender can pass preflight just before another client acquires control.
+                    self.assertIsInstance(error, DevClientError)
+                    self.assertEqual(error.status, 409)
             self.assertTrue(owner.heartbeat().lease_active)
             self.assertTrue(all(state.lease_active for state in executor.map(lambda c: c.status(), clients)))
             for client in clients:
@@ -118,9 +124,11 @@ class ConnectionTests(unittest.TestCase):
                 self.assertEqual(self.network.requests[before:], ['/api/control/heartbeat'])
                 self.network.now += 1.1
                 contender = DevClient(self.network.url, timeout=.25)
-                with self.assertRaises(DevClientError) as conflict:
+                before = len(self.network.requests)
+                with self.assertRaises(PreflightError) as conflict:
                     contender.acquire('blocked-after-lost-reply')
-                self.assertEqual(conflict.exception.status, 409)
+                self.assertEqual([reason.code for reason in conflict.exception.result.reasons], ['lease_busy'])
+                self.assertEqual(self.network.requests[before:], ['/api/status'])
                 # The heartbeat was applied before its response was lost. Its
                 # renewed lease must expire before another client can acquire.
                 self.network.now += 1
@@ -129,33 +137,13 @@ class ConnectionTests(unittest.TestCase):
                 self.assertNotEqual(client.lease, old_lease)
                 client.release()
 
-    def test_readiness_retries_a_slow_refused_connection_within_its_budget(self):
-        clock = [0.0]
-        attempts = []
-
-        class SlowFirstConnection(HTTPConnection):
-            def connect(self):
-                attempts.append(self.timeout)
-                if len(attempts) == 1:
-                    # Windows may use the entire connect timeout before it
-                    # reports that the SSH listener has not opened yet.
-                    clock[0] += self.timeout
-                    raise TimeoutError('Listener is still starting')
-                super().connect()
-
-        timer = SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
-        process = SimpleNamespace(poll=lambda: None)
-        with patch.object(launcher, 'HTTPConnection', SlowFirstConnection), patch.object(launcher, 'time', timer):
-            launcher.wait_for_existing_server(process, self.network.url, .6)
-        self.assertEqual(len(attempts), 2)
-
     def test_stalled_client_does_not_block_another_connection(self):
         for url in self.urls:
             with self.subTest(url=url):
                 self.network.entered.clear()
                 self.network.resume.clear()
                 self.network.fault = 'stall'
-                slow = DevClient(url, timeout=.06)
+                slow = DevClient(url, timeout=.06, read_retries=0)
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     pending = executor.submit(slow.status)
                     self.assertTrue(self.network.entered.wait(.5))
@@ -166,13 +154,14 @@ class ConnectionTests(unittest.TestCase):
                 slow.timeout = 1.0
                 self.assertFalse(slow.status().lease_active)
 
-    def test_occupied_port_fails_without_stopping_another_tunnel(self):
-        collision = LauncherProcess(self.network, port=self.direct_tunnel.port, ready=False)
-        self.addCleanup(collision.close)
-        self.assertEqual(collision.process.wait(timeout=1), 1)
-        self.assertEqual(collision.output(), '')
-        self.assertIn('--local-port', collision.errors())
-        self.assertFalse(DevClient(self.direct_tunnel.url, timeout=.3).status().lease_active)
+    def test_dropped_status_reply_recovers_through_the_configured_retry(self):
+        for url in self.urls:
+            with self.subTest(url=url):
+                client = DevClient(url, timeout=.5, read_retries=1)
+                before = len(self.network.requests)
+                self.network.fault = 'drop'
+                self.assertFalse(client.status().lease_active)
+                self.assertEqual(self.network.requests[before:], ['/api/status', '/api/status'])
 
     def test_wrong_server_protocol_fails_before_printing_a_url(self):
         self.network.fault = 'protocol'
@@ -180,7 +169,7 @@ class ConnectionTests(unittest.TestCase):
         self.addCleanup(tunnel.close)
         self.assertEqual(tunnel.process.wait(timeout=1.5), 1)
         self.assertEqual(tunnel.output(), '')
-        self.assertIn('protocols', tunnel.errors())
+        self.assertIn('Incompatible X-Lite3-Dev-Protocol', tunnel.errors())
 
     def test_unreachable_remote_port_exits_at_the_readiness_deadline(self):
         tunnel = LauncherProcess(self.network, remote_port=1, ready=False)

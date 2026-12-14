@@ -2,16 +2,29 @@
 from __future__ import annotations
 
 import threading
-from typing import Callable, Optional, Protocol
+from typing import Callable, Mapping, Optional, Protocol, TypeVar
 
 from .. import _records
-from .._client import DevClient, DevClientError
+from .._client import DevClient, DevClientError, _WaitDeadlineExpired
 from lite3.protocol.wire import ControlStatus
 
+_Response = TypeVar('_Response')
+
+
+def bounded_request(client: DevClient, path: str, validate: Callable[[object], _Response],
+                    body: Optional[Mapping[str, object]] = None, *, timeout: float,
+                    deadline: Optional[float] = None,
+                    retry_budget: Optional[Callable[[], float]] = None) -> _Response:
+    """Bound the entire HTTP read, including a response delivered in small chunks."""
+    try:
+        return client._request(path, validate, body, timeout=timeout, deadline=deadline,
+                               bounded=True, retry_budget=retry_budget)
+    except _WaitDeadlineExpired as error:
+        raise DevClientError('Control request timed out: ' + path, code='transport_error') from error
+
+
 class _LeaseLifetime(Protocol):
-    deadline: float
     cancelled: threading.Event
-    monotonic: Callable[[], float]
 
 
 class _Lease:
@@ -61,12 +74,11 @@ class _Lease:
 
     def _renew(self) -> None:
         while not self._stop.wait(self._interval):
-            remaining = self._execution.deadline - self._execution.monotonic()
-            if remaining <= 0 or self._execution.cancelled.is_set():
+            if self._execution.cancelled.is_set():
                 return
             try:
-                self._client._request('control/heartbeat', _records.control_status,
-                                      {'lease': self.token}, timeout=min(self._request_timeout, remaining))
+                bounded_request(self._client, 'control/heartbeat', _records.control_status,
+                                {'lease': self.token}, timeout=self._request_timeout)
             except DevClientError as error:
                 with self._error_lock:
                     self._error = error
@@ -74,20 +86,20 @@ class _Lease:
 
     def _release_on_interrupt(self) -> None:
         while not self._stop.is_set():
-            remaining = self._execution.deadline - self._execution.monotonic()
-            if (remaining <= 0 or self._execution.cancelled.is_set()
-                    or (self._release_on_failure and self.error is not None)):
+            error = self.error
+            if (self._execution.cancelled.is_set()
+                    or (self._release_on_failure and error is not None and error.status != 409)):
                 if not self._stop.is_set():
                     try:
-                        status = self._client._request('control/release', _records.control_status,
-                                                       {'lease': self.token}, timeout=self._request_timeout)
+                        status = bounded_request(self._client, 'control/release', _records.control_status,
+                                                 {'lease': self.token}, timeout=self._request_timeout)
                         with self._interrupt_lock:
                             self._interrupt_status = status
                     except DevClientError as error:
                         with self._interrupt_lock:
                             self._interrupt_error = error
                 return
-            self._execution.cancelled.wait(min(.01, remaining))
+            self._stop.wait(.01)
 
     def request_stop(self) -> None:
         self._stop.set()

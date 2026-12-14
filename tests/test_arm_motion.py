@@ -1,23 +1,14 @@
-"""Exercise cancellation and the R5 worker protocol with synthetic transports."""
-import io
-import json
+"""Check R5 trajectories, command limits and cancellation."""
 import math
 import threading
 import time
 import unittest
-from unittest import mock
+from unittest.mock import patch
 
 from lite3.server.arm.motion import ArmMotionGateway
-from lite3.server.arm import worker as arm_worker
-from tests.test_r5_full_control import FakeTransport, finish
-
-
-class ManualClock:
-    def __init__(self):
-        self.now = 100.0
-
-    def __call__(self):
-        return self.now
+from lite3.server.control.service import ControlError, ControlService
+from tests.fixtures.arm import FakeTransport, finish
+from tests.fixtures.control import ManualClock
 
 
 class TimedTransport(FakeTransport):
@@ -32,15 +23,6 @@ class TimedTransport(FakeTransport):
         self.samples.append((timestamp, dict(targets)))
 
 
-def wait_for_targets(transport, count):
-    deadline = time.monotonic() + 2
-    while time.monotonic() < deadline:
-        if len(transport.targets) >= count:
-            return
-        time.sleep(.005)
-    raise AssertionError('target was not submitted')
-
-
 def wait_for_sample(transport, timestamp):
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
@@ -51,31 +33,16 @@ def wait_for_sample(transport, timestamp):
     raise AssertionError('target was not submitted at the requested time')
 
 
-class SmoothTargetTests(unittest.TestCase):
-    def setUp(self):
-        interval = mock.patch('lite3.server.arm.motion.VERIFY_INTERVAL', .005)
-        interval.start()
-        self.addCleanup(interval.stop)
-        interval = mock.patch('lite3.server.arm.motion.UPDATE_INTERVAL', .005)
-        interval.start()
-        self.addCleanup(interval.stop)
+class ArmMotionTests(unittest.TestCase):
+    @patch('lite3.server.arm.motion.UPDATE_INTERVAL', .005)
+    def test_action_eases_targets_at_both_ends_and_preserves_other_joints(self):
         self.clock = ManualClock()
         self.transport = TimedTransport(self.clock)
+        self.transport.position = dict(b=0, s=0, e=0, w=0, h=12)
         self.gateway = ArmMotionGateway('/dev/testR5', clock=self.clock, transport=self.transport)
         self.addCleanup(self.gateway.close)
-        operation = self.gateway.action(dict(b=0, s=0, e=0, w=0, h=12), 1000)
-        wait_for_targets(self.transport, 1)
-        self.clock.now += .06
-        self.assertEqual(finish(self.gateway, operation)['phase'], 'completed')
-        self.transport.targets.clear()
-        self.transport.samples.clear()
-
-    def test_action_eases_targets_at_both_ends_and_preserves_other_joints(self):
-        try:
-            operation = self.gateway.action({'b': 10}, lease_deadline=1000, speed=9.375,
-                                            acceleration=100, interpolation='quintic')
-        except TypeError as error:
-            self.fail('An arm action must accept optional interpolation: {}'.format(error))
+        operation = self.gateway.action({'b': 10}, lease_deadline=1000, speed=9.375,
+                                        acceleration=100, interpolation='quintic')
         positions = [wait_for_sample(self.transport, self.clock.now)]
         for _ in range(4):
             self.clock.now += .5
@@ -87,8 +54,6 @@ class SmoothTargetTests(unittest.TestCase):
         self.assertEqual(positions[4], dict(b=10, s=0, e=0, w=0, h=12))
         self.assertAlmostEqual(self.gateway.operation(operation['operation_id']).get('planned_duration'), 2)
 
-
-class MotionRaceTests(unittest.TestCase):
     def test_stop_during_in_flight_write_admits_no_further_writes(self):
         entered, release = threading.Event(), threading.Event()
 
@@ -111,111 +76,56 @@ class MotionRaceTests(unittest.TestCase):
         self.assertFalse(result['stop_verified'])
         self.assertEqual(len(transport.targets), 1)
 
+    def test_service_rejects_invalid_requests_without_consuming_sequence(self):
+        transport = FakeTransport()
+        gateway = ArmMotionGateway('/dev/testR5', transport=transport)
+        service = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
+        self.addCleanup(service.close)
+        lease = service.dispatch('control/acquire', {'owner': 'bounds'})['lease']
+        for joint, bound in (('b', 180), ('s', 90), ('e', 90), ('w', 90), ('h', 45)):
+            for target in (-bound - .01, bound + .01):
+                with self.subTest(joint=joint, target=target):
+                    with self.assertRaises(ControlError):
+                        service.dispatch('arm/action', {'lease': lease, 'seq': 1, 'targets': {joint: target}})
+        for speed in (-.01, 0, 360, 360.01):
+            for action, values in (('arm/action', {'targets': {'b': 0}}),
+                                   ('arm/jog', {'joint': 'b', 'delta': 1})):
+                with self.subTest(action=action, speed=speed):
+                    with self.assertRaises(ControlError):
+                        service.dispatch(action, dict(values, lease=lease, seq=1, speed=speed))
+        invalid_requests = (
+            ('arm/jog', {'joint': 'b', 'delta': 1, 'speed': 1, 'timeout': 0}),
+            ('arm/action', {'targets': {'b': 0}, 'timeout': math.inf}),
+            ('arm/action', {'targets': {'b': 0}, 'acceleration': 0}),
+            ('arm/action', {'targets': {'b': 0}, 'tolerance': -1}),
+            ('arm/jog', {'joint': 'b', 'delta': 10 ** 1000, 'speed': 1}),
+        )
+        for action, values in invalid_requests:
+            with self.subTest(action=action, values=values):
+                with self.assertRaises(ControlError) as caught:
+                    service.dispatch(action, dict(values, lease=lease, seq=1))
+                self.assertEqual(caught.exception.code, 'invalid_request')
+        self.assertEqual(transport.targets, [])
+        with patch('lite3.server.arm.motion.VERIFY_INTERVAL', .001):
+            status = service.dispatch('arm/action', {'lease': lease, 'seq': 1,
+                'targets': dict(b=180, s=0, e=0, w=0, h=0), 'speed': 180})
+            operation = status['arm']['hardware_operation']
+            self.assertEqual(finish(gateway, operation)['phase'], 'completed')
+            status = service.dispatch('arm/jog', {'lease': lease, 'seq': 2, 'joint': 'b', 'delta': 1, 'speed': 180})
+            self.assertEqual(finish(gateway, status['arm']['hardware_operation'])['phase'], 'failed')
+            status = service.dispatch('arm/jog', {'lease': lease, 'seq': 3, 'joint': 'b',
+                                                   'delta': -1, 'speed': 180, 'acceleration': 100000})
+            self.assertEqual(finish(gateway, status['arm']['hardware_operation'])['phase'], 'completed')
+        self.assertEqual(transport.targets[-1][0]['b'], 179)
 
-class WorkerProtocolTests(unittest.TestCase):
-    def test_feedback_accepts_a_reply_after_point_nine_seconds(self):
-        clock = [100.]
+    def test_expired_lease_cancels_a_slow_completion_wait(self):
+        class Moving(FakeTransport):
+            def read_state(self):
+                return dict(super().read_state(), moving=True)
 
-        class SerialPort:
-            def __init__(self):
-                self.data = io.BytesIO(b'{"T":1051,"b":0,"s":-0.7853981633974483,"e":0,"w":0,"t":0,"move":0}\n')
-                self.delayed = False
-
-            def reset_input_buffer(self):
-                pass
-
-            def write(self, data):
-                return len(data)
-
-            def read(self, count):
-                if not self.delayed:
-                    self.delayed = True
-                    clock[0] += .93
-                    return b''
-                return self.data.read(count)
-
-        session = arm_worker.SerialSession('/dev/testR5')
-        session._port = SerialPort()
-        with mock.patch.object(arm_worker.time, 'monotonic', side_effect=lambda: clock[0]):
-            try:
-                state = session._query()
-            except TimeoutError:
-                self.fail('A feedback reply after 0.93 seconds must be accepted')
-        self.assertAlmostEqual(state['position_deg']['s'], 45.)
-
-    def test_feedback_converts_joints_to_public_degrees(self):
-        class SerialPort:
-            def __init__(self, frame):
-                self.data = io.BytesIO(frame)
-                self.requests = []
-
-            def reset_input_buffer(self):
-                pass
-
-            def write(self, data):
-                self.requests.append(data)
-                return len(data)
-
-            def read(self, count):
-                return self.data.read(count)
-
-        for shoulder, expected in ((-0.7853981633974483, 45),
-                                   (0.5235987755982988, -30), (0, 0)):
-            with self.subTest(shoulder=shoulder):
-                frame = {'T': 1051, 'b': 0.5235987755982988, 's': shoulder,
-                         'e': -0.7853981633974483, 'w': 1.0471975511965976, 't': -0.773126317, 'move': 0}
-                port = SerialPort((json.dumps(frame) + '\n').encode())
-                session = arm_worker.SerialSession('/dev/testR5')
-                session._port = port
-                state = session._query()
-                self.assertEqual(port.requests, [b'{"T":105}\n'])
-                self.assertEqual(set(state['position_deg']), set('bsewh'))
-                for joint, degrees in (('b', 30), ('s', expected), ('e', -45),
-                                       ('w', 60), ('h', -44.296875)):
-                    self.assertAlmostEqual(state['position_deg'][joint], degrees, places=4)
-                self.assertNotIn('gripper_position_deg', state)
-
-    def test_feedback_requires_a_finite_gripper_value(self):
-        class SerialPort:
-            def __init__(self, value):
-                frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0, 'move': 0}
-                if value is not None:
-                    frame['t'] = value
-                self.data = io.BytesIO((json.dumps(frame) + '\n').encode())
-
-            def reset_input_buffer(self):
-                pass
-
-            def write(self, data):
-                return len(data)
-
-            def read(self, count):
-                return self.data.read(count)
-
-        for value in (None, True, 'bad', math.nan, math.inf):
-            with self.subTest(value=value):
-                session = arm_worker.SerialSession('/dev/testR5')
-                session._port = SerialPort(value)
-                with self.assertRaises(ValueError):
-                    session._query()
-
-    def test_worker_accepts_only_complete_validated_target_commands(self):
-        targets = dict(b=10, s=20, e=30, w=40, h=40)
-        requests = [
-            {'id': 1, 'action': 'write_targets', 'targets': targets, 'speed': 25, 'acceleration': 12},
-            {'id': 2, 'action': 'write_targets', 'targets': {'b': 1}, 'speed': 25, 'acceleration': 12},
-            {'id': 3, 'action': 'send', 'T': 122},
-        ]
-        incoming = io.BytesIO(b''.join((json.dumps(row) + '\n').encode() for row in requests))
-        outgoing = io.BytesIO()
-        fake = mock.Mock()
-        fake.write_targets.side_effect = lambda target, speed, acceleration: arm_worker.motion_targets(target, speed, acceleration)
-        with mock.patch.object(arm_worker, 'SerialSession', return_value=fake):
-            arm_worker.serve('/dev/testR5', incoming, outgoing)
-        replies = [json.loads(line) for line in outgoing.getvalue().splitlines()]
-        self.assertEqual([item['ok'] for item in replies], [True, False, False])
-        fake.write_targets.assert_any_call(targets, 25, 12)
-
-
-if __name__ == '__main__':
-    unittest.main()
+        gateway = ArmMotionGateway('/dev/testR5', transport=Moving())
+        self.addCleanup(gateway.close)
+        operation = gateway.action({'s': 20}, time.monotonic() + .05, timeout=30, completion_frequency=.1)
+        result = finish(gateway, operation, timeout=.3)
+        self.assertEqual((result['phase'], result['reason']), ('cancelled', 'lease_expired'))
+        self.assertEqual(result['writes'], 0)

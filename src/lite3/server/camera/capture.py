@@ -1,16 +1,18 @@
 """Camera capture adapters for RealSense, V4L2, and RTSP."""
 import contextlib
+import logging
 import math
-import sys
 import time
 
 from lite3.server.camera import wide_angle
 from lite3.server.camera.sources import physical_port_matches as _physical_port_matches
 
+LOG = logging.getLogger(__name__)
+
 
 def _report_capture_error(frames, message):
     if frames.fail(message):
-        print(message, file=sys.stderr, flush=True)
+        LOG.error('%s', message)
 
 
 def encode_jpeg(cv2, image, quality):
@@ -29,7 +31,7 @@ def _realsense_physical_port(rs, device):
 
 def realsense_serial_for_source(rs, usb_path, serial=None):
     """Map a Linux USB parent to its SDK serial; sysfs USB serials are not SDK IDs."""
-    matches = set()
+    matches = []
     for device in rs.context().query_devices():
         if not _physical_port_matches(_realsense_physical_port(rs, device), usb_path):
             continue
@@ -38,11 +40,11 @@ def realsense_serial_for_source(rs, usb_path, serial=None):
         except RuntimeError:
             continue
         if sdk_serial and (serial is None or sdk_serial == serial):
-            matches.add(sdk_serial)
+            matches.append(sdk_serial)
     if len(matches) != 1:
         raise RuntimeError("Cannot uniquely match the selected USB camera to a RealSense SDK device. "
                            "Check the connection and any explicit --serial option.")
-    return next(iter(matches))
+    return matches[0]
 
 
 def realsense_frames(options, frames, stop):
@@ -89,7 +91,7 @@ def realsense_frames(options, frames, stop):
                 "{}".format(fallback_error)
             ) from fallback_error
         depth_enabled = False
-        print("RealSense depth unavailable; using RGB only: {}".format(error), file=sys.stderr, flush=True)
+        LOG.warning("RealSense depth unavailable; using RGB only: %s", error)
     try:
         if depth_enabled:
             depth_scale = profile.get_device().first_depth_sensor().get_depth_scale()
@@ -179,17 +181,21 @@ def v4l2_frames(options, stop):
 
 
 def capture(options, frames, stop):
+    requested_serial = getattr(options, "serial", None)
     while not stop.is_set():
         try:
-            if options.source == "v4l2" and (options.retry_camera or getattr(options, "camera_source_id", None)):
-                # A supported USB camera may appear after the initial boot-time scan.
-                # Refresh its format and identity, but continue opening the configured
-                # by-id path so device renumbering cannot redirect capture to another node.
-                source_id = getattr(options, "camera_source_id", None)
-                entry = frames.observe_v4l2(options.device, source_id)
+            source_id = getattr(options, "camera_source_id", None) or frames.snapshot()[0]["source_id"]
+            if options.source != "rtsp" and (source_id or (options.source == "v4l2" and options.retry_camera)):
+                entry = frames.observe_usb_source(options.device, source_id)
                 if entry is not None:
-                    options.pixel_format = entry["pixel_format"]
                     options.camera_source_id = entry["id"]
+                    options.usb_path = entry["usb_path"]
+                    if options.source == "v4l2":
+                        options.device = entry["device"]
+                        options.pixel_format = entry["pixel_format"]
+                    else:
+                        options.camera_sources = [entry]
+                        options.serial = requested_serial
             if options.source == "rtsp":
                 source = wide_angle.capture_frames(options.wide_angle_host, options.quality, stop,
                                                    lambda message: _report_capture_error(frames, message))

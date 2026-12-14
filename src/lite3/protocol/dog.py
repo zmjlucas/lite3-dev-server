@@ -36,6 +36,7 @@ class _OptionalDogFeedback(TypedDict, total=False):
     posture: Posture
     sample_monotonic: Optional[float]
     balanced: Optional[bool]
+    balance_lost: bool
     initialization: Literal['awaiting_first_stand', 'initialized', 'unknown']
     orientation_deg: EulerAngles
     angular_velocity_rad_s: EulerAngles
@@ -45,7 +46,6 @@ class _OptionalDogFeedback(TypedDict, total=False):
 
 class DogFeedback(_OptionalDogFeedback):
     observed: bool
-    simulated: bool
     fresh: bool
     age_s: Optional[float]
     basic_state: Optional[int]
@@ -56,29 +56,33 @@ class DogFeedback(_OptionalDogFeedback):
     reason: Optional[str]
 
 
-class DogActionStatus(TypedDict):
+class _OptionalDogReason(TypedDict, total=False):
+    reason_code: str
+
+
+class DogActionStatus(_OptionalDogReason):
     id: str
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
 
 
-class DogSequenceActionStatus(TypedDict):
+class DogSequenceActionStatus(_OptionalDogReason):
     id: str
     name: DogActionName
     speed: float
     duration: float
-    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault']
+    phase: Literal['queued', 'running', 'completed', 'cancelled', 'fault', 'timed_out']
     reason: Optional[str]
     remaining_s: float
 
 
 class DogSequenceStatus(TypedDict):
     id: str
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'cancelled', 'fault', 'timed_out']
     actions: List[DogSequenceActionStatus]
     zeroed_at: Optional[float]
 
@@ -90,58 +94,53 @@ class DogActionCapability(TypedDict):
     speed_unit: Literal['m/s', 'rad/s']
 
 
-class DogPostureStatus(TypedDict):
+class DogPostureStatus(_OptionalDogReason):
     id: str
     name: DogPostureName
-    phase: Literal['running', 'completed', 'cancelled', 'fault']
+    phase: Literal['running', 'completed', 'commanded_unverified', 'cancelled', 'fault']
     reason: Optional[str]
 
 
-class DogAutonomousStatus(TypedDict):
+class DogAutonomousStatus(_OptionalDogReason):
     id: str
     enabled: bool
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
 
 
-class DogCrawlStatus(TypedDict):
+class DogCrawlStatus(_OptionalDogReason):
     id: str
     phase: Literal['running', 'completed', 'cancelled', 'fault']
     reason: Optional[str]
     verified: Literal[False]
 
 
-class _OptionalDogCapabilities(TypedDict, total=False):
+class DogCapabilities(TypedDict):
     max_sequence_actions: int
-
-
-class DogCapabilities(_OptionalDogCapabilities):
     actions: Dict[DogActionName, DogActionCapability]
     max_duration: float
 
 
-class _OptionalDogStatus(TypedDict, total=False):
-    raw_velocity_ready: bool
-    capabilities: DogCapabilities
-    posture_action: Optional[DogPostureStatus]
-    autonomous_action: Optional[DogAutonomousStatus]
-    crawl_action: Optional[DogCrawlStatus]
-    crawl_supported: bool
+class DogStatus(TypedDict):
     sequence: Optional[DogSequenceStatus]
     stop_revision: Optional[str]
-
-
-class DogStatus(_OptionalDogStatus):
+    stop_reason_code: Optional[str]
     phase: DogPhase
     velocity: Dict[VelocityAxis, float]
     limits: Dict[VelocityLimit, float]
     error: Optional[str]
     stop_verified: Literal[False]
-    simulated: bool
     motion_enabled: bool
     feedback: DogFeedback
     action: Optional[DogActionStatus]
     actions_enabled: bool
+    raw_velocity_ready: bool
+    relaxed_velocity_ready: bool
+    capabilities: DogCapabilities
+    posture_action: Optional[DogPostureStatus]
+    autonomous_action: Optional[DogAutonomousStatus]
+    crawl_action: Optional[DogCrawlStatus]
+    crawl_supported: bool
 
 
 class VelocityRequest(MotionRequest):
@@ -153,6 +152,8 @@ class VelocityRequest(MotionRequest):
 
 class _OptionalDogActionRequest(MotionRequest, total=False):
     speed: float
+    timeout: float
+    preparation_timeout: float
 
 
 class DogActionRequest(_OptionalDogActionRequest):

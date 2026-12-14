@@ -9,32 +9,30 @@ from lite3.sdk import DevClient
 from lite3.server.arm.gateway import ArmGateway
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.arm.worker import SerialSession
-from lite3.server.control.application import ControlApplication
 from lite3.server.control.service import ControlService
-from tests.test_continuous_managed import ControlEndpoint
+from tests.fixtures.http_connection import ControlEndpoint
+
+
+class SerialPort:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def reset_input_buffer(self):
+        self.input = io.BytesIO(json.dumps(self.frame).encode() + b'\n')
+
+    def write(self, data):
+        return len(data)
+
+    def read(self, count):
+        return self.input.read(count)
+
+    def close(self):
+        pass
 
 
 class ArmPublicFeedbackTests(unittest.TestCase):
     def test_raw_shoulder_sign_reaches_live_and_cached_sdk_feedback(self):
-        class SerialPort:
-            shoulder = 0.0
-            move = 0
-
-            def reset_input_buffer(self):
-                frame = {'T': 1051, 'b': math.pi / 6, 's': self.shoulder,
-                         'e': 0, 'w': 0, 't': 0, 'move': self.move}
-                self.input = io.BytesIO(json.dumps(frame).encode() + b'\n')
-
-            def write(self, data):
-                return len(data)
-
-            def read(self, count):
-                return self.input.read(count)
-
-            def close(self):
-                pass
-
-        port = SerialPort()
+        port = SerialPort({'T': 1051, 'b': math.pi / 6, 'e': 0, 'w': 0, 't': 0})
         session = SerialSession('/dev/testR5')
         session._port = port
         self.addCleanup(session.close)
@@ -42,7 +40,7 @@ class ArmPublicFeedbackTests(unittest.TestCase):
         gateway = ArmMotionGateway('/dev/testR5', transport=transport)
         control = ControlService(environment='dev', dog_enabled=False, arm_gateway=gateway)
         self.addCleanup(control.close)
-        endpoint = ControlEndpoint(ControlApplication(control, gateway))
+        endpoint = ControlEndpoint(control, gateway)
 
         def exchange(deadline):
             reply = {'id': transport._request_id, 'ok': True, 'state': session.read_state()}
@@ -53,14 +51,11 @@ class ArmPublicFeedbackTests(unittest.TestCase):
             with DevClient('http://127.0.0.1:8080') as client:
                 for raw_shoulder, expected, move in ((-math.pi / 4, 45, 1), (math.pi / 6, -30, 0)):
                     with self.subTest(raw_shoulder=raw_shoulder):
-                        port.shoulder = raw_shoulder
-                        port.move = move
+                        port.frame.update(s=raw_shoulder, move=move)
                         state = client.arm_state()
                         cached = client.status().arm.cached_feedback
                         self.assertTrue(state.observed)
                         self.assertIsNotNone(cached)
-                        self.assertTrue(hasattr(state, 'moving'), 'live feedback must expose movement')
-                        self.assertTrue(hasattr(cached, 'moving'), 'cached feedback must expose movement')
                         self.assertIs(state.moving, bool(move))
                         self.assertIs(cached.moving, bool(move))
                         self.assertAlmostEqual(state.position_deg.shoulder, expected)
@@ -69,22 +64,6 @@ class ArmPublicFeedbackTests(unittest.TestCase):
                         self.assertAlmostEqual(cached.position_deg.base, 30)
 
     def test_invalid_or_missing_move_faults_the_serial_session(self):
-        class SerialPort:
-            def __init__(self, frame):
-                self.frame = frame
-
-            def reset_input_buffer(self):
-                self.input = io.BytesIO(json.dumps(self.frame).encode() + b'\n')
-
-            def write(self, data):
-                return len(data)
-
-            def read(self, count):
-                return self.input.read(count)
-
-            def close(self):
-                pass
-
         for value in (None, 2, True):
             with self.subTest(move=value):
                 frame = {'T': 1051, 'b': 0, 's': 0, 'e': 0, 'w': 0, 't': 0}
@@ -97,7 +76,3 @@ class ArmPublicFeedbackTests(unittest.TestCase):
                 self.assertFalse(session.connected)
                 with self.assertRaisesRegex(RuntimeError, 'reconnect'):
                     session.read_state()
-
-
-if __name__ == '__main__':
-    unittest.main()

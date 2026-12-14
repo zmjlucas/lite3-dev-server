@@ -14,6 +14,7 @@ import struct
 import threading
 import time
 
+from lite3.protocol.verification import feedback_missing
 from lite3.server.dog.speaker import SPEAKER_RESPONSE
 
 STATE_CODE = 0x0901
@@ -30,17 +31,36 @@ def posture_source(feedback, destination=None):
     The standalone deployed server has no SDK dependency. Keep the SDK's
     read-only preflight equivalent to this authoritative direction check.
     """
-    if not feedback['fresh'] or not feedback['observed'] or feedback['simulated']:
+    if not feedback['fresh'] or not feedback['observed']:
         return None
     posture = feedback.get('posture', 'unknown')
     if posture in ('lying', 'standing'):
         return posture
-    if (destination == 'standing' and feedback['observed'] and not feedback['simulated']
+    if (destination == 'standing'
             and feedback.get('initialization') == 'awaiting_first_stand'
             and feedback['basic_state'] == 98 and feedback['gait_state'] == 0
             and feedback['motion_state'] == 0 and feedback.get('balanced') is True):
         return 'awaiting_first_stand'
     return None
+
+
+class ModeGuard:
+    """Recheck a mode change under the receiver lock before each mode write."""
+
+    def __init__(self, source, strict):
+        self.source = source
+        self.strict = strict
+        self.missing = source is None
+
+    def accepts(self, feedback):
+        if not self.strict and feedback_missing(feedback):
+            self.missing = True
+            return True
+        current = posture_source(feedback)
+        if current is None or (self.source is not None and current != self.source):
+            return False
+        self.source = current
+        return True
 
 
 def _decode(packet):
@@ -116,6 +136,7 @@ class DogStateReceiver:
         self._started = False
         self._closed = False
         self._sample = None
+        self._balance_lost = False
         self._received_at = None
         self._initial_empty_at = None
         self._reason = 'Dog state receiver has not started'
@@ -205,7 +226,9 @@ class DogStateReceiver:
         """
         with self._lock:
             feedback = self._snapshot_locked()
-            if posture_source(feedback, destination) != expected:
+            permitted = (expected.accepts(feedback) if isinstance(expected, ModeGuard)
+                         else posture_source(feedback, destination) == expected)
+            if not permitted:
                 raise ValueError('Dog posture changed or feedback expired before toggle dispatch')
             return send()
 
@@ -233,13 +256,13 @@ class DogStateReceiver:
                 reason = 'Dog must be balanced in a supported flat-gait standing or walking state'
         result = {
             'observed': sample is not None,
-            'simulated': False,
             'fresh': fresh,
             'age_s': age,
             'basic_state': sample['basic_state'] if sample else None,
             'gait_state': sample['gait_state'] if sample else None,
             'motion_state': sample['motion_state'] if sample else None,
             'balanced': sample['balanced'] if sample else None,
+            'balance_lost': self._balance_lost,
             'initialization': sample['initialization'] if sample else 'unknown',
             'standing': standing,
             'motion_ready': ready,
@@ -284,6 +307,9 @@ class DogStateReceiver:
                 return
             self._sample = sample
             self._received_at = received_at
+            # A stale packet or a gap in uploads cannot establish recovery.
+            if self._clock() - received_at <= MAX_AGE:
+                self._balance_lost = not sample['balanced']
             self._reason = None
 
     def _drain_queue(self, candidate, received_at, speaker_received_at=None):

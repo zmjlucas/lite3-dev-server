@@ -13,13 +13,14 @@ _CONTROL_FIELDS: _Fields = {
     'estop': _boolean,
     'safety_revision': _string,
     'lease_active': _boolean,
+    'deployment_reserved': _boolean,
+    'server_monotonic': _number,
     'dog': _DOG_STATUS,
     'arm': _ARM_STATUS,
 }
 
 
-_CONTROL_STATUS = _shape(dict(_CONTROL_FIELDS, mode=_choice(*get_args(ControlMode))),
-                         {'server_monotonic': _number})
+_CONTROL_STATUS = _shape(dict(_CONTROL_FIELDS, mode=_choice(*get_args(ControlMode))))
 
 
 _ACQUIRE = _shape({'lease': _lease, 'status': _CONTROL_STATUS})

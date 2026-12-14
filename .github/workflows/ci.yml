@@ -36,11 +36,13 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: tests/connection/requirements.txt
+          cache-dependency-path: |
+            tests/connection/requirements.txt
+            pyproject.toml
       - name: Install connection test tools
         run: >-
           python -m pip install --disable-pip-version-check --only-binary=:all:
-          -r tests/connection/requirements.txt
+          -r tests/connection/requirements.txt .
       - name: Check deployment
         env:
           PYTHONPATH: src

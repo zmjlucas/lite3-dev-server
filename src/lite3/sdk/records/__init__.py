@@ -6,9 +6,7 @@ from .arm import ArmJoint as ArmJoint
 from .arm import ArmFeedbackJoint as ArmFeedbackJoint
 from .arm import ArmSample as ArmSample
 from .arm import ArmCachedFeedback as ArmCachedFeedback
-from .arm import ArmCommissioning as ArmCommissioning
 from .arm import ArmObservationStatus as ArmObservationStatus
-from .arm import ArmDiagnosticOperation as ArmDiagnosticOperation
 from .arm import ArmHardwareOperation as ArmHardwareOperation
 from .arm import ArmElasticityOperation as ArmElasticityOperation
 from .arm import ArmOperation as ArmOperation

@@ -20,6 +20,10 @@ MAX_QUERY_BYTES = 16384
 MAX_REQUEST = 512
 
 
+class FeedbackUnavailable(TimeoutError):
+    """The port accepted the full T105 query but no reply arrived in time."""
+
+
 def validate_device(device):
     if (not isinstance(device, str) or len(device) > 255 or
             not re.fullmatch(r"/dev/[A-Za-z0-9_./-]+", device) or
@@ -59,7 +63,9 @@ def command_speed(value):
 def motion_targets(targets, speed, acceleration=10.0):
     if not isinstance(targets, dict) or set(targets) != set("bsewh"):
         raise ValueError("A complete five-joint target is required.")
-    result = {axis: command_target(axis, value) for axis, value in targets.items()}
+    # Explicit goals are checked by the motion owner. A full serial command
+    # also contains measured joint positions, which can exceed those limits.
+    result = {axis: finite_number(value) for axis, value in targets.items()}
     speed = command_speed(speed)
     acceleration = finite_number(acceleration)
     if acceleration <= 0:
@@ -91,10 +97,9 @@ def decode_json(data):
 
 
 class SerialSession:
-    """Own a single lazy serial open, latched closed on any query failure."""
+    """Keep one serial port open until an I/O or protocol fault."""
 
-    def __init__(self, device, timeout=2.0, strict_feedback=False):
-        self.strict_feedback = strict_feedback
+    def __init__(self, device, timeout=2.0):
         self.device = validate_device(device)
         self.timeout = finite_angle(timeout, 10.0)
         if self.timeout <= 0:
@@ -126,6 +131,8 @@ class SerialSession:
             if self._port is None:
                 self._open()
             return self._query()
+        except FeedbackUnavailable:
+            raise
         except Exception:
             self._failed = True
             self._close_port()
@@ -158,11 +165,7 @@ class SerialSession:
             line.clear()
             if (not isinstance(value, dict) or type(value.get("T")) is not int or
                     value["T"] != 1051):
-                if self.strict_feedback:
-                    raise ValueError("Unexpected arm feedback frame.")
                 continue
-            if self.strict_feedback and self._port.in_waiting:
-                raise ValueError("Ambiguous additional arm feedback.")
             position: 'Dict[ArmFeedbackJoint, float]' = {}
             for axis in LIMITS_DEG:
                 radians = finite_number(value.get("t" if axis == "h" else axis))
@@ -174,9 +177,9 @@ class SerialSession:
             if type(move) is not int or move not in (0, 1):
                 raise ValueError("Invalid arm movement feedback.")
             if time.monotonic() >= deadline:
-                raise TimeoutError("Arm feedback timed out.")
+                break
             return observed_state(position, bool(move))
-        raise TimeoutError("Arm feedback timed out.")
+        raise FeedbackUnavailable("Arm feedback timed out.")
 
     def write_targets(self, targets, speed, acceleration=10.0):
         targets, speed, acceleration = motion_targets(targets, speed, acceleration)
@@ -243,6 +246,8 @@ def serve(device, incoming, outgoing):
                     reply = {"id": request_id, "ok": True}
                 else:
                     raise ValueError("Invalid arm request.")
+            except FeedbackUnavailable:
+                reply = {"id": request_id, "ok": False, "error": "feedback_unavailable"}
             except Exception:
                 # Do not forward serial/SSH exception text or environment details.
                 reply = {"id": request_id, "ok": False,

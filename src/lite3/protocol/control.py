@@ -6,11 +6,14 @@ from .common import ControlMode, Environment, MotionOperation, TargetTransport
 from .dog import DogStatus
 
 
-class _OptionalControlStatus(TypedDict, total=False):
+class DeploymentApproval(TypedDict):
+    pid: int
+    expires_at: Optional[float]
+
+
+class ControlStatus(TypedDict):
+    deployment_reserved: bool
     server_monotonic: float
-
-
-class ControlStatus(_OptionalControlStatus):
     mode: ControlMode
     environment: Environment
     estop: bool

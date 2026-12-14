@@ -2,7 +2,7 @@
 
 Research date: 2026-12-07. This review covers checkout `95c95603a384d548cc585935ff265d6d8a7bcebd`. Code in another checkout or an installed server can differ. The local Lite3 communication manual and R5 manuals are vendor materials; the R5 PDF files are supplied locally and are excluded from Git. This note separates software observations from measurements of the physical robot.
 
-After this review, the SDK changed its sequence policies and arm target result. Arm target verification can now return `commanded_out_of_tolerance`. Sequences use `Allow` or `Disallow` policies and default to `Disallow(CANCELLED | FAULT)`. See [Managed actions and sequences](DEV_SERVER.md#managed-actions-and-sequences) for current behavior. The inventory below describes the reviewed checkout.
+This inventory describes the reviewed checkout. In control protocol 10, arm target verification uses all five joints and can return `failed`. At the action deadline it uses fresh feedback even when the movement flag stays set. See [Managed actions and sequences](DEV_SERVER.md#managed-actions-and-sequences) for the current policy and timeouts.
 
 Later hardware tests confirmed that raw `T=1051` shoulder feedback uses the opposite sign convention to shoulder targets. The current worker reverses that sign before the feedback is used or returned. A positive base angle was also observed to be counterclockwise from zero when viewed from above. The product manual states clockwise for a positive base value and gives no viewing direction. See the [R5 arm guide](user/arm.md#joint-names) for the current directions and feedback notes.
 

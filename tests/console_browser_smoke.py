@@ -55,6 +55,16 @@ window.addEventListener('load', async () => {
     await until(() => $('camera-frame').dataset.sourceId === 'front', 'identified camera');
     check($('orientation-roll').textContent.includes('12.5'), 'orientation not rendered');
     check($('target-b').textContent.includes('20.0'), 'arm target not rendered');
+    check($('camera-source').textContent.includes('USB 2-9'), 'assigned port missing');
+    await scenario('elasticity-stopping');
+    await until(() => $('arm-operation').textContent.includes('Adaptive elasticity: Stopping'), 'elasticity stop');
+    const blockedReads = (await calls()).filter(row => row.path === '/api/arm/observe').length;
+    await delay(350);
+    check((await calls()).filter(row => row.path === '/api/arm/observe').length === blockedReads,
+          'sampling continued during the elasticity write');
+    await scenario('elasticity-timeout');
+    await until(() => $('arm-operation').textContent.includes('Timed out') &&
+                      $('arm-operation').textContent.includes('preparation_timeout'), 'elasticity timeout');
     check($('pose-standing') && !$('pose-standing').hasAttribute('hidden'), 'standing posture drawing missing');
     await scenario('lying');
     await until(() => $('dog-posture').textContent.includes('Lying'), 'lying posture');
@@ -174,7 +184,9 @@ def main():
                         'age_s': state['arm_age'] if state['arm_fresh'] else 2.1,
                         'source': 'local_serial', 'position_deg': {'b': 12.5, 's': -3, 'e': 5, 'w': 6, 'h': 7}}
                         if state['arm_sampled'] else None,
-                        'hardware_operation': {'phase': 'completed', 'target_position_deg': {'b': 20}}}},
+                        'hardware_operation': None if state.get('elasticity') else
+                            {'phase': 'completed', 'target_position_deg': {'b': 20}},
+                        'elasticity_operation': state.get('elasticity')}},
                 'camera': {'status': 'error' if state['empty'] else 'live',
                            'source_id': 'front' if state['catalog_ready'] and not state['empty'] else None}}
 
@@ -188,6 +200,8 @@ def main():
             try:
                 self.send_response(code)
                 self.send_header('Content-Type', content_type)
+                self.send_header('X-Lite3-Dev-Protocol', '13')
+                self.send_header('X-Lite3-Camera-Protocol', '2')
                 for name, value in headers:
                     self.send_header(name, str(value))
                 self.send_header('Content-Length', str(len(body)))
@@ -216,7 +230,7 @@ def main():
                     time.sleep(.3)
                 sources = [
                     {'id': 'front', 'label': 'Front camera', 'kind': 'depth', 'available': True, 'error': None},
-                    {'id': 'arm', 'label': 'Arm camera', 'kind': 'arm', 'available': True, 'error': None}]
+                    {'id': 'arm', 'label': 'Arm camera', 'kind': 'arm', 'usb_port': '2-9', 'available': True, 'error': None}]
                 unavailable = [{'id': 'wide', 'label': 'Wide camera', 'kind': 'wide_angle',
                                 'available': False, 'error': 'Camera offline'}]
                 self.reply(200, {'selected': 'front' if state['catalog_ready'] and not state['empty'] else None,
@@ -244,6 +258,11 @@ def main():
                 if name == 'slow-sources': state['slow_sources'] = True
                 if name == 'dog-error': state['dog_error'] = True
                 if name == 'empty': state['empty'] = True
+                if name == 'elasticity-stopping':
+                    state['elasticity'] = {'kind': 'adaptive_elasticity', 'phase': 'stopping'}
+                if name == 'elasticity-timeout':
+                    state['elasticity'] = {'kind': 'adaptive_elasticity', 'phase': 'timed_out',
+                                           'reason': 'preparation_timeout'}
                 if name == 'arm-stale': state['arm_fresh'] = False
                 if name == 'arm-slow': state['arm_age'] = 1.0
                 if name == 'arm-normal': state['arm_age'] = .02

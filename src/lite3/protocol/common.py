@@ -5,13 +5,13 @@ from typing import Dict, List, Literal, Optional, TypedDict, Union
 PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'
 
 
-PROTOCOL_VERSION = '8'
+PROTOCOL_VERSION = '13'
 
 
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
 
 
-CAMERA_PROTOCOL_VERSION = '1'
+CAMERA_PROTOCOL_VERSION = '2'
 
 
 class _OptionalErrorCode(TypedDict, total=False):
@@ -33,7 +33,7 @@ ControlMode = Literal['disabled', 'readonly', 'hardware']
 TargetTransport = Literal['hardware']
 
 
-MotionOperation = Literal['acquire', 'dog/stand', 'dog/stand-up', 'dog/stand-up-if-not',
+MotionOperation = Literal['acquire', 'dog/stand-up', 'dog/stand-up-if-not',
                           'dog/lie-down', 'dog/lie-down-if-not', 'dog/toggle-crawl',
                           'dog/velocity', 'dog/action', 'arm/jog', 'arm/action', 'arm/adaptive-elasticity']
 
@@ -46,8 +46,12 @@ class LeaseRequest(TypedDict):
     lease: str
 
 
-class MotionRequest(LeaseRequest):
+class _MotionFields(LeaseRequest):
     seq: int
+
+
+class MotionRequest(_MotionFields, total=False):
+    strict: bool
 
 
 class StopRequest(TypedDict, total=False):

@@ -4,13 +4,13 @@ from pathlib import Path as _Path
 from lite3.provenance import BuildInfo, sdk_build_info as _sdk_build_info
 
 from ._logging import configure_logging, flush_logging
-from ._defaults import (get_default_completion_frequency, get_default_tolerance,
+from ._defaults import (get_default_completion_frequency, get_default_tolerance, get_default_strict, set_default_strict,
                         set_default_completion_frequency, set_default_tolerance)
 from .angles import Angle, Deg, Rad
 from .limits import ValueRange
 from .api import (
     AcquireResponse, ArmCachedFeedback, ArmCapabilities, ArmJointValues, ArmPosition, ArmTargets,
-    ArmCommissioning, ArmDiagnosticOperation, ArmElasticityOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
+    ArmElasticityOperation, ArmFeedbackJoint, ArmGatewayReconnect, ArmHardwareOperation,
     ArmJoint, ArmObservationStatus, ArmOperation,
     ArmReconnectResponse, ArmSample, ArmState, ArmStatus, CAMERA_PROTOCOL_HEADER,
     CAMERA_PROTOCOL_VERSION, CameraBackend, CameraHealth, CameraHealthStatus, CameraKind,
@@ -22,14 +22,13 @@ from .api import (
     PROTOCOL_VERSION, SpeakerStatus, TargetTransport,
     UnobservedArmState, Velocity, VelocityAxis, VelocityLimit, VelocityLimits, VelocityParameters,
 )
-from .managed import (Allow, AsyncManagedClient, CANCELLED, COMMANDED_OUT_OF_TOLERANCE, COMMANDED_UNVERIFIED,
-                      COMPLETED, Disallow, FAULT, ManagedClient, SequenceOutcome, SequenceStatus,
+from .managed import (AsyncManagedClient, ManagedClient, ReasonCode, SequenceStatus,
                       default_async_startup_hook, default_sync_startup_hook)
 from ._public_types import (
-    ActionResult, ArmAction, ArmJog, CameraClientError,
+    ActionResult, ArmAction, ArmJog, CameraClientError, CleanupError, ExecutionError, VerificationError,
     CameraFrame, CameraFrameUnavailable, CameraStream, DepthFrame, DevClientError,
     DevClientTimeout, DogAction, DogPosture, LeasePolicy, ManagedAction,
-    ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequencePolicy, SequenceResult, StandStill,
+    ManagedPhase, MotionParameters, PreflightError, SequenceAction, SequenceResult, StandStill, Stall,
     SetAdaptiveElasticity, SetAutonomous, SetHolding, ToggleCrawl,
 )
 
@@ -42,16 +41,17 @@ BUILD_INFO = _sdk_build_info(_Path(__file__).resolve().parents[1])
 __version__ = BUILD_INFO.version
 
 __all__ = [
-    'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad', 'Allow', 'Disallow',
-    'SequenceOutcome', 'SequenceStatus', 'COMPLETED', 'COMMANDED_OUT_OF_TOLERANCE', 'COMMANDED_UNVERIFIED', 'FAULT', 'CANCELLED',
+    'BUILD_INFO', 'BuildInfo', '__version__', 'Angle', 'Deg', 'Rad', 'ReasonCode',
+    'SequenceStatus', 'ExecutionError', 'VerificationError',
+    'get_default_strict', 'set_default_strict',
     'ValueRange',
     'AcquireResponse', 'ActionResult', 'ArmAction', 'ArmCachedFeedback',
-    'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmCommissioning', 'ArmDiagnosticOperation', 'ArmElasticityOperation', 'ArmFeedbackJoint',
+    'ArmCapabilities', 'ArmJointValues', 'ArmPosition', 'ArmTargets', 'ArmElasticityOperation', 'ArmFeedbackJoint',
     'ArmGatewayReconnect', 'ArmHardwareOperation', 'ArmJog', 'ArmJoint', 'ArmObservationStatus',
     'ArmOperation', 'ArmReconnectResponse', 'ArmSample', 'ArmState',
     'ArmStatus', 'AsyncManagedClient', 'CAMERA_PROTOCOL_HEADER', 'CAMERA_PROTOCOL_VERSION', 'CameraBackend',
     'CameraClient', 'CameraClientError', 'CameraFrame', 'CameraFrameUnavailable', 'CameraHealth', 'CameraKind',
-    'CameraHealthStatus', 'CameraSource', 'CameraSourceCatalog', 'CameraStream', 'ControlMode',
+    'CameraHealthStatus', 'CameraSource', 'CameraSourceCatalog', 'CameraStream', 'CleanupError', 'ControlMode',
     'ControlStatus', 'DepthFrame', 'DevClient', 'DevClientError', 'DevClientTimeout', 'DogAction',
     'DogActionCapabilities', 'DogActionCapability', 'DogActionName', 'DogActionStatus',
     'DogAutonomousStatus', 'DogCrawlStatus', 'DogCapabilities', 'DogFeedback', 'DogPhase', 'DogStatus',
@@ -59,7 +59,7 @@ __all__ = [
     'Environment', 'ErrorResponse', 'EulerAngles', 'LeasePolicy', 'ManagedAction',
     'ManagedClient', 'ManagedPhase', 'MotionOperation', 'MotionParameters', 'ObservedArmState',
     'PreflightError', 'PreflightReason', 'PreflightResult', 'PROTOCOL_HEADER',
-    'PROTOCOL_VERSION', 'SequenceAction', 'SequencePolicy', 'SequenceResult', 'SpeakerStatus', 'StandStill',
+    'PROTOCOL_VERSION', 'SequenceAction', 'SequenceResult', 'SpeakerStatus', 'StandStill', 'Stall',
     'SetAdaptiveElasticity', 'SetAutonomous', 'SetHolding', 'ToggleCrawl',
     'TargetTransport', 'UnobservedArmState', 'Velocity', 'VelocityAxis', 'VelocityLimit', 'VelocityLimits', 'VelocityParameters',
     'check_preflight', 'configure_logging', 'default_async_startup_hook', 'default_sync_startup_hook',
