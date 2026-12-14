@@ -23,7 +23,9 @@ async def main():
 asyncio.run(main())
 ```
 
-Managed sequences use `Disallow(CANCELLED | FAULT)` by default. Use `Allow` or `Disallow` with outcome flags to select which action results advance the sequence. The result has a sequence `status` and a `trace` with one entry for each requested action. Multi-step sequences hold one lease; consecutive dog actions are scheduled together on the server for continuous transitions when the policy permits. The server must advertise `dog.capabilities.max_sequence_actions` for a multi-step sequence containing dog actions. The client waits for the dog's stop instruction sequence before it reports a finished sequence. Physical stopping remains unverified. Cancelling an awaiting Task requests lease-scoped cleanup and waits for it before propagating `CancelledError`. [Async actions, sequences and cancellation](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#managed-actions-and-sequences)
+Use `await robot.run_sequence(actions)` to run a sequence. Strict mode is the default. A required check that fails after delivery raises `VerificationError`. If the client cannot complete a command or confirm delivery, it raises `ExecutionError`. A release or stop recovery failure raises `CleanupError` in either mode. Read `error.result` for the sequence `status` and the `trace` of requested steps. See [Action verification](user/sdk-cli.md#action-verification) for relaxed mode.
+
+Consecutive dog actions share a lease and run in batches up to `dog.capabilities.max_sequence_actions`. A timeout ends the sequence. The client waits for stop recovery during cleanup. Physical stopping remains unverified. Cancelling the awaiting task requests cleanup before `CancelledError` reaches the caller. See [Managed actions and sequences](DEV_SERVER.md#managed-actions-and-sequences).
 
 `ManagedClient` remains available for synchronous callers. `DevClient` exposes each HTTP operation for explicit lifecycle control. [Synchronous compatibility](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#synchronous-compatibility) · [Low-level SDK](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#low-level-lifecycle-control)
 
@@ -31,7 +33,7 @@ Managed sequences use `Disallow(CANCELLED | FAULT)` by default. Use `Allow` or `
 
 Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion and reset require the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
-The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, stand preparation, fresh standing feedback and continuing lease heartbeats. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
+The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, standing preparation and continuing lease heartbeats. Strict mode also requires fresh standing feedback. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
 Use `robot.run(DogPosture('standUp'))` and `robot.run(DogPosture('lieDown'))` for strict managed posture changes. Use `standUpIfNot` or `lieDownIfNot` to accept an already correct posture. `DevClient` retains its direct posture methods. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. Managed timed actions prepare through the conditional stand-up operation when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
 
@@ -39,7 +41,7 @@ Use `await robot.run(SetAutonomous(True))` or `await robot.run(SetAutonomous(Fal
 
 Use `DevClient.dog_action_status(action_id)` to read an active or retained action without a lease. Terminal results remain available for up to 5 minutes and 128 records, including after another action starts.
 
-Use `arm_action(targets, timeout=30)` for one or more joint targets. Each action or jog starts with a fresh five-joint controller sample. Quintic trajectories start at that pose. The default `wait_arm_operation(id)` renews the caller’s lease through the final feedback check. Inspect the phase and all five feedback angles. See [arm actions and waiting](DEV_SERVER.md#arm-actions-and-waiting) and [completion tolerance](user/arm.md#set-completion-tolerance).
+Use `arm_action(targets, timeout=30)` for one or more joint targets. The service requests a fresh five-joint sample. A jog, partial target or quintic trajectory needs that sample. In relaxed mode, a direct target for all five joints can proceed without it. The default `wait_arm_operation(id)` renews the caller’s lease through the final feedback check. Inspect the phase and all five feedback angles. See [arm actions and waiting](DEV_SERVER.md#arm-actions-and-waiting) and [completion tolerance](user/arm.md#set-completion-tolerance).
 
 `CameraClient` provides typed source catalogs and health, JPEG snapshots, and context-managed MJPEG iteration. Managed clients can read named wide-angle, arm and depth camera frames; depth frames include RGB-aligned 16-bit samples. [Python camera examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#python-camera-sdk)
 
@@ -60,7 +62,7 @@ lite3-launcher view ysc@192.168.1.103 --direct --existing-only
 
 The console is also available at `http://192.168.1.103:8080/` when the service is reachable directly.
 
-The wheel includes the server modules, remote scripts and browser assets. The `tools` extra adds no dependencies; these tools also ship with a base SDK installation. Hardware dependencies are optional:
+The base package includes the command-line tools, server modules, remote scripts and browser assets. Select hardware dependencies for the device that uses them.
 
 | Install from this checkout | Packages selected |
 | --- | --- |
@@ -138,7 +140,7 @@ On macOS, `doctor`, `deploy`, `service`, and `view` read local routes and Wi-Fi 
 
 To select a jump host manually, use `--jump ysc@192.168.2.1`. To use your existing SSH configuration without automatic route selection, use `--direct`.
 
-Automatic selection applies only on macOS when the target is an explicit IPv4 address in `192.168.1.*`. SSH aliases, other subnets, and other operating systems use the existing SSH configuration. After a network change, run the command again. The `deploy` command uploads the server, control modules, arm helper and viewer pages to `~/lite3-dev-server/` and installs/enables the systemd service `lite3-dev-server.service`. The remote host needs systemd and root or sudo access; sudo can prompt in the SSH terminal.
+Automatic selection applies only on macOS when the target is an explicit IPv4 address in `192.168.1.*`. SSH aliases, other subnets, and other operating systems use the existing SSH configuration. After a network change, run the command again. The `deploy` command uploads the server, control modules, arm helper and viewer pages to a new directory under `~/lite3-dev-server/releases/`. It updates `~/lite3-dev-server/current` and enables the systemd service `lite3-dev-server.service`. The remote host needs systemd and root or sudo access; sudo can prompt in the SSH terminal.
 
 The service starts at every boot without an SSH login, using the deployment account and its Python interpreter. Its defaults are RealSense, port 8080, 640 x 480, 15 fps, and quality 70. For V4L2, deploy with `--backend v4l2 --device /dev/v4l/by-id/NAME`, replacing `NAME` with the confirmed RGB camera link. `deploy` also accepts `--remote-port`, `--width`, `--height`, `--fps`, `--quality`, `--wide-angle-host`, and RealSense `--depth`/`--serial` to save boot settings. New settings take effect at the next boot or an explicit service restart. See [boot service management](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#boot-service) for migration, logs, and disabling autostart.
 

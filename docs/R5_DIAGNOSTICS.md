@@ -16,19 +16,23 @@ The former `--arm-motion-profile` option has been removed. When updating an exis
 
 ## Adaptive elasticity
 
-Use `SetAdaptiveElasticity(enabled)` to request the R5 manual's adaptive elasticity mode through a managed client. The Boolean argument selects the requested state. The command can run before the first five-joint action. The managed clients acquire and release control for this request:
+Use `SetAdaptiveElasticity(enabled, timeout=30)` to request the R5 manual's adaptive elasticity mode through a managed client. The Boolean argument selects the requested state. The command can run before the first five-joint action. The managed clients acquire and release control for this request.
 
 ```python
+import asyncio
 from lite3.sdk import AsyncManagedClient, SetAdaptiveElasticity
 
-async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as robot:
-    result = await robot.run(SetAdaptiveElasticity(True))
-    print(result.phase, result.reason)
+async def main():
+    async with AsyncManagedClient('http://192.168.1.103:8080', startup_hook=None) as robot:
+        result = await robot.run(SetAdaptiveElasticity(True))
+        print(result.phase, result.reason)
+
+asyncio.run(main())
 ```
 
 This example skips the default startup status output and sends the mode command explicitly. Use `False` to disable the mode. `ManagedClient.run()` provides the synchronous interface. With `DevClient`, acquire a control lease first, call `toggle_adaptive_elasticity(enabled)`, and poll `status.arm.elasticity_operation.operation_id` with `wait_arm_operation()`. The command sends the vendor's `T=112` example values: enabling uses `b=60`, `s=100`, `e=35`, `w=35`, `h=35`; disabling sends `1000` for all five values. The vendor does not specify their units, scaling, safe operating range, or behavior for each motor.
 
-The result `commanded_unverified` means the serial worker wrote the command. The controller's mode and physical effect remain unverified. A mode change can change holding torque and may cause the arm to move or drop. The controller can move the arm during power-on before the service sends this command; startup activation and persistence are unknown. Do not use the mode as a verified collision, stall, or thermal protection. The shoulder uses a stepper motor, while the other joints use servos.
+The service times the write separately from preparation. A write acknowledged before the deadline gives `commanded_unverified`. A late acknowledgement gives `timed_out` with `reason_code='action_timeout'` and `writes=1`. The sequence stops in both modes. Check the arm before you send another request. The controller's mode and physical effect remain unverified. A mode change can change holding torque and may cause the arm to move or drop. The controller can move the arm during power-on before the service sends this command; startup activation and persistence are unknown. Do not use the mode as a verified collision, stall, or thermal protection. The shoulder uses a stepper motor, while the other joints use servos.
 
 Check the arm after a mode change. Joints can move while elasticity is active. A stopped or failed request can leave the command’s effect uncertain. The next action reads the current controller pose.
 
@@ -56,7 +60,7 @@ with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
     print(robot.wait_arm_operation(operation.operation_id))
 ```
 
-The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(5)`. Use `set_default_tolerance()` and `get_default_tolerance()` to configure the current Python process; see [Set completion tolerance](user/arm.md#set-completion-tolerance). The SDK warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units and target examples](DEV_SERVER.md#arm-actions-and-waiting). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`. Their default sequence policy permits `failed` and `timed_out`. To stop on either outcome and on faults or cancellation, use `Disallow(FAILED | TIMED_OUT | FAULT | CANCELLED)`. The observation console displays arm status. Use the command-line interface for arm operations:
+The SDK requires all explicitly supplied targets, speeds, and accelerations in one action to use the same `Deg(...)` or `Rad(...)` unit. The optional `tolerance` accepts either unit independently and defaults to `Deg(5)`. Use `set_default_tolerance()` and `get_default_tolerance()` to configure the current Python process; see [Set completion tolerance](user/arm.md#set-completion-tolerance). The SDK warns when a nonzero degree value has absolute magnitude below $\frac{\pi}{4}$ or a radian value has absolute magnitude above $4\pi$; `Deg(0)` does not warn. See [arm units and target examples](DEV_SERVER.md#arm-actions-and-waiting). The SDK `target='hardware'` checks the reported transport and capability before motion. `ManagedClient` and `AsyncManagedClient` also accept `ArmAction` and `ArmJog`. See [Action verification](user/sdk-cli.md#action-verification) for strict and relaxed mode. The observation console displays arm status. Use the command-line interface for arm operations.
 
 ```bash
 lite3-control --url http://192.168.1.103:8080 arm action --unit deg --base 0 --shoulder 0 --elbow 0 --wrist 0 --hand 45 \
@@ -68,9 +72,9 @@ These commands can move the arm. Check the work area first. The CLI renews its l
 
 ## Operation lifecycle
 
-Hardware target operations return an ID on acceptance. The initial fresh T105 sets `action_started=true` and starts the `timeout_s` budget. An absolute action already within tolerance keeps its write count at zero. It can complete immediately when the controller reports `move=0`. Its `commanded_position_deg` is empty. If the controller still reports movement, polling continues.
+Hardware target operations return an ID on acceptance. The initial fresh T105 sets `action_started=true` and starts the `timeout_s` budget. In relaxed mode a direct command for all five joints can proceed if the initial reading is unavailable. In that case the timer starts at the write. A jog, partial target or quintic trajectory always needs a starting pose. An absolute action already within tolerance keeps its write count at zero. It can complete immediately when the controller reports `move=0`. Its `commanded_position_deg` is empty. If the controller still reports movement, polling continues.
 
-After the final target write, a fresh `move=0` sample decides the result. At the deadline the server stops further trajectory writes and starts a new T105 query. It compares all five joint angles to the full final goal, including when the movement flag stays set. Each error must be at or below `tolerance_deg` for `completed`. An error above tolerance gives `failed`. A jog goal outside its command limit also gives `failed`, before any write. A later operation can start on an available gateway with a valid lease.
+If the deadline expires before the final target write, the operation fails with `incomplete_command`. Both modes stop the sequence. After the final target write, a fresh `move=0` sample decides the result. At the deadline the server stops further trajectory writes and starts a new T105 query. It compares all five joint angles to the full final goal, including when the movement flag stays set. Each error must be at or below `tolerance_deg` for `completed`. An error above tolerance gives `failed` with `target_outside_tolerance`. A missing final reading after delivery gives `commanded_unverified` with `feedback_unavailable`. A jog goal outside its command limit also gives `failed`, before any write. A later operation can start on an available gateway with a valid lease.
 
 The operation records `target_position_deg`, the last actual `commanded_position_deg`, `observed_position_deg`, `observed_moving`, and the number of writes. If the deadline interrupts interpolation, the last write can differ from the goal. A completed operation can still have `observed_moving=true`.
 
