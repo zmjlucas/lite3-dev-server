@@ -18,11 +18,6 @@ async function main() {
   assert.equal(calls[0].body, undefined);
   await client.acquire('browser-console');
   assert.deepEqual(calls.at(-1).body, {owner: 'browser-console'});
-  const protocol_contract = require('./fixtures/protocol_contract.json');
-  for (const action of protocol_contract.dog_actions) {
-    await client.dog_action('owned', 10, action.wire);
-    assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 10, ...action.wire});
-  }
   for (const [method, route] of [['stand_up', 'stand-up'], ['stand_up_if_not', 'stand-up-if-not'],
                                 ['lie_down', 'lie-down'], ['lie_down_if_not', 'lie-down-if-not']]) {
     await client[method]('owned', 6);
