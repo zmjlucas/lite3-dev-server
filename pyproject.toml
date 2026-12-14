@@ -17,7 +17,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-tools = []
 arm = ["pyserial>=3.5,<4"]
 camera = ["numpy>=1.19.5", "opencv-python>=4.5"]
 realsense = ["numpy>=1.19.5", "opencv-python>=4.5", "pyrealsense2>=2.50"]

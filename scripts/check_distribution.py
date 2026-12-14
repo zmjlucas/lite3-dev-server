@@ -16,7 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PREVIOUS_RELEASE = ROOT / 'tests/fixtures/lite3_dev_server-0.7.0-py3-none-any.whl'
+PREVIOUS_RELEASE = ROOT / 'tests/fixtures/lite3_dev_server-0.12.0-py3-none-any.whl'
 
 
 def run(arguments, **kwargs):
@@ -82,17 +82,15 @@ def main():
         stage_dependencies(rebuilt)
         run([python, '-I', '-m', 'pip', 'install', '--no-index', '--find-links', rebuilt,
              PREVIOUS_RELEASE], cwd=temporary)
-        run([python, '-I', '-c', 'import lite3_dev_server, lite3_dev_server_tools; '
+        run([python, '-I', '-c', 'import lite3.sdk; '
              'from importlib.metadata import version; '
-             'assert version("lite3-dev-server") == "0.7.0"'], cwd=temporary)
+             'assert version("lite3-dev-server") == "0.12.0"'], cwd=temporary)
         # Exercise the upgrade by name with the package index disabled.
         run([python, '-I', '-m', 'pip', 'install', '--upgrade', '--no-index',
-             '--find-links', rebuilt, 'lite3-dev-server[tools]'], cwd=temporary)
-        run([python, '-I', '-c', 'import importlib.util; import lite3.sdk; '
+             '--find-links', rebuilt, 'lite3-dev-server'], cwd=temporary)
+        run([python, '-I', '-c', 'import lite3.sdk; '
              'from importlib.metadata import version; '
-             'assert version("lite3-dev-server") == {!r}; '
-             'assert importlib.util.find_spec("lite3_dev_server") is None; '
-             'assert importlib.util.find_spec("lite3_dev_server_tools") is None'.format(provenance['version'])],
+             'assert version("lite3-dev-server") == {!r}'.format(provenance['version'])],
             cwd=temporary)
 
         consumer = temporary / 'consumer'

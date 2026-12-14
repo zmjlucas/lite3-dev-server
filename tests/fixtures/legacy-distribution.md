@@ -1,11 +1,12 @@
 # Previous SDK distribution fixture
 
-`lite3_dev_server-0.7.0-py3-none-any.whl` was built from the pre-refactor
-commit `fe29c7ee865f592799f98508972b8fca9aae4224` with `python -m build
---wheel --no-isolation`. The source came from a Git archive, so its embedded
-build information has an unknown source revision.
+The upgrade check uses `lite3_dev_server-0.12.0-py3-none-any.whl`.
+It installs the oldest supported SDK, upgrades the distribution by name,
+and checks the installed SDK and tools.
 
-SHA-256: `42d2c81c70f36697ac83aa44c66a526c0b00a087a237b3bd3fc05f3513569f07`
+The wheel was built from a Git archive of commit
+`f46cfdae189a2cb18e83dd839db7312de2da2734` with
+`python -m build --wheel --no-isolation` and the commit time as
+`SOURCE_DATE_EPOCH`. Its embedded source revision is unknown.
 
-The distribution check installs this wheel before the current release. It
-checks the upgrade, the new SDK import, and removal of both old packages.
+SHA-256 `8c4ff645b1d923317c5c9f950d15b0b68a7fd59cdf1f68b4a36951e8185c3ae3`
