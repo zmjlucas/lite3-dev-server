@@ -60,10 +60,9 @@ trace_log.propagate = False
 trace_log.handlers = [handler]
 '''
 SSH_WRAPPER = '''\
-#!/usr/bin/env python3
 import shlex
 ''' + TRACE_SETUP + '''\
-name = os.path.basename(sys.argv[0]).upper()
+name = sys.argv.pop(1).upper()
 binary = os.environ['LITE3_DEPLOY_' + name + '_BIN']
 options = ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60',
            '-o', 'ControlPath=' + os.environ['LITE3_DEPLOY_CONTROL_PATH']]
@@ -159,10 +158,13 @@ def deploy(args):
                                         'to deploy the installed package.')
             wrappers = work / 'bin'
             wrappers.mkdir()
+            helper_path = work / 'ssh_wrapper.py'
+            helper_path.write_text(SSH_WRAPPER, encoding='utf-8')
             for name in ('ssh', 'scp'):
                 wrapper = wrappers / name
-                wrapper.write_text(SSH_WRAPPER.replace('#!/usr/bin/env python3', '#!' + sys.executable, 1),
-                                   encoding='utf-8')
+                # A shebang cannot quote a Python path that contains spaces.
+                command = shlex.join([sys.executable, str(helper_path), name])
+                wrapper.write_text('#!/bin/sh\nexec ' + command + ' "$@"\n', encoding='utf-8')
                 wrapper.chmod(0o755)
             tracer = work / 'trace_launcher.py'
             tracer.write_text(LAUNCHER_TRACER, encoding='utf-8')

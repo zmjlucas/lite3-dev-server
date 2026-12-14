@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,7 @@ def main():
             assert restart[-2:] == ['--expect-build', 'sha256:' + 'a' * 64], restart
             assert 'python3 - idle' in ssh_log.read_text()
             assert 'python3 - backup' in ssh_log.read_text()
+            assert 'ControlMaster=auto' in ssh_log.read_text(), 'SSH wrapper was bypassed'
 
             # Run the installed launcher and its complete bundle with Git unavailable.
             from lite3.bundle import read_bundle, write_deployment_manifest
@@ -91,7 +93,8 @@ def main():
             assert build.startswith('sha256:'), build
             assert 'Deployed build: ' + build in result.stdout, result.stdout
             assert 'Deployment succeeded.' in result.stdout, result.stdout
-            assert 'launcher.py deploy' in result.stderr, result.stderr
+            assert shlex.quote(str(BUNDLE_ROOT / 'lite3/tools/launcher.py')) + ' deploy' in result.stderr, result.stderr
+            assert 'ControlMaster=auto' in scp_log.read_text(), 'SCP wrapper was bypassed'
             assert not git_log.exists(), 'Deployment from a wheel must not call Git'
 
             result = subprocess.run([str(launcher), 'deploy', 'robot@example.test', '--direct', '--backend', 'none'],

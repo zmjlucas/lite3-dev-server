@@ -75,7 +75,8 @@ def main():
         run([sys.executable, '-m', 'build', '--wheel', '--no-isolation', '--outdir', rebuilt, source], cwd=temporary)
         rebuilt_wheel, = rebuilt.glob('*.whl')
         assert wheel_provenance(rebuilt_wheel) == provenance, 'Source distribution lost SDK provenance'
-        environment = temporary / 'environment'
+        # Exercise the installed deployer's SSH and SCP wrappers with a spaced interpreter path.
+        environment = temporary / 'Lite3 SDK'
         # Managed macOS interpreters resolve libpython relative to their real executable.
         venv.EnvBuilder(with_pip=True, symlinks=os.name != 'nt').create(str(environment))
         python = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
