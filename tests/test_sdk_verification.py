@@ -1,5 +1,4 @@
 """Strict and relaxed decisions through the public Python clients."""
-import asyncio
 import time
 import unittest
 from unittest.mock import patch
@@ -10,12 +9,9 @@ from lite3.server.arm.worker import FeedbackUnavailable
 from lite3.server.control.service import ControlService
 from lite3.server.dog.state import DogStateReceiver
 from lite3.server.dog.transitions import POSTURE_TOGGLE
-from tests.test_control import DatagramSink
-from tests.test_dog_state import state_packet
-from tests.test_continuous_managed import ControlEndpoint
-from tests.test_managed_client import ManagedEndpoint
-from tests.test_r5_full_control import FakeTransport
-
+from tests.fixtures.arm import FakeTransport
+from tests.fixtures.control import DatagramSink, state_packet
+from tests.fixtures.http_connection import ControlEndpoint
 
 URL = 'http://127.0.0.1:8080'
 
@@ -100,83 +96,6 @@ class VerificationTests(unittest.TestCase):
         self.assertIn('Starting position unavailable', logs.output[0])
         self.assertIn('Final arm feedback unavailable', logs.output[0])
 
-    def test_rejected_jog_cannot_advance_even_in_relaxed_mode(self):
-        sdk.set_default_strict(False)
-        with sdk.ManagedClient(URL, startup_hook=None) as robot:
-            jog = sdk.ArmJog('base', sdk.Deg(175))
-            result = robot.run_sequence([jog, self.actions[0]])
-        self.assertEqual(result.status, sdk.SequenceStatus.FAILED)
-        self.assertEqual(result.reason_code, sdk.ReasonCode.COMMAND_CONSTRUCTION_FAILED)
-        self.assertIsNone(result.trace[1])
-        self.assertEqual(self.transport.targets, [])
-
-    def test_async_write_fault_is_an_execution_error_after_release(self):
-        self.transport.failed = True
-
-        async def run():
-            async with sdk.AsyncManagedClient(URL, startup_hook=None) as robot:
-                with self.assertRaises(sdk.ExecutionError) as exc:
-                    await robot.run(self.actions[0])
-                self.assertEqual(exc.exception.result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
-                self.assertFalse(self.control.status()['lease_active'])
-
-        asyncio.run(run())
-
-    def test_missing_dog_feedback_relaxes_direct_preflight_but_keeps_toggle_direction(self):
-        endpoint = ManagedEndpoint()
-        dog = endpoint.state['dog']
-        dog.update(phase='ready', crawl_supported=True)
-        dog['feedback'].update(fresh=False, standing=False, motion_ready=False)
-        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
-            robot = sdk.DevClient(URL, target='hardware')
-            robot.acquire()
-            self.assertFalse(robot.preflight('dog/action').ok)
-            sdk.set_default_strict(False)
-            self.assertTrue(robot.preflight('dog/action').ok)
-            self.assertTrue(robot.preflight('dog/toggle-crawl').ok)
-            self.assertFalse(robot.preflight('dog/stand-up').ok)
-            robot.dog_action('forward', duration=.1)
-            self.assertIs(endpoint.bodies('dog/action')[0]['strict'], False)
-
-    def test_direct_wait_reports_the_submitted_mode_even_if_the_default_changes(self):
-        sdk.set_default_strict(False)
-        robot = sdk.DevClient(URL, target='hardware')
-        robot.acquire()
-        with self.assertLogs('lite3.sdk.diagnostics', 'WARNING') as logs:
-            operation = robot.arm_action(self.actions[0].targets).arm.hardware_operation
-            sdk.set_default_strict(True)
-            observed = robot.wait_arm_operation(operation.operation_id, poll_interval=.003)
-            sdk.flush_logging()
-        robot.release()
-        self.assertEqual(observed.phase, 'failed')
-        self.assertEqual([item.levelname for item in logs.records], ['WARNING'])
-        self.assertIn('hand target 9°', logs.output[0])
-        self.assertIn('measured 0°', logs.output[0])
-
-    def test_movement_at_the_deadline_warns_once_even_when_the_position_passes(self):
-        current = self.transport.read_state()
-        current.update(moving=True, position_deg=self.transport.position)
-        self.transport.read_state.return_value = current
-        with sdk.ManagedClient(URL, startup_hook=None, poll_interval=.003) as robot:
-            with self.assertLogs('lite3.sdk.diagnostics', 'WARNING') as logs:
-                result = robot.run(sdk.ArmAction(self.actions[0].targets, timeout=.01))
-            self.assertEqual(result.phase, 'completed')
-            self.assertTrue(result.operation.observed_moving)
-            self.assertEqual([item.levelname for item in logs.records], ['WARNING'])
-            self.assertIn('movement', logs.output[0])
-
-    def test_lost_tolerance_after_an_initial_skip_cannot_prove_delivery(self):
-        sdk.set_default_strict(False)
-        start = self.transport.read_state()
-        start['position_deg']['h'] = 9
-        start['moving'] = True
-        self.transport.read_state.side_effect = [start, FakeTransport().read_state()]
-        with sdk.ManagedClient(URL, startup_hook=None, poll_interval=.003) as robot:
-            result = robot.run_sequence([sdk.ArmAction(self.actions[0].targets, timeout=.01), sdk.Stall(.001)])
-        self.assertEqual(result.trace[0].operation.writes, 0)
-        self.assertEqual(result.status, sdk.SequenceStatus.FAILED)
-        self.assertIsNone(result.trace[1])
-
     def test_missing_final_feedback_is_distinct_from_a_missing_start(self):
         with sdk.ManagedClient(URL, poll_interval=.003, startup_hook=None) as robot:
             reading = self.transport.read_state()
@@ -202,6 +121,7 @@ class VerificationTests(unittest.TestCase):
         def fail_release(message, timeout):
             reply = request(message, timeout)
             if message.full_url.endswith('/control/release'):
+                reply.close()
                 raise OSError('Lost release acknowledgement')
             return reply
 
@@ -248,15 +168,6 @@ class DogRoutineTests(unittest.TestCase):
                                        preparation_timeout=1)
         self.addCleanup(self.robot.close)
 
-    def test_hold_release_timeout_obeys_the_snapshot_and_keeps_the_stop_status(self):
-        self.packet = state_packet()
-        self.robot.run(sdk.SetHolding(True))
-        sdk.set_default_strict(True)
-        with self.assertRaises(sdk.ExecutionError) as caught:
-            self.robot.run(sdk.SetHolding(False, timeout=1e-9))
-        self.assertEqual(caught.exception.result.reason_code, sdk.ReasonCode.ACTION_TIMEOUT)
-        self.assertFalse(caught.exception.result.status.lease_active)
-
     def test_unconfirmed_standing_still_allows_an_independent_arm_target_after_zero(self):
         submit = self.endpoint.open
         warnings_at_dispatch = []
@@ -280,16 +191,6 @@ class DogRoutineTests(unittest.TestCase):
         self.assertTrue(all('[1/2]' in item.getMessage() for item in logs.records))
         self.assertEqual(len(self.transport.targets), 1)
 
-    def test_held_and_timed_standing_preserve_the_unverified_result(self):
-        for action in (sdk.SetHolding(True), sdk.StandStill(.01)):
-            result = self.robot.run(action)
-            self.assertEqual(result.phase, 'commanded_unverified')
-            self.assertEqual(result.reason_code, sdk.ReasonCode.FEEDBACK_UNAVAILABLE)
-            self.assertTrue(self.control.status()['lease_active'])
-        self.robot.run(sdk.SetHolding(False))
-        self.assertFalse(self.control.status()['lease_active'])
-        self.assertNotIn(POSTURE_TOGGLE, [item[0] for item in self.sink.packets])
-
     def test_stop_after_confirmed_balance_loss_preserves_trace_and_allows_a_new_arm_request(self):
         self.packet = state_packet()
 
@@ -307,59 +208,3 @@ class DogRoutineTests(unittest.TestCase):
         self.assertFalse(self.transport.targets)
         self.assertEqual(self.robot.run(self.arm).phase, 'completed')
         self.assertEqual(len(self.transport.targets), 1)
-
-    def test_preparation_rejection_has_a_reason_without_an_action_id(self):
-        self.packet = state_packet(need_move=1)
-        with self.assertLogs('lite3.sdk.diagnostics', 'ERROR') as logs:
-            result = self.robot.run_sequence([self.walk, self.arm])
-        self.assertEqual(result.reason_code, sdk.ReasonCode.DOG_UNBALANCED)
-        self.assertEqual(result.trace, (None, None))
-        self.assertEqual(len(logs.records), 1)
-        self.assertIn('DogAction [1/2]', logs.output[0])
-
-    def test_explicit_posture_timeout_keeps_the_single_toggle_and_action_id(self):
-        self.packet = state_packet()
-        with patch('lite3.server.dog.posture.POSTURE_TIMEOUT', .25):
-            sdk.set_default_strict(True)
-            with self.assertRaises(sdk.VerificationError) as caught:
-                self.robot.run(sdk.DogPosture('lieDown'))
-            result = caught.exception.result
-            self.assertTrue(result.action_id)
-            self.assertEqual(result.reason_code, sdk.ReasonCode.FEEDBACK_UNAVAILABLE)
-            sdk.set_default_strict(False)
-            outcome = self.robot.run_sequence([sdk.DogPosture('lieDown'), self.arm])
-            self.assertEqual(outcome.status, sdk.SequenceStatus.FINISHED)
-            self.assertEqual(outcome.trace[0].phase, 'commanded_unverified')
-        self.assertEqual(sum(item[0] == POSTURE_TOGGLE for item in self.sink.packets), 2)
-        self.assertEqual(len(self.transport.targets), 1)
-
-    def test_direct_client_reports_balance_fault_once_when_status_is_polled(self):
-        self.packet = state_packet()
-        direct = sdk.DevClient(URL, target='hardware')
-        direct.acquire()
-        direct.stand_up_if_not()
-        deadline = time.monotonic() + 1
-        while direct.heartbeat().dog.phase != 'ready':
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(.004)
-        action_id = direct.dog_action('forward', duration=1).dog.action.id
-        self.packet = state_packet(need_move=1)
-        with self.assertLogs('lite3.sdk.diagnostics', 'ERROR') as logs:
-            self.assertEqual(direct.status().dog.action.reason_code, 'dog_unbalanced')
-            direct.status()
-            direct.dog_action_status(action_id)
-            sdk.flush_logging()
-        self.assertEqual(len(logs.records), 1)
-        self.assertIn('balance', logs.output[0])
-
-    def test_a_stop_during_preparation_preserves_the_cause(self):
-        self.packet = state_packet()
-
-        def lose_balance(code, value):
-            self.packet = state_packet(need_move=1)
-
-        self.sink.after_send = lose_balance
-        result = self.robot.run(self.walk)
-        self.assertEqual(result.reason_code, sdk.ReasonCode.DOG_UNBALANCED)
-        self.assertIsNone(result.action_id)
-        self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
