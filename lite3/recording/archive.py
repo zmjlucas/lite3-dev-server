@@ -17,8 +17,8 @@ def snapshot(engine: Any, root: Path, index: int, cameras: Iterable[str], timeou
     state = sample.get('status', {})
     if 'error' in sample:
         gaps['status'] = sample['error']
-    if not state.get('arm', {}).get('cached_feedback'):
-        gaps['arm_feedback'] = 'No cached arm feedback'
+    if not (state.get('arm', {}).get('cached_feedback') or {}).get('fresh'):
+        gaps['arm_feedback'] = 'No fresh arm feedback'
     if not state.get('dog', {}).get('feedback', {}).get('fresh'):
         gaps['dog_feedback'] = 'No fresh dog feedback'
     folder = root / ('bookmarks' if bookmark else 'steps') / '{:04}'.format(index)

@@ -22,8 +22,8 @@ class TimelineSample:
             self.gaps['status'] = state.get('error') or 'No telemetry at this time'
             return
         self.ages_ns['status'] = self.timestamp_ns - state['timestamp_ns']
-        if not self.status['arm'].get('cached_feedback'):
-            self.gaps['arm_feedback'] = 'No cached arm feedback'
+        if not (self.status['arm'].get('cached_feedback') or {}).get('fresh'):
+            self.gaps['arm_feedback'] = 'No fresh arm feedback'
         if not self.status['dog']['feedback']['fresh']:
             self.gaps['dog_feedback'] = 'No fresh dog feedback'
 

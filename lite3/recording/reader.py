@@ -101,8 +101,11 @@ class Recording:
             record = next((item for item in reversed(self._records) if item['captured_ns'] <= timestamp_ns), {})
             observation = next((item for item in reversed(self.events) if item['type'] == 'observation'
                                 and record.get('captured_ns', 0) < item['timestamp_ns'] <= timestamp_ns), None)
-            sample.telemetry(observation or record)
             sample.gaps.update(record.get('gaps', {}))
+            if observation:
+                for field in ('status', 'arm_feedback', 'dog_feedback'):
+                    sample.gaps.pop(field, None)
+            sample.telemetry(observation or record)
             with ZipFile(self.path) as archive:
                 for kind, info in record.get('frames', {}).items():
                     raw = archive.read(info['raw']) if 'raw' in info else None
@@ -113,8 +116,10 @@ class Recording:
         else:
             state = next((item for item in reversed(self.events) if item['type'] == 'observation'
                           and item['timestamp_ns'] <= timestamp_ns), {})
-            if sample.event and not state:
-                state = dict(timestamp_ns=sample.event['timestamp_ns'],
-                             status=(sample.event.get('result') or {}).get('status'))
+            if sample.event and sample.event['timestamp_ns'] >= state.get('timestamp_ns', 0):
+                result = sample.event.get('result') or {}
+                snapshot = result if 'lease_active' in result else result.get('status')
+                if snapshot:
+                    state = dict(timestamp_ns=sample.event['timestamp_ns'], status=snapshot)
             sample.telemetry(state)
         return sample
