@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = ["pyinstaller>=6.11,<7", "mcap>=1.7,<2"]
 recording = ["mcap>=1.7,<2"]
 arm = ["pyserial>=3.5,<4"]
 camera = ["numpy>=1.19.5", "opencv-python>=4.5"]
