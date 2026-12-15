@@ -10,6 +10,7 @@ from unittest.mock import patch
 from launcher_fixture import LauncherProcess
 from network_fixture import NetworkFixture
 
+from lite3.connection import Connection, Profile, tunnel as ssh_tunnel
 from lite3.sdk import DevClient, DevClientError, PreflightError, __version__
 
 
@@ -32,9 +33,7 @@ class ConnectionTests(unittest.TestCase):
     def tearDown(self):
         self.network.resume.set()
         self.network.fault = None
-        lease = self.network.control._lease
-        if lease is not None:
-            self.network.control.dispatch('control/release', {'lease': lease})
+        self.assertFalse(self.network.control.status()['lease_active'])
         self.assertEqual(self.network.forbidden, [])
 
     def test_jump_tunnel_reports_versions_before_the_verified_url(self):
@@ -69,6 +68,22 @@ class ConnectionTests(unittest.TestCase):
                     self.assertTrue(client.heartbeat().lease_active)
                     self.assertFalse(client.release().lease_active)
                     self.assertIsNone(client.lease)
+
+    def test_viewer_exit_preserves_an_independent_owner(self):
+        direct = Profile(host='lite3-ci-target', port=self.network.port)
+        jump = Profile(host='lite3-ci-target', jump='lite3-ci-gateway', port=self.network.port)
+        with patch.object(ssh_tunnel, 'SSH_OPTIONS', [*ssh_tunnel.SSH_OPTIONS, '-F', str(self.network.config)]):
+            with Connection.open(direct, timeout=2) as first:
+                owner = DevClient(first.url, timeout=.5)
+                owner.acquire('external-owner')
+                with Connection.open(jump, timeout=2) as second:
+                    self.assertNotEqual(first.url, second.url)
+                    self.assertTrue(DevClient(second.url).status().lease_active)
+                    with Connection.open(Profile(url=second.url)) as external:
+                        self.assertFalse(external.owns_tunnel)
+                    self.assertTrue(DevClient(second.url).status().lease_active)
+                self.assertTrue(owner.heartbeat().lease_active)
+                owner.release()
 
     def test_parallel_clients_share_one_owner_and_keep_observers_connected(self):
         clients = [DevClient(self.urls[index % 3], timeout=.75) for index in range(9)]

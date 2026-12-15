@@ -2,28 +2,24 @@
 """Deploy and access the Lite3 development server through SSH."""
 import argparse
 import base64
-from http.client import HTTPConnection, HTTPException
-import ipaddress
 import hashlib
 import json
 import logging
-import os
 from pathlib import Path
 import re
 import secrets
 import shlex
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from urllib.parse import urlencode, urlsplit
 import zlib
 
 from lite3._logging import configure_application_logging
-from lite3._compatibility import checked_versions
+from lite3.connection.tunnel import (existing_session_options, free_port, resolve_jump, ssh_command,
+                                     ssh_options, stop, wait_for_existing_server)
 from lite3.deployment.payload import build_payload
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
 from lite3.server.dog.state_capture import validate_interface
@@ -31,10 +27,6 @@ from lite3.server.dog.state_capture import validate_interface
 
 BUNDLE_ROOT = Path(__file__).resolve().parents[2]
 REMOTE_SCRIPTS = Path(__file__).resolve().parent / "remote"
-SSH_OPTIONS = ["-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
-               "-o", "ServerAliveCountMax=3"]
-ROBOT_NETWORK = ipaddress.IPv4Network("192.168.1.0/24")
-ROBOT_GATEWAY = "192.168.2.1"
 LOG = logging.getLogger('lite3.launcher')
 
 
@@ -75,122 +67,6 @@ def remote_source(name):
 
 def remote_shell(name, *arguments):
     return quoted_command(["bash", "-lc", remote_source(name), "lite3-dev-server", *arguments])
-
-
-def macos_route(address):
-    """Read the kernel's IPv4 route. Do not send packets or change the route."""
-    try:
-        result = subprocess.run(["route", "-n", "get", address],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode:
-        return None
-    fields = {}
-    for line in result.stdout.splitlines():
-        key, separator, value = line.partition(":")
-        if separator:
-            fields[key.strip()] = value.strip()
-    if fields.get("route to") != address or not fields.get("destination"):
-        return None
-    flags = set(fields.get("flags", "").strip("<>").split(","))
-    if not fields.get("interface") or "UP" not in flags or flags & {"REJECT", "BLACKHOLE"}:
-        return None
-    if "GATEWAY" in flags and not fields.get("gateway"):
-        return None
-    fields["on_link"] = "GATEWAY" not in flags
-    return fields
-
-
-def macos_wifi_interfaces():
-    """Find Wi-Fi hardware interfaces. USB network interfaces also use enN names."""
-    try:
-        result = subprocess.run(["networksetup", "-listallhardwareports"],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
-        return set()
-    if result.returncode:
-        return set()
-    interfaces = set()
-    hardware_port = None
-    for line in result.stdout.splitlines():
-        key, separator, value = line.partition(":")
-        if not line.strip():
-            hardware_port = None
-        elif separator and key.strip() == "Hardware Port":
-            hardware_port = value.strip()
-        elif separator and key.strip() == "Device" and hardware_port in ("Wi-Fi", "AirPort"):
-            if re.fullmatch(r"en[0-9]+", value.strip()):
-                interfaces.add(value.strip())
-    return interfaces
-
-
-def resolve_jump(args):
-    """Select one path for SSH and SCP per command. Use manual options when supplied."""
-    if args.jump or args.direct:
-        return args.jump
-    if sys.platform != "darwin":
-        return None
-    username, separator, host = args.target.rpartition("@")
-    try:
-        address = ipaddress.IPv4Address(host)
-    except ValueError:
-        # Let OpenSSH resolve aliases and DNS names with its existing proxy configuration.
-        return None
-    if address not in ROBOT_NETWORK:
-        return None
-
-    destination = macos_route(str(address))
-    gateway = macos_route(ROBOT_GATEWAY)
-    robot_link = (gateway is not None and gateway["on_link"] and
-                  gateway["interface"] in macos_wifi_interfaces())
-    path = "route not available"
-    if destination:
-        path = "{} via {}".format(destination["interface"],
-                                 "on-link" if destination["on_link"] else destination["gateway"])
-        # A phone can use the same subnet as the perception host.
-        # If robot Wi-Fi is available, use it instead of a local link on another network interface.
-        direct_link = (destination["on_link"] and
-                       (not robot_link or destination["interface"] == gateway["interface"]))
-        if direct_link or (robot_link and
-                destination.get("gateway") == ROBOT_GATEWAY and
-                destination["interface"] == gateway["interface"]):
-            LOG.info("Route: direct to %s (%s)", host, path)
-            return None
-    if robot_link:
-        jump = (username + separator if separator else "") + ROBOT_GATEWAY
-        LOG.info("Route: %s (%s). SSH jump host: %s on %s",
-                 host, path, jump, gateway["interface"])
-        return jump
-    LOG.warning("Route: direct to %s (%s). The launcher did not find a robot gateway on a local Wi-Fi link. "
-                "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.",
-                host, path)
-    return None
-
-
-def ssh_options(jump=None):
-    return SSH_OPTIONS + (["-J", jump] if jump else [])
-
-
-def ssh_command(host, command, jump=None):
-    return ["ssh"] + ssh_options(jump) + [host, command]
-
-
-def existing_session_options():
-    # Keep ownership of the forward when SSH config enables sharing or backgrounding.
-    options = ["-N", "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
-    try:
-        version = subprocess.run(["ssh", "-V"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, timeout=2)
-        match = re.search(r"OpenSSH(?:_for_Windows)?_(\d+)\.(\d+)", version.stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        match = None
-    # Older clients have no config setting for backgrounding. Preserve the user's IgnoreUnknown rules.
-    if match is None or (int(match[1]), int(match[2])) >= (8, 7):
-        options.extend(["-o", "ForkAfterAuthentication=no"])
-    return options
 
 
 def ros_script(args):
@@ -300,82 +176,9 @@ def service(args, jump):
     return subprocess.call(command)
 
 
-def wait_for_existing_server(process, url, timeout, expected_identity=None):
-    """Verify the forwarded listener without proxies, redirects or remote commands."""
-    def interrupt_probe(sock):
-        # A per-read socket timeout alone permits a slow response to exceed the deadline.
-        try:
-            sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-
-    port = urlsplit(url).port
-    deadline = time.monotonic() + timeout
-    last_error = "listener unavailable"
-    path = "/healthz"
-    while time.monotonic() < deadline:
-        code = process.poll()
-        if code is not None:
-            raise OSError("SSH tunnel exited before the existing dev server was verified (status {}).".format(code))
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        # Windows can retry a refused loopback connection until its timeout.
-        # Leave time for another probe while SSH opens the forwarding listener.
-        connection = HTTPConnection("127.0.0.1", port, timeout=min(0.25, remaining))
-        timer = None
-        try:
-            connection.connect()
-            connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
-            timer = threading.Timer(max(0, deadline - time.monotonic()), interrupt_probe, [connection.sock])
-            timer.daemon = True
-            timer.start()
-            connection.request("GET", path)
-            with connection.getresponse() as response:
-                if time.monotonic() >= deadline:
-                    last_error = "HTTP response exceeded the readiness deadline"
-                    break
-                if response.status != 200 and not (path == "/healthz" and response.status == 503):
-                    raise RuntimeError("The forwarded listener returned HTTP {} at {}. "
-                                       "Check the target and --remote-port.".format(response.status, path))
-                try:
-                    versions = checked_versions(response.headers, camera=True)
-                except ValueError as error:
-                    raise RuntimeError(str(error)) from error
-                if expected_identity and any(response.headers.get(key) != value
-                                             for key, value in expected_identity.items()):
-                    raise RuntimeError("The forwarded service has different control settings.")
-                if path == "/healthz":
-                    path = "/api/diagnostics"
-                    continue
-                if process.poll() is None:
-                    return versions
-        except (OSError, HTTPException) as error:
-            last_error = str(error)
-        finally:
-            if timer is not None:
-                timer.cancel()
-                timer.join()
-            connection.close()
-        remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(0.15, remaining))
-    raise OSError("Existing dev server did not become ready within {} seconds: {}. "
-                  "Check SSH, the running service and --remote-port; adjust --wait-timeout if needed.".format(
-                      timeout, last_error))
-
-
 def run_foreground(command, url, native=False, expected_identity=None,
                    existing_only=False, wait_timeout=15):
-    with socket.socket() as listener:
-        # Windows SO_REUSEADDR permits stealing an occupied listener's address.
-        listener.setsockopt(socket.SOL_SOCKET,
-                            socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR, 1)
-        try:
-            listener.bind(("127.0.0.1", urlsplit(url).port))
-            listener.listen(1)
-        except OSError as exc:
-            raise OSError("Cannot use the local dev server port. Select another port with --local-port: " + str(exc)) from exc
+    free_port(urlsplit(url).port)
     if not existing_only and not native:
         print("Viewer: " + url + "\nKeep this terminal open. To disconnect, press Ctrl+C.", flush=True)
     previous_handlers = {}
@@ -393,7 +196,7 @@ def run_foreground(command, url, native=False, expected_identity=None,
         if existing_only or native:
             timeout = wait_timeout if existing_only else 60
             LOG.info("Checking the dev server through SSH (timeout: %s seconds)...", timeout)
-            versions = wait_for_existing_server(process, url, timeout, expected_identity)
+            versions = wait_for_existing_server(process, url, timeout, expected_identity).release
             warning = versions.warning
             if warning:
                 LOG.warning("%s", warning)
@@ -409,13 +212,7 @@ def run_foreground(command, url, native=False, expected_identity=None,
         return 130
     finally:
         try:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+            stop(process)
         finally:
             for signum, handler in previous_handlers.items():
                 signal.signal(signum, handler)
@@ -553,7 +350,7 @@ def main(argv=None):
         if args.command == "view" and args.ros_setup and not args.ros_setup.startswith("/"):
             cli.error("--ros-setup must be an absolute path on the perception host")
     try:
-        jump = resolve_jump(args)
+        jump = resolve_jump(args.target, args.jump, args.direct)
         if args.command == "doctor":
             diagnostic = doctor_script(args)
             command = ssh_command(args.target, diagnostic, jump)

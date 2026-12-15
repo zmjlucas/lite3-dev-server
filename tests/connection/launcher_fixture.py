@@ -36,7 +36,7 @@ class LauncherProcess:
         # A closed proxy port catches accidental proxy use in launcher probes.
         env.update(http_proxy='http://127.0.0.1:1', HTTP_PROXY='http://127.0.0.1:1', no_proxy='', NO_PROXY='')
         bootstrap = ('import sys; from lite3.tools import launcher; '
-                     'launcher.SSH_OPTIONS += ["-F", sys.argv[1]]; '
+                     'from lite3.connection import tunnel; tunnel.SSH_OPTIONS += ["-F", sys.argv[1]]; '
                      'sys.exit(launcher.main(sys.argv[2:]))')
         command = [sys.executable, '-B', '-c', bootstrap, str(network.config),
                    'view', 'lite3-ci-target', '--existing-only', '--url-only',
