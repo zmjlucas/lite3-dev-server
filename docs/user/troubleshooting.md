@@ -110,8 +110,8 @@ Compare the [release and protocol headers](maintenance.md#build-identification) 
 
 | What you see | What to do |
 | --- | --- |
-| The SDK rejects a running 0.12.0 service | [Deploy the matching service](index.md#how-to-install) with the new tools. Reload open console pages after restart. |
-| The deployment check reports an unsupported protocol | Identify the listener. Automatic upgrades require control protocol 12 or 13 and support for [deployment reservations](system-design.md#control-lifecycle). |
+| The SDK rejects a running 0.12.0 or 0.13.0 service | [Deploy the matching service](index.md#how-to-install) with the new tools. Reload open console pages after restart. |
+| The deployment check reports an unsupported protocol | Identify the listener. Automatic upgrades require control protocol 12, 13 or 14 and support for [deployment reservations](system-design.md#control-lifecycle). |
 | `lease_busy` or control is busy | Wait for the owner to release control, the dog to reach `disarmed` and the arm operation to finish. |
 | `deployment_reserved` | Wait for activation or for the reservation to expire. Check status again before you request control. |
 | `lite3-camera-server.service` blocks installation | If the camera-only service is still needed, leave it running and review the [service setup](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#boot-service). To replace it, stop and disable that unit before deployment. |

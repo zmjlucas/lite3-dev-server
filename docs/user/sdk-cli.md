@@ -145,7 +145,7 @@ Set each limit in seconds with a positive, finite number. Each step has its own 
 | Client `cleanup_timeout` | 30 s | Each required release or stop recovery. |
 | Client `request_timeout` | 0.5 s | One control request during a managed action. The maximum is 1 second. Observation methods such as `get_status()` and `get_arm_state()` use a separate 5-second timeout. |
 
-For example, `sdk.DogAction("forward", duration=1, timeout=3)` requests one second of movement and allows three seconds for execution. To wait up to 15 seconds for another operator to release control, pass `lease_policy="wait", preparation_timeout=15` to the managed client. The default policy, `"fail"`, reports a busy lease immediately.
+For example, `sdk.DogAction("move_forward", duration=1, timeout=3)` requests one second of movement and allows three seconds for execution. To wait up to 15 seconds for another operator to release control, pass `lease_policy="wait", preparation_timeout=15` to the managed client. The default policy, `"fail"`, reports a busy lease immediately.
 
 For an arm target or jog, the action clock starts with the first fresh reading. If a [complete target in relaxed mode](arm.md#starting-position-for-arm-commands) proceeds without that reading, the clock starts at the first target command. A final position check can finish after the deadline.
 
@@ -198,11 +198,13 @@ lite3-control --url http://192.168.1.103:8080 status
 Read the JSON on standard output. When `ok` is true, check `result.mode` and `result.lease_active`. Diagnostics go to standard error.
 
 !!! warning "The next command can move the dog"
-    Follow [Before motion](dog.md#before-motion). Allow space for a one-second walk and check that the dog is ready. Motion commands and emergency stop reset require the full `--execute` flag.
+    Follow [Before motion](dog.md#before-motion). Clear the path to the dog's right and check that the dog is ready. Motion commands and emergency stop reset require the full `--execute` flag.
 
 ```bash
-lite3-control --url http://192.168.1.103:8080 dog forward --speed 0.1 --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 dog move_right --speed 0.1 --duration 1 --execute
 ```
+
+Use any of the six [action names](dog.md#speed-and-mode) after `dog`. Specify `--duration` in seconds. If you omit `--speed`, the CLI requests 0.1 m/s for a move or 0.2 rad/s for a turn.
 
 For `arm action` and `arm jog`, [check the arm and the target](arm.md#before-hardware-motion) first. Specify `--unit deg` or `--unit rad`. An explicit `--tolerance` uses that unit. For example, `--unit deg --tolerance 2` permits a 2° error. Omitting the option gives a 5° tolerance in either unit system.
 
@@ -273,15 +275,36 @@ With a lease, choose the posture method that fits the [starting posture](dog.md#
 | Lie down from standing | `lie_down()` |
 | Lie down if needed | `lie_down_if_not()` |
 
+After preparation, check `dog.actions_enabled`. Use `move_forward()`, `move_backward()`, `move_left()`, `move_right()`, `turn_left()` or `turn_right()` for a [timed action](dog.md#speed-and-mode). Pass `duration` and `speed` by name. For example, `state = robot.move_left(duration=1.0, speed=0.1)` starts a sideways move. Read the ID from `state.dog.action.id` and continue the heartbeats until the action ends.
+
 For `velocity()`, prepare autonomous mode and check `dog.raw_velocity_ready`. Relaxed mode uses `dog.relaxed_velocity_ready` when feedback is missing. Velocity commands expire even while you renew the lease. If movement stops, inspect `dog.stop_reason_code`.
+
+| Raw parameter | Range | Direction for a positive value |
+| --- | --- | --- |
+| `vx` | −1 to 1 m/s | Forward |
+| `vy` | −0.5 to 0.5 m/s | Left |
+| `yaw` | −0.3 to 0.3 rad/s | Turn right |
+
+The [mypy plugin](arm.md#static-checking) checks literal action speeds and all three raw velocity components. The SDK checks computed values at runtime.
 
 After `toggle_crawl()`, continue the heartbeats and read `robot.status().dog.crawl_action` until its phase changes from `running`. Here `completed` means the service sent the command. The `verified` field remains `False`. Check the [dog's height](dog.md#switch-crawl-height) before you proceed.
 
 For JavaScript methods and HTTP routes, see [Posture functions](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions) and the [HTTP contract](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#http-contract).
 
-## Upgrade to 0.13.0
+## Upgrade to 0.14.0
 
-[Install the SDK and deploy the matching service](index.md#how-to-install). The new tools can upgrade a running 0.12.0 service while control is idle. After restart, reload open console pages and [check the connection](index.md#check-the-connection).
+[Install the SDK and deploy the matching service](index.md#how-to-install). SDK 0.14.0 requires control protocol 14 and camera protocol 2. While control is idle, the deployment tools can upgrade a running 0.12.0 or 0.13.0 service. After restart, reload open console pages and [check the connection](index.md#check-the-connection).
+
+| Previous use | Change for 0.14.0 |
+| --- | --- |
+| `forward` and `backward` | Use `move_forward` and `move_backward` in Python, CLI commands, HTTP actions, sequences and capability lookups. |
+| `robot.forward(2, speed=0.1)` | Call `robot.move_forward(duration=2, speed=0.1)`. All six directional methods take keyword arguments only. |
+| `robot.turn_left(0.2, 1)` | Call `robot.turn_left(speed=0.2, duration=1)`. The first positional value in the old turn methods was the speed. |
+| Code that reads action names | Handle `move_left` and `move_right` in status and sequence results. Both use the `vy` axis in m/s. |
+
+The `DogAction` constructor keeps its argument order. See [Move and turn](dog.md#move-and-turn) for a complete example.
+
+### Changes in 0.13.0
 
 | Previous interface | Change for 0.13.0 |
 | --- | --- |

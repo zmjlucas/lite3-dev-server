@@ -16,7 +16,7 @@ from lite3.sdk import AsyncManagedClient, DogAction
 
 async def main():
     async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-        result = await robot.run(DogAction('forward', duration=1.0))
+        result = await robot.run(DogAction('move_forward', duration=1.0))
         if result.phase != 'completed':
             raise RuntimeError((result.phase, result.reason))
 
@@ -33,7 +33,7 @@ Consecutive dog actions share a lease and run in batches up to `dog.capabilities
 
 Installation provides `lite3-control` (or `python -m lite3.sdk`). Run `lite3-control --help` for commands, or `lite3-control --url http://192.168.1.103:8080` to query status. Motion and reset require the complete `--execute` flag. [CLI examples and exit codes](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#control-cli)
 
-The SDK provides timed `forward`, `backward`, `turn_left` and `turn_right` actions with a numeric speed and duration. Translation speeds use meters per second; turn speeds use radians per second. Actions require control ownership, standing preparation and continuing lease heartbeats. Strict mode also requires fresh standing feedback. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
+Use `move_forward`, `move_backward`, `move_left` or `move_right` for timed movement in m/s. Sideways moves request zero turn rate. For `turn_left` and `turn_right`, specify the speed in rad/s. The [shared action definitions](../src/lite3/protocol/dog.py) set each direction, unit and speed limit. Actions require control ownership, standing preparation and continuing lease heartbeats. Strict mode also requires fresh standing feedback. The server receives robot state on UDP `--dog-state-port 43897`. To keep an existing ROS receiver on that port, deploy with `--dog-state-interface eth0` for passive Linux packet copies; the service installer configures the required capability. Both 200-byte and 208-byte state bodies are supported. [ROS coexistence](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#hardware-capabilities) and [action lifecycle](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#predefined-dog-actions).
 
 Use `robot.run(DogPosture('standUp'))` and `robot.run(DogPosture('lieDown'))` for strict managed posture changes. Use `standUpIfNot` or `lieDownIfNot` to accept an already correct posture. `DevClient` retains its direct posture methods. Posture changes use one `0x21010202` toggle guarded by fresh feedback, with completion confirmed from subsequent feedback. Managed timed actions prepare through the conditional stand-up operation when needed. [Posture API and examples](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#posture-functions)
 

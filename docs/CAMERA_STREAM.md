@@ -340,7 +340,7 @@ lite3-launcher view ysc@192.168.1.103 --existing-only --url-only \
   --jump ysc@192.168.2.1 --local-port 18081 --remote-port 8081
 ```
 
-`--direct` uses the existing SSH configuration; `--jump` and automatic macOS routing work as usual. The launcher runs `ssh -N -T` with a loopback forward and verifies `/healthz` through it. Routing and authentication follow the SSH configuration; this mode uses a dedicated foreground connection so cleanup releases the forward. All remote service files, settings and processes remain under their existing management. The connection requires HTTP 200 or 503 with both `X-Lite3-Camera-Protocol: 2` and `X-Lite3-Dev-Protocol: 13`. A camera outage can return 503 while the console and control API remain usable. Redirects and incompatible protocol responses fail the check.
+`--direct` uses the existing SSH configuration; `--jump` and automatic macOS routing work as usual. The launcher runs `ssh -N -T` with a loopback forward and verifies `/healthz` through it. Routing and authentication follow the SSH configuration; this mode uses a dedicated foreground connection so cleanup releases the forward. All remote service files, settings and processes remain under their existing management. The connection requires HTTP 200 or 503 with both `X-Lite3-Camera-Protocol: 2` and `X-Lite3-Dev-Protocol: 14`. A camera outage can return 503 while the console and control API remain usable. Redirects and incompatible protocol responses fail the check.
 
 Connection setup and readiness have a 15-second timeout. Use `--wait-timeout 30` for a longer SSH login or service restart (valid range: 1–300 seconds). While the remote listener is unavailable, the launcher retries the HTTP check. Expiry or an SSH failure exits with a nonzero status and cleans up the local tunnel. A protocol mismatch fails immediately. Run the command again after resolving the reported problem.
 
@@ -354,7 +354,7 @@ Ctrl+C closes only the local tunnel; the existing service continues running.
 
 Each `deploy` installs `/etc/systemd/system/lite3-dev-server.service`, reloads systemd, and enables it for every boot. Installation needs a running systemd host and root or sudo access. The SSH terminal allows a sudo password prompt. The service runs as the deployment account, with its home directory, camera permissions, and the Python interpreter found during deployment. Dependencies must be installed for that interpreter and account; the service does not source interactive shell startup files.
 
-The installer enables `lite3-dev-server.service` under the deployment account. Use a fresh installation or upgrade from 0.12.0. If the camera-only unit `lite3-camera-server.service` is installed, stop and disable it before deployment. Resolve any other listener on the selected port before you start the service.
+The installer enables `lite3-dev-server.service` under the deployment account. Use a fresh installation or upgrade from 0.12.0 or 0.13.0. If the camera-only unit `lite3-camera-server.service` is installed, stop and disable it before deployment. Resolve any other listener on the selected port before you start the service.
 
 Review any systemd drop-in overrides for the legacy service and reapply the settings you need under `lite3-dev-server.service` before starting it. Drop-ins are tied to the unit name and stay with the legacy unit during deployment.
 
