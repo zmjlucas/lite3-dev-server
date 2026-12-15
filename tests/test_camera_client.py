@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import lite3.sdk as sdk
+from lite3.sdk._preview import CameraClient
 from lite3.server.camera.sessions import LatestFrame
 from lite3.server.control.service import ControlService
 from lite3.server.http.server import CameraHttpServer
@@ -24,7 +25,7 @@ class CameraHttpTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
 
     def test_remote_probes_recognize_the_service_when_capture_fails(self):
-        from lite3.tools.remote import camera_doctor, ensure_camera, manage_service
+        from lite3.deployment.remote_helpers import camera_doctor, ensure_camera, manage_service
 
         self.frames.fail('Disconnected')
         port = self.server.server_port
@@ -38,7 +39,7 @@ class CameraHttpTests(unittest.TestCase):
         self.assertEqual(build, self.server.build_info.build_id)
 
     def test_real_stream_yields_new_frames_and_ends_on_capture_error(self):
-        client = sdk.CameraClient('http://127.0.0.1:{}'.format(self.server.server_port))
+        client = CameraClient('http://127.0.0.1:{}'.format(self.server.server_port))
         self.frames.publish(JPEG)
         with client.stream() as stream:
             self.assertEqual(next(stream), JPEG)

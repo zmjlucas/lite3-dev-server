@@ -208,6 +208,8 @@ class DevClient:
         with self._lock:
             if epoch is None:
                 epoch = self._epoch
+        if not check_version and self.compatibility is not None and not self.compatibility.control:
+            raise DevClientError('The server control protocol is incompatible', code='incompatible_version')
         retries = self.read_retries if action in _CONTROL_READS else 0
         for attempt in range(retries + 1):
             attempt_timeout = self.timeout if timeout is None else timeout

@@ -11,7 +11,8 @@ from launcher_fixture import LauncherProcess
 from network_fixture import NetworkFixture
 
 from lite3.connection import Connection, Profile, tunnel as ssh_tunnel
-from lite3.sdk import DevClient, DevClientError, PreflightError, __version__
+from lite3.sdk._direct import DevClient
+from lite3.sdk import DevClientError, PreflightError, __version__
 
 
 class ConnectionTests(unittest.TestCase):

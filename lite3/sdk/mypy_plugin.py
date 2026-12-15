@@ -164,16 +164,16 @@ class ArmRangePlugin(Plugin):
         return None
 
     def get_method_hook(self, fullname: str) -> Optional[Callable[[MethodContext], MypyType]]:
-        if fullname in ('lite3.sdk.client.DevClient.arm_action',
-                        'lite3.sdk.client.DevClient.arm_jog'):
-            return _speed_method
-        if fullname == 'lite3.sdk.client.DevClient.dog_action':
-            return _dog_action
         owner, _, method = fullname.rpartition('.')
-        if owner == 'lite3.sdk.client.DevClient' and method in DOG_ACTIONS:
+        if owner in ('lite3.sdk.devices.Arm', 'lite3.sdk.devices.ArmCommands'):
+            if method == 'move_to':
+                return lambda context: _check(context, _TARGETS) and _speed_method(context)
+            if method == 'jog':
+                return _speed_method
+        if owner in ('lite3.sdk.devices.Dog', 'lite3.sdk.devices.DogCommands') and method in DOG_ACTIONS:
             spec = DOG_ACTIONS[cast(DogActionName, method)]
             return lambda context: _dog_speed(context, [spec])
-        if fullname == 'lite3.sdk.client.DevClient.velocity':
+        if fullname == 'lite3.sdk.devices.Dog.velocity':
             return _dog_velocity
         return None
 

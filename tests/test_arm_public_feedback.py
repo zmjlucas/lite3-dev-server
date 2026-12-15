@@ -5,7 +5,7 @@ import math
 import unittest
 from unittest.mock import patch
 
-from lite3.sdk import DevClient
+from lite3.sdk._direct import DevClient
 from lite3.server.arm.gateway import ArmGateway
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.arm.worker import SerialSession

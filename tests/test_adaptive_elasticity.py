@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import patch
 
 import lite3.sdk as sdk
+from lite3.sdk import _defaults
+from lite3.sdk import _public_types as steps
 from lite3.sdk import AsyncManagedClient, ManagedClient
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.control.service import ControlService
@@ -23,11 +25,11 @@ class AdaptiveElasticityTests(unittest.TestCase):
     def test_managed_clients_apply_both_vendor_modes_before_initial_targets(self):
         with patch('lite3.sdk._client.build_opener', return_value=self.endpoint):
             with ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                enabled = robot.run(sdk.SetAdaptiveElasticity(True))
+                enabled = robot.arm.set_adaptive_elasticity(True)
 
             async def disable():
                 async with AsyncManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                    return await robot.run(sdk.SetAdaptiveElasticity(False))
+                    return await robot.arm.set_adaptive_elasticity(False)
 
             disabled = asyncio.run(disable())
 
@@ -40,8 +42,8 @@ class AdaptiveElasticityTests(unittest.TestCase):
         ])
 
     def test_late_mode_write_stops_the_sequence_even_if_polling_misses_the_write(self):
-        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
-        sdk.set_default_strict(False)
+        self.addCleanup(_defaults.set_default_strict, _defaults.get_default_strict())
+        _defaults.set_default_strict(False)
         start = time.monotonic()
 
         def clock():
@@ -50,8 +52,8 @@ class AdaptiveElasticityTests(unittest.TestCase):
         with patch('lite3.sdk._client.build_opener', return_value=self.endpoint), \
                 patch.object(self.gateway, '_clock', clock), \
                 ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-            result = robot.run_sequence([sdk.SetAdaptiveElasticity(True, timeout=.1),
-                                         sdk.SetAdaptiveElasticity(False)])
+            result = robot._run_sequence([steps.SetAdaptiveElasticity(True, timeout=.1),
+                                         steps.SetAdaptiveElasticity(False)])
 
         self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT)
         self.assertEqual(result.reason_code, sdk.ReasonCode.ACTION_TIMEOUT)
@@ -61,12 +63,12 @@ class AdaptiveElasticityTests(unittest.TestCase):
         self.assertFalse(self.service.status()['lease_active'])
 
     def test_failed_mode_write_stops_a_relaxed_sequence(self):
-        self.addCleanup(sdk.set_default_strict, sdk.get_default_strict())
-        sdk.set_default_strict(False)
+        self.addCleanup(_defaults.set_default_strict, _defaults.get_default_strict())
+        _defaults.set_default_strict(False)
         with patch('lite3.sdk._client.build_opener', return_value=self.endpoint), \
                 patch.object(self.transport.port, 'write', return_value=1):
             with ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                result = robot.run_sequence([sdk.SetAdaptiveElasticity(True), sdk.SetAdaptiveElasticity(False)])
+                result = robot._run_sequence([steps.SetAdaptiveElasticity(True), steps.SetAdaptiveElasticity(False)])
         self.assertEqual(result.status, sdk.SequenceStatus.FAILED, result)
         self.assertEqual(result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
         self.assertEqual([step.phase for step in result.results], ['fault'])

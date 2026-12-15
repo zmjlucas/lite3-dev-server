@@ -117,7 +117,7 @@ class AsyncManagedClient(ManagedObservations):
         return await self._execute((action,), _Execution.run_action)
 
     async def _set_holding(self, flag: bool, *, timeout: float) -> ActionResult:
-        """Keep the dog standing between actions while the client is open."""
+        """Enable or release an explicit session."""
         if type(flag) is not bool:
             raise ValueError('flag must be a boolean')
         if flag:

@@ -1,6 +1,4 @@
-"""Run the installed control CLI with python -m lite3.sdk."""
-from .cli import main
+from lite3.cli.main import main
 
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     raise SystemExit(main())

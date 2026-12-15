@@ -44,7 +44,7 @@ class CameraSessionTests(unittest.TestCase):
         options.camera_sources = []
         with patch.dict(sys.modules, {"pyrealsense2": rs, "numpy": np, "cv2": cv2}):
             with closing(realsense_frames(options, frames, threading.Event())) as source:
-                preview, image, paired_depth = next(source)
+                preview, image, paired_depth, device_time = next(source)
                 frames.publish(preview, image, paired_depth)
         self.assertTrue(stopped.is_set())
         health, kind, image, paired_depth = frames.frame_data()

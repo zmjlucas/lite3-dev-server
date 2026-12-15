@@ -1,25 +1,18 @@
-"""Installed control commands. All network and ownership operations use DevClient."""
+"""Installed control commands. Use explicit execution and managed ownership."""
 import argparse
-from contextlib import contextmanager
 import json
 import logging
 import math
-import signal
-import time
-from typing import Callable, Dict, Iterator, Literal, NoReturn, Optional, Sequence, cast
+from typing import Any, Dict, NoReturn, Optional, Sequence, cast
 from urllib.parse import urlsplit
 
-from .angles import Deg, Rad, _degrees
-from ._defaults import get_default_completion_frequency, get_default_tolerance
-from ._cli_execution import (_Cancellation, _ExecutionError, _Interrupted, _arm_jog, _check_motion,
-                             _dog_action)
-
+from lite3.sdk.angles import Deg, Rad, _degrees
+from lite3.sdk._defaults import get_default_completion_frequency, get_default_tolerance
 from lite3.protocol.dog import DOG_ACTIONS, MAX_ACTION_DURATION
 from lite3.protocol.wire import ArmJoint, DogActionName
-from ._client import DevClient, DevClientError, _WaitDeadlineExpired
-from ._preflight import check_preflight
-from ._logging import cli_stderr, safe_log
-from ._validation import _validate_parameters, validate_arm_jog, validate_dog_action
+from lite3.sdk import ManagedClient, DevClientError
+from dataclasses import asdict
+from lite3.sdk._validation import _validate_parameters, validate_arm_jog, validate_dog_action
 
 
 _DOG_COMMANDS = tuple('dog.' + name for name in DOG_ACTIONS)
@@ -32,9 +25,10 @@ class _ArgumentParser(argparse.ArgumentParser):
 
 
 def _common(parser: argparse.ArgumentParser, root: bool = False) -> None:
+    parser.add_argument('--profile', default=None if root else argparse.SUPPRESS)
     parser.add_argument('--url', metavar='ORIGIN',
-                        default='http://127.0.0.1:8080' if root else argparse.SUPPRESS,
-                        help='HTTP(S) service origin (default: http://127.0.0.1:8080)')
+                        default='http://192.168.1.103:8080' if root else argparse.SUPPRESS,
+                        help='HTTP(S) service origin (default: http://192.168.1.103:8080)')
     parser.add_argument('--timeout', type=float, metavar='SECONDS', default=2. if root else argparse.SUPPRESS,
                         help='per-request timeout, at most 10 s (default: 2)')
     parser.add_argument('--wait-timeout', type=float, metavar='SECONDS', default=None if root else argparse.SUPPRESS,
@@ -50,26 +44,9 @@ _JOINTS = {'base': 'b', 'shoulder': 's', 'elbow': 'e', 'wrist': 'w', 'hand': 'h'
 _JOINT_NAMES = {short: name for name, short in _JOINTS.items()}
 
 
-def _display(value: object) -> object:
-    """Render protocol joint identifiers with their complete public names."""
-    if isinstance(value, list):
-        return [_display(item) for item in value]
-    if isinstance(value, dict):
-        result = {}
-        for key, item in value.items():
-            if key == 'joint' and isinstance(item, str) and item in _JOINT_NAMES:
-                item = _JOINT_NAMES[item]
-            elif key == 'joints' and isinstance(item, list):
-                item = [_JOINT_NAMES.get(joint, joint) if isinstance(joint, str) else joint for joint in item]
-            else:
-                item = _display(item)
-            result[_JOINT_NAMES.get(key, key)] = item
-        return result
-    return value
-
 def _parser() -> argparse.ArgumentParser:
     # Disable abbreviation on every level: --exec must never authorize motion.
-    parser = _ArgumentParser(prog='lite3-control', allow_abbrev=False, description=(
+    parser = _ArgumentParser(prog='lite3', allow_abbrev=False, description=(
         'Query service status by default. Execute one bounded dog action or R5 operation. '
         'Results are JSON. Control changes require --execute.'))
     _common(parser, root=True)
@@ -81,7 +58,7 @@ def _parser() -> argparse.ArgumentParser:
         parent = commands.add_parser(group, allow_abbrev=False, help=help_text)
         _common(parent)
         children = parent.add_subparsers(required=True)
-        names = (*DOG_ACTIONS, 'stop') if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
+        names = (*DOG_ACTIONS, 'stand_up', 'lie_down', 'toggle_crawl', 'status') if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'move_to', 'status')
         for name in names:
             child = children.add_parser(name, allow_abbrev=False)
             _common(child)
@@ -99,17 +76,17 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
             if group == 'arm' and name == 'operation':
                 child.add_argument('operation_id')
-            if group == 'arm' and name == 'action':
+            if group == 'arm' and name == 'move_to':
                 for full_name, joint in _JOINTS.items():
                     child.add_argument('--' + full_name, dest=joint, type=float,
                                        help='absolute {} target in --unit'.format(full_name))
                 child.add_argument('--speed', type=float, help='controller speed in --unit per second')
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
                 child.add_argument('--interpolation', choices=('quintic',), help='use a smooth joint target trajectory')
-            if name in DOG_ACTIONS or name in ('jog', 'action'):
+            if name in DOG_ACTIONS or name in ('jog', 'move_to'):
                 child.add_argument('--action-timeout', type=float, default=30., metavar='SECONDS',
                                    help='server action timeout in seconds (default: 30)')
-            if group == 'arm' and name in ('jog', 'action'):
+            if group == 'arm' and name in ('jog', 'move_to'):
                 child.add_argument('--unit', choices=('deg', 'rad'), help='required angular unit for this motion')
                 child.add_argument('--tolerance', type=float,
                                    help='allowed target error in --unit (default: SDK setting, initially 5 degrees)')
@@ -123,7 +100,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _requires_lease(args: argparse.Namespace) -> bool:
-    return args.command in _DOG_COMMANDS + ('arm.jog', 'arm.action')
+    return args.command in _DOG_COMMANDS + ('arm.jog', 'arm.move_to')
 
 
 def _positive(value: float, maximum: float, name: str) -> None:
@@ -133,7 +110,7 @@ def _positive(value: float, maximum: float, name: str) -> None:
         raise ValueError('{} must be finite, greater than zero and at most {}'.format(name, maximum))
 
 
-def _validate(args: argparse.Namespace) -> DevClient:
+def _validate(args: argparse.Namespace) -> None:
     # Validate the origin before constructing requests.
     if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in args.url):
         raise ValueError('--url must contain no whitespace or control characters')
@@ -142,20 +119,21 @@ def _validate(args: argparse.Namespace) -> DevClient:
     port = urlsplit(args.url).port
     if port is not None and not 1 <= port <= 65535:
         raise ValueError('--url port must be between 1 and 65535')
-    client = DevClient(args.url, timeout=args.timeout)
+    _positive(args.timeout, 10., '--timeout')
     if args.wait_timeout is not None:
         _positive(args.wait_timeout, float('inf'), '--wait-timeout')
     if args.completion_frequency is None:
         args.completion_frequency = get_default_completion_frequency()
     _positive(args.completion_frequency, float('inf'), '--completion-frequency')
-    if _requires_lease(args) or args.command == 'reset':
+    if _requires_lease(args) or args.command in ('dog.stand_up','dog.lie_down','dog.toggle_crawl',
+                                                   'arm.reconnect','reset','estop'):
         if not args.execute:
             raise ValueError('Control changes require the full --execute flag')
     if args.command in _DOG_COMMANDS:
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
     if _requires_lease(args):
         _positive(args.action_timeout, float('inf'), '--action-timeout')
-    if args.command in ('arm.jog', 'arm.action'):
+    if args.command in ('arm.jog', 'arm.move_to'):
         if args.unit is None:
             raise ValueError('Arm motion requires --unit deg or rad')
         factory = Deg if args.unit == 'deg' else Rad
@@ -190,7 +168,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
             raise ValueError('absolute --delta must be greater than zero')
         if args.acceleration is not None:
             _positive(args.acceleration, float('inf'), '--acceleration')
-    if args.command == 'arm.action':
+    if args.command == 'arm.move_to':
         if not args.targets or not all(math.isfinite(value) for value in args.targets.values()):
             raise ValueError('Provide at least one finite arm target')
         if args.acceleration is not None:
@@ -205,104 +183,53 @@ def _validate(args: argparse.Namespace) -> DevClient:
         raise ValueError('operation ID must contain 1 to 128 characters')
     if args.command == 'reset' and (not 1 <= len(args.revision) <= 128 or not args.revision.isascii()):
         raise ValueError('--revision must be an observed ASCII safety revision of 1 to 128 characters')
-    return client
-
-
-def _error(command: Optional[str], message: str, kind: str) -> Dict[str, object]:
-    safe_log(_LOGGER, logging.ERROR, '%s', message)
-    return dict(ok=False, command=command, kind=kind, error=message)
-
-
-@contextmanager
-def _handle_signals() -> Iterator[_Cancellation]:
-    cancellation = _Cancellation()
-    numbers = [signal.SIGINT, signal.SIGTERM]
-    if hasattr(signal, 'SIGHUP'):
-        numbers.append(signal.SIGHUP)
-    previous = {number: signal.getsignal(number) for number in numbers}
-    try:
-        for number in numbers:
-            signal.signal(number, cancellation.handle)
-        yield cancellation
-    finally:
-        for number, handler in previous.items():
-            signal.signal(number, handler)
-
-
-def _execute(args: argparse.Namespace, client: DevClient, cancellation: _Cancellation) -> object:
-    deadline = (time.monotonic() + args.wait_timeout
-                if args.wait_timeout is not None and _requires_lease(args) else float('inf'))
-    state = cancellation.call(client.status, deadline=deadline)
-    if args.command == 'status':
-        return state
-    if _requires_lease(args):
-        _check_motion(args, state)
-        acquired = cancellation.call(client.acquire, 'lite3-control', deadline=deadline)
-        _check_motion(args, acquired['status'])
-        if args.command.startswith('dog.'):
-            return _dog_action(args, client, cancellation, deadline)
-        return _arm_jog(args, client, cancellation, deadline)
-    if args.command == 'arm.operation':
-        return cancellation.call(client.arm_operation, args.operation_id)
-    if args.command == 'reset':
-        return cancellation.call(client.reset, args.revision)
-    commands: Dict[str, Callable[[], object]] = {
-        'dog.stop': client.stop, 'arm.stop': client.arm_stop, 'estop': client.estop,
-        'arm.state': client.arm_state, 'arm.reconnect': client.arm_reconnect,
-    }
-    return cancellation.call(commands[args.command])
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Print one JSON result and return 0, 1, 2, or 128 + interrupting signal."""
-    with cli_stderr():
-        return _main(argv)
-
-
-def _main(argv: Optional[Sequence[str]] = None) -> int:
-    args = None
+    import sys
     try:
         args = _parser().parse_args(argv)
-        client = _validate(args)
-    except SystemExit as help_exit:
-        return int(help_exit.code or 0)
-    except ValueError as error:
-        print(json.dumps(_error(args.command if args else None, str(error), 'argument_error')))
-        return 2
-    output: Dict[str, object] = {}
-    code = 0
-    with _handle_signals() as cancellation:
-        try:
-            output = dict(ok=True, command=args.command, result=_execute(args, client, cancellation))
-        except _Interrupted:
-            pass
-        except _WaitDeadlineExpired:
-            output = _error(args.command, 'Command wait timed out', 'execution_error')
-            code = 1
-        except DevClientError as error:
-            output = _error(args.command, str(error), 'execution_error')
-            if error.status is not None:
-                output['http_status'] = error.status
-            if isinstance(error, _ExecutionError):
-                output['result'] = error.result
-            code = 1
-        finally:
-            try:
-                client.close()
-            except DevClientError as cleanup_error:
-                if code == 0 and cancellation.number is None:
-                    output = _error(args.command, str(cleanup_error), 'execution_error')
-                    code = 1
-                else:
-                    safe_log(_LOGGER, logging.ERROR, 'Lease cleanup failed: %s', cleanup_error)
-                output['cleanup_error'] = str(cleanup_error)
-        if cancellation.number is not None:
-            interrupted = _error(args.command, 'Interrupted by ' + signal.Signals(cancellation.number).name,
-                                 'interrupted')
-            interrupted['signal'] = cancellation.number
-            if 'cleanup_error' in output:
-                interrupted['cleanup_error'] = output['cleanup_error']
-            output = interrupted
-            code = 128 + cancellation.number
-    print(json.dumps(_display(output), allow_nan=False))
-    return code
+        _validate(args)
+        options = dict(request_timeout=min(1., args.timeout), preparation_timeout=args.wait_timeout or 30.,
+                       startup_hook=None)
+        client = (ManagedClient.from_profile(args.profile, **options) if args.profile
+                  else ManagedClient(args.url, **options))
+        result: Any
+        with client as robot:
+            cmd = args.command
+            if cmd == 'status':
+                result = robot.status()
+            elif cmd in ('dog.status', 'arm.status'):
+                result = getattr(robot, cmd.split('.')[0]).status()
+            elif cmd == 'arm.state':
+                result = robot.arm.sample()
+            elif cmd == 'arm.operation':
+                result = robot.arm.operation(args.operation_id)
+            elif cmd == 'arm.reconnect':
+                result = robot.arm.reconnect()
+            elif cmd == 'estop':
+                result = robot.emergency_stop()
+            elif cmd == 'reset':
+                result = robot.reset(args.revision)
+            elif cmd.startswith('dog.'):
+                params = (dict(speed=args.speed, duration=args.duration, timeout=args.action_timeout)
+                          if cmd in _DOG_COMMANDS else {})
+                result = getattr(robot.dog, cmd.split('.')[1])(**params)
+            else:
+                with robot.control(completion_frequency=args.completion_frequency,
+                                   tolerance=args.angle_tolerance) as control:
+                    values = dict(speed=args.angle_speed, acceleration=args.angle_acceleration,
+                                  timeout=args.action_timeout)
+                    if cmd == 'arm.jog':
+                        values[_JOINT_NAMES[args.joint]] = args.angle_delta
+                        result = control.arm.jog(**values)
+                    else:
+                        values.update({_JOINT_NAMES[k]: v for k, v in args.angle_targets.items()})
+                        result = control.arm.move_to(interpolation=args.interpolation, **values)
+        print(json.dumps(dict(ok=True, result=asdict(result))))
+        return 0
+    except (TypeError, ValueError, DevClientError, OSError, RuntimeError) as error:
+        invalid = isinstance(error, (TypeError, ValueError))
+        print(str(error), file=sys.stderr)
+        print(json.dumps(dict(ok=False, kind='argument_error' if invalid else 'operation_error', error=str(error))))
+        return 2 if invalid else 1

@@ -102,6 +102,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                         raise
                 except _WaitDeadlineExpired as error:
                     raise DevClientError('Timed out checking server compatibility', code='transport_error') from error
+                self._observer.compatibility = self._client.compatibility
                 self._version_checked = True
         finally:
             self._version_lock.release()
@@ -159,7 +160,7 @@ class ManagedClient(ManagedCamera, ManagedObservations):
     def _set_holding(self, flag: bool, *, timeout: float = 30.0,
                      _preparation_deadline: Optional[float] = None, _strict: Optional[bool] = None,
                      _cancelled: Optional[threading.Event] = None) -> public.ActionResult:
-        """Keep the dog standing between actions until holding is disabled."""
+        """Retain or release the lease without changing posture."""
         if type(flag) is not bool:
             raise ValueError('flag must be a boolean')
         if flag:
