@@ -118,8 +118,8 @@ class ServiceManager:
             with probe_timeout(timeout):
                 connection.request("GET", "/api/status")
                 response = connection.getresponse()
-                if (response.status != 200 or response.getheader("X-Lite3-Dev-Protocol") != "14"
-                        or response.getheader("X-Lite3-Camera-Protocol") != "2"):
+                if (response.status != 200 or response.getheader("X-Lite3-Dev-Protocol") != "15"
+                        or response.getheader("X-Lite3-Camera-Protocol") != "3"):
                     raise RuntimeError("HTTP port {} returned status {} with unsupported Lite3 protocol headers".format(
                         self.port, response.status))
                 body = response.read(65537)
@@ -175,7 +175,7 @@ class ServiceManager:
                 response = connection.getresponse()
                 protocol = response.getheader("X-Lite3-Dev-Protocol")
                 # Earlier servers can reserve idle control for an upgrade.
-                if protocol not in ("12", "13", "14"):
+                if protocol not in ("12", "13", "14", "15"):
                     raise RuntimeError("Cannot verify idle control. Unsupported Lite3 protocol on port {}.".format(
                         self.port))
                 record = json.loads(response.read(4096))

@@ -1,4 +1,4 @@
-"""Synchronous client for Lite3 camera protocol 2."""
+"""Synchronous client for Lite3 camera protocol 3."""
 from email.message import Message
 from dataclasses import dataclass
 from http.client import HTTPException, HTTPMessage, HTTPResponse, IncompleteRead
@@ -97,6 +97,12 @@ class CameraFrame:
     kind: Optional[CameraKind]
     source_id: Optional[str]
     depth: Optional[DepthFrame] = None
+    sequence: int = 0
+    age_s: float = 0
+    max_age_s: float = 0
+    published_monotonic: float = 0
+    device_timestamp_ms: Optional[float] = None
+    received_ns: int = 0
 
 
 def _single_header(headers: Message, name: str) -> str:
@@ -419,7 +425,18 @@ class CameraClient:
                     raise ValueError('Unexpected bytes after camera image')
                 if time.monotonic() >= deadline:
                     raise TimeoutError('Timed out waiting for the camera frame')
-                return CameraFrame(data[:image_length], kind, response_source_id, depth)
+                headers = response.headers
+                sequence = int(_single_header(headers, 'X-Camera-Sequence'))
+                age = float(_single_header(headers, 'X-Camera-Frame-Age-S'))
+                limit = float(_single_header(headers, 'X-Camera-Frame-Max-Age-S'))
+                published = float(_single_header(headers, 'X-Camera-Published-Monotonic'))
+                device = (float(_single_header(headers, 'X-Camera-Device-Time-Ms'))
+                          if 'X-Camera-Device-Time-Ms' in headers else None)
+                if (sequence < 1 or limit <= 0 or age < 0 or not all(
+                        math.isfinite(n) for n in (age, limit, published, device or 0))):
+                    raise ValueError('Invalid frame timing')
+                return CameraFrame(data[:image_length], kind, response_source_id, depth, sequence, age,
+                                   limit, published, device, time.time_ns())
             except _FAILURES as error:
                 if isinstance(error, TimeoutError) or time.monotonic() >= deadline:
                     raise CameraClientError('Timed out waiting for the camera frame',

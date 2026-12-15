@@ -77,3 +77,21 @@ def checked_versions(headers: Message, *, camera: bool = False) -> ReleaseVersio
 def check_compatibility(headers: Message, *, camera: bool = False) -> Optional[str]:
     """Raise for incompatible protocols; return a release warning when needed."""
     return checked_versions(headers, camera=camera).warning
+
+
+class Compatibility(NamedTuple):
+    control: bool
+    camera: bool
+    maintenance: bool
+    release: ReleaseVersions
+
+
+def capabilities(headers: Message) -> Compatibility:
+    """Only a matching protocol enables a device family."""
+    control = headers.get_all(PROTOCOL_HEADER, [])
+    camera = headers.get_all(CAMERA_PROTOCOL_HEADER, [])
+    versions = headers.get_all('X-Lite3-Release', [])
+    release = parse_release(versions[0].strip()) if len(versions) == 1 else None
+    return Compatibility(control == [PROTOCOL_VERSION], camera == [CAMERA_PROTOCOL_VERSION],
+                         len(control) == 1 and control[0] in ('12', '13', '14', PROTOCOL_VERSION),
+                         ReleaseVersions(local_release(), release))

@@ -96,6 +96,10 @@ class ManagedClient(ManagedCamera, ManagedObservations):
                 try:
                     self._client._request('status', lambda _: None, timeout=request_timeout,
                                           deadline=deadline, check_version=True)
+                except DevClientError as error:
+                    features = self._client.compatibility
+                    if error.code != 'incompatible_version' or not features or not features.camera:
+                        raise
                 except _WaitDeadlineExpired as error:
                     raise DevClientError('Timed out checking server compatibility', code='transport_error') from error
                 self._version_checked = True

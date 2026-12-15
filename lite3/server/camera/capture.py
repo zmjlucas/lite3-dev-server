@@ -145,7 +145,7 @@ def realsense_frames(options, frames, stop):
                 stop.wait(0.25)
                 continue
             if not stop.is_set():
-                yield jpeg, color_jpeg, raw_depth
+                yield jpeg, color_jpeg, raw_depth, color.get_timestamp() if hasattr(color, "get_timestamp") else None
     finally:
         pipeline.stop()
 

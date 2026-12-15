@@ -90,6 +90,10 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         self.assertEqual((front.image, front.depth.data), (b'front-jpeg', DEPTH))
         self.assertEqual((front.depth.width, front.depth.height, front.depth.scale), (2, 2, .001))
         self.assertIsNone(front.depth.distance_m(0, 0))
+        self.assertGreater(front.sequence, 0)
+        self.assertLessEqual(front.age_s, front.max_age_s)
+        self.assertGreater(front.received_ns, 0)
+        self.assertGreater(front.published_monotonic, 0)
         self.assertAlmostEqual(front.depth.distance_m(0, 1), 2.5)
         with self.assertRaises(IndexError):
             front.depth.distance_m(2, 1)

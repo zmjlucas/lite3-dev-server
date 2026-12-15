@@ -5,13 +5,13 @@ from typing import Dict, List, Literal, Optional, TypedDict, Union
 PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'
 
 
-PROTOCOL_VERSION = '14'
+PROTOCOL_VERSION = '15'
 
 
 CAMERA_PROTOCOL_HEADER = 'X-Lite3-Camera-Protocol'
 
 
-CAMERA_PROTOCOL_VERSION = '2'
+CAMERA_PROTOCOL_VERSION = '3'
 
 
 class _OptionalErrorCode(TypedDict, total=False):
@@ -54,7 +54,7 @@ class MotionRequest(_MotionFields, total=False):
     strict: bool
 
 
-class StopRequest(TypedDict, total=False):
+class StopRequest(TypedDict):
     lease: str
 
 

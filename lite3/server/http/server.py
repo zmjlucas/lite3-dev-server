@@ -141,6 +141,10 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         self._headers(200, "application/x-lite3-camera-frame")
         self.send_header("X-Camera-Kind", kind or "")
         self.send_header("X-Camera-Source-Id", health["source_id"] or "")
+        self.send_header("X-Camera-Sequence", str(health["sequence"]))
+        self.send_header("X-Camera-Published-Monotonic", str(health["published_monotonic"]))
+        if health.get("device_timestamp_ms") is not None:
+            self.send_header("X-Camera-Device-Time-Ms", str(health["device_timestamp_ms"]))
         self.send_header("X-Camera-Image-Length", str(len(image)))
         if health.get("frame_age_s") is not None and health.get("stale_after_s") is not None:
             self.send_header("X-Camera-Frame-Age-S", str(health["frame_age_s"]))

@@ -4,7 +4,6 @@ import time
 from typing import Callable, Optional, TypeVar
 
 from .._camera import CameraClient, CameraClientError, CameraFrame, _camera_selection, _camera_timeout
-from .._client import DevClientError
 from lite3.protocol.wire import CameraKind, CameraSourceCatalog
 
 
@@ -29,13 +28,6 @@ class ManagedCamera:
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
                 raise CameraClientError('Timed out waiting for the camera frame')
-            try:
-                self._check_compatibility(timeout=remaining)
-            except DevClientError as error:
-                if (error.code != 'incompatible_version' and deadline is not None
-                        and time.monotonic() >= deadline):
-                    raise CameraClientError('Timed out waiting for the camera frame') from error
-                raise
             return operation()
         finally:
             with self._condition:

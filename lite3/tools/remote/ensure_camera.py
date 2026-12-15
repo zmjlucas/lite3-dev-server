@@ -19,8 +19,8 @@ def camera_available(port, starting=False, environment="dist",
         connection.request("GET", "/healthz")
         response = connection.getresponse()
         if (response.status in (200, 503)
-                and response.getheader("X-Lite3-Camera-Protocol") == "2"
-                and response.getheader("X-Lite3-Dev-Protocol") == "14"):
+                and response.getheader("X-Lite3-Camera-Protocol") == "3"
+                and response.getheader("X-Lite3-Dev-Protocol") == "15"):
             actual_environment = response.getheader("X-Lite3-Environment")
             actual_mode = response.getheader("X-Lite3-Control-Mode")
             actual_diagnostics = response.getheader("X-Lite3-Arm-Diagnostics")

@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from lite3._compatibility import check_compatibility
+from lite3._compatibility import Compatibility, capabilities, check_compatibility
 from . import _records
 from ._diagnostics import DirectDiagnostics, diagnose_http_error, report_decision
 from lite3.protocol.verification import Decision, reason_code
@@ -139,6 +139,7 @@ class DevClient:
             raise ValueError('target must be hardware')
         if type(read_retries) is not int or read_retries < 0:
             raise ValueError('read_retries must be a non-negative integer')
+        self.compatibility: Optional[Compatibility] = None
         self.url = url.rstrip('/')
         self.timeout = float(timeout)
         self.read_retries = read_retries
@@ -255,6 +256,7 @@ class DevClient:
             with self._opener.open(request, timeout=request_timeout) as response:
                 if check_version:
                     try:
+                        self.compatibility = capabilities(response.headers)
                         warning = check_compatibility(response.headers)
                     except ValueError as error:
                         raise DevClientError(str(error), code='incompatible_version') from error
@@ -536,9 +538,11 @@ class DevClient:
         return action
 
     def stop(self) -> ControlStatus:
-        """Stop the dog, revoke ownership, and cancel preparation (observer allowed)."""
+        """Stop the dog and release the current owner."""
         with self._lock:
-            body: StopRequest = {'lease': self._lease} if self._lease else {}
+            if not self._lease:
+                raise DevClientError('Control lease required')
+            body: StopRequest = {'lease': self._lease}
             epoch = self._forget_locked()
         return self._request('dog/stop', _records.control_status, body, epoch)
 
@@ -724,7 +728,9 @@ class DevClient:
     def arm_stop(self) -> ControlStatus:
         """Cancel arm work and revoke ownership; physical stopping stays unverified."""
         with self._lock:
-            body: StopRequest = {'lease': self._lease} if self._lease else {}
+            if not self._lease:
+                raise DevClientError('Control lease required')
+            body: StopRequest = {'lease': self._lease}
             epoch = self._forget_locked()
         return self._request('arm/stop', _records.control_status, body, epoch)
 

@@ -31,7 +31,7 @@ class LatestFrame:
             return time.monotonic() - self._captured_at
         return None
 
-    def publish(self, jpeg, image=None, depth=None):
+    def publish(self, jpeg, image=None, depth=None, device_timestamp_ms=None):
         with self._changed:
             if self._retired:
                 return
@@ -41,6 +41,7 @@ class LatestFrame:
             self._frame = jpeg
             self._image = jpeg if image is None else image
             self._depth = depth
+            self._device_timestamp_ms = device_timestamp_ms
             self._captured_at = time.monotonic()
             self._error = None
             self._sequence += 1
@@ -149,6 +150,8 @@ class LatestFrame:
             health, preview, _ = self.snapshot()
             if preview is None:
                 return health, None, None, None
+            health.update(sequence=self._sequence, published_monotonic=self._captured_at,
+                          device_timestamp_ms=self._device_timestamp_ms)
             return health, self.kind, self._image, self._depth
 
     def wait_for_data(self, deadline, source_id=None):
