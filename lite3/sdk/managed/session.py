@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
 from dataclasses import replace
 import threading
 import time
-from typing import cast, Any, Awaitable, Dict, List, Optional, Tuple
+from typing import cast, Any, Awaitable, Callable, ContextManager, Iterator, List, Optional, Tuple
 
 from .. import api, _records
 from ..devices import Arm, Dog, Params, action
@@ -14,6 +16,8 @@ from ..settings import ExecutionSettings, readiness, requirements
 from .._public_types import ActionResult, SequenceResult, _wire_action, DevClientError
 from ._async_utils import drain
 from ._managed_lease import bounded_request
+
+SettingsScope = Callable[[], ContextManager[None]]
 
 
 class WaitCancelled(InterruptedError):
@@ -26,6 +30,7 @@ class Control:
     def __init__(self, robot: Any, settings: ExecutionSettings) -> None:
         self._robot = robot
         self.settings = settings
+        self._step_settings = ContextVar('step_settings', default=settings)
         self._engine = robot._engine
         self._lock = threading.RLock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='lite3-operation')
@@ -36,8 +41,19 @@ class Control:
         self.dog: Dog[ActionResult, api.DogStatus, api.DogActionStatus, api.ControlStatus] = Dog(self)
         self.arm: Arm[ActionResult, api.ArmStatus, api.ArmOperation, api.ArmState, api.ArmReconnectResponse] = Arm(self)
 
-    def check_requirements(self, constraints: Params) -> None:
-        self.settings = replace(self.settings, constraints=requirements(self.settings.constraints, constraints))
+    def check_requirements(self, constraints: Params) -> SettingsScope:
+        """Check a sequence once and apply its limits only while this runner executes."""
+        settings = replace(self.settings, constraints=requirements(self.settings.constraints, constraints))
+
+        @contextmanager
+        def scope() -> Iterator[None]:
+            token = self._step_settings.set(settings)
+            try:
+                yield
+            finally:
+                self._step_settings.reset(token)
+
+        return scope
 
     @property
     def active(self) -> bool:
@@ -66,12 +82,14 @@ class Control:
             raise RuntimeError('Confirm the pending operation before continuing')
 
     def _perform(self, steps: List[Tuple[str, Params]], batch: bool) -> Any:
+        settings = self._step_settings.get()
+
         def send() -> Any:
-            with self.settings.scope():
+            with settings.scope():
                 actions = []
                 for name, args in steps:
                     if name != 'sequence.wait':
-                        readiness(self._engine, name, args, self.settings).require()
+                        readiness(self._engine, name, args, settings).require()
                     actions.append(_wire_action(action(name, args)))
                 with self._engine._condition:
                     if not self.active:
@@ -81,7 +99,7 @@ class Control:
         with self._lock:
             self._require()
             self._interrupted.clear()
-            self._pending = self._pool.submit(self._robot._record_call, steps, self.settings, send)
+            self._pending = self._pool.submit(self._robot._record_call, steps, settings, send)
         while not self._pending.done():
             if self._interrupted.wait(.01):
                 raise WaitCancelled('Waiting cancelled. Check the pending operation before continuing.')
@@ -192,11 +210,11 @@ class AsyncControl:
     def settings(self) -> ExecutionSettings:
         return self._control.settings
 
-    def check_requirements(self, constraints: Params) -> None:
-        self._control.check_requirements(constraints)
+    def check_requirements(self, constraints: Params) -> SettingsScope:
+        return self._control.check_requirements(constraints)
 
     async def _call(self, operation: Any, *args: Any) -> Any:
-        future = asyncio.get_running_loop().run_in_executor(None, operation, *args)
+        future = asyncio.get_running_loop().run_in_executor(None, copy_context().run, operation, *args)
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:

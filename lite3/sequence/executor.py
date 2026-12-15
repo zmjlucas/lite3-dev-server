@@ -1,11 +1,11 @@
 """Run reviewed instructions through one explicit control session."""
 import asyncio
 from contextlib import contextmanager
-from typing import Any, Iterator, List, Optional, Tuple
+from typing import Any, ContextManager, Iterator, List, Optional, Tuple
 
 from lite3.sdk._public_types import ActionResult, SequenceResult
 from lite3.sdk.managed._policy import SequenceStatus
-from lite3.sdk.managed.session import WaitCancelled
+from lite3.sdk.managed.session import SettingsScope, WaitCancelled
 from lite3.protocol.verification import Decision, decide
 from .model import Params, Phase, RunResult, Step
 
@@ -17,7 +17,7 @@ class Runner:
         self._control = control
         self._steps = steps
         self._constraints = constraints
-        self._checked = False
+        self._scope: Optional[SettingsScope] = None
         self._index = 0
         self._end = 0
         self._pause = False
@@ -84,13 +84,15 @@ class Runner:
                 self._trace[self._index] = (evidence if isinstance(evidence, ActionResult)
                                             else ActionResult('fault', reason=self._reason))
 
+    def _step_settings(self) -> ContextManager[None]:
+        if self._scope is None:
+            self._scope = self._control.check_requirements(self._constraints)
+        return self._scope()
+
     def _requests(self, single: bool, pending: bool) -> Iterator[Any]:
         if pending:
             yield self._control.pending_result()
             return
-        if not self._checked:
-            self._control.check_requirements(self._constraints)
-            self._checked = True
         while self._index < len(self._steps) and self._phase == 'running' and not self._pause:
             step = self._steps[self._index]
             if step.method == 'checkpoint':
@@ -127,13 +129,15 @@ class Runner:
     def _sync(self, single: bool = False, pending: bool = False) -> RunResult:
         with self._progress(pending) as proceed:
             if proceed:
-                for request in self._requests(single, pending):
-                    self._accept(request)
+                with self._step_settings():
+                    for request in self._requests(single, pending):
+                        self._accept(request)
         return self.result
 
     async def _async(self, single: bool = False, pending: bool = False) -> RunResult:
         with self._progress(pending) as proceed:
             if proceed:
-                for request in self._requests(single, pending):
-                    self._accept(await request)
+                with self._step_settings():
+                    for request in self._requests(single, pending):
+                        self._accept(await request)
         return self.result

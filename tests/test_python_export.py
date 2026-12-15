@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from lite3.sdk import Deg, ManagedClient, Rad
+from lite3.sdk import Deg, ExecutionSettings, ManagedClient, Rad
 from lite3.sequence import Sequence, export_python
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.control.service import ControlService
@@ -21,13 +21,13 @@ TARGET = 'http://127.0.0.1:8080'
 
 
 class PythonExportTests(unittest.TestCase):
-    def programs(self, sequence):
+    def programs(self, sequence, **options):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'review.py'
             companion = path.with_suffix('.sequence.json')
             sequence.save(companion)
             for mode in ('readable', 'loader'):
-                source = export_python(sequence, target=TARGET, mode=mode, companion=companion.name)
+                source = export_python(sequence, target=TARGET, mode=mode, companion=companion.name, **options)
                 ast.parse(source)
                 path.write_text(source, encoding='utf-8')
                 with patch('lite3.sdk._client.build_opener') as transport:
@@ -84,6 +84,22 @@ class PythonExportTests(unittest.TestCase):
                 self.assertEqual(len(endpoint.bodies('arm/jog')), 1)
                 self.assertEqual(endpoint.bodies('dog/action'), [])
                 self.assertFalse(service.status()['lease_active'])
+
+    def test_export_preserves_session_settings_and_stricter_profile_constraints(self):
+        sequence = Sequence(constraints={'max_speed': .2})
+        sequence.wait(.1)
+        settings = ExecutionSettings(False, Rad(.01), 25, {'max_speed': .1})
+        for mode, program in self.programs(sequence, settings=settings):
+            with self.subTest(mode=mode):
+                options = {}
+
+                def control(**kwargs):
+                    options.update(kwargs)
+                    return nullcontext(Capture())
+
+                program['run'](SimpleNamespace(control=control))
+                self.assertEqual(options, dict(strict=False, tolerance=Rad(.01), completion_frequency=25))
+                self.assertEqual(program['build']().constraints, {'max_speed': .1})
 
     def test_export_rejects_secrets_and_nonlocal_companions(self):
         with self.assertRaises(ValueError):

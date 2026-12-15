@@ -37,6 +37,12 @@ class Sequence:
     def constraints(self) -> Params:
         return deepcopy(self._constraints)
 
+    def with_constraints(self, constraints: Params) -> 'Sequence':
+        """Apply additional limits to a separate copy of this sequence."""
+        data = self.to_dict()
+        data['constraints'] = requirements(self._constraints, constraints)
+        return Sequence.from_dict(data)
+
     def _append(self, method: str, args: Params) -> None:
         if self._group and method not in MOVES:
             raise ValueError('A continuous group permits only timed dog translations and turns')

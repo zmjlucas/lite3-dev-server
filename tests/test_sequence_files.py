@@ -1,5 +1,6 @@
 """Exercise file validation, execution boundaries and trace retention."""
 import asyncio
+from contextlib import nullcontext
 from pathlib import Path
 import tempfile
 import threading
@@ -31,6 +32,7 @@ class Capture:
 
     def check_requirements(self, constraints):
         self.calls.append(('check', constraints))
+        return nullcontext
 
     def wait(self, seconds):
         return self.submit('wait', {'seconds': seconds})

@@ -24,7 +24,6 @@ class Files:
             raise ValueError('Sync the measured pose or submit a target first')
         self.sequence.save_pose(name, **{k: Deg(v) for k, v in self.target.items()})
         self.modified = True
-        self.runner = None
         return self.sequence.to_dict()
 
     def files(self, op, path=None, data=None, mode='readable', target=None):
@@ -41,7 +40,8 @@ class Files:
             filename = Path(self.path).name if self.path else 'sequence.json'
             if mode == 'loader' and (not self.path or self.modified):
                 raise ValueError('Save the sequence before creating a loader')
-            code = export_python(self.sequence, target=target, mode=mode, companion=filename)
+            code = export_python(self.sequence, target=target, mode=mode, companion=filename,
+                                 settings=self.export_settings)
             if op == 'export':
                 if mode == 'loader' and Path(self.path).parent != Path(path).parent:
                     raise ValueError('Save the loader beside the sequence')
@@ -72,5 +72,6 @@ class Files:
             RECENT.write_text(json.dumps(self.recent), encoding='utf8')
         if op != 'rewind':
             self.modified = op == 'edit'
-        self.runner = None
+        if op != 'save':
+            self.runner = None
         return self.sequence.to_dict()

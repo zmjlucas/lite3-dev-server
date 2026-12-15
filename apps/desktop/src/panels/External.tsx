@@ -15,7 +15,7 @@ function PythonPreview() {
   const [error, setError] = useState("")
   const suggested = profile.url || "http://" + profile.host.split("@").pop() + ":" + profile.port
   const [target, setTarget] = useState(suggested)
-  const doc = JSON.stringify([state.sequence, state.path, state.modified])
+  const doc = JSON.stringify([state.sequence, state.path, state.modified, state.exportSettings])
   useEffect(() => setTarget(suggested), [suggested])
   useEffect(() => {
     let live = true
@@ -38,6 +38,9 @@ function PythonPreview() {
       <button disabled={!code} onClick={write}><Download size={14}/>Export .py</button>
     </div>
     <label>Script target<input value={target} onChange={e=>setTarget(e.target.value)}/></label>
+    {state.exportSettings&&<span className={state.exportSettings.strict?"muted":"warn"}>
+      {state.exportSettings.strict?"Strict":"Relaxed"} verification · {state.exportSettings.tolerance.value}° · {state.exportSettings.completion_frequency} Hz
+    </span>}
     {mode==="loader" && <span className="muted"><FileJson size={12}/> Keep the saved sequence beside this script.</span>}
     {error && <span className="error">{error}</span>}
     <div className="row muted"><Code2 size={14}/> Review parameters before running.</div>

@@ -1,8 +1,11 @@
 """Exercise Studio using the SDK and the actual control engine at its transport boundary."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from apps.desktop.backend.session import Session
 from lite3.sdk import ManagedClient
+from lite3.sequence import Sequence
 from lite3.server.control.service import ControlService
 from tests.fixtures.arm import initialized_gateway
 from tests.fixtures.http_connection import ControlEndpoint
@@ -47,3 +50,32 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(data['steps'][0]['method'], 'dog.stand_up')
         compile(self.studio.handle('files', dict(op='preview', target=self.url)), 'sequence.py', 'exec')
         self.assertEqual(self.endpoint.bodies('control/acquire'), [])
+
+    def test_save_preserves_the_checkpoint_and_trace(self):
+        studio = self.studio
+        studio.handle('take_control', {})
+        studio.sequence.wait(.001)
+        studio.sequence.checkpoint('Review')
+        studio.sequence.wait(.001)
+        checkpoint = studio.handle('files', dict(op='run'))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'sequence.json'
+            with patch('apps.desktop.backend.files.RECENT', path.with_name('recent.json')):
+                studio.handle('files', dict(op='save', path=str(path)))
+                studio.handle('files', dict(op='save'))
+        self.assertEqual(studio.state()['evidence'], checkpoint)
+        studio.handle('files', dict(op='confirm'))
+        self.assertEqual(studio.handle('files', dict(op='run')).phase, 'completed')
+
+    def test_sequence_constraints_apply_only_to_that_runner(self):
+        with self.studio.robot.control() as control:
+            first = Sequence(constraints={'stand_up': {'elbow': 1}, 'max_speed': .05})
+            first.wait(.001)
+            first.dog.move_forward(speed=.1)
+            runner = first.runner(control)
+            self.assertEqual(runner.step().phase, 'paused')
+            second = Sequence(constraints={'stand_up': {'elbow': 2}})
+            second.wait(.001)
+            self.assertEqual(second.execute(control).phase, 'completed')
+            self.assertIn('Exceeded speed', runner.run().reason)
+            self.assertEqual(control.settings.constraints, {})

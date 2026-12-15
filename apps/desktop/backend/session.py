@@ -3,7 +3,7 @@ from dataclasses import asdict
 import threading
 import time
 from lite3.connection import Profile, list_profiles, save_profile
-from lite3.sdk import ManagedClient, Deg, __version__
+from lite3.sdk import ManagedClient, Deg, ExecutionSettings, __version__
 
 from .commands import Commands
 from .files import Files
@@ -24,6 +24,7 @@ class Session(Commands, Files):
         self.cursor = None
         self.record_info = {}
         self.review_info = {}
+        self.export_settings = ExecutionSettings()
         self.init_files()
         self.guard = threading.Lock()
         self.closed = threading.Event()
@@ -35,7 +36,7 @@ class Session(Commands, Files):
         features = self.robot.compatibility if self.robot else None
         return dict(profile=self.profile, profiles=self.profiles, connected=bool(self.robot),
                     controlling=bool(self.control and self.control.active),
-                    status=self.status, sources=self.sources, sdk=__version__,
+                    status=self.status, sources=self.sources, sdk=__version__, exportSettings=self.export_settings,
                     service=features.release.server if features else None,
                     recording=self.recorder.mode if self.recorder else None, reviewing=self.review is not None,
                     busy=self.busy, error=self.error, target=self.target,
@@ -114,6 +115,7 @@ class Session(Commands, Files):
                 except Exception as error:
                     self.log(error)
             self.profile, self.robot = selected, robot
+            self.export_settings = ExecutionSettings(constraints=robot.constraints)
             if not self.sequence.steps and not self.path and not self.sequence.poses:
                 self.sequence = robot.sequence()
             self.frames.set_robot(robot if robot.compatibility.camera else None)
@@ -199,6 +201,7 @@ class Session(Commands, Files):
             self.control = control.__enter__()
             try:
                 self.status = asdict(self.robot.status())
+                self.export_settings = control.settings
             except BaseException:
                 self.release()
                 raise

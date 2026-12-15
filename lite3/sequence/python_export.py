@@ -1,11 +1,12 @@
 """Generate standalone Python or a loader for a reviewed sequence."""
 from itertools import groupby
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 from lite3.connection.profiles import Profile
 from lite3.sdk.angles import Deg, Rad
 from lite3.sdk.devices import JOINTS
+from lite3.sdk.settings import ExecutionSettings, requirements
 from .builder import Sequence
 
 
@@ -22,11 +23,16 @@ def _call(method: str, **values: Any) -> str:
 
 def export_python(sequence: Sequence, *, target: str,
                   mode: Literal['readable', 'loader'] = 'readable',
-                  companion: str = 'sequence.json') -> str:
+                  companion: str = 'sequence.json',
+                  settings: Optional[ExecutionSettings] = None) -> str:
     """Generate a synchronous program. Only its main entry point opens a connection."""
     if not isinstance(target, str) or not target:
         raise ValueError('Specify the HTTP target without credentials')
     Profile(url=target)
+    settings = settings or ExecutionSettings()
+    limits = requirements(sequence.constraints, settings.constraints)
+    control_options = 'strict={!r}, tolerance={}, completion_frequency={!r}'.format(
+        settings.strict, _value(settings.tolerance), settings.completion_frequency)
     lines = ['import sys']
     if mode == 'loader':
         if (not companion or companion != PurePosixPath(companion).name
@@ -40,9 +46,10 @@ def export_python(sequence: Sequence, *, target: str,
                   'TARGET = {!r}'.format(target), '', '',
                   'def build() -> Sequence:'])
     if mode == 'loader':
-        lines.append('    return Sequence.load(Path(__file__).with_name({!r}))'.format(companion))
+        lines.append('    sequence = Sequence.load(Path(__file__).with_name({!r}))'.format(companion))
+        lines.append('    return sequence.with_constraints({!r})'.format(limits))
     else:
-        lines.append('    sequence = Sequence(constraints={!r})'.format(sequence.constraints))
+        lines.append('    sequence = Sequence(constraints={!r})'.format(limits))
         for name, joints in sequence.poses.items():
             lines.append('    ' + _call('save_pose', name=name, **joints))
         for group, steps in groupby(sequence.steps, lambda entry: entry.group):
@@ -61,7 +68,7 @@ def export_python(sequence: Sequence, *, target: str,
 
 def run(robot: ManagedClient) -> RunResult:
     sequence = build()
-    with robot.control(strict=True, tolerance=Deg(5)) as control:
+    with robot.control(''' + control_options + ''') as control:
         runner = sequence.runner(control)
         while True:
             result: RunResult = runner.run()

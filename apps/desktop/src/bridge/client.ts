@@ -8,6 +8,7 @@ export type StudioState = {
   recording: string | null; reviewing: boolean; busy: string | null; error?: string
   controlCompatible: boolean; cameraCompatible: boolean; target: Record<string, number>
   sequence?: any; evidence?: any; cursor?: number; progress?: any
+  exportSettings?: { strict: boolean; tolerance: {value: number}; completion_frequency: number }
   path?: string; modified?: boolean; recent?: string[]; reviewInfo?: any; recordInfo?: any
 }
 export type Message = { event?: string; request_id?: number; error?: string; data?: any; media?: string; [key: string]: any }
