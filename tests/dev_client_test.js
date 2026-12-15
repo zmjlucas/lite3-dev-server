@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const Lite3DevClient = require('../src/lite3/server/http/web/dev_client.js');
 
-function reply(body, status = 200, protocol = '13') {
+function reply(body, status = 200, protocol = '14') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
 }
 
@@ -36,16 +36,16 @@ async function main() {
   assert.equal(calls.length, beforeInvalidArmAction);
   assert.equal(globalThis.Lite3DevClient, Lite3DevClient);
   assert.equal(globalThis.lite3DevClient, undefined);
-  for (const name of ['forward', 'backward', 'turn_left', 'turn_right']) {
+  for (const name of ['move_forward', 'move_backward', 'move_left', 'move_right', 'turn_left', 'turn_right']) {
     const values = {name, duration: 1};
-    values.speed = name.startsWith('turn_') ? .2 : .75;
+    values.speed = .2;
     await client.dog_action('owned', 10, values);
     assert.equal(calls.at(-1).url, '/api/dog/action');
     assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 10, ...values});
   }
-  await client.dog_action('owned', 11, {name: 'forward', duration: 1});
-  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 11, name: 'forward', duration: 1});
-  for (const motion of [{name: 'forward', duration: 5}, {name: 'backward', speed: .3, duration: 5}]) {
+  await client.dog_action('owned', 11, {name: 'move_forward', duration: 1});
+  assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 11, name: 'move_forward', duration: 1});
+  for (const motion of [{name: 'move_forward', duration: 5}, {name: 'move_backward', speed: .3, duration: 5}]) {
     for (const budgets of [{timeout: .2}, {preparation_timeout: .5}, {timeout: .2, preparation_timeout: .5}]) {
       await client.dog_action('owned', 12, {...motion, ...budgets});
       assert.deepEqual(calls.at(-1).body, {lease: 'owned', seq: 12, ...motion, ...budgets});
@@ -70,7 +70,7 @@ async function main() {
 
   const current = new Lite3DevClient(async () => reply({mode: 'disabled', future: true}));
   assert.equal((await current.status()).future, true);
-  for (const protocol of [null, '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13, 13', '', ' 13', '13 ']) {
+  for (const protocol of [null, '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14, 14', '', ' 14', '14 ']) {
     const incompatible = new Lite3DevClient(async () => reply({}, 200, protocol));
     await assert.rejects(incompatible.status(), /protocol/i);
   }

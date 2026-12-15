@@ -10,7 +10,7 @@ from lite3.protocol import camera_validation as camera_records
 from lite3.protocol import control_validation as control_records
 from lite3.protocol import dog_validation as dog_records
 from lite3.protocol import speaker as speaker_records
-from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
+from lite3.protocol.dog import dog_action_spec
 from lite3.protocol import wire as _wire
 from lite3.protocol._fields import _Shape
 from lite3.protocol.arm_validation import (
@@ -46,7 +46,6 @@ _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.DogCrawlStatus: dog_records._DOG_CRAWL,
     api.DogCapabilities: dog_records._DOG_CAPABILITIES,
     api.DogActionCapabilities: dog_records._DOG_ACTION_CAPABILITIES,
-    api.DogActionCapability: cast(_Shape, dog_records._DOG_ACTION_CAPABILITIES.optional['forward']),
     api.Velocity: dog_records._VELOCITY,
     api.VelocityLimits: dog_records._VELOCITY_LIMITS,
     api.ArmStatus: arm_records._ARM_STATUS,
@@ -105,8 +104,9 @@ def dog_action_parameters(name: _wire.DogActionName, speed: Optional[float],
                           duration: float, *, timeout: Optional[float] = None,
                           preparation_timeout: Optional[float] = None) -> Dict[str, object]:
     """Normalize one dog action for preflight, submission, or a batch."""
-    default = DEFAULT_TRANSLATION_SPEED if name in ('forward', 'backward') else DEFAULT_TURN_SPEED
-    values: Dict[str, object] = {'name': name, 'duration': duration, 'speed': default if speed is None else speed}
+    if speed is None:
+        speed = dog_action_spec(name).default_speed
+    values: Dict[str, object] = {'name': name, 'duration': duration, 'speed': speed}
     if timeout is not None:
         values['timeout'] = timeout
     if preparation_timeout is not None:

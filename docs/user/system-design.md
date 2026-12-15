@@ -38,7 +38,7 @@ A [direct client](sdk-cli.md#check-readiness-with-devclient) checks the response
 
 ## Action verification
 
-Each managed execution reads the Python process's strict setting once. `DevClient` reads it for each direct motion request. In control protocol 13, the optional `strict` field defaults to `true` and applies to that request, including all actions in a dog batch.
+Each managed execution reads the Python process's strict setting once. `DevClient` reads it for each direct motion request. In control protocol 14, the optional `strict` field defaults to `true` and applies to that request, including all actions in a dog batch.
 
 [`verification.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/protocol/verification.py) defines `ReasonCode` and the decision rules. The phase alone can be ambiguous. Two arm operations can both report `failed` with different outcomes.
 
@@ -55,7 +55,9 @@ The service sends commands to `192.168.1.120:43893` over UDP. By default, the pe
 
 [`posture.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/server/dog/posture.py) checks the starting posture because one device command switches between standing and lying. For the supported legacy startup state `98`, the receiver reports `awaiting_first_stand`. A fresh, balanced, stationary sample with gait 0 can permit a first stand. If feedback is missing during relaxed movement preparation, the service can skip the switch.
 
-[`transitions.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/server/dog/transitions.py) coordinates device commands. [`actions.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/server/dog/actions.py) records individual steps in a batch. Consecutive timed movements can run together. The service records `zeroed_at` after the final zero-velocity commands succeed. A failed write stops the sequence in either verification mode.
+The SDK, CLI and service use the [same action definitions](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/protocol/dog.py) for direction, units and speed limits. A sideways move uses `vy` with `vx` and `yaw` set to zero.
+
+[`transitions.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/server/dog/transitions.py) clears unused axes before it sends the requested speed. [`actions.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/server/dog/actions.py) records individual steps in a batch. Consecutive timed movements can run together. The service records `zeroed_at` after the final zero-velocity commands succeed. A failed write stops the sequence in either verification mode.
 
 Before an arm step after a walk, strict mode waits for fresh stationary feedback. Relaxed mode can proceed after successful zero-velocity commands if the new sample is missing. A confirmed loss of balance during movement starts shared stop recovery.
 

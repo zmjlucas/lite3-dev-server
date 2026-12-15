@@ -1,46 +1,25 @@
-"""Bounded action parameters and progress, owned by the control writer's lock.
-
-Native yaw sign follows DeepRoboticsLab/Lite3_ROS at e4ab5dc1c7f3ff46274162a1ef302253936578aa,
-src/transfer/src/Jetson2Motion.cpp: CmdVelCallback negates ROS angular.z.
-"""
+"""Bounded action parameters and progress, owned by the control writer's lock."""
 from collections import OrderedDict
-import math
 import secrets
 
-ACTION_AXES = {'forward': ('vx', 1), 'backward': ('vx', -1),
-               'turn_left': ('yaw', -1), 'turn_right': ('yaw', 1)}
-MAX_DURATION = 10.0
+from lite3.protocol.dog import DOG_ACTIONS, MAX_ACTION_DURATION
+
+
 MAX_SEQUENCE_ACTIONS = 128
 MAX_TERMINAL_ACTIONS = 128
 TERMINAL_RETENTION_SECONDS = 300.0
 CONTINUATION_WINDOW = 2.0
 
 
-def action_capabilities(limits):
+def action_capabilities():
     return {
         'actions': {
-            name: dict(axis=axis, sign=sign, max_speed=limits[axis],
-                       speed_unit='m/s' if axis == 'vx' else 'rad/s')
-            for name, (axis, sign) in ACTION_AXES.items()
+            name: dict(axis=spec.axis, sign=spec.sign, max_speed=spec.max_speed, speed_unit=spec.speed_unit)
+            for name, spec in DOG_ACTIONS.items()
         },
-        'max_duration': MAX_DURATION,
+        'max_duration': MAX_ACTION_DURATION,
         'max_sequence_actions': MAX_SEQUENCE_ACTIONS,
     }
-
-
-def action_velocity(name, speed, duration, limits):
-    if not isinstance(name, str) or name not in ACTION_AXES:
-        raise ValueError('Unsupported dog action')
-    axis, sign = ACTION_AXES[name]
-    for field, value, maximum in (('speed', speed, limits[axis]),
-                                  ('duration', duration, MAX_DURATION)):
-        if (isinstance(value, bool) or not isinstance(value, (float, int))
-                or not 0 <= value <= maximum or (field == 'duration' and value == 0)
-                or not math.isfinite(value)):
-            raise ValueError('{} is outside the permitted range up to {}'.format(field, maximum))
-    velocity = dict(vx=0.0, vy=0.0, yaw=0.0)
-    velocity[axis] = sign * float(speed)
-    return velocity
 
 
 class DogActions:

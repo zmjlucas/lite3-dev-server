@@ -64,7 +64,7 @@ At startup, `feedback.initialization` can show `"awaiting_first_stand"`. In that
 
 ## Move and turn
 
-This example requests forward movement at 0.1 m/s for one second. [Clear the path](#before-motion) and allow space for the dog to stand up and stop. Check the actual speed and stopping distance on your robot.
+This example requests movement to the dog's left at 0.1 m/s for one second. [Clear the path](#before-motion) on that side and allow space for the dog to stand up and stop. Check the actual speed and stopping distance on your robot.
 
 ```python
 import asyncio
@@ -72,7 +72,7 @@ from lite3.sdk import AsyncManagedClient, DogAction
 
 async def main():
     async with AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:
-        action = DogAction("forward", speed=0.1, duration=1.0)
+        action = DogAction("move_left", speed=0.1, duration=1.0)
         result = await robot.run(action)
         print(result.phase, result.reason_code, result.reason)
 
@@ -81,16 +81,20 @@ asyncio.run(main())
 
 A `completed` result means the timed command ran for the requested duration. To check how the dog moved, compare the [measured velocity](browser-console.md#dog-feedback) with the requested speed and observe the dog.
 
+!!! note "Heading during a sideways move"
+    `move_left` and `move_right` request sideways motion with zero forward speed and zero turn rate. All four `move_` actions use the same feedback checks. The dog can drift slightly in heading. The camera view also changes as the dog moves past objects.
+
 ### Speed and mode
 
 Choose the direction with the action name. Supply a positive speed for movement. A speed of zero requests zero velocity for the full duration.
 
 | Action name | Speed range | Default speed |
 | --- | --- | --- |
-| `"forward"` or `"backward"` | 0 to 1 m/s | 0.1 m/s |
+| `"move_forward"` or `"move_backward"` | 0 to 1 m/s | 0.1 m/s |
+| `"move_left"` or `"move_right"` | 0 to 0.5 m/s | 0.1 m/s |
 | `"turn_left"` or `"turn_right"` | 0 to 0.3 rad/s | 0.2 rad/s |
 
-Both speed ranges include the endpoints. The duration must be greater than zero and at most 10 seconds. For a left turn, replace the action in the program with `DogAction("turn_left", speed=0.2, duration=1.0)`.
+All speed ranges include the endpoints. The duration defaults to one second and must be greater than zero and at most 10 seconds. To move right, use `DogAction("move_right")`. To turn left in place, use `DogAction("turn_left", speed=0.2, duration=1.0)`.
 
 `duration` sets the requested movement time. The [action timeout](sdk-cli.md#action-timeouts) limits how long the action can run. For example, a 1-second timeout cuts a 2-second walk short. The step reports `timed_out` and any subsequent steps stay unexecuted.
 
@@ -130,7 +134,7 @@ def show_steps(result: sdk.SequenceResult) -> None:
 
 async def main():
     actions = [
-        sdk.DogAction("forward", speed=0.1, duration=1.0),
+        sdk.DogAction("move_forward", speed=0.1, duration=1.0),
         sdk.DogAction("turn_left", speed=0.2, duration=0.5),
     ]
     async with sdk.AsyncManagedClient("http://192.168.1.103:8080", startup_hook=None) as robot:

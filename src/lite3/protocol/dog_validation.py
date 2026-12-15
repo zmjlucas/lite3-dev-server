@@ -5,17 +5,14 @@ from .verification import REASON_CODES
 from ._fields import (_boolean, _choice, _integer, _lease, _list, _literal,
                       _nonnegative_number, _nullable, _number, _positive, _positive_integer,
                       _shape, _sign, _string)
-from .dog import DogActionName, DogActionStatus, DogCapabilities, DogPhase, VelocityAxis, VelocityLimit
+from .dog import DOG_ACTIONS, DogActionStatus, DogCapabilities, DogPhase, VelocityAxis, VelocityLimit
 
 
 _DOG_ACTION_CAPABILITIES = _shape({}, {
-        name: _shape({'axis': _choice(axis), 'sign': _sign(sign),
-                      'max_speed': _positive, 'speed_unit': _choice(unit)})
-        for name, axis, sign, unit in (
-            ('forward', 'vx', 1, 'm/s'), ('backward', 'vx', -1, 'm/s'),
-            ('turn_left', 'yaw', -1, 'rad/s'), ('turn_right', 'yaw', 1, 'rad/s'),
-        )
-    })
+    name: _shape({'axis': _choice(spec.axis), 'sign': _sign(spec.sign),
+                  'max_speed': _positive, 'speed_unit': _choice(spec.speed_unit)})
+    for name, spec in DOG_ACTIONS.items()
+})
 
 
 _DOG_CAPABILITIES = _shape({
@@ -58,7 +55,7 @@ _DOG_POSTURE = _shape({
 
 _DOG_ACTION_FIELDS = _shape({
     'id': _string,
-    'name': _choice(*get_args(DogActionName)),
+    'name': _choice(*DOG_ACTIONS),
     'speed': _nonnegative_number,
     'duration': _number,
     'phase': _choice('running', 'completed', 'cancelled', 'fault', 'timed_out'),
@@ -68,7 +65,7 @@ _DOG_ACTION_FIELDS = _shape({
 
 
 _DOG_SEQUENCE_ACTION = _shape({
-    'id': _lease, 'name': _choice(*get_args(DogActionName)),
+    'id': _lease, 'name': _choice(*DOG_ACTIONS),
     'speed': _nonnegative_number, 'duration': _positive,
     'phase': _choice('queued', 'running', 'completed', 'cancelled', 'fault', 'timed_out'),
     'reason': _nullable(_string), 'remaining_s': _nonnegative_number,

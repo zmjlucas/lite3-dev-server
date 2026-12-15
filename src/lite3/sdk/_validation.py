@@ -1,11 +1,11 @@
 """Pure parameter rules for SDK and CLI callers; the server remains authoritative."""
 import math
-from typing import Dict, Literal, Mapping, Optional, Tuple, cast
+from typing import Dict, Mapping, Optional, cast
 
 from . import _records
 from ._records import _JOINT_FROM_WIRE
 from lite3.protocol.arm_validation import _ARM_CAPABILITIES
-from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
+from lite3.protocol.dog import MAX_ACTION_DURATION, VELOCITY_LIMITS, dog_action_spec
 from .limits import JOINT_RANGES, SPEED_RANGE, check_range
 from lite3.protocol.wire import (
     ArmCapabilities, ArmJoint, ControlStatus, DogActionName, DogCapabilities,
@@ -13,11 +13,6 @@ from lite3.protocol.wire import (
 )
 
 
-_VELOCITY_LIMITS: Dict[VelocityLimit, float] = {'vx': 1., 'vy': .1, 'yaw': .3, 'ttl': .5}
-_ACTION_AXES: Dict[DogActionName, Tuple[VelocityAxis, int]] = {
-    'forward': ('vx', 1), 'backward': ('vx', -1),
-    'turn_left': ('yaw', -1), 'turn_right': ('yaw', 1),
-}
 def _finite(value: object, field: str) -> float:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         try:
@@ -44,7 +39,7 @@ def _range(value: object, field: str, low: float, high: float, positive: bool = 
 
 
 def _limits(actual: Optional[Mapping[VelocityLimit, float]]) -> Dict[VelocityLimit, float]:
-    limits = dict(_VELOCITY_LIMITS)
+    limits = dict(VELOCITY_LIMITS)
     if actual is not None:
         for axis, maximum in limits.items():
             if axis not in actual:
@@ -58,25 +53,18 @@ def validate_dog_action(name: DogActionName, speed: Optional[float] = None,
                         capabilities: Optional[DogCapabilities] = None,
                         limits: Optional[Mapping[VelocityLimit, float]] = None) -> Dict[VelocityAxis, float]:
     """Validate a timed action and return its signed velocity command."""
-    if not isinstance(name, str) or name not in _ACTION_AXES:
-        raise ValueError('Unsupported dog action')
-    axis, sign = _ACTION_AXES[name]
-    translation = axis == 'vx'
-    max_duration = 10.
-    maxima = _limits(limits)
-    max_speed = maxima[axis]
+    spec = dog_action_spec(name)
+    max_duration = MAX_ACTION_DURATION
+    max_speed = _limits(limits)[spec.axis]
     if capabilities is not None:
         caps = _records.dog_capabilities(capabilities)
         if name not in caps['actions']:
             raise ValueError('Dog action is unavailable: ' + name)
         max_speed = min(max_speed, caps['actions'][name]['max_speed'])
         max_duration = min(max_duration, caps['max_duration'])
-    default = DEFAULT_TRANSLATION_SPEED if translation else DEFAULT_TURN_SPEED
-    resolved = _range(default if speed is None else speed, 'speed', 0., max_speed)
+    resolved = _range(spec.default_speed if speed is None else speed, 'speed', 0., max_speed)
     _range(duration, 'duration', 0., max_duration, positive=True)
-    velocity: Dict[VelocityAxis, float] = {'vx': 0., 'vy': 0., 'yaw': 0.}
-    velocity[axis] = sign * resolved
-    return velocity
+    return spec.velocity(resolved)
 
 
 def validate_velocity(vx: float = 0., vy: float = 0., yaw: float = 0., ttl: float = .3, *,

@@ -21,14 +21,20 @@ class CliOfflineTests(unittest.TestCase):
         return code, output.getvalue(), diagnostic.getvalue()
 
     def test_mutation_requires_full_execute_flag_at_every_parser_level(self):
-        command = ['dog', 'forward', '--duration', '1']
+        command = ['dog', 'move_forward', '--duration', '1']
         cases = [command, ['--exec'] + command, ['dog', '--exec'] + command[1:],
                  command + ['--exec'], command + ['--execut'],
+                 ['dog', 'move_left', '--duration', '1'],
+                 ['dog', 'move_right', '--duration', '1'],
                  ['arm', 'jog', 'elbow', '--delta', '1', '--speed', '1'],
                  ['reset', '--revision', 'observed']]
         for arguments in cases:
             with self.subTest(arguments=arguments):
                 self.assert_argument_error(arguments)
+
+    def test_lateral_speed_is_checked_before_any_network_request(self):
+        for name in ('move_left', 'move_right'):
+            self.assert_argument_error(['dog', name, '--speed', '.501', '--duration', '1', '--execute'])
 
     def test_arm_motion_validates_and_sends_converted_degrees(self):
         base = ['arm', 'action', '--base', str(math.pi / 18), '--speed', str(math.pi),

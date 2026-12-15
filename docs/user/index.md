@@ -133,7 +133,7 @@ The GitHub commands install the latest code on `main`. For a local checkout, rep
 
 On macOS and Linux, `lite3-deploy --source local` is the default. It can deploy without internet access. If the tool reports a newer release on `main`, it still uses the installed package. For a branch such as `dev`, see [Deployment and restart](development.md#deployment-and-restart).
 
-For a different camera setup, see [Camera deployment](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot). When you update an existing program, check the [SDK 0.13.0 upgrade guide](sdk-cli.md#upgrade-to-0130).
+For a different camera setup, see [Camera deployment](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/CAMERA_STREAM.md#connect-to-the-robot). When you update an existing program, check the [SDK 0.14.0 upgrade guide](sdk-cli.md#upgrade-to-0140).
 
 ## About
 

@@ -23,12 +23,12 @@ class ActivationTests(unittest.TestCase):
         self.connection = connection.start().return_value
         self.addCleanup(connection.stop)
         self.response = self.connection.getresponse.return_value
-        self.response.getheader.return_value = '13'
+        self.response.getheader.return_value = '14'
         self.response.status = 200
         self.response.read.return_value = json.dumps(dict(pid=42, expires_at=time.monotonic() + 5)).encode()
 
     def test_running_service_grants_reservation_before_one_verified_restart(self):
-        for protocol in ('12', '13'):
+        for protocol in ('12', '13', '14'):
             with self.subTest(protocol=protocol), redirect_stdout(io.StringIO()):
                 self.response.getheader.return_value = protocol
                 self.manager.unit.side_effect = [self.active, self.active, self.started, self.started]

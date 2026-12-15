@@ -75,7 +75,7 @@ class VerificationTests(unittest.TestCase):
         sdk.set_default_strict(False)
         with sdk.ManagedClient(URL, startup_hook=None) as robot:
             with self.assertLogs('lite3.sdk.diagnostics', 'ERROR') as logs:
-                result = robot.run_sequence([self.actions[0], sdk.DogAction('forward')])
+                result = robot.run_sequence([self.actions[0], sdk.DogAction('move_forward')])
         self.assertEqual(result.trace, (None, None))
         self.assertFalse(self.transport.targets)
         self.assertIn('DogAction [2/2]', logs.output[0])
@@ -152,7 +152,7 @@ class DogRoutineTests(unittest.TestCase):
         self.sink = DatagramSink()
         self.transport = FakeTransport()
         self.arm = sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(25)))
-        self.walk = sdk.DogAction('forward', duration=.2)
+        self.walk = sdk.DogAction('move_forward', duration=.2)
         self.control = ControlService(dog_host='127.0.0.1', dog_state=receiver, clock=clock,
                                       arm_gateway=ArmMotionGateway('/dev/testR5', transport=self.transport))
         self.endpoint = ControlEndpoint(self.control)

@@ -73,6 +73,10 @@ def main():
             status = robot.status()
             assert status.mode == 'disabled' and status.environment == 'dist'
             assert not status.lease_active and not robot.preflight('acquire').ok
+            assert validate_dog_action('move_left', .5, capabilities=status.dog.capabilities,
+                                       limits=status.dog.limits) == Velocity(vx=0., vy=.5, yaw=0.)
+            assert validate_dog_action('move_right', capabilities=status.dog.capabilities,
+                                       limits=status.dog.limits) == Velocity(vx=0., vy=-.1, yaw=0.)
             manager = ServiceManager(port=urlsplit(origin).port)
             assert manager.http_identity()[1] == deployed['build_id']
             expires = manager.reserve({'MainPID': str(process.pid)})

@@ -51,6 +51,6 @@ Replies carry no request ID. If several programs change the switch, the latest r
 | --- | --- |
 | `enabled` stays `None` | Check [dog feedback](browser-console.md#dog-feedback). Speaker replies use the same receiver. Verify the destination `192.168.1.103` and UDP port `43897`. See [Connection faults](troubleshooting.md#connection-faults) if ROS uses the port. |
 | `Speaker control is unavailable` | Check the [service mode](index.md#check-the-connection). The service needs `hardware` mode to send requests. |
-| Incompatible control protocol | [Update the SDK and service together](sdk-cli.md#upgrade-to-0130). |
+| Incompatible control protocol | [Update the SDK and service together](sdk-cli.md#upgrade-to-0140). |
 
 For the HTTP endpoints and reply format, see [Speaker switch](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#speaker-switch).

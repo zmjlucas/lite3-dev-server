@@ -14,6 +14,7 @@ from ._defaults import get_default_completion_frequency, get_default_tolerance
 from ._cli_execution import (_Cancellation, _ExecutionError, _Interrupted, _arm_jog, _check_motion,
                              _dog_action)
 
+from lite3.protocol.dog import DOG_ACTIONS, MAX_ACTION_DURATION
 from lite3.protocol.wire import ArmJoint, DogActionName
 from ._client import DevClient, DevClientError, _WaitDeadlineExpired
 from ._preflight import check_preflight
@@ -21,7 +22,7 @@ from ._logging import cli_stderr, safe_log
 from ._validation import _validate_parameters, validate_arm_jog, validate_dog_action
 
 
-_DOG_ACTIONS = ('forward', 'backward', 'turn_left', 'turn_right')
+_DOG_COMMANDS = tuple('dog.' + name for name in DOG_ACTIONS)
 _LOGGER = logging.getLogger('lite3.sdk.cli')
 
 
@@ -80,17 +81,17 @@ def _parser() -> argparse.ArgumentParser:
         parent = commands.add_parser(group, allow_abbrev=False, help=help_text)
         _common(parent)
         children = parent.add_subparsers(required=True)
-        names = _DOG_ACTIONS + ('stop',) if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
+        names = (*DOG_ACTIONS, 'stop') if group == 'dog' else ('state', 'reconnect', 'operation', 'jog', 'action', 'stop')
         for name in names:
             child = children.add_parser(name, allow_abbrev=False)
             _common(child)
             child.set_defaults(command=group + '.' + name)
-            if group == 'dog' and name in _DOG_ACTIONS:
-                if name.startswith('turn_'):
-                    child.add_argument('--speed', type=float, default=.2, help='0 to 0.3 rad/s (default: 0.2)')
-                else:
-                    child.add_argument('--speed', type=float, default=.1, help='0 to 1 m/s (default: 0.1)')
-                child.add_argument('--duration', type=float, required=True, help='seconds, at most 10')
+            if group == 'dog' and name in DOG_ACTIONS:
+                spec = DOG_ACTIONS[cast(DogActionName, name)]
+                child.add_argument('--speed', type=float, default=spec.default_speed,
+                                   help=f'0 to {spec.max_speed:g} {spec.speed_unit} (default: {spec.default_speed})')
+                child.add_argument('--duration', type=float, required=True,
+                                   help=f'seconds, at most {MAX_ACTION_DURATION:g}')
             if group == 'arm' and name == 'jog':
                 child.add_argument('joint', choices=tuple(_JOINTS))
                 child.add_argument('--delta', type=float, required=True, help='relative angle in --unit')
@@ -105,7 +106,7 @@ def _parser() -> argparse.ArgumentParser:
                 child.add_argument('--speed', type=float, help='controller speed in --unit per second')
                 child.add_argument('--acceleration', type=float, help='--unit per second squared')
                 child.add_argument('--interpolation', choices=('quintic',), help='use a smooth joint target trajectory')
-            if name in _DOG_ACTIONS or name in ('jog', 'action'):
+            if name in DOG_ACTIONS or name in ('jog', 'action'):
                 child.add_argument('--action-timeout', type=float, default=30., metavar='SECONDS',
                                    help='server action timeout in seconds (default: 30)')
             if group == 'arm' and name in ('jog', 'action'):
@@ -122,7 +123,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _requires_lease(args: argparse.Namespace) -> bool:
-    return args.command in tuple('dog.' + name for name in _DOG_ACTIONS) + ('arm.jog', 'arm.action')
+    return args.command in _DOG_COMMANDS + ('arm.jog', 'arm.action')
 
 
 def _positive(value: float, maximum: float, name: str) -> None:
@@ -150,7 +151,7 @@ def _validate(args: argparse.Namespace) -> DevClient:
     if _requires_lease(args) or args.command == 'reset':
         if not args.execute:
             raise ValueError('Control changes require the full --execute flag')
-    if args.command in tuple('dog.' + name for name in _DOG_ACTIONS):
+    if args.command in _DOG_COMMANDS:
         validate_dog_action(cast(DogActionName, args.command.split('.')[1]), args.speed, args.duration)
     if _requires_lease(args):
         _positive(args.action_timeout, float('inf'), '--action-timeout')

@@ -9,18 +9,18 @@ else:
 
 from . import api, _validation
 from ._records import DEFAULT_JOG_SPEED, from_wire, joint_to_wire, to_wire
-from .limits import ValueRange as _Ranged
+from .limits import DOG_SPEED_RANGE, VELOCITY_RANGES, ValueRange as _Ranged
 
 
 def validate_dog_action(name: api.DogActionName,
-                        speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None,
+                        speed: Optional[Annotated[float, DOG_SPEED_RANGE]] = None,
                         duration: float = 1., *, capabilities: Optional[api.DogCapabilities] = None,
                         limits: Optional[api.VelocityLimits] = None) -> api.Velocity:
     """Validate an action and return its signed velocity.
 
     Args:
-        speed: Translation speed is 0 to 1 m/s, inclusive. Turn speed is
-            0 to 0.3 rad/s. Defaults are 0.1 m/s and 0.2 rad/s.
+        speed: 0 to 1 m/s forward or backward, 0 to 0.5 m/s sideways, or
+            0 to 0.3 rad/s for turns. Defaults are 0.1 m/s and 0.2 rad/s.
     """
     if capabilities is not None and not isinstance(capabilities, api.DogCapabilities):
         raise TypeError('capabilities must be a DogCapabilities dataclass')
@@ -30,13 +30,16 @@ def validate_dog_action(name: api.DogActionName,
         name, speed, duration, capabilities=to_wire(capabilities), limits=to_wire(limits)))
 
 
-def validate_velocity(vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0., vy: float = 0.,
-                      yaw: float = 0., ttl: float = .3, *,
+def validate_velocity(vx: Annotated[float, VELOCITY_RANGES['vx']] = 0.,
+                      vy: Annotated[float, VELOCITY_RANGES['vy']] = 0.,
+                      yaw: Annotated[float, VELOCITY_RANGES['yaw']] = 0., ttl: float = .3, *,
                       limits: Optional[api.VelocityLimits] = None) -> None:
     """Validate raw velocity.
 
     Args:
-        vx: Forward velocity from -1 to 1 m/s, inclusive.
+        vx: -1 to 1 m/s. Positive values move the dog forward.
+        vy: -0.5 to 0.5 m/s. Positive values move the dog left.
+        yaw: -0.3 to 0.3 rad/s. Positive values turn the dog right.
     """
     if limits is not None and not isinstance(limits, api.VelocityLimits):
         raise TypeError('limits must be a VelocityLimits dataclass')

@@ -6,7 +6,7 @@ Use the [repository map](development.md#repository-map) to locate the files for 
 
 Use `PascalCase` for classes and type aliases, `snake_case` for functions and methods, and uppercase names for constants. Give structured inputs and results named fields in dataclasses. For example, `ArmTargets` accepts a field for each joint and `ActionResult` exposes the outcome of one action.
 
-`VERSION` sets the SDK release. [`common.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/protocol/common.py) defines the control and camera protocol versions. For an incompatible change, update the SDK, service, deployment checks and browser assets together. Add migration instructions to the [SDK and command-line reference](sdk-cli.md#upgrade-to-0130).
+`VERSION` sets the SDK release. [`common.py`](https://github.com/zmjlucas/lite3-dev-server/blob/main/src/lite3/protocol/common.py) defines the control and camera protocol versions. For an incompatible change, update the SDK, service, deployment checks and browser assets together. Add migration instructions to the [SDK and command-line reference](sdk-cli.md#upgrade-to-0140).
 
 ## Change a robot action
 
@@ -42,15 +42,15 @@ To identify the **running service**, read its response headers. If you use an [S
 
 | HTTP header | Expected for this release | What it identifies |
 | --- | --- | --- |
-| `X-Lite3-Release` | `0.13.0` | Running service release |
-| `X-Lite3-Dev-Protocol` | `13` | Control API used by the SDK and browser |
+| `X-Lite3-Release` | `0.14.0` | Running service release |
+| `X-Lite3-Dev-Protocol` | `14` | Control API used by the SDK and browser |
 | `X-Lite3-Camera-Protocol` | `2` | Camera API used for sources and frames |
 | `X-Lite3-Build` | The build ID from deployment | Exact server build that answered the request |
 
 Compare `X-Lite3-Build` with the **server build ID from deployment**. The installed SDK has its own identifier because it covers a different set of files. See [Release and build identity](https://github.com/zmjlucas/lite3-dev-server/blob/main/docs/DEV_SERVER.md#release-and-build-identity) for the build fields.
 
-!!! note "Upgrading a running 0.12.0 service"
-    The deployment check and reservation accept control protocols 12 and 13. After restart, the new process must report control protocol 13 and camera protocol 2. If the values differ, check [Deployment and restart](development.md#deployment-and-restart).
+!!! note "Upgrading a running service"
+    The deployment check and reservation accept control protocols 12, 13 and 14. After restart, the new process must report control protocol 14 and camera protocol 2. If the values differ, check [Deployment and restart](development.md#deployment-and-restart).
 
 ## Wiki files and navigation
 

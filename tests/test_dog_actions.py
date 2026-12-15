@@ -1,8 +1,12 @@
 """Timed actions exercise the real writer with a clock and a datagram sink."""
+from contextlib import redirect_stdout
+import io
+import json
 import unittest
 from unittest.mock import patch
 
 import lite3.sdk as sdk
+from lite3.sdk import cli
 from lite3.server.control import service as control
 from tests.fixtures.control import (
     DatagramSink,
@@ -12,6 +16,7 @@ from tests.fixtures.control import (
     prepare_dog,
     state_packet,
 )
+from tests.fixtures.http_connection import ControlEndpoint
 
 
 class DogActionTests(unittest.TestCase):
@@ -36,8 +41,9 @@ class DogActionTests(unittest.TestCase):
         self.service._tick()
 
     def test_direction_actions_map_to_native_axes_and_complete_with_stop(self):
-        for name, vx, yaw in (('forward', .1, 0), ('backward', -.1, 0),
-                              ('turn_left', 0, -.1), ('turn_right', 0, .1)):
+        for name, vx, vy, yaw in (('move_forward', .1, 0, 0), ('move_backward', -.1, 0, 0),
+                                  ('move_left', 0, .1, 0), ('move_right', 0, -.1, 0),
+                                  ('turn_left', 0, 0, -.1), ('turn_right', 0, 0, .1)):
             with self.subTest(name=name):
                 self.ready()
                 state = self.service.dispatch('dog/action', dict(
@@ -45,7 +51,9 @@ class DogActionTests(unittest.TestCase):
                 self.assertEqual(state['dog']['action']['phase'], 'running')
                 self.assertFalse(state['dog']['actions_enabled'])
                 self.service._tick()
-                self.assertEqual(self.service.status()['dog']['velocity'], dict(vx=vx, vy=0, yaw=yaw))
+                self.assertEqual(self.service.status()['dog']['velocity'], dict(vx=vx, vy=vy, yaw=yaw))
+                self.assertEqual({code: value for code, value, kind, _ in self.sink.packets if kind == 1},
+                                 {0x0140: vx, 0x0145: vy, 0x0141: yaw})
                 self.tick_after(.9, motion=1)
                 self.assertEqual(self.service.status()['dog']['action']['phase'], 'running')
                 self.tick_after(.1, motion=1)
@@ -55,9 +63,63 @@ class DogActionTests(unittest.TestCase):
                 self.assertEqual(state['dog']['velocity'], dict(vx=0, vy=0, yaw=0))
                 self.assertFalse(state['lease_active'])
 
+    def test_direct_methods_submit_timed_actions_and_read_their_results(self):
+        endpoint = ControlEndpoint(self.service)
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint):
+            for name, speed in (('move_forward', .1), ('move_backward', .1),
+                                ('move_left', .1), ('move_right', .1), ('turn_left', .2), ('turn_right', .2)):
+                with self.subTest(name=name), sdk.DevClient('http://127.0.0.1:8080') as client:
+                    finish_stop(self.service, self.clock)
+                    self.tick_after(0)
+                    client.acquire()
+                    client.stand_up_if_not()
+                    for _ in range(6):
+                        self.tick_after(.21)
+                        if self.service.status()['dog']['actions_enabled']:
+                            break
+                        client.heartbeat()
+                    state = getattr(client, name)(duration=.25)
+                    self.assertEqual((state.dog.action.name, state.dog.action.speed), (name, speed))
+                    self.assertEqual(endpoint.bodies('dog/action')[-1]['duration'], .25)
+                    self.service._tick()
+                    self.tick_after(.25)
+                    self.assertEqual(client.dog_action_status(state.dog.action.id).phase, 'completed')
+
+    def test_lateral_cli_commands_reach_the_writer(self):
+        endpoint = ControlEndpoint(self.service)
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint), patch(
+                'lite3.sdk._cli_execution.time', monotonic=self.clock, sleep=self.tick_after):
+            for name, options, vy in (('move_left', [], .1), ('move_right', ['--speed', '.5'], -.5)):
+                with self.subTest(name=name), redirect_stdout(io.StringIO()) as output:
+                    finish_stop(self.service, self.clock)
+                    self.tick_after(0)
+                    self.sink.packets.clear()
+                    code = cli.main(['dog', name, '--duration', '.2', '--execute'] + options)
+                    self.assertEqual(code, 0, output.getvalue())
+                    action = json.loads(output.getvalue())['result']['dog']['action']
+                    self.assertEqual((action['name'], action['phase']), (name, 'completed'))
+                    self.assertEqual(self.nonzero()[-1][:2], (0x0145, vy))
+
+    def test_lateral_limits_apply_before_dispatch(self):
+        self.ready()
+        for request in (dict(name='move_right', speed=.501, duration=1),
+                        dict(name='move_left', speed=-.1, duration=1)):
+            with self.assertRaises(control.ControlError) as error:
+                self.service.dispatch('dog/action', dict(request, lease=self.lease, seq=2))
+            self.assertEqual(error.exception.code, 'invalid_request')
+        for vy in (-.501, .501):
+            with self.assertRaises(control.ControlError) as error:
+                self.service.dispatch('dog/velocity', dict(lease=self.lease, seq=2, vx=0, vy=vy, yaw=0, ttl=.3))
+            self.assertEqual(error.exception.code, 'invalid_request')
+        self.assertFalse(self.nonzero())
+        for seq, vy in enumerate((-.5, .5), 2):
+            self.service.dispatch('dog/velocity', dict(lease=self.lease, seq=seq, vx=0, vy=vy, yaw=0, ttl=.3))
+            self.tick_after(.05)
+            self.assertEqual(self.nonzero()[-1][:2], (0x0145, vy))
+
     def test_stale_feedback_stops_while_normal_walking_is_accepted(self):
         self.ready()
-        self.service.dispatch('dog/action', dict(lease=self.lease, seq=2, name='forward', duration=5))
+        self.service.dispatch('dog/action', dict(lease=self.lease, seq=2, name='move_forward', duration=5))
         self.service._tick()
         self.tick_after(.1, motion=1)
         self.assertIn((0x0140, .1, 1, ('127.0.0.1', 43893)), self.sink.packets)
@@ -74,7 +136,7 @@ class DogActionTests(unittest.TestCase):
         })['dog']['sequence']['actions']
 
     def test_each_entry_gets_its_own_budgets_and_duration_wins_a_tie(self):
-        self.batch({'name': 'forward', 'duration': .25, 'timeout': .25},
+        self.batch({'name': 'move_forward', 'duration': .25, 'timeout': .25},
                    {'name': 'turn_left', 'duration': .125, 'timeout': .125, 'preparation_timeout': .0625})
         self.tick_after(.5)
         self.tick_after(.25)
@@ -84,9 +146,40 @@ class DogActionTests(unittest.TestCase):
         self.assertTrue(state['lease_active'])
         self.assertNotIn(control.VOICE, [code for code, _, _, _ in self.sink.packets])
 
+    def test_sequence_clears_the_previous_axis_before_each_change(self):
+        self.batch(dict(name='turn_left', duration=.125),
+                   dict(name='move_left', duration=.125),
+                   dict(name='move_backward', duration=.125),
+                   dict(name='move_right', speed=.5, duration=.125))
+        for code, value in ((0x0141, -.2), (0x0145, .1), (0x0140, -.1), (0x0145, -.5)):
+            self.sink.packets.clear()
+            self.tick_after(.125)
+            writes = [(cmd, v) for cmd, v, kind, _ in self.sink.packets if kind == 1]
+            self.assertEqual(writes[-1], (code, value))
+            self.assertEqual({cmd for cmd, v in writes[:-1] if v == 0}, {0x0140, 0x0141, 0x0145} - {code})
+        self.tick_after(.125)
+        self.assertEqual(self.service.status()['dog']['sequence']['phase'], 'completed')
+        self.assertEqual(self.service.status()['dog']['velocity'], dict(vx=0, vy=0, yaw=0))
+
+    def test_zero_speed_duration_starts_after_all_axes_are_cleared(self):
+        self.batch(dict(name='move_left', duration=.125),
+                   dict(name='move_left', speed=0, duration=.01),
+                   dict(name='move_right', duration=.125))
+        self.tick_after(.125)
+        self.sink.packets.clear()
+        with patch.object(self.sink, 'after_send', lambda code, value: self.clock.advance(.015)):
+            self.tick_after(.125)
+        writes = {code: value for code, value, kind, _ in self.sink.packets if kind == 1}
+        self.assertEqual(writes, {0x0140: 0, 0x0145: 0, 0x0141: 0})
+        hold = self.service.status()['dog']['sequence']['actions'][1]
+        self.assertEqual(hold['phase'], 'running')
+        self.assertAlmostEqual(hold['remaining_s'], .01)
+        self.tick_after(.05)
+        self.assertEqual(self.nonzero()[-1][:2], (0x0145, -.1))
+
     def test_preparation_expiry_preserves_active_id_and_sends_stop(self):
-        active, queued = self.batch({'name': 'forward', 'duration': .5, 'preparation_timeout': .125},
-                                    {'name': 'backward', 'duration': 1})
+        active, queued = self.batch({'name': 'move_forward', 'duration': .5, 'preparation_timeout': .125},
+                                    {'name': 'move_backward', 'duration': 1})
         self.tick_after(.125)
         state = self.service.status()
         self.assertFalse(state['lease_active'])
@@ -127,7 +220,7 @@ class DogActionTests(unittest.TestCase):
         self.service.dispatch('dog/set-autonomous', dict(lease=self.lease, seq=2, enabled=False))
         self.service._tick()
         self.sink.packets.clear()
-        self.service.dispatch('dog/action', dict(lease=self.lease, seq=3, name='forward', duration=1.))
+        self.service.dispatch('dog/action', dict(lease=self.lease, seq=3, name='move_forward', duration=1.))
         self.service._tick()
         for _ in range(4):
             self.tick_after(.21)
@@ -142,14 +235,24 @@ class DogActionTests(unittest.TestCase):
 
 class DogSpeedValidationTests(unittest.TestCase):
     def test_sdk_accepts_numeric_translation_speeds_and_rejects_invalid_inputs(self):
-        self.assertEqual(sdk.validate_dog_action('forward', speed=1.0).vx, 1.0)
-        self.assertEqual(sdk.validate_dog_action('backward', speed=.75).vx, -.75)
-        self.assertEqual(sdk.validate_dog_action('forward').vx, .1)
-        self.assertEqual(sdk.validate_dog_action('forward', speed=0.0).vx, 0.0)
+        self.assertEqual(sdk.validate_dog_action('move_forward', speed=1.0).vx, 1.0)
+        self.assertEqual(sdk.validate_dog_action('move_backward', speed=.75).vx, -.75)
+        self.assertEqual(sdk.validate_dog_action('move_forward').vx, .1)
+        self.assertEqual(sdk.validate_dog_action('move_forward', speed=0.0).vx, 0.0)
+        self.assertEqual(sdk.validate_dog_action('move_left'), sdk.Velocity(0, .1, 0))
+        self.assertEqual(sdk.validate_dog_action('move_right', .5), sdk.Velocity(0, -.5, 0))
+        self.assertEqual(sdk.validate_dog_action('move_left', 0), sdk.Velocity(0, 0, 0))
+        for speed in (-.01, .501, float('nan'), float('inf'), True):
+            with self.subTest(lateral=speed), self.assertRaises(ValueError):
+                sdk.DogAction('move_left', speed=speed)
         for speed in (-.01, 1.01, float('nan'), float('inf'), True):
             with self.subTest(speed=speed), self.assertRaises(ValueError):
-                sdk.DogAction('forward', speed=speed)
-        sdk.validate_velocity(vx=-1.0)
-        sdk.validate_velocity(vx=1.0)
+                sdk.DogAction('move_forward', speed=speed)
+        sdk.validate_velocity(vx=-1.0, vy=.5, yaw=-.3)
+        sdk.VelocityParameters(vx=1.0, vy=-.5, yaw=.3)
+        for axis, value in [('vx', 1.01), ('vy', .501), ('yaw', .301)]:
+            for invalid in (value, -value, True):
+                with self.subTest(axis=axis, value=invalid), self.assertRaises(ValueError):
+                    sdk.validate_velocity(**{axis: invalid})
         with self.assertRaises(ValueError):
-            sdk.validate_velocity(vx=1.01)
+            sdk.validate_dog_action('move_left', .4, limits=sdk.VelocityLimits(1, .35, .3, .5))

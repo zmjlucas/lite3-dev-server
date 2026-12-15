@@ -535,22 +535,6 @@ class DevClient:
             self._diagnostics.dog_result(action)
         return action
 
-    def forward(self, duration: float = 1.0, *, speed: float = 0.1) -> ControlStatus:
-        """Start forward motion at 0 to 1 m/s."""
-        return self.dog_action('forward', speed=speed, duration=duration)
-
-    def backward(self, duration: float = 1.0, *, speed: float = 0.1) -> ControlStatus:
-        """Start backward motion at 0 to 1 m/s."""
-        return self.dog_action('backward', speed=speed, duration=duration)
-
-    def turn_left(self, speed: float = 0.2, duration: float = 1.0) -> ControlStatus:
-        """Start a left turn at positive speed (rad/s), at most 0.3 rad/s."""
-        return self.dog_action('turn_left', speed, duration)
-
-    def turn_right(self, speed: float = 0.2, duration: float = 1.0) -> ControlStatus:
-        """Start a right turn at positive speed (rad/s), at most 0.3 rad/s."""
-        return self.dog_action('turn_right', speed, duration)
-
     def stop(self) -> ControlStatus:
         """Stop the dog, revoke ownership, and cancel preparation (observer allowed)."""
         with self._lock:

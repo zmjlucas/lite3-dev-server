@@ -54,7 +54,7 @@ The selected launcher uploads the release and writes the build ID to a JSON file
 
 The deployment summary shows the installed client version, the running server version and the server commit. If the service does not report a value, the summary shows `unknown` for that field.
 
-Use a new installation or upgrade from SDK 0.12.0. The deployment checks accept control protocols 12 and 13. If the service is busy, the port has another owner or the protocol is unknown, resolve the conflict before activation.
+Use a new installation or upgrade from SDK 0.12.0 or 0.13.0. The deployment checks accept control protocols 12, 13 and 14. If the service is busy, the port has another owner or the protocol is unknown, resolve the conflict before activation.
 
 Add `--verbose` to display executed local Git, launcher, SSH and SCP commands as log records on standard error. Each command has a `[command]` marker. Terminal output uses colors when supported; set `NO_COLOR=1` to disable them.
 
@@ -162,23 +162,34 @@ The query returns after the datagram is sent. Read `speaker_status()` later for 
 
 | Field | Server limit | Meaning |
 | --- | --- | --- |
-| `vx` | ±1.0 m/s | Native forward velocity |
-| `vy` | ±0.1 m/s | Native lateral velocity |
-| `yaw` | ±0.3 rad/s | Native yaw rate |
+| `vx` | ±1.0 m/s | Positive values move the dog forward |
+| `vy` | ±0.5 m/s | Positive values move the dog left |
+| `yaw` | ±0.3 rad/s | Positive values turn the dog right |
 | `ttl` | >0, ≤0.5 s | Command lifetime using server monotonic time |
-| Translation `speed` | 0–1 m/s | Requested speed magnitude; default 0.1 m/s |
-| Action turn `speed` | 0–0.3 rad/s | Positive speed for left/right turns |
+| `move_forward`, `move_backward` | 0–1 m/s | Default 0.1 m/s |
+| `move_left`, `move_right` | 0–0.5 m/s | Default 0.1 m/s |
+| `turn_left`, `turn_right` | 0–0.3 rad/s | Default 0.2 rad/s |
 | Action `duration` | >0, ≤10 s | Monotonic lifetime from the first movement output |
 | Arm joints | finite values | Absolute targets or relative jogs on `base`, `shoulder`, `elbow`, `wrist`, `hand` |
 | Arm `speed` | >0 and <360°/s | Requested action or jog speed |
 
-Limits reject out-of-range inputs, boolean values, NaN/infinity, unknown fields/actions, stale sequences and wrong/expired leases. Raw lateral/yaw values retain the native sign convention. Timed `forward` and `backward` use signed autonomous `vx` commands. The other two axes are zero during translation. Turns use autonomous velocity: `turn_left` maps to negative native `yaw`, and `turn_right` maps to positive native `yaw`. The yaw mapping follows the sign conversion in the pinned upstream [Lite3_ROS Jetson2Motion.cpp](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/src/Jetson2Motion.cpp#L383-L386).
+The service rejects out-of-range inputs, booleans, non-finite values, unknown fields or actions, stale sequences and incorrect or expired leases.
 
 ### Predefined dog actions
 
-Set `speed` on each `DogAction` or translation request. The value is a magnitude from 0 to 1 m/s, inclusive. `forward` sends a positive `vx` command and `backward` sends a negative one. An omitted translation speed defaults to 0.1 m/s. Zero holds zero velocity for the action duration. The manufacturer specifies an autonomous `vx` command range of −1 to 1 m/s. Actual speed, stopping distance, and firmware behavior require hardware validation.
+Choose the direction with the action name and supply a nonnegative `speed`. Each action commands one axis and sets the other two to zero. A speed of zero holds zero velocity for the full duration.
 
-All timed movement uses low gait and autonomous mode. After an explicit switch to manual mode, the writer zeros both command families, selects movement mode and low gait, sends the autonomous-mode command, and waits for a fresh stationary sample newer than the gait command. Standing preparation retains its manual-mode command to clear voice control. Actual speed, backward behavior and stopping distance require hardware acceptance.
+| Axis | UDP command | Positive direction | Negative direction |
+| --- | --- | --- | --- |
+| `vx` | `0x0140` | `move_forward` | `move_backward` |
+| `vy` | `0x0145` | `move_left` | `move_right` |
+| `yaw` | `0x0141` | `turn_right` | `turn_left` |
+
+The [Lite3 ROS guide](https://github.com/DeepRoboticsLab/Lite3_ROS#how-to-use) defines positive lateral velocity as left. The [ROS bridge](https://github.com/DeepRoboticsLab/Lite3_ROS/blob/e4ab5dc1c7f3ff46274162a1ef302253936578aa/src/transfer/src/Jetson2Motion.cpp#L371-L386) passes lateral velocity through unchanged and reverses the sign of the turn rate.
+
+All four translations request zero yaw rate and use the same readiness and balance checks. The service does not correct heading drift. To check the physical result, observe the dog and compare `dog.feedback.orientation_deg.yaw` before and after the move.
+
+All timed movement uses low gait and autonomous mode. After an explicit switch to manual mode, the writer zeros both command families, selects movement mode and low gait, sends the autonomous-mode command, and waits for a fresh stationary sample newer than the gait command. Standing preparation retains its manual-mode command to clear voice control. Check actual speed, direction and stopping distance on the robot.
 
 `dog.capabilities.actions` publishes each supported action’s native `axis`, `sign`, `max_speed` and `speed_unit`; `dog.capabilities.max_duration` publishes the duration bound in seconds. `dog.capabilities.max_sequence_actions` gives the maximum number of actions accepted in one continuous batch. `dog.limits` describes the autonomous velocity bounds. Capability metadata describes supported parameters, while `actions_enabled` describes current readiness.
 
@@ -260,8 +271,8 @@ The R5 motion gateway reports connection state, `capabilities`, `hardware_operat
 | `/api/dog/lie-down-if-not` | `{"lease":"...","seq":2}`; accept an already lying posture |
 | `/api/dog/velocity` | `{"lease":"...","seq":2,"vx":0.1,"vy":0,"yaw":0,"ttl":0.3}` |
 | `/api/dog/set-autonomous` | `{"lease":"...","seq":2,"enabled":true}`; returns `dog.autonomous_action`, which tracks writer dispatch |
-| `/api/dog/action` | `{"lease":"...","seq":3,"name":"forward","speed":0.5,"duration":1,"timeout":3,"preparation_timeout":10}`. Both timeouts are optional. |
-| `/api/dog/action/sequence` | `{"lease":"...","seq":4,"actions":[{"name":"forward","duration":1,"timeout":3},{"name":"turn_left","duration":0.5,"preparation_timeout":10}]}`. The response includes `dog.sequence`. |
+| `/api/dog/action` | `{"lease":"...","seq":3,"name":"move_left","speed":0.1,"duration":1,"timeout":3,"preparation_timeout":10}`. Both timeouts are optional. |
+| `/api/dog/action/sequence` | `{"lease":"...","seq":4,"actions":[{"name":"move_forward","duration":1,"timeout":3},{"name":"turn_left","duration":0.5,"preparation_timeout":10}]}`. The response includes `dog.sequence`. |
 | `/api/dog/action/status` | `{"id":"<action_id>"}`; ID must be a string of 1–128 characters; returns `DogActionStatus` without a lease or sequence |
 | `/api/dog/stop` | `{}` for an observer stop, or current `lease`; a stale supplied lease is rejected |
 | `/api/arm/jog` | `{"lease":"...","seq":3,"joint":"e","delta":1,"speed":2,"tolerance":5,"completion_frequency":20,"timeout":8}`. Delta is relative to the measured angle. Completion frequency defaults to 20 Hz and timeout to 30 seconds. |
@@ -281,7 +292,7 @@ Control-service errors also carry an optional stable `code`: `invalid_request`, 
 
 ### Protocol contract
 
-SDK 0.13.0 uses control protocol 13 and camera protocol 2. Upgrade the service, SDK, browser assets and deployment tools together. The SDK checks the protocol header for each API. The launcher checks both `X-Lite3-Dev-Protocol: 13` and `X-Lite3-Camera-Protocol: 2` before it reports that a tunnel is ready.
+SDK 0.14.0 uses control protocol 14 and camera protocol 2. Upgrade the service, SDK, browser assets and deployment tools together. The SDK checks the protocol header for each API. The launcher checks both `X-Lite3-Dev-Protocol: 14` and `X-Lite3-Camera-Protocol: 2` before it reports that a tunnel is ready.
 
 Control status includes the deployment reservation, server time, dog readiness, action limits and current operation records. An operation field can be null before the first request. The service can retain a completed operation. Check `dog.crawl_supported` and `arm.capabilities.adaptive_elasticity_supported` for feature support. Arm capabilities are available when the service has a motion gateway.
 
@@ -311,14 +322,15 @@ lite3-control --url http://192.168.1.103:8080 status
 
 The default command reads `/api/status`. It acquires no lease and opens no R5 serial session. The default URL is `http://127.0.0.1:8080`. For a direct robot connection, pass `--url http://192.168.1.103:8080`. Common options can appear before or after the subcommand. The CLI checks the control mode before it acquires a lease.
 
-Connect to the robot service, then run a timed action:
+After you check the path, select one timed action.
 
 ```bash
-lite3-control --url http://192.168.1.103:8080 dog forward --speed 0.5 --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 dog move_forward --speed 0.5 --duration 1 --execute
+lite3-control --url http://192.168.1.103:8080 dog move_left --speed 0.1 --duration 1 --execute
 lite3-control --url http://192.168.1.103:8080 dog turn_left --speed 0.2 --duration 1 --execute
 ```
 
-Use `--speed` with `forward` or `backward` to select a speed from 0 to 1 m/s. The default is 0.1 m/s. For `turn_left` and `turn_right`, `--speed` is 0 to 0.3 rad/s and defaults to 0.2 rad/s. Supply `--duration` for each action. An executed timed action acquires one lease, starts stand preparation, waits for fresh standing readiness, submits one action and waits for its terminal result. Lease heartbeats continue through preparation and execution. Cancellation and faults return failure.
+Supply `--duration` in seconds for each action. Choose `--speed` from the [limits for that direction](#control-lifecycle-and-limits). The defaults are 0.1 m/s for translations and 0.2 rad/s for turns. An executed timed action acquires one lease, starts stand preparation, waits for fresh standing readiness, submits one action and waits for its terminal result. Lease heartbeats continue through preparation and execution. Cancellation and faults return failure.
 
 Motion and reset require the full `--execute` flag. Abbreviations such as `--exec` are rejected. Check the robot and work area before you run a motion command.
 
@@ -361,7 +373,7 @@ SIGINT (Ctrl+C), SIGTERM and supported SIGHUP handlers prevent subsequent comman
 
 ## Release and build identity
 
-`VERSION` declares SDK release `0.13.0`. This release requires control protocol `13` and camera protocol `2`. Compatible releases can share a protocol version.
+`VERSION` declares SDK release `0.14.0`. This release requires control protocol `14` and camera protocol `2`. Compatible releases can share a protocol version.
 
 Built wheels and source distributions contain `_build.json`. It records the release, full source commit, whether the checkout had local changes, and a deterministic SHA-256 build identifier derived from the artifact's source bytes and provenance. Rebuilding a wheel from an unchanged source distribution preserves this information. Changes to its code or `VERSION` produce a new identity with unknown source provenance. Git is needed at build time to establish a source commit; installed wheels and deployed servers can read their metadata without Git.
 
@@ -370,7 +382,7 @@ Install a newer release with a normal upgrade, from its checkout or wheel:
 ```bash
 python -m pip install --upgrade .
 # Or install the wheel built from the desired release:
-python -m pip install --upgrade dist/lite3_dev_server-0.13.0-py3-none-any.whl
+python -m pip install --upgrade dist/lite3_dev_server-0.14.0-py3-none-any.whl
 python -c "import lite3.sdk as sdk; print(sdk.__version__); print(sdk.BUILD_INFO)"
 python -m pip show lite3-dev-server
 ```
@@ -435,7 +447,7 @@ from lite3.sdk import AsyncManagedClient, DogAction
 
 async def main():
     async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
-        result = await robot.run(DogAction('forward', duration=1.0, timeout=15))
+        result = await robot.run(DogAction('move_forward', duration=1.0, timeout=15))
         if result.phase != 'completed':
             raise RuntimeError((result.phase, result.reason, result.reason_code))
 
@@ -451,7 +463,7 @@ from lite3.sdk import AsyncManagedClient, DogAction
 async def main():
     async with AsyncManagedClient('http://192.168.1.103:8080') as robot:
         result = await robot.run_sequence(
-            [DogAction('forward', speed=0.5, duration=1.0, timeout=3),
+            [DogAction('move_forward', speed=0.5, duration=1.0, timeout=3),
              DogAction('turn_left', speed=0.2, duration=0.5, timeout=2)],
         )
         print(result.status, result.reason_code, result.reason)
@@ -462,7 +474,7 @@ async def main():
 asyncio.run(main())
 ```
 
-Set each translation speed on its `DogAction`. For example, `DogAction("forward", speed=0.5)` commands 0.5 m/s. The default translation speed is 0.1 m/s.
+Set each translation speed on its `DogAction`. For example, `DogAction("move_forward", speed=0.5)` commands 0.5 m/s. The default translation speed is 0.1 m/s.
 
 `await robot.run(SetAutonomous(True))` sends the autonomous-mode command; pass `False` to select manual mode. The argument must be a boolean. The dog must be idle. Strict mode requires fresh, stationary lying or standing feedback. The server zeros both control families and checks feedback again before dispatch. This action does not stand the dog or start movement. The client acquires and releases its own lease, waits for the writer and stop cleanup, and returns an `ActionResult`. The result is `commanded_unverified` after the UDP command is sent because available feedback does not confirm the selected mode. Inspect `reason_code` and `reason` for other outcomes.
 
@@ -536,7 +548,7 @@ Observation uses a separate HTTP client with a five-second request timeout so a 
 from lite3.sdk import DogAction, ManagedClient
 
 with ManagedClient('http://192.168.1.103:8080') as robot:
-    result = robot.run(DogAction('forward', duration=1.0, timeout=15))
+    result = robot.run(DogAction('move_forward', duration=1.0, timeout=15))
     if result.phase != 'completed':
         raise RuntimeError((result.phase, result.reason, result.reason_code))
 ```
@@ -561,13 +573,13 @@ Preparation and action readiness are separate checks. Starting posture preparati
 
 Common reason codes include `deployment_reserved`, `control_disabled`, `control_readonly`, `estop_latched`, `control_error`, `capability_unavailable`, `lease_busy`, `lease_required`, `dog_busy`, `dog_not_ready`, `feedback_unavailable`, `action_running`, `arm_busy`, `stop_in_progress` and `invalid_parameters`. Automatic status/capability blockers raise `PreflightError`, which subclasses `DevClientError` and exposes the decision as `.result`. Its `.status` and `.code` are `None`; local reason codes live in `.result.reasons`. Offline protocol parameter validation raises `DevClientError` before any request; invalid arm angle wrappers or mixed units raise `TypeError` or `ValueError`. Parameter and capability blockers preserve a live local lease. A fresh status with `lease_active=false` clears the expired token. Acquire a new lease explicitly. Public `preflight("acquire")` also blocks an existing or pending local acquisition.
 
-SDK and CLI callers share `validate_dog_action(name, speed=None, duration=1.0)`, `validate_velocity(vx=0, vy=0, yaw=0, ttl=0.3)` and `validate_arm_jog(joint, delta, speed=1)`. They reject non-finite and out-of-range inputs. `validate_dog_action` returns a signed `Velocity` record. Optional `limits`, `capabilities` and `position_deg` apply service bounds. The optional mypy plugin `lite3.sdk.mypy_plugin` checks literal dog speed and `vx` values; computed values are checked at runtime. Parameter docstrings show bounds in editor signature help.
+SDK and CLI callers share `validate_dog_action(name, speed=None, duration=1.0)`, `validate_velocity(vx=0, vy=0, yaw=0, ttl=0.3)` and `validate_arm_jog(joint, delta, speed=1)`. They reject non-finite and out-of-range inputs. `validate_dog_action` returns a signed `Velocity` record. Optional `limits`, `capabilities` and `position_deg` apply service bounds. The optional mypy plugin `lite3.sdk.mypy_plugin` checks literal action speeds and raw `vx`, `vy` and `yaw` values. The SDK checks computed values at runtime. Parameter docstrings show bounds in editor signature help.
 
 ```python
 from lite3.sdk import DevClient, validate_dog_action
 
 # Suitable for CLI argument checking before opening a connection.
-validate_dog_action("forward", duration=1.0)
+validate_dog_action("move_left", duration=1.0)
 
 with DevClient("http://192.168.1.103:8080", target="hardware") as robot:
     decision = robot.preflight("acquire")
@@ -576,7 +588,7 @@ with DevClient("http://192.168.1.103:8080", target="hardware") as robot:
 
 ### Timed action example
 
-`dog_action(name, speed=None, duration=1.0, *, timeout=None, preparation_timeout=None)` returns `ControlStatus` immediately. `forward(duration=1.0, speed=0.1)` and `backward(duration=1.0, speed=0.1)` accept keyword-only speed in m/s. Turns accept speed in rad/s and default to 0.2. The following example keeps the lease alive throughout preparation and execution:
+`dog_action(name, speed=None, duration=1.0, *, timeout=None, preparation_timeout=None)` returns `ControlStatus` immediately. The six [directional methods](#predefined-dog-actions) take `duration` and `speed` as keyword arguments only. The default duration is one second. The following example keeps the lease active during preparation and a move to the dog's left.
 
 ```python
 import time
@@ -592,7 +604,7 @@ with DevClient('http://192.168.1.103:8080', target='hardware') as robot:
         time.sleep(0.2)
         state = robot.heartbeat()
 
-    state = robot.forward(duration=1.0, speed=0.5)
+    state = robot.move_left(duration=1.0, speed=0.1)
     action = state.dog.action
     assert action is not None
     action_id = action.id
