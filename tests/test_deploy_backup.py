@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from lite3.tools.remote.deploy_helper import backup
+from lite3.deployment.remote_helpers.deploy_helper import backup
 
 
 class DeployBackupTests(unittest.TestCase):

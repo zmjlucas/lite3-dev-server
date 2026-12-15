@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 class PackageDeploymentTests(unittest.TestCase):
     def test_service_starts_the_installed_package_from_its_directory(self):
-        from lite3.tools.remote import install_service
+        from lite3.deployment.remote_helpers import install_service
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve() / 'robot home % path'

@@ -17,15 +17,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+recording = ["mcap>=1.2,<2"]
 arm = ["pyserial>=3.5,<4"]
 camera = ["numpy>=1.19.5", "opencv-python>=4.5"]
 realsense = ["numpy>=1.19.5", "opencv-python>=4.5", "pyrealsense2>=2.50"]
-dev = ["build>=1.2,<2", "mypy==1.14.1", "setuptools>=61", "wheel"]
+dev = ["mcap>=1.2,<2", "build>=1.2,<2", "mypy==1.14.1", "setuptools>=61", "wheel"]
 
 [project.scripts]
-lite3-control = "lite3.sdk.cli:main"
-lite3-launcher = "lite3.tools.launcher:main"
-lite3-deploy = "lite3.tools.deploy:main"
+lite3 = "lite3.cli.main:main"
 
 [project.urls]
 Repository = "https://github.com/zmjlucas/lite3-dev-server"
@@ -38,7 +37,7 @@ where = ["."]
 include = ["lite3", "lite3.*"]
 
 [tool.setuptools.package-data]
-lite3 = ["py.typed", "_build.json", "tools/remote/*.py", "tools/remote/*.sh"]
+lite3 = ["py.typed", "_build.json", "deployment/remote_helpers/*.py", "deployment/remote_helpers/*.sh"]
 "lite3.sdk" = ["py.typed"]
 
 [tool.setuptools.dynamic]

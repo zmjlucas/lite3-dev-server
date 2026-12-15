@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import Mock, patch
 
-from lite3.tools.remote import manage_service
+from lite3.deployment.remote_helpers import manage_service
 
 
 class ActivationTests(unittest.TestCase):

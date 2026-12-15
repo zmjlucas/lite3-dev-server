@@ -1,123 +1,71 @@
-"""Exercise installed console commands and deployment files outside the checkout."""
+"""Check the installed command and the actual uploaded service outside the checkout."""
+import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
 from zipfile import ZipFile
 
+from lite3.bundle import server_build_info
+from lite3.deployment import build_payload
+from lite3.deployment.remote import BUNDLE_ROOT
+
 
 def main():
-    from lite3.tools.launcher import BUNDLE_ROOT
-    from lite3.deployment.payload import build_payload
-    from lite3.bundle import server_build_info
+    command = Path(sys.executable).with_name('lite3.exe' if os.name == 'nt' else 'lite3')
+    assert command.is_file(), 'The wheel must install lite3'
+    for args in (['connect'], ['deploy'], ['service', 'status'], ['doctor'], ['studio']):
+        subprocess.run([str(command), *args, '--help'], check=True, capture_output=True, timeout=5)
 
-    scripts = Path(sys.executable).parent
-    suffix = '.exe' if os.name == 'nt' else ''
-    launcher = scripts / ('lite3-launcher' + suffix)
-    deployer = scripts / ('lite3-deploy' + suffix)
-    assert launcher.is_file(), 'The wheel must install lite3-launcher'
-    assert deployer.is_file(), 'The wheel must install lite3-deploy'
-
-    result = subprocess.run([str(deployer), '--help'], check=True, text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-    assert '--target' in result.stdout and '--source' in result.stdout, result.stdout
-    if os.name != 'nt':
-        with tempfile.TemporaryDirectory(prefix='lite3-installed-deploy-cli-') as directory:
-            root = Path(directory)
-            fake_launcher = root / 'launcher.py'
-            fake_launcher.write_text(
-                'import json, os, sys\n'
-                'with open(os.environ["FAKE_LAUNCHER_LOG"], "a") as log:\n'
-                '    log.write(json.dumps(sys.argv[1:]) + "\\n")\n'
-                'if sys.argv[1] == "deploy":\n'
-                '    with open(sys.argv[sys.argv.index("--result-file") + 1], "w") as result:\n'
-                '        json.dump({"build_id": "sha256:" + "a" * 64}, result)\n', encoding='utf-8')
-            git = root / 'git'
-            git.write_text(
-                '#!/bin/sh\n'
-                'if [ "${FAIL_GIT-}" = 1 ]; then\n'
-                '  echo called > "$FAKE_GIT_LOG"\n'
-                '  exit 1\n'
-                'fi\n'
-                'if [ "$1" = clone ]; then\n'
-                '  for destination do :; done\n'
-                '  mkdir -p "$destination/lite3/tools"\n'
-                '  cp "$FAKE_LAUNCHER" "$destination/lite3/tools/launcher.py"\n'
-                'else\n'
-                '  printf "fixture-revision\\n"\n'
-                'fi\n', encoding='utf-8')
-            git.chmod(0o755)
-            ssh = root / 'ssh'
-            ssh.write_text(
-                '#!/bin/sh\n'
-                'printf "%s\\n" "$*" >> "$FAKE_SSH_LOG"\n'
-                'case "$*" in\n'
-                '  *"-O check"*) exit 1 ;;\n'
-                '  *"python3 - idle"*) echo "Robot control is idle." ;;\n'
-                '  *"python3 - backup"*) echo null ;;\n'
-                'esac\n', encoding='utf-8')
-            ssh.chmod(0o755)
-            scp = root / 'scp'
-            scp.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_SCP_LOG"\n', encoding='utf-8')
-            scp.chmod(0o755)
-            launcher_log, ssh_log, scp_log = root / 'launcher.log', root / 'ssh.log', root / 'scp.log'
-            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
-                       FAKE_LAUNCHER=str(fake_launcher), FAKE_LAUNCHER_LOG=str(launcher_log),
-                       FAKE_SSH_LOG=str(ssh_log), FAKE_SCP_LOG=str(scp_log),
-                       LITE3_DEV_SERVER_REPOSITORY='fixture-repository')
-            subprocess.run([str(deployer), '--target', 'robot@example.test', '--jump', 'gateway@example.test',
-                            '--source', 'dev:latest'],
-                           env=env, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
-            deploy, restart = (json.loads(line) for line in launcher_log.read_text().splitlines())
-            assert deploy[:3] == ['deploy', 'robot@example.test', '--result-file'], deploy
-            assert deploy[4:6] == ['--jump', 'gateway@example.test'], deploy
-            assert restart[:5] == ['service', 'restart', 'robot@example.test', '--jump', 'gateway@example.test'], restart
-            assert restart[-2:] == ['--expect-build', 'sha256:' + 'a' * 64], restart
-            assert 'python3 - idle' in ssh_log.read_text()
-            assert 'python3 - backup' in ssh_log.read_text()
-            assert 'ControlMaster=auto' in ssh_log.read_text(), 'SSH wrapper was bypassed'
-
-            # Run the installed launcher and its complete bundle with Git unavailable.
-            git_log = root / 'git.log'
-            result = subprocess.run([str(deployer), '--target', 'robot@example.test', '--direct', '--verbose'],
-                                    env=dict(env, FAIL_GIT='1', FAKE_GIT_LOG=str(git_log)), check=True,
-                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
-            build = build_payload(BUNDLE_ROOT, root / 'expected payload.zip').build_id
-            assert build.startswith('sha256:'), build
-            assert 'Deployed build: ' + build in result.stdout, result.stdout
-            assert 'Deployment succeeded.' in result.stdout, result.stdout
-            assert shlex.quote(str(BUNDLE_ROOT / 'lite3/tools/launcher.py')) + ' deploy' in result.stderr, result.stderr
-            assert 'ControlMaster=auto' in scp_log.read_text(), 'SCP wrapper was bypassed'
-            assert not git_log.exists(), 'Deployment from a wheel must not call Git'
-
-            result = subprocess.run([str(launcher), 'deploy', 'robot@example.test', '--direct', '--backend', 'none'],
-                                    env=env, check=True, text=True, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, timeout=15)
-            assert 'Deployed build: sha256:' in result.stdout, result.stdout
-            assert 'robot@example.test:lite3-dev-server/' in scp_log.read_text()
-            for arguments in (['doctor', 'robot@example.test', '--direct'],
-                              ['service', 'status', 'robot@example.test', '--direct']):
-                subprocess.run([str(launcher), *arguments], env=env, check=True, text=True,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
-
-    # Run the actual extracted service with site packages hidden.
     with tempfile.TemporaryDirectory(prefix='lite3 installed deploy ') as directory:
-        deployed = Path(directory) / 'service files'
-        upload = Path(directory) / 'service payload.zip'
+        root = Path(directory)
+        deployed = root / 'service files'
+        upload = root / 'service payload.zip'
         build = build_payload(BUNDLE_ROOT, upload)
-        with ZipFile(upload) as archive:
-            archive.extractall(deployed)
-        assert server_build_info(deployed) == build
         expected = json.loads(Path('expected-build.json').read_text(encoding='utf-8'))
         assert build.source_commit == expected['source_commit']
         assert build.version == expected['version']
+        if os.name != 'nt':
+            # Capture real CLI transport arguments at the native SSH and SCP boundary.
+            log = root / 'upload.log'
+            copied = root / 'uploaded service.zip'
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'],
+                       UPLOAD_LOG=str(log), UPLOAD_PATH=str(copied))
+            tools = {'ssh': '''printf "%s\\n" "$*" >> "$UPLOAD_LOG"
+case "$*" in
+    *"def inspect(port,"*) echo '{"installed":false, "missing":[]}' ;;
+    *" backup") echo null ;;
+esac
+''', 'scp': '''for argument in "$@"; do
+    case "$argument" in *.zip) cp "$argument" "$UPLOAD_PATH" ;; esac
+done
+''', 'git': 'echo unexpected-git >> "$UPLOAD_LOG"\nexit 1\n'}
+            for name, body in tools.items():
+                tool = root / name
+                tool.write_text('#!/bin/sh\n' + body, encoding='utf-8')
+                tool.chmod(0o755)
+            result = subprocess.run([str(command), 'deploy', '--host', 'robot.example.test',
+                                     '--payload', str(upload), '--yes'], env=env, check=True,
+                                    capture_output=True, text=True, timeout=15)
+            transcript = log.read_text(encoding='utf-8')
+            assert 'unexpected-git' not in transcript
+            assert build.build_id in result.stdout
+            assert '--expect-build ' + build.build_id in transcript
+            assert hashlib.sha256(copied.read_bytes()).hexdigest() in transcript
+            assert copied.read_bytes() == upload.read_bytes()
+            upload = copied
+            for args in (['doctor'], ['service', 'status'], ['service', 'logs']):
+                subprocess.run([str(command), *args, '--host', 'robot.example.test'],
+                               env=env, check=True, capture_output=True, timeout=5)
+        with ZipFile(upload) as archive:
+            archive.extractall(deployed)
+        assert server_build_info(deployed) == build
         subprocess.run([sys.executable, '-I', '-B',
                         str(Path(__file__).with_name('installed_sdk_smoke.py')),
                         str(deployed)], check=True, timeout=30)
-    print('PASS: installed commands, deployment requests, and deployment bundle')
+    print('PASS: installed CLI, verified upload and isolated service')
 
 
 if __name__ == '__main__':

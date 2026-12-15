@@ -172,8 +172,8 @@ def diagnose_http_error(origin: Optional[str], error: BaseException) -> None:
         'Possible Solution: check the server address, network route, and server availability.\n\n'
         'If you are using a USB connection for Hotspot Wi-fi, use the following command '
         'to open a SSH tunnel:\n\n'
-        '  lite3-launcher view ysc@192.168.1.103 --jump ysc@192.168.2.1 '
-        '--existing-only --url-only --local-port 18080\n\n'
+        '  lite3 connect --host 192.168.1.103 --jump ysc@192.168.2.1 '
+        '--local-port 18080\n\n'
         'Use http://127.0.0.1:18080 as the client URL while the tunnel is running.',
         target,
     )

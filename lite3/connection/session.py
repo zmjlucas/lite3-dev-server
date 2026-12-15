@@ -1,4 +1,6 @@
 """One process-owned SSH forward or an external HTTP endpoint."""
+from __future__ import annotations
+
 from copy import deepcopy
 from dataclasses import dataclass
 import logging
@@ -9,6 +11,7 @@ from typing import Optional, Type
 from lite3._compatibility import Compatibility
 from . import tunnel
 from .profiles import Profile
+from .askpass import ssh_environment
 
 
 LOG = logging.getLogger('lite3.launcher')
@@ -20,11 +23,12 @@ class Connection:
     profile: Profile
     url: str
     jump: Optional[str] = None
-    _process: Optional[subprocess.Popen] = None
+    _process: Optional[subprocess.Popen[bytes]] = None
     compatibility: Optional[Compatibility] = None
 
     @classmethod
-    def open(cls, profile: Profile, *, local_port: int = 0, timeout: float = 15.) -> 'Connection':
+    def open(cls, profile: Profile, *, local_port: int = 0, timeout: float = 15.,
+             password: Optional[str] = None) -> 'Connection':
         profile = deepcopy(profile)
         if profile.url or profile.direct:
             host = profile.host.rpartition('@')[2]
@@ -35,7 +39,8 @@ class Connection:
         forward = '127.0.0.1:{}:127.0.0.1:{}'.format(port, profile.port)
         command = ['ssh', *tunnel.ssh_options(jump), *tunnel.existing_session_options(),
                    '-o', 'ExitOnForwardFailure=yes', '-L', forward, profile.target]
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL)
+        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                   env=ssh_environment(password))
         connection = cls(profile, 'http://127.0.0.1:{}'.format(port), jump, process)
         try:
             connection.verify(timeout)

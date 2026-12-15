@@ -1,13 +1,15 @@
 """Build a self-contained Lite3 server archive from a checkout or wheel."""
 import os
+import subprocess
+import sys
 from pathlib import Path
 import stat
 import tempfile
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from lite3.bundle import BUNDLE_FILES, write_deployment_manifest
-from lite3.provenance import BuildInfo
-from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
+from lite3.provenance import BuildInfo, read_manifest
+from .dependencies import ARCHIVE_NAME, write_dependency_archive
 
 
 def build_payload(root: Path, output: Path) -> BuildInfo:
@@ -111,3 +113,42 @@ def read_windows_deploy_source(path):
     finally:
         for handle in reversed(handles):
             close(handle)
+
+
+def inspect_payload(path: Path) -> BuildInfo:
+    """Verify the manifest against the same archive that will go to the host."""
+    try:
+        with ZipFile(path) as archive, tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / '_build.json'
+            manifest.write_bytes(archive.read(manifest.name))
+            files = [(name, archive.read(name)) for name in archive.namelist() if name != manifest.name]
+            build = read_manifest(manifest, files)
+    except (BadZipFile, KeyError) as error:
+        raise ValueError('Invalid Lite3 service archive.') from error
+    if build is None or build.version == 'unknown':
+        raise ValueError('The Lite3 service archive does not match its build manifest.')
+    return build
+
+
+def branch_payload(branch: str, output: Path) -> BuildInfo:
+    """Run the selected branch's builder in its own Python process."""
+    if not branch or branch.startswith('-'):
+        raise ValueError('Use a Git branch name.')
+    repository = os.environ.get('LITE3_DEV_SERVER_REPOSITORY') or 'https://github.com/zmjlucas/lite3-dev-server.git'
+    with tempfile.TemporaryDirectory(prefix='lite3-branch-') as directory:
+        source = Path(directory) / 'source'
+        subprocess.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', branch, '--',
+                        repository, str(source)], check=True)
+        subprocess.run(['git', '-C', str(source), 'rev-parse', '--verify', 'refs/heads/' + branch],
+                       stdout=subprocess.PIPE, check=True)
+        for package_root in (source, source / 'src'):
+            if (package_root / 'lite3/deployment/payload.py').is_file():
+                break
+        else:
+            raise ValueError('The selected branch does not have a Lite3 service payload builder.')
+        subprocess.run([sys.executable, '-I', '-B', '-c',
+                        'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); '
+                        'from lite3.deployment.payload import build_payload; '
+                        'build_payload(Path(sys.argv[1]), Path(sys.argv[2]))',
+                        str(package_root), str(output.resolve())], check=True)
+        return inspect_payload(output)

@@ -287,7 +287,7 @@ def main(argv=None):
             return 0
         if os.getuid() != 0:
             print("Service management uses sudo to inspect all listener owners and the journal.", flush=True)
-            subprocess.run(["sudo", "-v"], check=True)
+            subprocess.run(["sudo", "-v"] if sys.stdin.isatty() else ["sudo", "-S", "-v"], check=True)
             manager.privilege = ["sudo", "-n"]
         if args.action == "status":
             manager.report()

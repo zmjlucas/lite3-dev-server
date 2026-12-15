@@ -1,4 +1,6 @@
 """Select SSH routes and check the HTTP service before publishing a URL."""
+from __future__ import annotations
+
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import ipaddress
 import logging
@@ -8,9 +10,10 @@ import subprocess
 import sys
 import threading
 import time
+from typing import List, NamedTuple, Optional, Set
 from urllib.parse import urlsplit
 
-from lite3._compatibility import capabilities
+from lite3._compatibility import Compatibility, capabilities
 
 
 LOG = logging.getLogger('lite3.launcher')
@@ -20,7 +23,13 @@ ROBOT_NETWORK = ipaddress.IPv4Network("192.168.1.0/24")
 ROBOT_GATEWAY = "192.168.2.1"
 
 
-def macos_route(address):
+class Route(NamedTuple):
+    interface: str
+    gateway: Optional[str]
+    on_link: bool
+
+
+def macos_route(address: str) -> Optional[Route]:
     """Read the kernel's IPv4 route. Do not send packets or change the route."""
     try:
         result = subprocess.run(["route", "-n", "get", address],
@@ -42,11 +51,10 @@ def macos_route(address):
         return None
     if "GATEWAY" in flags and not fields.get("gateway"):
         return None
-    fields["on_link"] = "GATEWAY" not in flags
-    return fields
+    return Route(fields["interface"], fields.get("gateway"), "GATEWAY" not in flags)
 
 
-def macos_wifi_interfaces():
+def macos_wifi_interfaces() -> Set[str]:
     """Find Wi-Fi hardware interfaces. USB network interfaces also use enN names."""
     try:
         result = subprocess.run(["networksetup", "-listallhardwareports"],
@@ -70,7 +78,7 @@ def macos_wifi_interfaces():
     return interfaces
 
 
-def resolve_jump(target: str, jump=None, direct: bool = False):
+def resolve_jump(target: str, jump: Optional[str] = None, direct: bool = False) -> Optional[str]:
     """Select one path for SSH and SCP per command. Use manual options when supplied."""
     if jump or direct:
         return jump
@@ -87,25 +95,24 @@ def resolve_jump(target: str, jump=None, direct: bool = False):
 
     destination = macos_route(str(address))
     gateway = macos_route(ROBOT_GATEWAY)
-    robot_link = (gateway is not None and gateway["on_link"] and
-                  gateway["interface"] in macos_wifi_interfaces())
+    wifi = gateway.interface if gateway and gateway.on_link and gateway.interface in macos_wifi_interfaces() else None
     path = "route not available"
     if destination:
-        path = "{} via {}".format(destination["interface"],
-                                 "on-link" if destination["on_link"] else destination["gateway"])
+        path = "{} via {}".format(destination.interface,
+                                 "on-link" if destination.on_link else destination.gateway)
         # A phone can use the same subnet as the perception host.
         # If robot Wi-Fi is available, use it instead of a local link on another network interface.
-        direct_link = (destination["on_link"] and
-                       (not robot_link or destination["interface"] == gateway["interface"]))
-        if direct_link or (robot_link and
-                destination.get("gateway") == ROBOT_GATEWAY and
-                destination["interface"] == gateway["interface"]):
+        direct_link = (destination.on_link and
+                       (not wifi or destination.interface == wifi))
+        if direct_link or (wifi and
+                destination.gateway == ROBOT_GATEWAY and
+                destination.interface == wifi):
             LOG.info("Route: direct to %s (%s)", host, path)
             return None
-    if robot_link:
+    if wifi:
         jump = (username + separator if separator else "") + ROBOT_GATEWAY
         LOG.info("Route: %s (%s). SSH jump host: %s on %s",
-                 host, path, jump, gateway["interface"])
+                 host, path, jump, wifi)
         return jump
     LOG.warning("Route: direct to %s (%s). The launcher did not find a robot gateway on a local Wi-Fi link. "
                 "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.",
@@ -113,15 +120,11 @@ def resolve_jump(target: str, jump=None, direct: bool = False):
     return None
 
 
-def ssh_options(jump=None):
+def ssh_options(jump: Optional[str] = None) -> List[str]:
     return SSH_OPTIONS + (["-J", jump] if jump else [])
 
 
-def ssh_command(host, command, jump=None):
-    return ["ssh"] + ssh_options(jump) + [host, command]
-
-
-def existing_session_options():
+def existing_session_options() -> List[str]:
     # Keep ownership of the forward when SSH config enables sharing or backgrounding.
     options = ["-N", "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
     try:
@@ -136,9 +139,9 @@ def existing_session_options():
     return options
 
 
-def wait_for_existing_server(process, url, timeout, expected_identity=None):
+def wait_for_existing_server(process: Optional[subprocess.Popen[bytes]], url: str, timeout: float) -> Compatibility:
     """Verify the forwarded listener without proxies, redirects or remote commands."""
-    def interrupt_probe(sock):
+    def interrupt_probe(sock: socket.socket) -> None:
         # A per-read socket timeout alone permits a slow response to exceed the deadline.
         try:
             sock.shutdown(socket.SHUT_RDWR)
@@ -146,6 +149,8 @@ def wait_for_existing_server(process, url, timeout, expected_identity=None):
             pass
 
     parsed = urlsplit(url)
+    if not parsed.hostname:
+        raise ValueError("Missing connection host.")
     transport = HTTPSConnection if parsed.scheme == "https" else HTTPConnection
     deadline = time.monotonic() + timeout
     last_error = "listener unavailable"
@@ -163,6 +168,8 @@ def wait_for_existing_server(process, url, timeout, expected_identity=None):
         timer = None
         try:
             connection.connect()
+            if connection.sock is None:
+                raise OSError("HTTP connection closed during readiness check.")
             connection.sock.settimeout(max(0.001, deadline - time.monotonic()))
             timer = threading.Timer(max(0, deadline - time.monotonic()), interrupt_probe, [connection.sock])
             timer.daemon = True
@@ -178,9 +185,6 @@ def wait_for_existing_server(process, url, timeout, expected_identity=None):
                 support = capabilities(response.headers)
                 if not (support.control or support.camera or support.maintenance):
                     raise RuntimeError("Incompatible X-Lite3-Dev-Protocol and camera protocol.")
-                if expected_identity and any(response.headers.get(key) != value
-                                             for key, value in expected_identity.items()):
-                    raise RuntimeError("The forwarded service has different control settings.")
                 if path == "/healthz":
                     path = "/api/diagnostics"
                     continue
@@ -214,7 +218,7 @@ def free_port(port: int) -> int:
             raise OSError("Cannot use the local port. Select another --local-port: " + str(error)) from error
 
 
-def stop(process):
+def stop(process: subprocess.Popen[bytes]) -> None:
     """Close only the child that created this forward."""
     if process.poll() is None:
         process.terminate()

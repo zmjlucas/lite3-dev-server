@@ -36,7 +36,7 @@ def main():
         bash = shutil.which("bash")
         if not bash:
             parser.error("--shell requires Bash; omit it for native Windows checks")
-        for folder in ("lite3/tools/remote", "tests/fixtures"):
+        for folder in ("lite3/deployment/remote_helpers", "tests/fixtures"):
             for path in sorted((ROOT / folder).glob("*.sh")):
                 subprocess.run([bash, "-n", str(path)], check=True)
         print("PASS: remote Bash syntax", flush=True)

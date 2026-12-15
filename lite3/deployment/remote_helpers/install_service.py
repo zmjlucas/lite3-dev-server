@@ -112,7 +112,7 @@ def install_service(home, options, directory):
     privilege = []
     if os.getuid() != 0:
         print("Installing the dev server boot service requires sudo on the perception host.", flush=True)
-        subprocess.run(["sudo", "-v"], check=True)
+        subprocess.run(["sudo", "-v"] if sys.stdin.isatty() else ["sudo", "-S", "-v"], check=True)
         privilege = ["sudo", "-n"]
     # Pin the unit to an immutable release. Keep its options for manual rollback.
     source = directory / SERVICE
@@ -131,11 +131,7 @@ def install_service(home, options, directory):
         link.replace(current)
     subprocess.run(privilege + ["systemctl", "daemon-reload"], check=True)
     subprocess.run(privilege + ["systemctl", "enable", SERVICE], check=True)
-    print("Enabled {} for every boot.\n"
-          "Use the same launcher with 'service status <SSH-target>' to inspect the service.\n"
-          "Run 'service restart <SSH-target>' to apply the deployment now. Use the deployed --remote-port.\n"
-          "The launcher reports conflicting processes for you to resolve.\n"
-          "Run 'service logs <SSH-target>' to view recent logs.".format(SERVICE), flush=True)
+    print("Enabled {} for every boot. Use lite3 service status to inspect it.".format(SERVICE), flush=True)
 
 
 def main():
