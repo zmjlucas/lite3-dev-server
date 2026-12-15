@@ -1,0 +1,17 @@
+.camera { display: grid; grid-template-rows: 31px minmax(0, 1fr) 24px; height: 100%; background: #101720; }
+.camera-bar, .camera-stats { display: flex; gap: 4px; padding: 0 7px; align-items: center; }
+.camera-bar select { flex: 1; }
+.camera-bar button, .camera-bar select {
+  border-color: transparent; background: transparent; color: var(--muted); padding: 3px 5px;
+  min-height: 24px; font-size: 11px;
+}
+.camera-stats { gap: 12px; font-size: 10px; white-space: nowrap; color: var(--muted); }
+.camera-view {
+  position: relative; background-color: #0b1016; overflow: auto;
+  background-image: radial-gradient(#1c2632 0.65px, transparent .8px);
+  background-size: 16px 16px;
+}
+.camera-view canvas { object-fit: contain; cursor: crosshair; background: #05080c; }
+.camera-view canvas:not([hidden]) { display: block; }
+.camera-view .empty { font-size: 12px; text-align: center; padding: 12px; overflow-wrap: anywhere; }
+.camera-stats .scale { margin-left: auto; padding: 0 6px; border-bottom: 3px solid; border-image: linear-gradient(90deg,#fce850,#3ccbc9,#001850) 1; }

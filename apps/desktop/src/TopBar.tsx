@@ -1,0 +1,70 @@
+import { useState, useRef, useEffect, type ReactNode } from "react";
+import { ChevronDown, CircleStop, Network, ShieldCheck, UserRound } from "lucide-react";
+import { permissions, sessionLabel, target, useSession } from "./session";
+
+export function Confirm({ children, title, accept, close, submit }: {
+  children: ReactNode; title: string; accept: string; close(): void; submit(): void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return <dialog ref={ref} onCancel={close} aria-label={title}>
+    <form className="stack" onSubmit={event => { event.preventDefault(); close(); submit(); }}>
+      <h2>{title}</h2>{children}
+      <div className="row end">
+        <button type="button" autoFocus onClick={close}>Cancel</button>
+        <button className="primary" type="submit">{accept}</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
+export default function TopBar({ detached = false }: { detached?: boolean }) {
+  const { state, profile, open, run } = useSession();
+  const [dialog, setDialog] = useState<"acquire" | "reset" | null>(null);
+  const [pending, setPending] = useState(false);
+  const [strict, setStrict] = useState(true);
+  const [tolerance, setTolerance] = useState(5);
+  useEffect(() => { if (!state.controlling) setPending(false); }, [state.controlling]);
+  const active = state.profile ?? profile;
+  const { canAcquire, canReset, latched, live } = permissions(state);
+  const owner = live && state.status?.lease_active ? state.status.owner || "Unknown owner" : "No owner";
+  return <header className={"topbar" + (detached ? " detached" : "")}>
+    {!detached && <div className="brand"><b>L<span>3</span></b>Lite3 Studio</div>}
+    <button className="profile" onClick={() => open("connection")} title={target(active)}>
+      <Network size={15}/><strong>{active.name}</strong><span>{target(active)}</span><ChevronDown size={14}/>
+    </button>
+    <span className={"mode " + (latched ? "error" : live ? "ok" : "")}>
+      <i/>{sessionLabel(state)}
+    </span>
+    <span className="owner" title={"Client label · " + owner}><UserRound size={13}/>{owner}</span>
+    <div style={{ flex: 1 }}/>
+    {!detached && (state.controlling ?
+      <><button onClick={() => void run("release")}>Stop and release</button>
+        {pending ? <button onClick={async () => {
+          if (await run("pending_result") !== undefined) setPending(false);
+        }}>Check operation</button> :
+          (state.busy === "execute" || state.busy === "command" || state.busy === "files") &&
+            <button onClick={async () => {
+              if (await run("cancel_wait") !== undefined) setPending(true);
+            }}>Cancel waiting</button>}</> :
+      canReset ? <button onClick={() => setDialog("reset")}>Reset stop</button> :
+      <button className="primary" disabled={!canAcquire} onClick={() => setDialog("acquire")}>
+        <ShieldCheck size={15}/>Take control</button>)}
+    <button className="estop" title="Emergency stop" disabled={!live || latched} onClick={() => void run("estop")}>
+      <CircleStop size={16}/>E-STOP
+    </button>
+    {dialog === "acquire" && <Confirm title="Take control" accept="Take control" close={() => setDialog(null)}
+      submit={() => { if (canAcquire) void run("take_control", { strict, tolerance }); }}>
+      <b>{active.name} · {target(active)}</b>
+      <span>Verify the robot and clear the work area. Posture stays unchanged.</span>
+      <span className="muted">Server {state.service ?? "—"} · {state.sources.length} camera sources</span>
+      <label><input type="checkbox" checked={strict} onChange={event => setStrict(event.target.checked)}/> Strict verification</label>
+      <label>Joint tolerance (°)<input type="number" min={0.01} step="any" required value={tolerance}
+        onChange={event => setTolerance(event.target.valueAsNumber)}/></label>
+    </Confirm>}
+    {dialog === "reset" && <Confirm title="Reset stop" accept="Reset" close={() => setDialog(null)}
+      submit={() => { if (canReset) void run("reset", { revision: state.status.safety_revision }); }}>
+      <b>{target(active)}</b><span>Check physical standstill before reset. Control stays released.</span>
+    </Confirm>}
+  </header>;
+}
