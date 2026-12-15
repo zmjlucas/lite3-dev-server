@@ -1,4 +1,4 @@
-.camera { display: grid; grid-template-rows: 31px minmax(0, 1fr) 24px; height: 100%; background: #101720; }
+.camera { display: grid; grid-template-rows: 31px minmax(0, 1fr) 24px; height: 100%; background: var(--panel); }
 .camera-bar, .camera-stats { display: flex; gap: 4px; padding: 0 7px; align-items: center; }
 .camera-bar select { flex: 1; }
 .camera-bar button, .camera-bar select {
@@ -7,8 +7,8 @@
 }
 .camera-stats { gap: 12px; font-size: 10px; white-space: nowrap; color: var(--muted); }
 .camera-view {
-  position: relative; background-color: #0b1016; overflow: auto;
-  background-image: radial-gradient(#1c2632 0.65px, transparent .8px);
+  position: relative; background-color: var(--camera-view); overflow: auto;
+  background-image: radial-gradient(var(--camera-dot) 0.65px, transparent .8px);
   background-size: 16px 16px;
 }
 .camera-view canvas { object-fit: contain; cursor: crosshair; background: #05080c; }

@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { setTheme as setNativeTheme } from "@tauri-apps/api/app";
+import { applyTheme, readTheme, themeKey } from "./theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { TriangleAlert, X } from "lucide-react";
@@ -30,6 +32,12 @@ const panels = {
 };
 
 export default function App() {
+  const [theme, setTheme] = useState(readTheme);
+  useLayoutEffect(() => {
+    applyTheme(document, theme);
+    if (isTauri()) void setNativeTheme(theme).catch(console.error);
+  }, [theme]);
+
   const workspace = useRef<WorkspaceHandle>(null);
   const [state, setState] = useState<StudioState>(emptyState);
   const [selected, setSelected] = useState<Profile>();
@@ -118,8 +126,11 @@ export default function App() {
         {error && <button aria-label="Dismiss" onClick={() => setError("")}><X size={14}/></button>}
       </div>}
       <div className="workbench">
-        <ActivityBar/>
-        <Workspace ref={workspace} renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
+        <ActivityBar theme={theme} onChange={value => {
+          localStorage.setItem(themeKey, value);
+          setTheme(value);
+        }}/>
+        <Workspace theme={theme} ref={workspace} renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
       </div>
       <StatusBar/>
     </main>

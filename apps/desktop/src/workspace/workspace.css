@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
 }
-.studio-grid { flex: 1; min-height: 0; background: var(--bg); }
+.studio-grid { flex: 1; min-height: 0; background: var(--line); }
 .studio-content { width: 100%; height: 100%; overflow: hidden; container-type: inline-size; }
 .studio-actions button, .layout-bar button, .layout-bar select, .panel-picker {
   border-color: transparent;
@@ -22,11 +22,11 @@
   gap: 4px;
   padding: 0 8px 0 12px;
   color: var(--muted);
-  border-bottom: 1px solid var(--bg);
-  background: #131a22;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
 }
 .layout-bar > svg { margin-right: 4px; }
-.layout-bar button[aria-pressed=true] { background: #164141; color: var(--accent); font-weight: 600; }
+.layout-bar button[aria-pressed=true] { background: var(--selected); color: var(--accent); font-weight: 600; }
 .layout-bar select { max-width: 150px; }
 .layout-bar input { min-height: 24px; width: 130px; }
 .panel-picker { display: flex; align-items: center; gap: 4px; position: relative; }
@@ -35,11 +35,13 @@
 .workspace-error { border: none; color: var(--danger); border-radius: 0; }
 .studio-detached-bar { height: 44px; }
 body .dv-popout-window { top: 44px !important; height: calc(100% - 44px) !important; }
-body .dockview-theme-dark {
+body :is(.dockview-theme-light, .dockview-theme-dark) {
   --dv-tabs-and-actions-container-height: 34px;
   --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-tabs-container-scrollbar-color: var(--scrollbar);
+  --dv-separator-border: var(--line);
   --dv-group-view-background-color: var(--panel);
-  --dv-tabs-and-actions-container-background-color: #11171e;
+  --dv-tabs-and-actions-container-background-color: var(--tabs);
   --dv-activegroup-visiblepanel-tab-background-color: var(--panel);
   --dv-activegroup-hiddenpanel-tab-background-color: transparent;
   --dv-inactivegroup-visiblepanel-tab-background-color: var(--panel);
@@ -47,10 +49,10 @@ body .dockview-theme-dark {
   --dv-tab-divider-color: var(--line);
   --dv-activegroup-visiblepanel-tab-color: var(--text);
   --dv-activegroup-hiddenpanel-tab-color: var(--muted);
-  --dv-inactivegroup-visiblepanel-tab-color: #cdd8e3;
+  --dv-inactivegroup-visiblepanel-tab-color: var(--label);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--muted);
   --dv-drag-over-border: 1px solid var(--accent);
-  --dv-drag-over-background-color: #24c9b638;
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 18%, transparent);
   --dv-drag-over-border-color: var(--accent);
   --dv-active-sash-color: var(--accent);
   --dv-tab-close-icon-size: 12px;

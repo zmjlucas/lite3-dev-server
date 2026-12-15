@@ -1,9 +1,10 @@
-import { createContext, forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { createContext, forwardRef, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createDockview, type DockviewApi, type DockviewGroupPanel } from "dockview";
 import { ArrowUpRight, PanelTopOpen } from "lucide-react";
 import { adaptLayout, readLayout, type CameraView, type WorkspaceLayout } from "./layouts";
 import { applyPreset, cameras, panelInfo, panelType, type PanelId, type Preset } from "./presets";
+import { applyTheme, dockviewTheme, type Theme } from "../theme";
 import { StudioWindows, workAreas } from "./windows";
 import { LayoutBar } from "./LayoutBar";
 import "dockview/dist/styles/dockview.css";
@@ -19,6 +20,7 @@ export interface WorkspaceHandle {
 }
 
 interface Props {
+  theme: Theme;
   renderPanel(id: PanelId): ReactNode;
   detachedHeader: ReactNode;
 }
@@ -31,8 +33,18 @@ type Slot = { key?: number; options?: ViewOptions; zoom?: (expand: boolean) => v
 const latest = "lite3.workspace";
 const layoutKey = (preset: Preset, displays: string) => [latest, preset, displays].join(".");
 
-export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader }, ref) {
+export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader, theme }, ref) {
   const container = useRef<HTMLDivElement>(null);
+  const dock = useRef<DockviewApi | null>(null);
+  const activeTheme = useRef(theme);
+  useLayoutEffect(() => {
+    activeTheme.current = theme;
+    const api = dock.current;
+    if (!api) return;
+    api.updateOptions({ theme: dockviewTheme(theme) });
+    for (const popup of api.getPopouts()) applyTheme(popup.window.document, theme);
+  }, [theme]);
+
   const [slots, setSlots] = useState<Slot[]>([]);
   const [preset, setPreset] = useState<Preset>("Monitor");
   const [error, setError] = useState("");
@@ -64,7 +76,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     }
 
     const api: DockviewApi = createDockview(container.current!, {
-      theme: { name: "Studio", className: "dockview-theme-dark", gap: 3, colorScheme: "dark" },
+      theme: dockviewTheme(activeTheme.current),
       dndStrategy: "html5",
       popoutUrl: "/popout.html",
       createComponent({ id }) {
@@ -88,8 +100,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       },
     });
 
+    dock.current = api;
     const children = new Map<Window, () => void>();
     api.onDidAddPopoutGroup(({ window: view, group }) => {
+      applyTheme(view.document, activeTheme.current);
       const element = view.document.createElement("div");
       element.className = "studio-detached-bar";
       view.document.body.prepend(element);
@@ -224,6 +238,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       window.clearTimeout(timer);
       window.removeEventListener("focus", restoreScreens);
       window.removeEventListener("beforeunload", persist, true);
+      dock.current = null;
       api.dispose();
       windows.close(window);
     };
