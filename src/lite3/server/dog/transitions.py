@@ -461,7 +461,7 @@ class DogTransitions:
             values = dict(self._velocity)
             finishing = self._actions.sequence_finishing
             first_output = self._actions.running and self._actions.duration_deadline is None
-            zero_action = not any(values.values())
+            start_at_zero = first_output and not any(values.values())
         # Clear unused axes before starting the next axis. Batch completion also
         # requires zero writes on both command families.
         if finishing:
@@ -472,18 +472,23 @@ class DogTransitions:
             packets = [(_velocity(code, values[name]), values[name] != 0)
                        for name, code in sorted(AXES, key=lambda axis: values[axis[0]] != 0)]
         for packet, nonzero in packets:
-            start_action = first_output and (nonzero or zero_action)
-            if not self._context.send(packet, generation,
-                                      on_dispatch=self._actions.mark_started if start_action else None):
+            on_dispatch = self._actions.mark_started if first_output and nonzero else None
+            if not self._context.send(packet, generation, on_dispatch=on_dispatch):
                 return
-            if start_action:
-                first_output = False
+        # A zero-speed interval starts only after all axes have been cleared.
+        if not (start_at_zero or finishing):
+            return
         with self._context.lock:
-            if generation == self._context.generation and self._actions.sequence_finishing:
-                self._context.expire()
-                if generation == self._context.generation and self._actions.sequence_finishing:
-                    self._actions.complete_sequence_zeroed()
-                    self._phase = 'ready'
+            if generation != self._context.generation:
+                return
+            self._context.expire()
+            if generation != self._context.generation:
+                return
+            if start_at_zero:
+                self._actions.mark_started()
+            elif self._actions.sequence_finishing:
+                self._actions.complete_sequence_zeroed()
+                self._phase = 'ready'
 
 
 DOG_REQUESTS = frozenset(POSTURE_ROUTES) | frozenset((

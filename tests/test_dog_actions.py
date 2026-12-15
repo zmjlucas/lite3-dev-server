@@ -161,6 +161,22 @@ class DogActionTests(unittest.TestCase):
         self.assertEqual(self.service.status()['dog']['sequence']['phase'], 'completed')
         self.assertEqual(self.service.status()['dog']['velocity'], dict(vx=0, vy=0, yaw=0))
 
+    def test_zero_speed_duration_starts_after_all_axes_are_cleared(self):
+        self.batch(dict(name='move_left', duration=.125),
+                   dict(name='move_left', speed=0, duration=.01),
+                   dict(name='move_right', duration=.125))
+        self.tick_after(.125)
+        self.sink.packets.clear()
+        with patch.object(self.sink, 'after_send', lambda code, value: self.clock.advance(.015)):
+            self.tick_after(.125)
+        writes = {code: value for code, value, kind, _ in self.sink.packets if kind == 1}
+        self.assertEqual(writes, {0x0140: 0, 0x0145: 0, 0x0141: 0})
+        hold = self.service.status()['dog']['sequence']['actions'][1]
+        self.assertEqual(hold['phase'], 'running')
+        self.assertAlmostEqual(hold['remaining_s'], .01)
+        self.tick_after(.05)
+        self.assertEqual(self.nonzero()[-1][:2], (0x0145, -.1))
+
     def test_preparation_expiry_preserves_active_id_and_sends_stop(self):
         active, queued = self.batch({'name': 'move_forward', 'duration': .5, 'preparation_timeout': .125},
                                     {'name': 'move_backward', 'duration': 1})
