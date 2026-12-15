@@ -1,6 +1,7 @@
 """Stage the pure Python dependencies required by the deployed package."""
 from importlib import metadata
 from pathlib import Path
+from typing import Callable
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from lite3 import _DEPENDENCY_ARCHIVE
@@ -11,7 +12,7 @@ DISTRIBUTIONS = ('rich', 'markdown-it-py', 'mdurl', 'pygments', 'typing-extensio
 ARCHIVE_NAME = _DEPENDENCY_ARCHIVE
 
 
-def write_dependency_archive(destination, read_source):
+def write_dependency_archive(destination: Path, read_source: Callable[[Path], bytes]) -> None:
     """Copy recorded dependency files and licenses into an importable archive."""
     with ZipFile(str(destination), 'w', ZIP_DEFLATED) as archive:
         for module, name in zip(MODULES, DISTRIBUTIONS):

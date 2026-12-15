@@ -32,10 +32,10 @@ def build_payload(root: Path, output: Path) -> BuildInfo:
     return build
 
 
-def read_deploy_source(path):
+def read_deploy_source(path: Path) -> bytes:
     """Capture a regular asset without following symlinks in any path component."""
     path = path.absolute()
-    if os.name == "nt":
+    if sys.platform == "win32":
         return read_windows_deploy_source(path)
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     directory = os.open(path.anchor, directory_flags)
@@ -56,8 +56,10 @@ def read_deploy_source(path):
         os.close(directory)
 
 
-def read_windows_deploy_source(path):
+def read_windows_deploy_source(path: Path) -> bytes:
     """Pin each ancestor against replacement and refuse Windows reparse points."""
+    if sys.platform != "win32":
+        raise OSError("Windows file handles are unavailable on this system")
     import ctypes
     from ctypes import wintypes
     import msvcrt

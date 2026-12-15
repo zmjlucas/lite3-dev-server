@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 class PackageDeploymentTests(unittest.TestCase):
     def test_service_starts_the_installed_package_from_its_directory(self):
-        from lite3.deployment.remote_helpers import install_service
+        from lite3.deployment.remote_helpers import install_service, manage_service
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve() / 'robot home % path'
@@ -43,6 +43,10 @@ class PackageDeploymentTests(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 try:
                     install_service.install_service(root, [], release)
+                    current = release.parents[1] / 'current'
+                    self.assertEqual(manage_service.installed_build(current, None), build.build_id)
+                    with self.assertRaisesRegex(RuntimeError, 'Installed build changed'):
+                        manage_service.installed_build(current, 'sha256:' + '0' * 64)
                     second = release.parent / 'second'
                     with ZipFile(payload) as archive:
                         archive.extractall(second)

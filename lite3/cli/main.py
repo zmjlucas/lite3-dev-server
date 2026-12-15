@@ -6,6 +6,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from types import FrameType
 from typing import List, Optional
 from urllib.parse import urlencode
 
@@ -38,7 +39,7 @@ def studio() -> int:
 
 
 def connect(profile: Profile, args: argparse.Namespace) -> int:
-    def interrupt(signum, frame):
+    def interrupt(signum: int, frame: Optional[FrameType]) -> None:
         raise KeyboardInterrupt
 
     previous = {}

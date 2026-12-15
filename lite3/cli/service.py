@@ -3,13 +3,14 @@ import argparse
 from pathlib import Path
 import sys
 import tempfile
+from typing import List
 
 from lite3.connection import Profile
 from lite3.deployment import Service, branch_payload, build_payload, inspect_payload
 from lite3.deployment.remote import BUNDLE_ROOT
 
 
-def configure(commands):
+def configure(commands: 'argparse._SubParsersAction[argparse.ArgumentParser]') -> List[argparse.ArgumentParser]:
     deploy = commands.add_parser('deploy', help='install or upgrade and verify a service')
     sources = deploy.add_mutually_exclusive_group()
     sources.add_argument('--payload', type=Path, help='local Lite3 service ZIP')
