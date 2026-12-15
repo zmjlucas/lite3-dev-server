@@ -1,17 +1,18 @@
-"""Process-wide defaults for SDK completion checks and arm requests."""
+"""Private context-local inputs for SDK completion checks and arm requests."""
 import math
+from contextvars import ContextVar
 
 from .angles import Angle, Deg, _degrees
 
 
-_default_tolerance: Angle = Deg(5)
-_default_completion_frequency = 20.0
-_default_strict = True
+_default_tolerance: ContextVar[Angle] = ContextVar("tolerance", default=Deg(5))
+_default_completion_frequency = ContextVar("completion_frequency", default=20.0)
+_default_strict = ContextVar("strict", default=True)
 
 
 def get_default_strict() -> bool:
-    """Return the process-wide verification mode for new executions."""
-    return _default_strict
+    """Return the context-local verification mode for new executions."""
+    return _default_strict.get()
 
 
 def set_default_strict(strict: bool) -> None:
@@ -24,17 +25,16 @@ def set_default_strict(strict: bool) -> None:
     With False the client logs a failed check and can continue after delivery.
     Missing inputs, loss of control, and confirmed loss of balance during dog
     movement still stop the execution. A cleanup failure raises CleanupError
-    in either mode. A change applies to the whole Python process.
+    in either mode. A change applies to this context.
     """
     if type(strict) is not bool:
         raise TypeError('strict must be a boolean')
-    global _default_strict
-    _default_strict = strict
+    _default_strict.set(strict)
 
 
 def get_default_completion_frequency() -> float:
     """Return the default completion-check frequency in hertz."""
-    return _default_completion_frequency
+    return _default_completion_frequency.get()
 
 
 def set_default_completion_frequency(hz: float) -> None:
@@ -46,13 +46,12 @@ def set_default_completion_frequency(hz: float) -> None:
         valid = False
     if not valid or hz <= 0:
         raise ValueError('completion frequency must be a finite positive number')
-    global _default_completion_frequency
-    _default_completion_frequency = float(hz)
+    _default_completion_frequency.set(float(hz))
 
 
 def get_default_tolerance() -> Angle:
     """Return the current SDK arm tolerance, initially ``Deg(5)``."""
-    return _default_tolerance
+    return _default_tolerance.get()
 
 
 def set_default_tolerance(tolerance: Angle) -> None:
@@ -66,5 +65,4 @@ def set_default_tolerance(tolerance: Angle) -> None:
     degrees = _degrees([tolerance])[0]
     if degrees < 0:
         raise ValueError('tolerance must be nonnegative')
-    global _default_tolerance
-    _default_tolerance = tolerance
+    _default_tolerance.set(tolerance)

@@ -81,7 +81,7 @@ class Stall(_TimedAction):
 
 @dataclass(frozen=True)
 class _EnableHolding(_TimedAction):
-    """Prepare a standing dog and retain its lease."""
+    """Acquire a lease without a posture command."""
 
     timeout: float = 30.0
 
@@ -268,12 +268,12 @@ def _capabilities(actions: Sequence[ManagedAction], state: ControlStatus) -> Non
     _available(state)
     for action in actions:
         assert not isinstance(action, SetHolding)  # Holding is handled before execution.
-        if isinstance(action, Stall):
+        if isinstance(action, (Stall, _EnableHolding)):
             continue
-        if isinstance(action, (DogAction, StandStill, DogPosture, _EnableHolding, SetAutonomous, ToggleCrawl)):
+        if isinstance(action, (DogAction, StandStill, DogPosture, SetAutonomous, ToggleCrawl)):
             if not state['dog']['motion_enabled']:
                 raise _Abort('fault', 'Dog output is disabled on this target')
-            if isinstance(action, (StandStill, _EnableHolding, DogPosture, SetAutonomous)):
+            if isinstance(action, (StandStill, DogPosture, SetAutonomous)):
                 continue
             if isinstance(action, ToggleCrawl):
                 if not state['dog']['crawl_supported']:

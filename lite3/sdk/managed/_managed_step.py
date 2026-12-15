@@ -116,37 +116,23 @@ class _StepRunner:
         return status
 
     def _prepare_dog(self, step: _Step, execution: _Execution) -> None:
-        options = None if execution.strict else {'prepare_for_motion': True}
-        step.status = self._motion(step, execution, 'dog/stand-up-if-not', options)
-        while True:
-            assert step.status is not None
-            dog = step.status['dog']
-            feedback = dog['feedback']
-            if not step.status['lease_active']:
-                execution.observe_revocation(step.status)
-                posture = dog['posture_action']
-                cause = dog['stop_reason_code'] or (posture and posture.get('reason_code'))
-                raise _Abort('fault', (posture and posture.get('reason')) or 'Dog preparation stopped',
-                             reason_code('fault', cause))
-            step.check(execution)
-            _capabilities((step.action,), step.status)
-            if balance_lost(feedback):
-                raise _Abort('fault', 'Dog lost balance', ReasonCode.DOG_UNBALANCED)
-            if dog['phase'] == 'ready':
-                if dog['actions_enabled'] and feedback['fresh'] and feedback['standing']:
-                    return
-                if not execution.strict and feedback_missing(feedback):
-                    step.reason_code = ReasonCode.FEEDBACK_UNAVAILABLE
-                    execution.warn_missing_feedback(step.status)
-                    return
-            posture = dog['posture_action']
-            if posture and posture['phase'] in ('fault', 'commanded_unverified'):
-                raise _Abort('fault', posture['reason'] or 'Dog preparation failed',
-                             reason_code('fault', posture.get('reason_code')))
-            if dog['phase'] not in ('preparing', 'ready'):
-                raise _Abort('fault', 'Dog preparation lost readiness or ownership')
-            execution.pause(self._poll_interval)
-            step.status = execution.request('status', _records.control_status, reconcile=True)
+        assert step.status is not None
+        dog = step.status['dog']
+        feedback = dog['feedback']
+        if balance_lost(feedback):
+            raise _Abort('fault', 'Dog lost balance', ReasonCode.DOG_UNBALANCED)
+        if not (feedback['fresh'] and feedback['standing']):
+            if dog['phase'] == 'ready' and not execution.strict and feedback_missing(feedback):
+                step.reason_code = ReasonCode.FEEDBACK_UNAVAILABLE
+                execution.warn_missing_feedback(step.status)
+                return
+            raise _Abort('fault', 'Stand up explicitly before walking',
+                         ReasonCode.DOG_NOT_STANDING if feedback['fresh'] else ReasonCode.FEEDBACK_UNAVAILABLE)
+        if dog['phase'] == 'disarmed' and isinstance(step.action, StandStill):
+            step.status = self._motion(step, execution, 'dog/prepare-drive')
+            while step.status['dog']['phase'] == 'preparing':
+                execution.pause(self._poll_interval)
+                step.status = execution.request('status', _records.control_status)
 
     def _submit(self, step: _Step, execution: _Execution) -> Optional[ActionResult]:
         action = step.action
@@ -188,9 +174,6 @@ class _StepRunner:
             step.check(execution)
             step.attempted = True
             execution.start_action(action.timeout)
-            self._prepare_dog(step, execution)
-            if step.reason_code == ReasonCode.FEEDBACK_UNAVAILABLE:
-                return step.result('commanded_unverified', 'Standing hold could not be confirmed')
             return step.result('completed')
         elif isinstance(action, ToggleCrawl):
             assert step.status is not None
@@ -389,8 +372,8 @@ class _StepRunner:
                     result = self._reconcile(step, execution, error)
                 else:
                     raise _Abort('unknown', 'Lease renewal failed: {}'.format(error))
-            if (isinstance(action, DogAction) or (step.status is not None and not step.status['lease_active']
-                                                  and isinstance(action, (DogPosture, ToggleCrawl, SetAutonomous)))):
+            if (step.status is not None and not step.status['lease_active']
+                    and isinstance(action, (DogAction, DogPosture, ToggleCrawl, SetAutonomous))):
                 try:
                     assert step.status is not None
                     if not step.status['lease_active']:
@@ -436,7 +419,7 @@ class _StepRunner:
                 observed = result
             execution.stop_renewal()
             try:
-                if execution.token is not None and not step.dog_terminal():
+                if execution.token is not None:
                     try:
                         released = execution.release(reuse_interrupt=True)
                         if result is not None:

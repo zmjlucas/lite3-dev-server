@@ -279,16 +279,8 @@ class _SequenceRunner:
                 if previous_dog:
                     self._stationary(step, execution, after=last_zeroed_at)
                 step.status = execution.request('status', _records.control_status)
-                dog = step.status['dog']
-                if (not step.status['lease_active'] or dog['phase'] != 'ready'
-                        or not dog['feedback']['fresh'] or not dog['feedback']['standing']):
-                    if (step.status['lease_active'] and dog['phase'] == 'ready' and not execution.strict
-                            and feedback_missing(dog['feedback'])):
-                        if not previous_dog and results and results[-1].reason_code != ReasonCode.FEEDBACK_UNAVAILABLE:
-                            report_decision('SetHolding', Decision.WARN, 'commanded_unverified',
-                                            ReasonCode.FEEDBACK_UNAVAILABLE, 'Standing hold unconfirmed', status=step.status)
-                    else:
-                        self._steps._prepare_dog(step, execution)
+                if not step.status['lease_active']:
+                    raise _Abort('fault', 'Control was revoked', ReasonCode.CONTROL_UNAVAILABLE)
             if outcome is None:
                 outcome = SequenceResult('completed', tuple(results))
         except _HeartbeatFailure as failure:
