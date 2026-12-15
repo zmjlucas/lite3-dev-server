@@ -38,7 +38,7 @@ where = ["."]
 include = ["lite3", "lite3.*"]
 
 [tool.setuptools.package-data]
-lite3 = ["py.typed", "_build.json", "server/http/web/*.html", "server/http/web/*.js", "tools/remote/*.py", "tools/remote/*.sh"]
+lite3 = ["py.typed", "_build.json", "tools/remote/*.py", "tools/remote/*.sh"]
 "lite3.sdk" = ["py.typed"]
 
 [tool.setuptools.dynamic]

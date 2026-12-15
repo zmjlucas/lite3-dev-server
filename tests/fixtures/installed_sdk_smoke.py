@@ -16,6 +16,7 @@ from urllib.request import ProxyHandler, build_opener
 import lite3.sdk as sdk
 from lite3.sdk import AsyncManagedClient, CameraClient, CameraFrameUnavailable, DevClient, Velocity, validate_dog_action
 from lite3.tools.remote.manage_service import ServiceManager
+from lite3.server.runtime_info import bundle_version
 
 
 def main():
@@ -52,11 +53,15 @@ def main():
             assert response.headers['X-Lite3-Release'] == expected['version']
             assert response.headers['X-Lite3-Source-Commit'] == (expected['source_commit'] or 'unknown')
             assert response.headers['X-Lite3-Build'] == deployed['build_id']
-        for path, content in (('/', b'Observation console'),
-                              ('/static/console.js', b'/api/diagnostics'),
-                              ('/static/dev_client.js', b'DevClient')):
-            with reader.open(origin + path, timeout=2) as response:
-                assert content in response.read(), path
+        with reader.open(origin + '/api/diagnostics', timeout=2) as response:
+            snapshot = json.load(response)
+            assert response.headers['X-Lite3-Build'] == deployed['build_id']
+        runtime = snapshot['runtime']
+        assert runtime['pid'] == process.pid
+        assert Path(runtime['directory']).resolve() == deployment
+        assert runtime['version'] == bundle_version(deployment)
+        assert runtime['version']['sha256'] and snapshot['camera']['source'] == 'none'
+        assert snapshot['control']['mode'] == 'disabled'
         camera = CameraClient(origin)
         health = camera.health()
         assert health.source == 'none' and health.status == 'starting'
@@ -92,7 +97,7 @@ def main():
         result = subprocess.run([str(executable), '--url', origin], capture_output=True, text=True, timeout=5)
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)['result']['mode'] == 'disabled'
-        print('PASS: installed SDK provenance, activation reservation, HTTP status, camera health, assets and control CLI')
+        print('PASS: installed SDK provenance, activation reservation, HTTP status, camera health, diagnostics and control CLI')
     finally:
         process.terminate()
         try:

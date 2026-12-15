@@ -16,7 +16,7 @@ from lite3.server.http.server import CameraHttpServer, CameraRequestHandler
 class ConnectionHandler(CameraRequestHandler):
     def connection_request(self):
         fixture = self.server.fixture
-        allowed = ('/healthz', '/api/status') if self.command == 'GET' else (
+        allowed = ('/healthz', '/api/diagnostics', '/api/status') if self.command == 'GET' else (
             '/api/control/acquire', '/api/control/heartbeat', '/api/control/release')
         with fixture.lock:
             fixture.requests.append(self.path)

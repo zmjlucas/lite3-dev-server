@@ -21,15 +21,12 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlencode, urlsplit
-from urllib.request import ProxyHandler, build_opener
-import webbrowser
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
 from lite3._logging import configure_application_logging
 from lite3._compatibility import checked_versions
 from lite3.bundle import BUNDLE_FILES, bundle_path, write_deployment_manifest
-from lite3.protocol.common import CAMERA_PROTOCOL_VERSION, PROTOCOL_VERSION
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
 from lite3.server.dog.state_capture import validate_interface
 from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
@@ -404,7 +401,7 @@ def service(args, jump):
     return subprocess.call(command)
 
 
-def wait_for_existing_server(process, url, timeout):
+def wait_for_existing_server(process, url, timeout, expected_identity=None):
     """Verify the forwarded listener without proxies, redirects or remote commands."""
     def interrupt_probe(sock):
         # A per-read socket timeout alone permits a slow response to exceed the deadline.
@@ -416,6 +413,7 @@ def wait_for_existing_server(process, url, timeout):
     port = urlsplit(url).port
     deadline = time.monotonic() + timeout
     last_error = "listener unavailable"
+    path = "/healthz"
     while time.monotonic() < deadline:
         code = process.poll()
         if code is not None:
@@ -433,18 +431,24 @@ def wait_for_existing_server(process, url, timeout):
             timer = threading.Timer(max(0, deadline - time.monotonic()), interrupt_probe, [connection.sock])
             timer.daemon = True
             timer.start()
-            connection.request("GET", "/healthz")
+            connection.request("GET", path)
             with connection.getresponse() as response:
                 if time.monotonic() >= deadline:
                     last_error = "HTTP response exceeded the readiness deadline"
                     break
-                if response.status not in (200, 503):
-                    raise RuntimeError("The forwarded listener returned HTTP {} at /healthz. "
-                                       "Check the target and --remote-port.".format(response.status))
+                if response.status != 200 and not (path == "/healthz" and response.status == 503):
+                    raise RuntimeError("The forwarded listener returned HTTP {} at {}. "
+                                       "Check the target and --remote-port.".format(response.status, path))
                 try:
                     versions = checked_versions(response.headers, camera=True)
                 except ValueError as error:
                     raise RuntimeError(str(error)) from error
+                if expected_identity and any(response.headers.get(key) != value
+                                             for key, value in expected_identity.items()):
+                    raise RuntimeError("The forwarded service has different control settings.")
+                if path == "/healthz":
+                    path = "/api/diagnostics"
+                    continue
                 if process.poll() is None:
                     return versions
         except (OSError, HTTPException) as error:
@@ -462,8 +466,8 @@ def wait_for_existing_server(process, url, timeout):
                       timeout, last_error))
 
 
-def run_foreground(command, url, open_browser, native=False, expected_identity=None,
-                   existing_only=False, url_only=False, wait_timeout=15):
+def run_foreground(command, url, native=False, expected_identity=None,
+                   existing_only=False, wait_timeout=15):
     with socket.socket() as listener:
         # Windows SO_REUSEADDR permits stealing an occupied listener's address.
         listener.setsockopt(socket.SOL_SOCKET,
@@ -480,8 +484,8 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
     def stop_session(signum, frame):
         raise KeyboardInterrupt
 
-    # A forwarding-only SSH session has no useful stdout. Keep stdout available for --url-only.
-    process = subprocess.Popen(command, stdout=subprocess.DEVNULL) if existing_only else subprocess.Popen(command)
+    # Keep native stdout available for the verified connection URL.
+    process = subprocess.Popen(command, stdout=sys.stderr if existing_only or native else None)
     try:
         for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
             signum = getattr(signal, name, None)
@@ -490,47 +494,16 @@ def run_foreground(command, url, open_browser, native=False, expected_identity=N
         if existing_only or native:
             timeout = wait_timeout if existing_only else 60
             LOG.info("Checking the dev server through SSH (timeout: %s seconds)...", timeout)
-            versions = wait_for_existing_server(process, url, timeout)
+            versions = wait_for_existing_server(process, url, timeout, expected_identity)
             warning = versions.warning
             if warning:
                 LOG.warning("%s", warning)
             else:
                 LOG.info("%s", versions)
             LOG.info("✔ Successfully created SSH tunnel at %s", url, extra={"rich_style": "green"})
-            # Show the URL once in a terminal. Keep stdout usable when a script redirects either stream.
-            if url_only and not (sys.stdout.isatty() and sys.stderr.isatty()):
-                print(url, flush=True)
+            print(url, flush=True)
             LOG.info("Keep this terminal open. To disconnect, press Ctrl+C.")
-        if existing_only:
-            if open_browser and not url_only and not webbrowser.open(url):
-                LOG.warning("Open the viewer: %s", url)
-            opened = True
-        else:
-            # Readiness checks use the loopback tunnel and bypass HTTP proxies.
-            opener = build_opener(ProxyHandler({}))
-            opened = not open_browser
-        start = time.monotonic()
         while process.poll() is None:
-            if not opened:
-                try:
-                    with opener.open(url, timeout=0.4) as response:
-                        ready = response.status == 200
-                        if native:
-                            ready = (ready and response.geturl() == url and
-                                     response.headers.get("X-Lite3-Camera-Protocol") == CAMERA_PROTOCOL_VERSION and
-                                     response.headers.get("X-Lite3-Dev-Protocol") == PROTOCOL_VERSION)
-                            if expected_identity is not None:
-                                ready = ready and all(response.headers.get(name) == value
-                                                      for name, value in expected_identity.items())
-                    if ready and process.poll() is None:
-                        if not webbrowser.open(url):
-                            print("Open the viewer: " + url, flush=True)
-                        opened = True
-                except OSError:
-                    pass
-                if not opened and time.monotonic() - start > 60:
-                    print("The launcher did not open the browser. Viewer: " + url, flush=True)
-                    opened = True
             time.sleep(0.15)
         return process.returncode if process.returncode >= 0 else 128 - process.returncode
     except KeyboardInterrupt:
@@ -593,11 +566,10 @@ def parser():
             command.add_argument("--existing-only", action="store_true",
                                  help="forward to an existing dev server and verify its HTTP protocols")
             command.add_argument("--url-only", action="store_true",
-                                 help="skip the browser and write only the verified URL to redirected stdout "
+                                 help="write the verified URL to stdout "
                                       "(requires --existing-only)")
             command.add_argument("--wait-timeout", type=bounded_int(1, 300), metavar="SECONDS",
                                  help="SSH and HTTP readiness timeout for --existing-only (default: 15 seconds)")
-            command.add_argument("--no-open", action="store_true", help="do not open a browser automatically")
             command.add_argument("--ros-setup", help="absolute path to the ROS or workspace setup.bash on the perception host")
             command.add_argument("--topic", help="ROS image topic to show (default: show the topic list)")
         if name in ("view", "deploy"):
@@ -701,14 +673,13 @@ def main(argv=None):
         if not existing_only:
             command.append(ros_script(args) if args.backend == "ros" else real_script(args))
         if existing_only:
-            return run_foreground(command, url, not (args.no_open or args.url_only), existing_only=True,
-                                  url_only=args.url_only, wait_timeout=args.wait_timeout or 15)
+            return run_foreground(command, url, existing_only=True, wait_timeout=args.wait_timeout or 15)
         expected_identity = None
         if args.backend != "ros":
             expected_identity = {"X-Lite3-Environment": args.env or "dist",
                                  "X-Lite3-Control-Mode": args.control_mode or "hardware",
                                  "X-Lite3-Arm-Diagnostics": "true" if (args.control_mode or "hardware") == "hardware" else "false"}
-        return run_foreground(command, url, not args.no_open, native=args.backend != "ros",
+        return run_foreground(command, url, native=args.backend != "ros",
                               expected_identity=expected_identity)
     except KeyboardInterrupt:
         return 130

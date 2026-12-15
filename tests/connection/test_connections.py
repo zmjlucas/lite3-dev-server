@@ -38,6 +38,7 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(self.network.forbidden, [])
 
     def test_jump_tunnel_reports_versions_before_the_verified_url(self):
+        self.assertIn('/api/diagnostics', self.network.requests)
         logs = self.jump_tunnel.errors()
         versions = 'client: {}, server: {}'.format(__version__, self.network.http.build_info.version)
         success = '✔ Successfully created SSH tunnel at ' + self.jump_tunnel.url + '/'

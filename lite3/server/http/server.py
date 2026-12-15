@@ -15,12 +15,12 @@ from lite3.server.control.service import ControlError
 
 DEFAULT_BIND = "0.0.0.0"
 BOUNDARY = b"--frame\r\n"
-WEB_DIR = Path(__file__).resolve().parent / "web"
 CONTROL_ERROR_STATUS = {
     "invalid_request": 400,
     "not_found": 404,
     "conflict": 409,
     "dog_unbalanced": 409,
+    "dog_not_standing": 409,
     "feedback_unavailable": 409,
     "locked": 423,
     "unavailable": 503,
@@ -68,7 +68,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         try:
             self._get()
         except (ConnectionError, socket.timeout):
-            # A tab close or reload can interrupt a write.
+            # A client can disconnect during a response.
             pass
 
     def do_OPTIONS(self):
@@ -101,16 +101,6 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/speaker/status":
             self._json(200, self.server.application.dispatch('speaker/status', {}))
-            return
-        if path == "/":
-            page = (WEB_DIR / "console.html").read_bytes()
-            self._respond(200, "text/html; charset=utf-8", page)
-            return
-        if path == "/static/console.js":
-            self._respond(200, "application/javascript; charset=utf-8", (WEB_DIR / "console.js").read_bytes())
-            return
-        if path == "/static/dev_client.js":
-            self._respond(200, "application/javascript; charset=utf-8", (WEB_DIR / "dev_client.js").read_bytes())
             return
         frames = self.server.frames
         if path not in ("/healthz", "/snapshot.jpg", "/stream.mjpg", "/sources", "/frame"):
@@ -235,7 +225,8 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         allowed = {"deployment/check", "deployment/reserve",
                    "speaker/set", "speaker/query", "control/acquire", "control/heartbeat", "control/release", "control/estop",
                    "control/reset", "dog/set-autonomous", "dog/toggle-crawl", "dog/velocity", "dog/action", "dog/action/status", "dog/action/sequence",
-                   "dog/stop", "arm/jog", "arm/state", "arm/observe", "arm/reconnect", "arm/action", "arm/operation", "arm/adaptive-elasticity",
+                   "dog/prepare-drive", "dog/end-drive", "dog/stop",
+                   "arm/jog", "arm/state", "arm/observe", "arm/reconnect", "arm/action", "arm/operation", "arm/adaptive-elasticity",
                    "arm/stop", "dog/stand-up", "dog/stand-up-if-not", "dog/lie-down", "dog/lie-down-if-not"}
         if action not in allowed:
             self._json(404, {"error": "Unknown control operation"})
@@ -306,7 +297,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 
     def _respond(self, status, content_type, body):
         self._headers(status, content_type)
