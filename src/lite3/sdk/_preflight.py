@@ -3,9 +3,10 @@ from typing import List, Mapping, Optional, get_args
 
 from . import _records
 from ._defaults import get_default_strict
+from lite3.protocol.dog import DOG_ACTIONS
 from lite3.protocol.verification import balance_lost, feedback_missing
 from lite3.protocol.wire import (
-    ControlStatus, DogActionName, MotionOperation, PreflightReason,
+    ControlStatus, MotionOperation, PreflightReason,
     PreflightResult, TargetTransport,
 )
 from ._validation import _validate_parameters
@@ -99,7 +100,7 @@ def check_preflight(status: ControlStatus, operation: MotionOperation, target: T
                 block('dog_not_ready', 'Wait for idle readiness after explicit dog preparation')
             caps = dog['capabilities']
             if ((not dog['actions_enabled'] and not missing_allowed)
-                    or not any(name in caps['actions'] for name in get_args(DogActionName))):
+                    or not any(name in caps['actions'] for name in DOG_ACTIONS)):
                 block('capability_unavailable', 'Timed dog actions or their limits are unavailable')
             if not missing_allowed and (not feedback['fresh'] or not feedback['standing'] or not feedback['motion_ready']
                     or not feedback['observed']):

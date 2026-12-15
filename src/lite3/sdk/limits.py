@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from typing import Dict
 
+from lite3.protocol.dog import SPEED_UNITS, VELOCITY_LIMITS, VelocityAxis
+
 
 @dataclass(frozen=True)
 class ValueRange:
@@ -25,6 +27,14 @@ BASE_RANGE = ValueRange(-180.0, 180.0)
 JOINT_RANGE = ValueRange(-90.0, 90.0)
 HAND_RANGE = ValueRange(-45.0, 45.0)
 SPEED_RANGE = ValueRange(0.0, 360.0, lo_inclusive=False, hi_inclusive=False)
+
+DOG_SPEED_RANGES: Dict[VelocityAxis, ValueRange] = {
+    axis: ValueRange(0.0, VELOCITY_LIMITS[axis]) for axis in SPEED_UNITS
+}
+DOG_SPEED_RANGE = ValueRange(0.0, max(bounds.hi for bounds in DOG_SPEED_RANGES.values()))
+VELOCITY_RANGES: Dict[VelocityAxis, ValueRange] = {
+    axis: ValueRange(-bounds.hi, bounds.hi) for axis, bounds in DOG_SPEED_RANGES.items()
+}
 
 JOINT_RANGES: Dict[str, ValueRange] = {
     'b': BASE_RANGE, 's': JOINT_RANGE, 'e': JOINT_RANGE, 'w': JOINT_RANGE, 'h': HAND_RANGE,

@@ -53,7 +53,7 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_dog_timeout_ends_a_full_batch_after_stop_recovery(self):
         limit = self.control.status()['dog']['capabilities']['max_sequence_actions']
         # Exercise the full HTTP request with long JSON representations of valid speeds and durations.
-        actions = [DogAction('forward', duration=.5, timeout=.05)]
+        actions = [DogAction('move_forward', duration=.5, timeout=.05)]
         actions.extend([DogAction('turn_right', speed=1 / 7, duration=1 / 3)] * (limit - 1))
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.003,
                            heartbeat_interval=.005, startup_hook=None) as client:
@@ -76,11 +76,15 @@ class ContinuousManagedTests(unittest.TestCase):
     def test_sync_sequence_uses_one_lease_and_one_preparation(self):
         with ManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                            heartbeat_interval=.02, startup_hook=None) as client:
-            result = client.run_sequence([DogAction('forward', duration=.05, timeout=5),
-                                          DogAction('backward', duration=.05, timeout=5)])
+            result = client.run_sequence([DogAction('move_forward', duration=.05, timeout=5),
+                                          DogAction('move_left', speed=.5, duration=.05),
+                                          DogAction('move_right', duration=.05),
+                                          DogAction('move_backward', duration=.05, timeout=5)])
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED, result)
-        self.assertEqual([item.phase for item in result.results], ['completed', 'completed'])
-        self.assertEqual(len({item.action_id for item in result.results}), 2)
+        self.assertEqual([item.phase for item in result.results], ['completed'] * 4)
+        self.assertEqual(len({item.action_id for item in result.results}), 4)
+        self.assertIn((0x0145, .5), [p[:2] for p in self.sink.packets])
+        self.assertIn((0x0145, -.1), [p[:2] for p in self.sink.packets])
         self.assertTrue(all(item.action_id for item in result.results))
         self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
         self.assertEqual(len(self.endpoint.bodies('dog/stand-up-if-not')), 1)
@@ -102,7 +106,7 @@ class ContinuousManagedTests(unittest.TestCase):
         async def run():
             async with sdk.AsyncManagedClient('http://127.0.0.1:8080', poll_interval=.005,
                                               heartbeat_interval=.02, startup_hook=None) as client:
-                task = asyncio.create_task(client.run(DogAction('forward', duration=5)))
+                task = asyncio.create_task(client.run(DogAction('move_forward', duration=5)))
                 loop = asyncio.get_running_loop()
                 self.assertTrue(await loop.run_in_executor(None, moving.wait, 1))
                 task.cancel()
@@ -112,8 +116,9 @@ class ContinuousManagedTests(unittest.TestCase):
                 self.assertFalse(status['lease_active'])
                 self.assertEqual(status['dog']['phase'], 'disarmed')
                 self.assertEqual(len(self.endpoint.bodies('control/release')), 1)
-                result = await client.run(DogAction('backward', duration=.05))
+                result = await client.run(DogAction('move_right', duration=.05))
                 self.assertEqual(result.phase, 'completed')
+                self.assertIn((0x0145, -.1), [p[:2] for p in self.sink.packets])
 
         asyncio.run(run())
 
@@ -122,7 +127,7 @@ class ContinuousManagedTests(unittest.TestCase):
         with ManagedClient('http://127.0.0.1:8080', lease_policy='wait', preparation_timeout=.02,
                            poll_interval=.002, startup_hook=None) as client:
             with self.assertRaises(sdk.ExecutionError) as caught:
-                client.run_sequence([DogAction('forward'), sdk.Stall(.01)])
+                client.run_sequence([DogAction('move_forward'), sdk.Stall(.01)])
         outcome = caught.exception.result
         self.assertEqual(outcome.status, sdk.SequenceStatus.TIMED_OUT)
         self.assertEqual(outcome.reason_code, sdk.ReasonCode.PREPARATION_TIMEOUT)
@@ -143,7 +148,7 @@ class ContinuousManagedTests(unittest.TestCase):
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             time.sleep(.19)  # The service clock advances more than two seconds here.
             self.assertTrue(self.control.status()['lease_active'])
-            self.assertEqual(client.run(DogAction('forward', duration=.05, timeout=3)).phase, 'completed')
+            self.assertEqual(client.run(DogAction('move_forward', duration=.05, timeout=3)).phase, 'completed')
             result = client.run(sdk.DogPosture('lieDown', timeout=3))
             self.assertEqual(result.phase, 'completed')
             self.assertEqual(len(self.endpoint.bodies('dog/lie-down')), 1)
@@ -167,7 +172,7 @@ class ContinuousManagedTests(unittest.TestCase):
             self.assertEqual(client.run(sdk.SetHolding(True)).phase, 'completed')
             self.control.dispatch('dog/stop', {})
             with self.assertRaises(sdk.ExecutionError) as caught:
-                client.run(DogAction('forward', duration=.05, timeout=3))
+                client.run(DogAction('move_forward', duration=.05, timeout=3))
             result = caught.exception.result
             self.assertIn(result.phase, ('fault', 'unknown'))
             self.assertFalse(self.control.status()['lease_active'])

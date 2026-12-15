@@ -8,7 +8,7 @@ if sys.version_info >= (3, 9):
 else:
     from typing_extensions import Annotated
 
-from ..limits import ValueRange as _Ranged
+from ..limits import VELOCITY_RANGES
 from lite3.protocol.dog import (DogActionName, DogPhase, DogPostureName, Posture,
                                 VelocityAxis, VelocityLimit)
 
@@ -97,7 +97,7 @@ class DogSequenceStatus:
 
 @dataclass(frozen=True)
 class DogActionCapability:
-    axis: Literal['vx', 'yaw']
+    axis: VelocityAxis
     sign: Literal[-1, 1]
     max_speed: float
     speed_unit: Literal['m/s', 'rad/s']
@@ -105,8 +105,10 @@ class DogActionCapability:
 
 @dataclass(frozen=True)
 class DogActionCapabilities:
-    forward: Optional[DogActionCapability] = None
-    backward: Optional[DogActionCapability] = None
+    move_forward: Optional[DogActionCapability] = None
+    move_backward: Optional[DogActionCapability] = None
+    move_left: Optional[DogActionCapability] = None
+    move_right: Optional[DogActionCapability] = None
     turn_left: Optional[DogActionCapability] = None
     turn_right: Optional[DogActionCapability] = None
 
@@ -177,12 +179,14 @@ class VelocityParameters:
     """Raw velocity parameters.
 
     Args:
-        vx: Forward velocity from -1 to 1 m/s, inclusive.
+        vx: -1 to 1 m/s. Positive values move the dog forward.
+        vy: -0.5 to 0.5 m/s. Positive values move the dog left.
+        yaw: -0.3 to 0.3 rad/s. Positive values turn the dog right.
     """
 
-    vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0
-    vy: float = 0.0
-    yaw: float = 0.0
+    vx: Annotated[float, VELOCITY_RANGES['vx']] = 0.0
+    vy: Annotated[float, VELOCITY_RANGES['vy']] = 0.0
+    yaw: Annotated[float, VELOCITY_RANGES['yaw']] = 0.0
     ttl: float = 0.3
 
     def __post_init__(self) -> None:

@@ -1,4 +1,5 @@
-"""Dog wire records for Lite3."""
+"""Dog motion definitions and wire records for Lite3."""
+from dataclasses import dataclass
 from typing import Dict, List, Literal, Optional, TypedDict, Union
 
 from .common import MotionRequest
@@ -9,9 +10,10 @@ DogPhase = Literal['disarmed', 'preparing', 'ready', 'moving', 'stopping', 'erro
 
 DEFAULT_TRANSLATION_SPEED = 0.1
 DEFAULT_TURN_SPEED = 0.2
+MAX_ACTION_DURATION = 10.0
 
 
-DogActionName = Literal['forward', 'backward', 'turn_left', 'turn_right']
+DogActionName = Literal['move_forward', 'move_backward', 'move_left', 'move_right', 'turn_left', 'turn_right']
 
 
 DogPostureName = Literal['standUp', 'standUpIfNot', 'lieDown', 'lieDownIfNot']
@@ -24,6 +26,53 @@ VelocityAxis = Literal['vx', 'vy', 'yaw']
 
 
 VelocityLimit = Literal['vx', 'vy', 'yaw', 'ttl']
+
+
+VELOCITY_LIMITS: Dict[VelocityLimit, float] = {'vx': 1.0, 'vy': 0.5, 'yaw': 0.3, 'ttl': 0.5}
+SPEED_UNITS: Dict[VelocityAxis, Literal['m/s', 'rad/s']] = {'vx': 'm/s', 'vy': 'm/s', 'yaw': 'rad/s'}
+
+
+@dataclass(frozen=True)
+class DogActionSpec:
+    """One signed axis for a timed command in autonomous mode."""
+
+    axis: VelocityAxis
+    sign: Literal[-1, 1]
+
+    @property
+    def default_speed(self) -> float:
+        return DEFAULT_TURN_SPEED if self.axis == 'yaw' else DEFAULT_TRANSLATION_SPEED
+
+    @property
+    def max_speed(self) -> float:
+        return VELOCITY_LIMITS[self.axis]
+
+    @property
+    def speed_unit(self) -> Literal['m/s', 'rad/s']:
+        return SPEED_UNITS[self.axis]
+
+    def velocity(self, speed: float) -> Dict[VelocityAxis, float]:
+        values: Dict[VelocityAxis, float] = {'vx': 0., 'vy': 0., 'yaw': 0.}
+        values[self.axis] = self.sign * speed
+        return values
+
+
+# Lite3_ROS e4ab5dc1, Jetson2Motion.cpp, CmdVelCallback passes linear.y
+# unchanged to 0x0145 and negates angular.z for 0x0141.
+DOG_ACTIONS: Dict[DogActionName, DogActionSpec] = {
+    'move_forward': DogActionSpec('vx', 1),
+    'move_backward': DogActionSpec('vx', -1),
+    'move_left': DogActionSpec('vy', 1),
+    'move_right': DogActionSpec('vy', -1),
+    'turn_left': DogActionSpec('yaw', -1),
+    'turn_right': DogActionSpec('yaw', 1),
+}
+
+
+def dog_action_spec(name: DogActionName) -> DogActionSpec:
+    if not isinstance(name, str) or name not in DOG_ACTIONS:
+        raise ValueError('Unsupported dog action')
+    return DOG_ACTIONS[name]
 
 
 class EulerAngles(TypedDict):
@@ -88,7 +137,7 @@ class DogSequenceStatus(TypedDict):
 
 
 class DogActionCapability(TypedDict):
-    axis: Literal['vx', 'yaw']
+    axis: VelocityAxis
     sign: Literal[-1, 1]
     max_speed: float
     speed_unit: Literal['m/s', 'rad/s']

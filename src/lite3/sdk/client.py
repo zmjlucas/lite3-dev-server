@@ -8,6 +8,7 @@ if sys.version_info >= (3, 9):
 else:
     from typing_extensions import Annotated
 
+from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
 from . import api, _client
 from ._conversion import _arm_operation_record, _arm_state_record, _arm_reconnect_record, _call
 from ._public_types import MotionParameters, _parameters
@@ -16,7 +17,7 @@ from ._public_types import DevClientTimeout as DevClientTimeout
 from ._public_types import PreflightError as PreflightError
 from ._records import from_wire, joint_to_wire, targets_to_wire, to_wire
 from .angles import Angle
-from .limits import ValueRange as _Ranged
+from .limits import DOG_SPEED_RANGE, DOG_SPEED_RANGES, VELOCITY_RANGES, ValueRange as _Ranged
 
 
 class DevClient:
@@ -104,24 +105,27 @@ class DevClient:
         return from_wire(api.ControlStatus, _call(lambda: self._client.toggle_adaptive_elasticity(
             enabled, preparation_timeout=preparation_timeout)))
 
-    def velocity(self, vx: Annotated[float, _Ranged(-1.0, 1.0)] = 0.0,
-                 vy: float = 0.0, yaw: float = 0.0, ttl: float = .3) -> api.ControlStatus:
+    def velocity(self, vx: Annotated[float, VELOCITY_RANGES['vx']] = 0.0,
+                 vy: Annotated[float, VELOCITY_RANGES['vy']] = 0.0,
+                 yaw: Annotated[float, VELOCITY_RANGES['yaw']] = 0.0, ttl: float = .3) -> api.ControlStatus:
         """Send raw velocity.
 
         Args:
-            vx: Forward velocity from -1 to 1 m/s, inclusive.
+            vx: -1 to 1 m/s. Positive values move the dog forward.
+            vy: -0.5 to 0.5 m/s. Positive values move the dog left.
+            yaw: -0.3 to 0.3 rad/s. Positive values turn the dog right.
         """
         return from_wire(api.ControlStatus, _call(lambda: self._client.velocity(vx, vy, yaw, ttl)))
 
     def dog_action(self, name: api.DogActionName,
-                   speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None,
+                   speed: Optional[Annotated[float, DOG_SPEED_RANGE]] = None,
                    duration: float = 1.0, *, timeout: Optional[float] = None,
                    preparation_timeout: Optional[float] = None) -> api.ControlStatus:
         """Start an action with its requested speed.
 
         Args:
-            speed: Translation speed is 0 to 1 m/s, inclusive. Turn speed is
-                0 to 0.3 rad/s. Defaults are 0.1 m/s and 0.2 rad/s.
+            speed: 0 to 1 m/s forward or backward, 0 to 0.5 m/s sideways, or
+                0 to 0.3 rad/s for turns. Defaults are 0.1 m/s and 0.2 rad/s.
         """
         return from_wire(api.ControlStatus, _call(lambda: self._client.dog_action(
             name, speed, duration, timeout=timeout, preparation_timeout=preparation_timeout)))
@@ -129,41 +133,59 @@ class DevClient:
     def dog_action_status(self, action_id: str) -> api.DogActionStatus:
         return from_wire(api.DogActionStatus, _call(lambda: self._client.dog_action_status(action_id)))
 
-    def forward(self, duration: float = 1.0, *,
-                speed: Annotated[float, _Ranged(0.0, 1.0)] = 0.1) -> api.ControlStatus:
-        """Start forward motion.
+    def move_forward(self, *, duration: float = 1.0,
+                     speed: Annotated[float, DOG_SPEED_RANGES['vx']] = DEFAULT_TRANSLATION_SPEED) -> api.ControlStatus:
+        """Move forward for the specified time in seconds.
 
         Args:
             speed: 0 to 1 m/s, inclusive. Default is 0.1 m/s.
         """
-        return from_wire(api.ControlStatus, _call(lambda: self._client.forward(duration, speed=speed)))
+        return self.dog_action('move_forward', speed=speed, duration=duration)
 
-    def backward(self, duration: float = 1.0, *,
-                 speed: Annotated[float, _Ranged(0.0, 1.0)] = 0.1) -> api.ControlStatus:
-        """Start backward motion.
+    def move_backward(self, *, duration: float = 1.0,
+                      speed: Annotated[float, DOG_SPEED_RANGES['vx']] = DEFAULT_TRANSLATION_SPEED) -> api.ControlStatus:
+        """Move backward for the specified time in seconds.
 
         Args:
             speed: 0 to 1 m/s, inclusive. Default is 0.1 m/s.
         """
-        return from_wire(api.ControlStatus, _call(lambda: self._client.backward(duration, speed=speed)))
+        return self.dog_action('move_backward', speed=speed, duration=duration)
 
-    def turn_left(self, speed: Annotated[float, _Ranged(0.0, 0.3)] = .2,
-                  duration: float = 1.0) -> api.ControlStatus:
-        """Start a left turn.
+    def move_left(self, *, duration: float = 1.0,
+                  speed: Annotated[float, DOG_SPEED_RANGES['vy']] = DEFAULT_TRANSLATION_SPEED) -> api.ControlStatus:
+        """Move left for the specified time in seconds with zero commanded yaw rate.
+
+        Args:
+            speed: 0 to 0.5 m/s, inclusive. Default is 0.1 m/s.
+        """
+        return self.dog_action('move_left', speed=speed, duration=duration)
+
+    def move_right(self, *, duration: float = 1.0,
+                   speed: Annotated[float, DOG_SPEED_RANGES['vy']] = DEFAULT_TRANSLATION_SPEED) -> api.ControlStatus:
+        """Move right for the specified time in seconds with zero commanded yaw rate.
+
+        Args:
+            speed: 0 to 0.5 m/s, inclusive. Default is 0.1 m/s.
+        """
+        return self.dog_action('move_right', speed=speed, duration=duration)
+
+    def turn_left(self, *, duration: float = 1.0,
+                  speed: Annotated[float, DOG_SPEED_RANGES['yaw']] = DEFAULT_TURN_SPEED) -> api.ControlStatus:
+        """Turn left for the specified time in seconds.
 
         Args:
             speed: 0 to 0.3 rad/s, inclusive. Default is 0.2 rad/s.
         """
-        return from_wire(api.ControlStatus, _call(lambda: self._client.turn_left(speed, duration)))
+        return self.dog_action('turn_left', speed=speed, duration=duration)
 
-    def turn_right(self, speed: Annotated[float, _Ranged(0.0, 0.3)] = .2,
-                   duration: float = 1.0) -> api.ControlStatus:
-        """Start a right turn.
+    def turn_right(self, *, duration: float = 1.0,
+                   speed: Annotated[float, DOG_SPEED_RANGES['yaw']] = DEFAULT_TURN_SPEED) -> api.ControlStatus:
+        """Turn right for the specified time in seconds.
 
         Args:
             speed: 0 to 0.3 rad/s, inclusive. Default is 0.2 rad/s.
         """
-        return from_wire(api.ControlStatus, _call(lambda: self._client.turn_right(speed, duration)))
+        return self.dog_action('turn_right', speed=speed, duration=duration)
 
     def stop(self) -> api.ControlStatus:
         return from_wire(api.ControlStatus, _call(self._client.stop))

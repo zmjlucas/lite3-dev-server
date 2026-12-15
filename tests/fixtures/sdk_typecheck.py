@@ -15,12 +15,12 @@ from lite3.sdk import (
 
 def stall_actions(robot: ManagedClient) -> SequenceResult:
     robot.run(Stall(.01))
-    return robot.run_sequence([Stall(.01), DogAction('forward')])
+    return robot.run_sequence([Stall(.01), DogAction('move_forward')])
 
 
 async def async_stall_actions(robot: AsyncManagedClient) -> SequenceResult:
     await robot.run(Stall(.01))
-    return await robot.run_sequence([Stall(.01), DogAction('forward')])
+    return await robot.run_sequence([Stall(.01), DogAction('move_forward')])
 
 
 def status_phase(url: str) -> Optional[DogPhase]:
@@ -89,10 +89,14 @@ def lookup_dog_action(robot: DevClient, action_id: str) -> DogActionStatus:
 
 
 def default_dog_action(robot: DevClient, name: DogActionName) -> ControlStatus:
-    if name == 'forward':
-        return robot.forward()
-    if name == 'backward':
-        return robot.backward()
+    if name == 'move_forward':
+        return robot.move_forward()
+    if name == 'move_backward':
+        return robot.move_backward()
+    if name == 'move_left':
+        return robot.move_left()
+    if name == 'move_right':
+        return robot.move_right()
     if name == 'turn_left':
         return robot.turn_left()
     return robot.turn_right()
@@ -173,12 +177,11 @@ async def async_postures(robot: AsyncManagedClient) -> SequenceResult:
 
 
 def offline_cli_rules(state: ControlStatus, name: DogActionName) -> PreflightResult:
-    speed = .2 if name in ('turn_left', 'turn_right') else .1
-    validate_dog_action(name, speed=speed, duration=1., capabilities=state.dog.capabilities,
+    validate_dog_action(name, duration=1., capabilities=state.dog.capabilities,
                         limits=state.dog.limits)
-    validate_velocity(vx=.1, limits=state.dog.limits)
+    validate_velocity(vy=-.5, limits=state.dog.limits)
     validate_arm_jog('elbow', 1., capabilities=state.arm.capabilities)
-    parameters = DogAction(name, speed=speed, duration=1.)
+    parameters = DogAction(name, duration=1.)
     return check_preflight(state, 'dog/action', 'hardware', owns_lease=True, parameters=parameters)
 
 
@@ -275,15 +278,21 @@ async def read_async_camera(robot: AsyncManagedClient) -> bytes:
 
 
 def numeric_speed_actions(robot: DevClient, managed: ManagedClient, speed: float) -> SequenceResult:
-    robot.forward(.5, speed=speed)
-    robot.backward(speed=speed)
+    robot.move_forward(duration=.5, speed=speed)
+    robot.move_backward(speed=speed)
+    robot.move_left(duration=.5, speed=.5)
+    robot.move_right(speed=speed)
+    robot.turn_left(duration=1., speed=.3)
+    robot.turn_right(speed=speed)
     robot.velocity(vx=-speed)
-    return managed.run_sequence([DogAction('forward', speed=speed, duration=.5),
+    return managed.run_sequence([DogAction('move_forward', speed=speed, duration=.5),
                                  DogAction('turn_left', speed=.2)])
 
 
 async def async_numeric_speed_actions(robot: AsyncManagedClient, speed: float) -> SequenceResult:
-    return await robot.run_sequence([DogAction('backward', speed=speed), DogAction('turn_right', speed=.2)])
+    return await robot.run_sequence([DogAction('move_backward', speed=speed),
+                                     DogAction('move_left'), DogAction('move_right', speed=.5),
+                                     DogAction('turn_right', speed=.2)])
 
 
 async def set_autonomous_mode(robot: AsyncManagedClient, enabled: bool) -> ActionResult:

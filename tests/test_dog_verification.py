@@ -52,7 +52,7 @@ class DogVerificationTests(unittest.TestCase):
     def test_relaxed_batch_zeros_both_families_and_records_only_affected_steps(self):
         self.ready()
         self.request('action/sequence', strict=False, actions=[
-            dict(name='forward', duration=.1), dict(name='turn_left', duration=.6)])
+            dict(name='move_left', duration=.1), dict(name='turn_left', duration=.6)])
         self.service._tick()
         self.clock.advance(.11)
         self.service._tick()
@@ -68,12 +68,12 @@ class DogVerificationTests(unittest.TestCase):
         self.assertTrue({0x21010130, 0x21010131, 0x21010135, 0x0140, 0x0145, 0x0141} <= zeros)
         self.assertTrue(self.service.status()['lease_active'])
         with self.assertRaises(control.ControlError) as rejected:
-            self.service.dispatch('dog/action', dict(lease=self.lease, seq=3, name='forward', duration=.1))
+            self.service.dispatch('dog/action', dict(lease=self.lease, seq=3, name='move_forward', duration=.1))
         self.assertEqual(rejected.exception.code, 'feedback_unavailable')
 
     def test_failed_zero_write_supersedes_missing_feedback(self):
         self.ready()
-        self.request('action/sequence', strict=False, actions=[dict(name='forward', duration=.6)])
+        self.request('action/sequence', strict=False, actions=[dict(name='move_right', duration=.6)])
         self.service._tick()
         self.clock.advance(.61)
         self.sink.fail_codes.add(0x0145)

@@ -4,23 +4,22 @@ Install mypy and add ``lite3.sdk.mypy_plugin`` to its plugins setting.
 Computed values remain subject to the SDK and server runtime checks.
 """
 import math
-from typing import Callable, Mapping, Optional, Type, Union
+from typing import Callable, List, Mapping, Optional, Type, Union, cast
 
 from mypy.nodes import CallExpr, Expression, FloatExpr, IntExpr, OpExpr, RefExpr, StrExpr, UnaryExpr
 from mypy.plugin import FunctionContext, MethodContext, Plugin
 from mypy.types import Instance, LiteralType, UnionType, get_proper_type
 from mypy.types import Type as MypyType
 
-from lite3.sdk.limits import BASE_RANGE, HAND_RANGE, JOINT_RANGE, SPEED_RANGE, ValueRange
+from lite3.protocol.dog import DOG_ACTIONS, SPEED_UNITS, DogActionName, DogActionSpec
+from lite3.sdk.limits import (BASE_RANGE, DOG_SPEED_RANGE, DOG_SPEED_RANGES, HAND_RANGE, JOINT_RANGE,
+                              SPEED_RANGE, VELOCITY_RANGES, ValueRange)
 
 
 _TARGETS = {
     'base': BASE_RANGE, 'shoulder': JOINT_RANGE, 'elbow': JOINT_RANGE,
     'wrist': JOINT_RANGE, 'hand': HAND_RANGE,
 }
-_DOG_TRANSLATION_RANGE = ValueRange(0.0, 1.0)
-_DOG_TURN_RANGE = ValueRange(0.0, 0.3)
-_DOG_VX_RANGE = ValueRange(-1.0, 1.0)
 _Context = Union[FunctionContext, MethodContext]
 _Number = Union[int, float]
 
@@ -108,41 +107,44 @@ def _numeric_speed(context: FunctionContext) -> MypyType:
     return _check(context, {'speed': SPEED_RANGE}, raw=True, unit='degrees per second')
 
 
+def _dog_speed(context: _Context, specs: List[DogActionSpec]) -> MypyType:
+    # A dynamic name can select any of the remaining actions. Only reject a
+    # literal if it exceeds the range of every possible action.
+    bounds = DOG_SPEED_RANGE
+    unit = ''
+    if specs:
+        fastest = max(specs, key=lambda spec: spec.max_speed)
+        bounds = DOG_SPEED_RANGES[fastest.axis]
+        if all(spec.speed_unit == fastest.speed_unit for spec in specs):
+            unit = fastest.speed_unit
+    return _check(context, {'speed': bounds}, raw=True, unit=unit, reject_bool=True)
+
+
 def _dog_action(context: _Context) -> MypyType:
-    action: object = None
-    turn_only = False
+    specs: List[DogActionSpec] = []
     for name, expressions, types in zip(context.callee_arg_names, context.args, context.arg_types):
-        if name == 'name' and expressions:
-            expression = expressions[0]
-            if isinstance(expression, StrExpr):
-                action = expression.value
-            elif types:
-                action_type = get_proper_type(types[0])
-                if isinstance(action_type, LiteralType):
-                    action = action_type.value
-                elif isinstance(action_type, Instance) and action_type.last_known_value is not None:
-                    action = action_type.last_known_value.value
-                elif isinstance(action_type, UnionType):
-                    choices = [get_proper_type(item) for item in action_type.items]
-                    turn_only = bool(choices) and all(
-                        isinstance(choice, LiteralType) and choice.value in ('turn_left', 'turn_right')
-                        for choice in choices)
-    if turn_only or action in ('turn_left', 'turn_right'):
-        return _check(context, {'speed': _DOG_TURN_RANGE}, raw=True, unit='rad/s', reject_bool=True)
-    unit = 'm/s' if action in ('forward', 'backward') else ''
-    return _check(context, {'speed': _DOG_TRANSLATION_RANGE}, raw=True, unit=unit, reject_bool=True)
+        if name != 'name' or not expressions:
+            continue
+        expression = expressions[0]
+        if isinstance(expression, StrExpr):
+            if expression.value in DOG_ACTIONS:
+                specs.append(DOG_ACTIONS[cast(DogActionName, expression.value)])
+        elif types:
+            action_type = get_proper_type(types[0])
+            choices = action_type.items if isinstance(action_type, UnionType) else [action_type]
+            for choice in map(get_proper_type, choices):
+                literal = choice.last_known_value if isinstance(choice, Instance) else choice
+                if not isinstance(literal, LiteralType) or literal.value not in DOG_ACTIONS:
+                    specs.clear()
+                    break
+                specs.append(DOG_ACTIONS[cast(DogActionName, literal.value)])
+    return _dog_speed(context, specs)
 
 
-def _dog_speed(context: MethodContext) -> MypyType:
-    return _check(context, {'speed': _DOG_TRANSLATION_RANGE}, raw=True, unit='m/s', reject_bool=True)
-
-
-def _dog_turn(context: MethodContext) -> MypyType:
-    return _check(context, {'speed': _DOG_TURN_RANGE}, raw=True, unit='rad/s', reject_bool=True)
-
-
-def _dog_vx(context: _Context) -> MypyType:
-    return _check(context, {'vx': _DOG_VX_RANGE}, raw=True, unit='m/s', reject_bool=True)
+def _dog_velocity(context: _Context) -> MypyType:
+    for axis, bounds in VELOCITY_RANGES.items():
+        _check(context, {axis: bounds}, raw=True, unit=SPEED_UNITS[axis], reject_bool=True)
+    return context.default_return_type
 
 
 class ArmRangePlugin(Plugin):
@@ -158,7 +160,7 @@ class ArmRangePlugin(Plugin):
             return _dog_action
         if fullname in ('lite3.sdk.records.dog.VelocityParameters',
                         'lite3.sdk.validation.validate_velocity'):
-            return _dog_vx
+            return _dog_velocity
         return None
 
     def get_method_hook(self, fullname: str) -> Optional[Callable[[MethodContext], MypyType]]:
@@ -167,14 +169,12 @@ class ArmRangePlugin(Plugin):
             return _speed_method
         if fullname == 'lite3.sdk.client.DevClient.dog_action':
             return _dog_action
-        if fullname in ('lite3.sdk.client.DevClient.forward',
-                        'lite3.sdk.client.DevClient.backward'):
-            return _dog_speed
-        if fullname in ('lite3.sdk.client.DevClient.turn_left',
-                        'lite3.sdk.client.DevClient.turn_right'):
-            return _dog_turn
+        owner, _, method = fullname.rpartition('.')
+        if owner == 'lite3.sdk.client.DevClient' and method in DOG_ACTIONS:
+            spec = DOG_ACTIONS[cast(DogActionName, method)]
+            return lambda context: _dog_speed(context, [spec])
         if fullname == 'lite3.sdk.client.DevClient.velocity':
-            return _dog_vx
+            return _dog_velocity
         return None
 
 

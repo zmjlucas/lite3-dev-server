@@ -13,7 +13,7 @@ else:
 from .. import _records
 from ..angles import Angle
 from .._defaults import get_default_tolerance
-from ..limits import ValueRange as _Ranged
+from ..limits import DOG_SPEED_RANGE
 from .._client import DevClientError
 from .._validation import _validate_parameters, validate_arm_jog, validate_dog_action
 from lite3.protocol.verification import ReasonCode
@@ -41,12 +41,12 @@ class DogAction(_TimedAction):
     """A timed dog translation or turn.
 
     Args:
-        speed: Translation speed is 0 to 1 m/s, inclusive. Turn speed is
-            0 to 0.3 rad/s. Defaults are 0.1 m/s and 0.2 rad/s.
+        speed: 0 to 1 m/s forward or backward, 0 to 0.5 m/s sideways, or
+            0 to 0.3 rad/s for turns. Defaults are 0.1 m/s and 0.2 rad/s.
     """
 
     name: DogActionName
-    speed: Optional[Annotated[float, _Ranged(0.0, 1.0)]] = None
+    speed: Optional[Annotated[float, DOG_SPEED_RANGE]] = None
     duration: float = 1.0
     timeout: float = 30.0
 

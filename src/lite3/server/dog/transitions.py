@@ -5,9 +5,9 @@ from typing import TYPE_CHECKING, cast
 
 from lite3.server.dog.actions import (
     DogActions, MAX_SEQUENCE_ACTIONS,
-    action_capabilities, action_velocity, feedback_status,
+    action_capabilities, feedback_status,
 )
-from lite3.protocol.dog import DEFAULT_TRANSLATION_SPEED, DEFAULT_TURN_SPEED
+from lite3.protocol.dog import DOG_ACTIONS, MAX_ACTION_DURATION, VELOCITY_LIMITS as LIMITS, dog_action_spec
 from lite3.protocol.verification import balance_lost, feedback_missing
 from lite3.server.dog.state import ModeGuard
 from lite3.server.dog.posture import (
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from typing import Dict, Optional, Tuple
     from lite3.protocol.wire import (
         DogAutonomousStatus, DogCrawlStatus, DogFeedback, DogPhase, DogPostureStatus,
-        DogStatus, VelocityAxis, VelocityLimit,
+        DogStatus, VelocityAxis,
     )
 
 HEARTBEAT = 0x21040001
@@ -35,7 +35,6 @@ MANUAL_AXES = (('vx', 0x21010130), ('vy', 0x21010131), ('yaw', 0x21010135))
 MANUAL_PERIOD = 0.04
 ACTION_FIELDS = ('name', 'speed', 'duration', 'timeout', 'preparation_timeout')
 AXES: 'Tuple[Tuple[VelocityAxis, int], ...]' = (('vx', 0x0140), ('vy', 0x0145), ('yaw', 0x0141))
-LIMITS: 'Dict[VelocityLimit, float]' = {'vx': 1.0, 'vy': 0.1, 'yaw': 0.3, 'ttl': 0.5}
 
 
 def _command(code, value=0):
@@ -146,7 +145,7 @@ class DogTransitions:
             'phase': self._phase,
             'velocity': dict(self._velocity),
             'limits': dict(LIMITS),
-            'capabilities': action_capabilities(LIMITS),
+            'capabilities': action_capabilities(),
             'raw_velocity_ready': self._raw_velocity_ready(feedback),
             'relaxed_velocity_ready': self._raw_velocity_ready(feedback, strict=False),
             'error': error,
@@ -215,19 +214,21 @@ class DogTransitions:
         self._context.schedule(self._clock())
 
     def _action_parameters(self, item):
-        translation = item['name'] in ('forward', 'backward')
-        speed = item.get('speed', DEFAULT_TRANSLATION_SPEED if translation else DEFAULT_TURN_SPEED)
         try:
-            velocity = action_velocity(item['name'], speed, item['duration'], LIMITS)
+            spec = dog_action_spec(item['name'])
         except ValueError as error:
             raise self._context.error_type('invalid_request', str(error)) from None
-        action = dict(name=item['name'], speed=float(speed), duration=float(item['duration']))
+        speed = self._context.number(item, 'speed', 0, spec.max_speed) if 'speed' in item else spec.default_speed
+        duration = self._context.number(item, 'duration', 0, MAX_ACTION_DURATION)
+        if duration == 0:
+            raise self._context.error_type('invalid_request', 'duration must be positive')
+        action = dict(name=item['name'], speed=speed, duration=duration)
         for field in ('timeout', 'preparation_timeout'):
             limit = self._context.number(item, field, 0, float('inf')) if field in item else 30.0
             if limit == 0:
                 raise self._context.error_type('invalid_request', '{} must be positive'.format(field))
             action[field] = limit
-        return action, velocity
+        return action
 
     def _check_ready(self, feedback, strict, continuing=False):
         if balance_lost(feedback):
@@ -243,13 +244,13 @@ class DogTransitions:
     def _request_action(self, body, strict):
         self._context.fields(body, ('lease', 'seq') + ACTION_FIELDS, ('lease', 'seq', 'name', 'duration'))
         sequence = self._context.motion(body)
-        action, values = self._action_parameters(body)
+        action = self._action_parameters(body)
         feedback = self._feedback_locked()
         self._check_ready(feedback, strict)
         self._context.accept(sequence, invalidate=True)
         self._velocity_deadline = None
         self._actions.start(action, strict)
-        self._activate_drive(values, feedback)
+        self._activate_drive(action, feedback)
         self._phase = 'moving'
         self._context.schedule(self._clock())
 
@@ -259,12 +260,10 @@ class DogTransitions:
         actions = body['actions']
         if not isinstance(actions, list) or not 1 <= len(actions) <= MAX_SEQUENCE_ACTIONS:
             raise self._context.error_type('invalid_request', 'Dog sequence must contain 1 to {} actions'.format(MAX_SEQUENCE_ACTIONS))
-        velocities, normalized = [], []
+        normalized = []
         for item in actions:
             self._context.fields(item, ACTION_FIELDS, ('name', 'duration'))
-            action, velocity = self._action_parameters(item)
-            normalized.append(action)
-            velocities.append(velocity)
+            normalized.append(self._action_parameters(item))
         self._context.expire()
         self._context.motion(body)
         now = self._clock()
@@ -279,7 +278,7 @@ class DogTransitions:
         self._context.accept(sequence, invalidate=True)
         self._velocity_deadline = None
         self._actions.start_sequence(normalized, self._context.lease, strict)
-        self._activate_drive(velocities[0], feedback)
+        self._activate_drive(normalized[0], feedback)
         self._phase = 'moving'
         self._context.schedule(self._clock())
 
@@ -342,9 +341,7 @@ class DogTransitions:
                         return
                     next_action = self._actions.advance_sequence()
                     if next_action is not None:
-                        values = action_velocity(next_action['name'], next_action['speed'],
-                                                 next_action['duration'], LIMITS)
-                        self._activate_drive(values, feedback)
+                        self._activate_drive(next_action, feedback)
                     else:
                         self._velocity = dict((name, 0.0) for name, _ in AXES)
                     self._context.bump_generation()
@@ -385,7 +382,7 @@ class DogTransitions:
         return (tuple(_command(code) for _, code in MANUAL_AXES)
                 + tuple(_velocity(code, 0.0) for _, code in AXES))
 
-    def _activate_drive(self, values, feedback):
+    def _activate_drive(self, action, feedback):
         """Retain a matching mode across segments; prepare changes at zero output."""
         missing = feedback_missing(feedback)
         if missing:
@@ -396,8 +393,8 @@ class DogTransitions:
         self._drive_deadline = self._clock() + DRIVE_PREPARE_TIMEOUT if prepare else None
         self._drive_gait_sent_at = None
         self._drive_next_at = self._clock()
-        self._drive_velocity = dict(values)
-        self._velocity = dict((name, 0.0) for name, _ in AXES) if prepare else dict(values)
+        self._drive_velocity = DOG_ACTIONS[action['name']].velocity(action['speed'])
+        self._velocity = dict((name, 0.0) for name, _ in AXES) if prepare else dict(self._drive_velocity)
 
     def _drive_tick(self, generation):
         """Prepare the drive at zero velocity and check the selected gait."""
