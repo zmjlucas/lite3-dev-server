@@ -11,6 +11,7 @@ import lite3.sdk as sdk
 from lite3.sdk import _public_types as steps
 from lite3.sdk._public_types import DogAction
 from lite3.sdk import ManagedClient
+from lite3.connection import Profile
 from lite3.server.control.service import ControlService
 from lite3.server.dog.state import DogStateReceiver
 from tests.fixtures.control import DatagramSink, state_packet
@@ -221,6 +222,16 @@ class ContinuousManagedTests(unittest.TestCase):
                     self.assertEqual(self.endpoint.bodies('dog/action/sequence'), [])
                     self.assertEqual(self.endpoint.bodies('dog/action'), [])
         asyncio.run(run())
+
+    def test_duration_limited_session_requires_timed_movement(self):
+        profile = Profile(url='http://127.0.0.1:8080', constraints={'max_duration': .1})
+        with ManagedClient.connect(profile, startup_hook=None, poll_interval=.005, heartbeat_interval=.02) as client:
+            with client.control() as control:
+                for ttl in (.03, .3):
+                    with self.assertRaisesRegex(ValueError, 'timed movement'):
+                        control.dog.velocity(vx=.1, ttl=ttl)
+                self.assertEqual(self.endpoint.bodies('dog/velocity'), [])
+                self.assertEqual(control.dog.move_forward(duration=.05).phase, 'completed')
 
     def test_lying_walk_is_blocked_without_standing(self):
         self.basic = 1

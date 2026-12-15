@@ -80,6 +80,10 @@ def requirements(*sources: Dict[str, Any]) -> Dict[str, Any]:
 
 def readiness(engine: Any, name: str, args: Dict[str, Any], settings: ExecutionSettings) -> Readiness:
     limits = settings.constraints
+    if name == 'dog.velocity' and 'max_duration' in limits:
+        # Each refresh extends the input deadline. A short TTL cannot limit the whole movement.
+        return Readiness(False, 'Use a timed movement when the profile limits duration',
+                         'held input', 'at most {} s'.format(limits['max_duration']))
     for key in ('speed', 'duration'):
         value = args.get(key)
         if name == 'dog.velocity' and key == 'speed':
