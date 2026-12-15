@@ -39,3 +39,10 @@ camera_hardware_test*.md
 *~
 
 AGENTS.md
+
+# Studio build products
+apps/desktop/node_modules/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/binaries/
+apps/desktop/*.tsbuildinfo
