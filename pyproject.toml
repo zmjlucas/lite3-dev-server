@@ -17,11 +17,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-recording = ["mcap>=1.2,<2"]
+recording = ["mcap>=1.7,<2"]
 arm = ["pyserial>=3.5,<4"]
 camera = ["numpy>=1.19.5", "opencv-python>=4.5"]
 realsense = ["numpy>=1.19.5", "opencv-python>=4.5", "pyrealsense2>=2.50"]
-dev = ["mcap>=1.2,<2", "build>=1.2,<2", "mypy==1.14.1", "setuptools>=61", "wheel"]
+dev = ["mcap>=1.7,<2", "build>=1.2,<2", "mypy==1.14.1", "setuptools>=61", "wheel"]
 
 [project.scripts]
 lite3 = "lite3.cli.main:main"
