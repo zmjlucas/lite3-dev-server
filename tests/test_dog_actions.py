@@ -40,14 +40,19 @@ class DogActionTests(unittest.TestCase):
         self.service._dog_state._accept_datagram(state_packet(motion=motion), ('127.0.0.1', 50000))
         self.service._tick()
 
-    def test_direction_actions_map_to_native_axes_and_complete_with_stop(self):
+    def test_direction_actions_clear_axes_and_return_to_ready_under_one_owner(self):
+        self.ready()
+        seq = 1
         for name, vx, vy, yaw in (('move_forward', .1, 0, 0), ('move_backward', -.1, 0, 0),
                                   ('move_left', 0, .1, 0), ('move_right', 0, -.1, 0),
                                   ('turn_left', 0, 0, -.1), ('turn_right', 0, 0, .1)):
             with self.subTest(name=name):
-                self.ready()
+                self.tick_after(0)
+                self.service.dispatch('control/heartbeat', {'lease': self.lease})
+                self.sink.packets.clear()
+                seq += 1
                 state = self.service.dispatch('dog/action', dict(
-                    lease=self.lease, seq=2, name=name, duration=1., speed=.1))
+                    lease=self.lease, seq=seq, name=name, duration=1., speed=.1))
                 self.assertEqual(state['dog']['action']['phase'], 'running')
                 self.assertFalse(state['dog']['actions_enabled'])
                 self.service._tick()
@@ -61,7 +66,24 @@ class DogActionTests(unittest.TestCase):
                 self.assertEqual(state['dog']['action']['phase'], 'completed')
                 self.assertEqual(state['dog']['action']['remaining_s'], 0)
                 self.assertEqual(state['dog']['velocity'], dict(vx=0, vy=0, yaw=0))
-                self.assertFalse(state['lease_active'])
+                self.assertTrue(state['lease_active'])
+                self.assertEqual(state['dog']['phase'], 'ready')
+                self.assertEqual({code: value for code, value, kind, _ in self.sink.packets if kind == 1},
+                                 {0x0140: 0, 0x0145: 0, 0x0141: 0})
+
+    def test_standing_owner_can_prepare_velocity_without_a_posture_command(self):
+        lease = self.service.dispatch('control/acquire', {'owner': 'drive'})['lease']
+        self.tick_after(0)
+        self.service.dispatch('dog/prepare-drive', dict(lease=lease, seq=1))
+        for _ in range(5):
+            self.tick_after(.21)
+        state = self.service.status()['dog']
+        self.assertTrue(state['raw_velocity_ready'])
+        self.assertIsNone(state['posture_action'])
+        self.assertNotIn(0x21010202, [packet[0] for packet in self.sink.packets])
+        self.service.dispatch('dog/velocity', dict(lease=lease, seq=2, vx=.1, vy=0, yaw=0, ttl=.3))
+        self.tick_after(.05)
+        self.assertEqual(self.nonzero()[-1][:2], (0x0140, .1))
 
     def test_direct_methods_submit_timed_actions_and_read_their_results(self):
         endpoint = ControlEndpoint(self.service)

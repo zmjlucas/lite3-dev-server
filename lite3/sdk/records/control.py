@@ -15,12 +15,23 @@ class ErrorResponse:
 
 
 @dataclass(frozen=True)
+class ControlCapabilities:
+    """Configured devices and support for concurrent velocity and arm targets."""
+
+    dog: bool
+    arm: bool
+    concurrent_dog_arm: bool
+
+
+@dataclass(frozen=True)
 class ControlStatus:
     mode: ControlMode
     environment: Environment
     estop: bool
     safety_revision: str
     lease_active: bool
+    owner: Optional[str]
+    capabilities: ControlCapabilities
     dog: DogStatus
     arm: ArmStatus
     server_monotonic: float

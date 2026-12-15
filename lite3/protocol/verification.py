@@ -7,6 +7,7 @@ class ReasonCode(str, Enum):
     """Machine-readable causes for action and sequence results."""
 
     DOG_UNBALANCED = 'dog_unbalanced'
+    DOG_NOT_STANDING = 'dog_not_standing'
     FEEDBACK_UNAVAILABLE = 'feedback_unavailable'
     TARGET_OUTSIDE_TOLERANCE = 'target_outside_tolerance'
     COMMAND_CONSTRUCTION_FAILED = 'command_construction_failed'

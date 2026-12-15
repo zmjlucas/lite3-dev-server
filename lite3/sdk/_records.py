@@ -4,6 +4,7 @@ from functools import lru_cache
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Type, TypeVar, Union, cast, get_args, get_origin, get_type_hints
 
 from . import api
+from .records.control import ControlCapabilities
 from .angles import Angle, _degrees
 from lite3.protocol import arm_validation as arm_records
 from lite3.protocol import camera_validation as camera_records
@@ -35,6 +36,7 @@ def _arm_reconnect_type(value: object, path: str) -> Type[Any]:
 
 _RECORD_DEFINITIONS: Dict[Type[Any], _Shape] = {
     api.ControlStatus: control_records._CONTROL_STATUS,
+    ControlCapabilities: control_records._CONTROL_CAPABILITIES,
     api.DogStatus: dog_records._DOG_STATUS,
     api.SpeakerStatus: speaker_records._SPEAKER_STATUS,
     api.DogFeedback: dog_records._DOG_FEEDBACK,

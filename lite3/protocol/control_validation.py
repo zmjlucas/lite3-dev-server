@@ -1,11 +1,16 @@
 """Validation for shared control wire responses."""
 from typing import cast, get_args
 
-from ._fields import _Fields, _boolean, _choice, _lease, _list, _number, _shape, _string
+from ._fields import _Fields, _boolean, _choice, _lease, _list, _nullable, _number, _shape, _string
 from .arm_validation import _ARM_STATUS
 from .dog_validation import _DOG_STATUS
 from .common import ControlMode, Environment, ErrorResponse, MotionOperation, TargetTransport
 from .control import AcquireResponse, ControlStatus
+
+
+_CONTROL_CAPABILITIES = _shape({
+    'dog': _boolean, 'arm': _boolean, 'concurrent_dog_arm': _boolean,
+})
 
 
 _CONTROL_FIELDS: _Fields = {
@@ -13,6 +18,8 @@ _CONTROL_FIELDS: _Fields = {
     'estop': _boolean,
     'safety_revision': _string,
     'lease_active': _boolean,
+    'owner': _nullable(_string),
+    'capabilities': _CONTROL_CAPABILITIES,
     'deployment_reserved': _boolean,
     'server_monotonic': _number,
     'dog': _DOG_STATUS,

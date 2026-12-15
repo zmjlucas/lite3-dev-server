@@ -33,7 +33,7 @@ class DogActions:
         self._sequence_index = -1
         self._sequence_owner = None
         self.timeout_deadline = None
-        self.sequence_finishing = False
+        self.finishing = False
 
     @property
     def running(self):
@@ -51,7 +51,7 @@ class DogActions:
         self._sequence = None
         self._sequence_index = -1
         self._sequence_owner = None
-        self.sequence_finishing = False
+        self.finishing = False
         self._activate(dict(action, id=secrets.token_urlsafe(12), reason=None))
 
     def start_sequence(self, actions, owner, strict):
@@ -62,7 +62,7 @@ class DogActions:
         self._sequence = dict(id=secrets.token_urlsafe(12), phase='running', actions=records, zeroed_at=None)
         self._sequence_index = 0
         self._sequence_owner = owner
-        self.sequence_finishing = False
+        self.finishing = False
         self._activate(records[0])
 
     @property
@@ -79,27 +79,28 @@ class DogActions:
                     and previous['phase'] == 'completed' and previous['zeroed_at'] is not None
                     and 0 <= now - previous['zeroed_at'] <= CONTINUATION_WINDOW)
 
-    def advance_sequence(self):
+    def advance(self):
         """Advance a segment or wait for the final zero writes."""
-        if not self.sequence_running or not self.running:
-            raise RuntimeError('No running dog action sequence')
-        if self._sequence_index + 1 == len(self._sequence['actions']):
-            self.sequence_finishing = True
+        if not self.running:
+            raise RuntimeError('No running dog action')
+        if not self.sequence_running or self._sequence_index + 1 == len(self._sequence['actions']):
+            self.finishing = True
             return None
         self.finish('completed', 'duration_elapsed')
         self._sequence_index += 1
         self._activate(self._sequence['actions'][self._sequence_index])
         return self._current
 
-    def complete_sequence_zeroed(self):
+    def complete_zeroed(self):
         """Record completion after every final zero packet was written."""
-        if not self.sequence_running or not self.running or not self.sequence_finishing:
-            raise RuntimeError('Dog action sequence is not awaiting zero writes')
+        if not self.running or not self.finishing:
+            raise RuntimeError('No dog action is waiting for zero writes')
         self.finish('completed', 'duration_elapsed')
-        self._sequence_index += 1
-        self._sequence['phase'] = 'completed'
-        self._sequence['zeroed_at'] = self._clock()
-        self.sequence_finishing = False
+        if self.sequence_running:
+            self._sequence_index += 1
+            self._sequence['phase'] = 'completed'
+            self._sequence['zeroed_at'] = self._clock()
+        self.finishing = False
 
     def mark_started(self):
         if self.running and self.duration_deadline is None:
@@ -136,7 +137,7 @@ class DogActions:
     def stop(self, phase, reason, reason_code):
         self.finish(phase, reason, reason_code)
         self.invalidate_continuation()
-        self.sequence_finishing = False
+        self.finishing = False
 
     def sequence_status(self):
         if self._sequence is None:

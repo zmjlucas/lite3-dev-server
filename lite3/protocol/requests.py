@@ -28,7 +28,6 @@ class _RequestShape:
 _GET = _RequestShape(has_body=False)
 _EMPTY = _RequestShape()
 _LEASE_REQUEST = _RequestShape(('lease',))
-_STOP_REQUEST = _RequestShape(optional=('lease',))
 _MOTION_REQUEST = _RequestShape(('lease', 'seq'), ('strict',))
 _IDENTIFIER_REQUEST = _RequestShape(('id',))
 _DOG_ACTION_REQUEST = _RequestShape(('lease', 'seq', 'name', 'duration'), ('speed', 'timeout', 'preparation_timeout', 'strict'))
@@ -55,7 +54,9 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'dog/action/status': _IDENTIFIER_REQUEST,
     'dog/action/sequence': _RequestShape(('lease', 'seq', 'actions'), ('continue_from', 'strict')),
     'dog/velocity': _RequestShape(('lease', 'seq', 'vx', 'vy', 'yaw', 'ttl'), ('strict',)),
-    'dog/stop': _STOP_REQUEST,
+    'dog/prepare-drive': _MOTION_REQUEST,
+    'dog/end-drive': _MOTION_REQUEST,
+    'dog/stop': _LEASE_REQUEST,
     'arm/jog': _RequestShape(('lease', 'seq', 'joint', 'delta', 'speed'),
                              ('acceleration', 'tolerance', 'completion_frequency', 'timeout', 'preparation_timeout', 'strict')),
     'arm/action': _RequestShape(('lease', 'seq', 'targets'),
@@ -66,7 +67,7 @@ _REQUEST_DEFINITIONS: Dict[str, _RequestShape] = {
     'arm/state': _EMPTY,
     'arm/observe': _EMPTY,
     'arm/reconnect': _EMPTY,
-    'arm/stop': _STOP_REQUEST,
+    'arm/stop': _LEASE_REQUEST,
     'camera/sources': _GET,
     'camera/healthz': _GET,
     'camera/snapshot.jpg': _GET,

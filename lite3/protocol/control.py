@@ -11,6 +11,12 @@ class DeploymentApproval(TypedDict):
     expires_at: Optional[float]
 
 
+class ControlCapabilities(TypedDict):
+    dog: bool
+    arm: bool
+    concurrent_dog_arm: bool
+
+
 class ControlStatus(TypedDict):
     deployment_reserved: bool
     server_monotonic: float
@@ -19,6 +25,8 @@ class ControlStatus(TypedDict):
     estop: bool
     safety_revision: str
     lease_active: bool
+    owner: Optional[str]
+    capabilities: ControlCapabilities
     dog: DogStatus
     arm: ArmStatus
 

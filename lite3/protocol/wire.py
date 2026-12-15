@@ -59,6 +59,7 @@ from .arm import ArmJogRequest as ArmJogRequest
 from .arm import ArmOperationRequest as ArmOperationRequest
 from .arm import ArmActionRequest as ArmActionRequest
 from .control import ControlStatus as ControlStatus
+from .control import ControlCapabilities as ControlCapabilities
 from .control import PreflightReason as PreflightReason
 from .control import PreflightResult as PreflightResult
 from .control import AcquireResponse as AcquireResponse
