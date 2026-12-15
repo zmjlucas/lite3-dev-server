@@ -78,7 +78,7 @@ export default function App() {
     if (!isTauri()) return;
     const unlisten = getCurrentWindow().onCloseRequested(event => {
       event.preventDefault();
-      if (active.current.controlling || active.current.recording) setConfirmQuit(true);
+      if (permissions(active.current).confirmQuit) setConfirmQuit(true);
       else void quit();
     });
     return () => { void unlisten.then(stop => stop()); };
@@ -123,9 +123,11 @@ export default function App() {
       </div>
       <StatusBar/>
     </main>
-    {confirmQuit && <Confirm title="Quit Lite3 Studio" accept="Stop and quit"
+    {confirmQuit && <Confirm title="Quit Lite3 Studio" accept={state.modified ? "Discard and quit" : "Stop and quit"}
       close={() => setConfirmQuit(false)} submit={() => void quit()}>
-      <p>Stop Studio work and release control before exit. Verify physical standstill.</p>
+      {state.modified && <p>Discard unsaved sequence edits? Cancel to save your changes first.</p>}
+      {state.recording && <p>Studio will finish the recording before it closes.</p>}
+      {state.controlling && <p>Stop Studio work and release control before exit. Verify physical standstill.</p>}
     </Confirm>}
   </SessionContext.Provider>;
 }

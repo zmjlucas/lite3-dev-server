@@ -43,7 +43,10 @@ def main():
             {'studio': config['version'], 'platform': triple, 'source_commit': info.source_commit}),
             encoding='utf-8')
         env = dict(os.environ, PYINSTALLER_CONFIG_DIR=str(staging / 'config'))
-        subprocess.run([sys.executable, '-m', 'PyInstaller', '--onefile', '--noconfirm', '--noupx',
+        identity = os.environ.get('APPLE_SIGNING_IDENTITY')
+        signing = (['--codesign-identity', identity]
+                   if sys.platform == 'darwin' and identity and identity != '-' else [])
+        subprocess.run([sys.executable, '-m', 'PyInstaller', '--onefile', '--noconfirm', '--noupx', *signing,
                         '--specpath', str(staging), '--workpath', str(staging / 'build'),
                         '--distpath', str(staging / 'worker'), '--name', name, '--paths', str(ROOT),
                         '--add-data', str(assets) + os.pathsep + '.',

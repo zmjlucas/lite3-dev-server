@@ -4,7 +4,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { call, frame, subscribe, type Message, type StudioState } from "../bridge/client";
 import { useSession } from "../session";
 import { paintDepth, unpack } from "./media";
-import { PanelZoom } from "../workspace/Workspace";
+import { CameraOptions, PanelZoom } from "../workspace/Workspace";
 import "./camera.css";
 
 const kinds = { wide: "wide_angle", armCamera: "arm", rgb: "depth", depth: "depth" } as const;
@@ -13,8 +13,15 @@ type Stats = { frames: number; latency?: number; age: number; received: number; 
 
 export default function Camera({ id, state }: {id: CameraId; state: StudioState}) {
   const { open, run } = useSession();
-  const [source, setSource] = useState("");
-  const [zoom, setZoom] = useState(1);
+  const options = useContext(CameraOptions);
+  const [saved, setSaved] = useState(options?.initial ?? { source: "", zoom: 1 });
+  const {zoom} = saved;
+  const source = state.reviewing || !state.sources.some(item => item.id === saved.source) ? "" : saved.source;
+  function change(next: Partial<typeof saved>) {
+    const view = { ...saved, ...next };
+    setSaved(view);
+    options?.save(view);
+  }
   const [error, setError] = useState("");
   const [stats, setStats] = useState<Stats>();
   const [now, setNow] = useState(0);
@@ -32,10 +39,7 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
     setStats(undefined);
     sample.current = null;
     setError("");
-    if (!enabled || state.reviewing && source) {
-      setSource("");
-      return;
-    }
+    if (!enabled) return;
     const token = crypto.randomUUID();
     let active = true;
     let drawing = false;
@@ -136,12 +140,12 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
   return <div className={"camera" + (full ? " camera-full" : "")}
     onKeyDown={e => { if (e.key === "Escape") { expand(false); setFull(false); } }}>
     <div className="camera-bar">
-      <select aria-label="Camera source" disabled={state.reviewing} value={source} onChange={e => setSource(e.target.value)}>
+      <select aria-label="Camera source" disabled={state.reviewing} value={source} onChange={e => change({source: e.target.value})}>
         <option value="">Auto · {kind === "wide_angle" ? "Wide angle" : kind === "depth" ? "RealSense" : "Arm"}</option>
         {state.sources.map(entry => <option key={entry.id} value={entry.id}>{entry.label || entry.id}</option>)}
       </select>
-      <button title="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - .5)}><ZoomOut size={14}/></button>
-      <button title="Zoom in" disabled={zoom >= 5} onClick={() => setZoom(zoom + .5)}><ZoomIn size={14}/></button>
+      <button title="Zoom out" disabled={zoom <= 1} onClick={() => change({zoom: Math.max(1, zoom - .5)})}><ZoomOut size={14}/></button>
+      <button title="Zoom in" disabled={zoom >= 5} onClick={() => change({zoom: Math.min(5, zoom + .5)})}><ZoomIn size={14}/></button>
       <button title="Save RGB snapshot" disabled={!stats || !!stale} onClick={async () => {
         const path = await save({ defaultPath: id + ".jpg", filters: [{name: "JPEG", extensions: ["jpg"]}] });
         if (path) await run("snapshot", { key, path });

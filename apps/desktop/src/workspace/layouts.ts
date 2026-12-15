@@ -1,11 +1,14 @@
 import { Orientation, type Box, type SerializedDockview } from "dockview";
-import { panelInfo, presets, type Preset } from "./presets";
+import { cameras, panelInfo, presets, type Preset } from "./presets";
+
+export type CameraView = { source: string; zoom: number };
 
 export interface WorkspaceLayout {
   schema: 1;
   preset: Preset;
   main: Box;
   dock: SerializedDockview;
+  views?: Record<string, CameraView>;
 }
 
 type Grid = SerializedDockview["grid"];
@@ -24,7 +27,7 @@ function bounds({ left, top, width, height }: Box): Box {
 // Rebuild the panel registry from the visual tree. Never deserialize component
 // parameters, window URLs, commands or session settings from a layout file.
 export function readLayout(text: string): WorkspaceLayout {
-  const { schema, preset, main, dock }: WorkspaceLayout = JSON.parse(text);
+  const { schema, preset, main, dock, views }: WorkspaceLayout = JSON.parse(text);
   check(schema === 1 && presets.includes(preset));
   const panels: SerializedDockview["panels"] = {};
   const groups = new Set<string>();
@@ -66,7 +69,13 @@ export function readLayout(text: string): WorkspaceLayout {
     };
   });
   if (dock.activeGroup && groups.has(dock.activeGroup)) layout.activeGroup = dock.activeGroup;
-  return { schema: 1, preset, main: bounds(main), dock: layout };
+  const saved: Record<string, CameraView> = {};
+  for (const [id, value] of Object.entries(views ?? {})) {
+    if (!Object.hasOwn(panels, id) || !cameras.includes(panelInfo(id).component)) continue;
+    check(typeof value.source === "string" && Number.isFinite(value.zoom) && value.zoom >= 1 && value.zoom <= 5);
+    saved[id] = { source: value.source, zoom: value.zoom };
+  }
+  return { schema: 1, preset, main: bounds(main), dock: layout, views: saved };
 }
 
 export function fitWindow(box: Box, displays: Box[]): Box {

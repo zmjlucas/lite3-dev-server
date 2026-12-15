@@ -2,7 +2,7 @@ import { createContext, forwardRef, useEffect, useImperativeHandle, useRef, useS
 import { createPortal } from "react-dom";
 import { createDockview, type DockviewApi, type DockviewGroupPanel } from "dockview";
 import { ArrowUpRight, PanelTopOpen } from "lucide-react";
-import { adaptLayout, readLayout, type WorkspaceLayout } from "./layouts";
+import { adaptLayout, readLayout, type CameraView, type WorkspaceLayout } from "./layouts";
 import { applyPreset, cameras, panelInfo, panelType, type PanelId, type Preset } from "./presets";
 import { StudioWindows, workAreas } from "./windows";
 import { LayoutBar } from "./LayoutBar";
@@ -13,6 +13,7 @@ export interface WorkspaceHandle {
   saveLayout(): WorkspaceLayout;
   restoreLayout(layout: WorkspaceLayout): void;
   detach(panelId: string): Promise<void>;
+  dock(panelId: string): void;
   openPanel(id: PanelId, duplicate?: boolean): void;
   preset(name: Preset, reset?: boolean): void;
 }
@@ -21,9 +22,11 @@ interface Props {
   renderPanel(id: PanelId): ReactNode;
   detachedHeader: ReactNode;
 }
+type ViewOptions = { initial?: CameraView; save(value: CameraView): void };
+export const CameraOptions = createContext<ViewOptions | undefined>(undefined);
 export const PanelZoom = createContext<(expand: boolean) => void>(() => {});
 
-type Slot = { key?: number; zoom?: (expand: boolean) => void; element: HTMLElement; panel?: PanelId; group?: DockviewGroupPanel };
+type Slot = { key?: number; options?: ViewOptions; zoom?: (expand: boolean) => void; element: HTMLElement; panel?: PanelId; group?: DockviewGroupPanel };
 
 const latest = "lite3.workspace";
 const layoutKey = (preset: Preset, displays: string) => [latest, preset, displays].join(".");
@@ -49,6 +52,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       if (!busy && !disposed) timer = window.setTimeout(persist, 200);
     }
 
+    let views: Record<string, CameraView> = {};
     let nextKey = 1;
     function mount(slot: Slot) {
       slot.key = nextKey++;
@@ -71,7 +75,11 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
           if (expand) panel?.maximize();
           else panel?.exitMaximized();
         };
-        return { ...mount({ element, panel: panelType(id), zoom }), init() {} };
+        const options = { initial: views[id], save(value: CameraView) {
+          views[id] = value;
+          scheduleSave();
+        }};
+        return { ...mount({ element, panel: panelType(id), zoom, options }), init() {} };
       },
       createRightHeaderActionComponent(group) {
         const element = document.createElement("div");
@@ -101,7 +109,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       dropped = false;
       const source = panel.group.element.ownerDocument;
       source.addEventListener("dragend", event => {
-        if (dropped || nativeEvent.defaultPrevented || event.dataTransfer?.dropEffect !== "none") return;
+        if (dropped || nativeEvent.defaultPrevented) return;
         void windows.detach(api, panel, event).catch(report);
       }, { capture: true, once: true });
     });
@@ -112,7 +120,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       dock.popoutGroups?.forEach((group, i) => {
         group.position = windows.bounds(popups[i].window);
       });
-      return readLayout(JSON.stringify({ schema: 1, preset: current, main: windows.bounds(window), dock }));
+      return readLayout(JSON.stringify({ schema: 1, preset: current, main: windows.bounds(window), dock, views }));
     }
 
     function persist() {
@@ -125,6 +133,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     function load(name: Preset, layout?: WorkspaceLayout, placeMain = false) {
       busy = true;
       current = name;
+      views = { ...layout?.views };
       setPreset(current);
       setError("");
       try {
@@ -169,6 +178,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
         for (let i = 2; api.getPanel(key); i++) key = id + "-" + i;
         api.addPanel(panelInfo(key));
       },
+      dock(id) {
+        const panel = api.getPanel(id);
+        if (!panel) return;
+        const view = panel.group.element.ownerDocument.defaultView;
+        if (view && view !== window && api.panels.filter(item => item.group.element.ownerDocument === view.document).length === 1) {
+          // Dockview returns the last tab to its recorded position on native close.
+          view.dispatchEvent(new Event("beforeunload"));
+          return;
+        }
+        const group = api.groups.find(item => item.api.location.type === "grid");
+        panel.api.moveTo({ group: group ?? api.addGroup(), position: "center" });
+      },
       async detach(id) {
         const panel = api.getPanel(id);
         if (panel) await windows.detach(api, panel);
@@ -212,16 +233,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     <LayoutBar controller={controller} current={preset} report={setError} />
     {error && <button className="workspace-error" onClick={() => setError("")}>{error}</button>}
     <div className="studio-grid" ref={container} />
-    {slots.map(({ key, element, panel, group, zoom }) => {
+    {slots.map(({ key, element, panel, group, zoom, options }) => {
       let content = detachedHeader;
-      if (panel && zoom) content = <PanelZoom.Provider value={zoom}>{renderPanel(panel)}</PanelZoom.Provider>;
+      if (panel && zoom) content = <PanelZoom.Provider value={zoom}>
+        <CameraOptions.Provider value={options}>{renderPanel(panel)}</CameraOptions.Provider>
+      </PanelZoom.Provider>;
       if (group) {
         const detached = group.api.location.type === "popout";
         const label = detached ? "Dock active tab" : "Detach active tab";
         content = <button title={label} aria-label={label} onClick={() => {
           const active = group.activePanel;
           if (!active) return;
-          if (active.api.location.type === "popout") active.api.moveTo({ position: "right" });
+          if (active.api.location.type === "popout") controller?.dock(active.id);
           else void controller?.detach(active.id).catch(error => setError(String(error)));
         }}>{detached ? <PanelTopOpen size={14}/> : <ArrowUpRight size={15}/>}</button>;
       }

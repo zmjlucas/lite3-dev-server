@@ -1,5 +1,6 @@
 mod sidecar;
 mod windows;
+use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()
@@ -15,6 +16,15 @@ pub fn run() {
             windows::export_layout,
             windows::import_layout
         ])
-        .run(tauri::generate_context!())
-        .expect("Could not start Lite3 Studio");
+        .build(tauri::generate_context!())
+        .expect("Could not start Lite3 Studio")
+        .run(|app, event| {
+            // The application menu and Command-Q also need the editor close guard.
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+                if let Some(main) = app.get_webview_window("main") {
+                    api.prevent_exit();
+                    let _ = main.close();
+                }
+            }
+        });
 }

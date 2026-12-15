@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import {
-  availableMonitors, cursorPosition, getCurrentWindow, PhysicalPosition, PhysicalSize,
+  availableMonitors, cursorPosition, getAllWindows, getCurrentWindow, PhysicalPosition, PhysicalSize,
   Window as NativeWindow,
 } from "@tauri-apps/api/window";
 import type { Box, DockviewApi, IDockviewPanel, SerializedDockview } from "dockview";
@@ -38,13 +38,19 @@ export class StudioWindows {
 
   async bind(view: Window, panel?: string) {
     if (!isTauri()) return;
-    const handle = view === window ? getCurrentWindow() :
-      await NativeWindow.getByLabel(view.studioWindowLabel!);
+    // WebKit can inherit the opener's scripts for a window opened via window.open.
+    // Bind each new native window once, even if its injected label is missing.
+    const available = view === window ? [getCurrentWindow()] : (await getAllWindows())
+      .filter(handle => handle.label.startsWith("panel-") &&
+        ![...this.bindings.values()].some(binding => binding.handle.label === handle.label))
+      .sort((a, b) => Number(a.label.slice(6)) - Number(b.label.slice(6)));
+    const handle = available.find(item => item.label === view.studioWindowLabel) ?? available[0];
     if (!handle) throw new Error("Could not find the panel window");
-    const [position, size] = await Promise.all([handle.outerPosition(), handle.innerSize()]);
-    const bounds = { left: position.x, top: position.y, width: size.width, height: size.height };
+    const bounds = screenBox(view);
     const binding: NativeBinding = { handle, bounds, release: [] };
     this.bindings.set(view, binding);
+    const [position, size] = await Promise.all([handle.outerPosition(), handle.innerSize()]);
+    Object.assign(bounds, { left: position.x, top: position.y, width: size.width, height: size.height });
     binding.release.push(await handle.onMoved(({ payload }) => {
       bounds.left = payload.x;
       bounds.top = payload.y;

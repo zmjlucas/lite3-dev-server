@@ -36,6 +36,7 @@ export function permissions(state: StudioState) {
     state.busy ? "In progress · " + state.busy : "";
   return {
     live, latched, recovering, idle, blocked,
+    confirmQuit: Boolean(state.modified || state.recording || state.controlling),
     canEdit: !state.connected && !state.controlling && !state.busy && !state.reviewing,
     canAcquire: idle && !latched && !status.deployment_reserved && !state.busy && status.mode === "hardware",
     canReset: available && !status.lease_active && !recovering && !state.controlling &&

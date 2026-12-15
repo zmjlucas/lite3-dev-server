@@ -59,3 +59,11 @@ it("rejects unsupported files before modifying the workspace", () => {
   layout.dock.popoutGroups![0].data!.views = ["dogStatus"];
   expect(() => readLayout(JSON.stringify(layout))).toThrow();
 });
+
+it("restores only camera display options for each camera tab", () => {
+  const views = { wide: { source: "front", zoom: 2.5, enabled: true }, dogStatus: { source: "other", zoom: 1 } };
+  const saved = readLayout(JSON.stringify({ ...original, views }));
+  expect(saved.views).toEqual({ wide: { source: "front", zoom: 2.5 } });
+  views.wide.zoom = 0;
+  expect(() => readLayout(JSON.stringify({ ...original, views }))).toThrow();
+});

@@ -33,3 +33,11 @@ it("keeps normal control unavailable on a mismatched service or another owner's 
   expect(observer.canSample).toBe(false);
   expect(observer.live).toBe(true);
 });
+
+it("asks before ending a session with edits, a recording or an active lease", () => {
+  const edited = { ...emptyState, modified: true };
+  expect(permissions(edited).confirmQuit).toBe(true);
+  expect(permissions({ ...edited, modified: false }).confirmQuit).toBe(false);
+  expect(permissions({ ...emptyState, recording: "teaching" }).confirmQuit).toBe(true);
+  expect(permissions({ ...emptyState, controlling: true }).confirmQuit).toBe(true);
+});
