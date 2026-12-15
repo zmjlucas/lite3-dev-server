@@ -14,30 +14,23 @@ import secrets
 import shlex
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from urllib.parse import urlencode, urlsplit
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
 from lite3._logging import configure_application_logging
 from lite3._compatibility import checked_versions
-from lite3.bundle import BUNDLE_FILES, bundle_path, write_deployment_manifest
+from lite3.deployment.payload import build_payload
 from lite3.server.camera.wide_angle import validate_host as validate_wide_angle_host
 from lite3.server.dog.state_capture import validate_interface
-from lite3.tools._dependencies import ARCHIVE_NAME, write_dependency_archive
 
 
 BUNDLE_ROOT = Path(__file__).resolve().parents[2]
-SERVER = BUNDLE_ROOT / "lite3" / "server" / "__main__.py"
 REMOTE_SCRIPTS = Path(__file__).resolve().parent / "remote"
-SERVER_BUNDLE = tuple((bundle_path(BUNDLE_ROOT, name),
-                       (Path("lite3-dev-server") / Path(name).parent).as_posix() + "/")
-                      for name in BUNDLE_FILES)
 SSH_OPTIONS = ["-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
                "-o", "ServerAliveCountMax=3"]
 ROBOT_NETWORK = ipaddress.IPv4Network("192.168.1.0/24")
@@ -270,106 +263,12 @@ def real_script(args):
                         args.remote_port, *options)
 
 
-def read_deploy_source(path):
-    """Capture a regular asset without following symlinks in any path component."""
-    path = path.absolute()
-    if os.name == "nt":
-        return read_windows_deploy_source(path)
-    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open(path.anchor, directory_flags)
-    try:
-        for component in path.parts[1:-1]:
-            child = os.open(component, directory_flags, dir_fd=directory)
-            os.close(directory)
-            directory = child
-        source = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-        try:
-            if not stat.S_ISREG(os.fstat(source).st_mode):
-                raise OSError("Deployment source is not a regular file: " + str(path))
-            with os.fdopen(source, "rb", closefd=False) as stream:
-                return stream.read()
-        finally:
-            os.close(source)
-    finally:
-        os.close(directory)
-
-
-def read_windows_deploy_source(path):
-    """Pin each ancestor against replacement and refuse Windows reparse points."""
-    import ctypes
-    from ctypes import wintypes
-    import msvcrt
-
-    class FileInfo(ctypes.Structure):
-        _fields_ = [("attributes", wintypes.DWORD), ("creation", wintypes.FILETIME),
-                    ("access", wintypes.FILETIME), ("write", wintypes.FILETIME),
-                    ("volume", wintypes.DWORD), ("size_high", wintypes.DWORD),
-                    ("size_low", wintypes.DWORD), ("links", wintypes.DWORD),
-                    ("index_high", wintypes.DWORD), ("index_low", wintypes.DWORD)]
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    create = kernel.CreateFileW
-    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-    create.restype = wintypes.HANDLE
-    # The basic handle information works on FAT as well as NTFS.
-    info = kernel.GetFileInformationByHandle
-    info.argtypes = [wintypes.HANDLE, ctypes.POINTER(FileInfo)]
-    info.restype = wintypes.BOOL
-    close = kernel.CloseHandle
-    close.argtypes = [wintypes.HANDLE]
-    close.restype = wintypes.BOOL
-    file_type = kernel.GetFileType
-    file_type.argtypes = [wintypes.HANDLE]
-    file_type.restype = wintypes.DWORD
-    handles = []
-    try:
-        for component in [*reversed(path.parents), path]:
-            is_file = component == path
-            # OPEN_EXISTING, OPEN_REPARSE_POINT | BACKUP_SEMANTICS.
-            # Sharing only READ denies concurrent writes/deletion/renames while pinned.
-            # Directory FILE_TRAVERSE | FILE_READ_ATTRIBUTES participates in sharing checks;
-            # a metadata-only (zero-access) handle does not pin the path against replacement.
-            handle = create(str(component), 0x80000000 if is_file else 0x20 | 0x80, 1,
-                            None, 3, 0x00200000 | 0x02000000, None)
-            if handle == ctypes.c_void_p(-1).value:
-                raise ctypes.WinError(ctypes.get_last_error())
-            handles.append(handle)
-            attributes = FileInfo()
-            if not info(handle, ctypes.byref(attributes)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            if attributes.attributes & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT
-                raise OSError("Deployment source contains a reparse point: " + str(component))
-            is_directory = bool(attributes.attributes & 0x10)
-            if is_directory == is_file or file_type(handle) != 1:  # FILE_TYPE_DISK
-                raise OSError("Deployment source is not a regular file path: " + str(component))
-        # Transfer ownership of the file handle to the Python stream.
-        descriptor = msvcrt.open_osfhandle(handles[-1], os.O_RDONLY | os.O_BINARY)
-        handles.pop()
-        with os.fdopen(descriptor, "rb") as stream:
-            return stream.read()
-    finally:
-        for handle in reversed(handles):
-            close(handle)
-
-
 def deploy(args, jump):
     # Snapshot the package before the first command can wait for an SSH login.
     installer = remote_source("install_service.py")
     with tempfile.TemporaryDirectory(prefix="lite3-dev-deploy-") as directory:
-        captured = [((Path(folder).relative_to('lite3-dev-server') / path.name).as_posix(),
-                     read_deploy_source(path)) for path, folder in SERVER_BUNDLE]
-        root = Path(directory)
-        dependencies = root / ARCHIVE_NAME
-        write_dependency_archive(dependencies, read_deploy_source)
-        captured.append((ARCHIVE_NAME, dependencies.read_bytes()))
-        manifest = root / '_build.json'
-        build = write_deployment_manifest(BUNDLE_ROOT, manifest, captured)
-        upload = root / (secrets.token_hex(16) + '.zip')
-        with ZipFile(upload, 'w', compression=ZIP_DEFLATED) as archive:
-            for name, data in captured:
-                archive.writestr(name, data, compress_type=ZIP_STORED if name == ARCHIVE_NAME else ZIP_DEFLATED)
-            archive.write(manifest, manifest.name)
+        upload = Path(directory) / (secrets.token_hex(16) + '.zip')
+        build = build_payload(BUNDLE_ROOT, upload)
         digest = hashlib.sha256(upload.read_bytes()).hexdigest()
         # Win32 scp interprets a bare single-letter alias plus ':' as a drive letter.
         scp_target = "[{}]".format(args.target) if len(args.target) == 1 else args.target

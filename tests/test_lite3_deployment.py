@@ -1,4 +1,4 @@
-"""Verify the full package keeps its files during deployment staging."""
+"""Verify the service payload in its own installation directory."""
 import contextlib
 import io
 import shutil
@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,9 +19,14 @@ class PackageDeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve() / 'robot home % path'
             release = root / 'lite3-dev-server' / 'releases' / 'installed'
-            entry = release / 'lite3' / 'server' / '__main__.py'
-            entry.parent.mkdir(parents=True)
-            entry.write_text('', encoding='utf-8')
+            from lite3.deployment.payload import build_payload
+            from lite3.bundle import server_build_info
+            payload = root / 'service payload.zip'
+            root.mkdir()
+            build = build_payload(Path(__file__).resolve().parents[1], payload)
+            with ZipFile(payload) as archive:
+                archive.extractall(release)
+            self.assertEqual(server_build_info(release), build)
             units = []
 
             def run(command, **_kwargs):

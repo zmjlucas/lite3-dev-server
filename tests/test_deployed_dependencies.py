@@ -24,7 +24,9 @@ class DeployedDependenciesTests(TestCase):
             original = previous / 'original'
             original.write_text('selected')
             uploads = []
+            commands = []
             def capture(command):
+                commands.append(command)
                 if command[0] == 'scp':
                     uploads.append(Path(shutil.copy(command[-2], root)))
                 return 0
@@ -38,6 +40,8 @@ class DeployedDependenciesTests(TestCase):
                 build = json.loads(archive.read('_build.json'))['build_id']
             data = upload.read_bytes()
             digest = hashlib.sha256(data).hexdigest()
+            self.assertIn(digest, commands[-1][-1])
+            self.assertIn(build, commands[-1][-1])
             upload.write_bytes(data[:200])
             with self.assertRaisesRegex(ValueError, 'damaged upload'):
                 install_service.stage_release(root, upload.name, digest, build)

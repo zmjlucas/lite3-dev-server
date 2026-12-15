@@ -106,18 +106,12 @@ def source_build_info(root: Path, files: Iterable[Tuple[str, bytes]],
 
 def source_files(directory: Path) -> Iterable[Tuple[str, bytes]]:
     for path in sorted(directory.rglob('*')):
-        if path.is_file() and (path.suffix in ('.py', '.html', '.js', '.sh') or path.name == 'py.typed'):
+        if path.is_file() and (path.suffix in ('.py', '.sh') or path.name == 'py.typed'):
             yield path.relative_to(directory).as_posix(), path.read_bytes()
 
 
 def sdk_build_info(package: Path) -> BuildInfo:
     manifest = read_manifest(package / '_build.json')
-    if manifest is None:
-        # A copied robot bundle keeps its manifest at the deployment root.
-        from .bundle import read_bundle
-        files, unavailable = read_bundle(package.parent)
-        if not unavailable:
-            manifest = read_manifest(package.parent / '_build.json', files)
     root = package.parent
     if package == root / 'lite3' and (root / 'VERSION').is_file():
         return source_build_info(root, source_files(package), manifest)

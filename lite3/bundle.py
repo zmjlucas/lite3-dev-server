@@ -8,7 +8,6 @@ from . import _DEPENDENCY_ARCHIVE, provenance
 
 BUNDLE_FILES = (
     'lite3/__init__.py',
-    'lite3/_compatibility.py',
     'lite3/_logging.py',
     'lite3/bundle.py',
     'lite3/protocol/__init__.py',
@@ -27,58 +26,6 @@ BUNDLE_FILES = (
     'lite3/protocol/verification.py',
     'lite3/protocol/wire.py',
     'lite3/provenance.py',
-    'lite3/py.typed',
-    'lite3/sdk/__init__.py',
-    'lite3/sdk/__main__.py',
-    'lite3/sdk/_camera.py',
-    'lite3/sdk/_client.py',
-    'lite3/sdk/_cli_execution.py',
-    'lite3/sdk/_completion_poll.py',
-    'lite3/sdk/_conversion.py',
-    'lite3/sdk/_defaults.py',
-    'lite3/sdk/_diagnostics.py',
-    'lite3/sdk/_logging.py',
-    'lite3/sdk/_posture.py',
-    'lite3/sdk/_preflight.py',
-    'lite3/sdk/_public_types.py',
-    'lite3/sdk/_records.py',
-    'lite3/sdk/_transport.py',
-    'lite3/sdk/_validation.py',
-    'lite3/sdk/angles.py',
-    'lite3/sdk/api.py',
-    'lite3/sdk/camera.py',
-    'lite3/sdk/cli.py',
-    'lite3/sdk/client.py',
-    'lite3/sdk/limits.py',
-    'lite3/sdk/managed/__init__.py',
-    'lite3/sdk/managed/_async_managed.py',
-    'lite3/sdk/managed/_async_utils.py',
-    'lite3/sdk/managed/_managed.py',
-    'lite3/sdk/managed/_managed_camera.py',
-    'lite3/sdk/managed/_managed_execution.py',
-    'lite3/sdk/managed/_managed_holding.py',
-    'lite3/sdk/managed/_managed_lease.py',
-    'lite3/sdk/managed/_managed_recovery.py',
-    'lite3/sdk/managed/_managed_sequence.py',
-    'lite3/sdk/managed/_managed_step.py',
-    'lite3/sdk/managed/_managed_types.py',
-    'lite3/sdk/managed/_observations.py',
-    'lite3/sdk/managed/_policy.py',
-    'lite3/sdk/managed/_startup.py',
-    'lite3/sdk/managed/_step_evidence.py',
-    'lite3/sdk/managed/_sync_public_observations.py',
-    'lite3/sdk/managed/_public_observations.py',
-    'lite3/sdk/managed/async_client.py',
-    'lite3/sdk/managed/client.py',
-    'lite3/sdk/mypy_plugin.py',
-    'lite3/sdk/preflight.py',
-    'lite3/sdk/py.typed',
-    'lite3/sdk/records/__init__.py',
-    'lite3/sdk/records/arm.py',
-    'lite3/sdk/records/camera.py',
-    'lite3/sdk/records/control.py',
-    'lite3/sdk/records/dog.py',
-    'lite3/sdk/validation.py',
     'lite3/server/__init__.py',
     'lite3/server/_logging.py',
     'lite3/server/arm/__init__.py',
@@ -108,32 +55,8 @@ BUNDLE_FILES = (
     'lite3/server/http/server.py',
     'lite3/server/main.py',
     'lite3/server/runtime_info.py',
-    'lite3/tools/__init__.py',
-    'lite3/tools/_dependencies.py',
-    'lite3/tools/_deploy_output.py',
-    'lite3/tools/deploy.py',
-    'lite3/tools/launcher.py',
-    'lite3/tools/remote/__init__.py',
-    'lite3/tools/remote/camera_doctor.py',
-    'lite3/tools/remote/check_camera_port.py',
-    'lite3/tools/remote/deploy_helper.py',
-    'lite3/tools/remote/diagnose_ros.sh',
-    'lite3/tools/remote/ensure_camera.py',
-    'lite3/tools/remote/install_service.py',
-    'lite3/tools/remote/install_service.sh',
-    'lite3/tools/remote/manage_service.py',
-    'lite3/tools/remote/manage_service.sh',
-    'lite3/tools/remote/prepare_deploy.sh',
-    'lite3/tools/remote/probe_python_module.py',
-    'lite3/tools/remote/run_doctor.sh',
-    'lite3/tools/remote/view_camera.sh',
-    'lite3/tools/remote/view_ros.sh',
     'lite3/server/__main__.py',
 )
-
-
-def bundle_path(directory: Path, name: str) -> Path:
-    return Path(directory) / name
 
 
 def build_id(contents: Iterable[Tuple[str, bytes]]) -> str:
@@ -152,7 +75,7 @@ def read_bundle(directory: Path) -> Tuple[List[Tuple[str, bytes]], List[str]]:
     unavailable = []
     for name in BUNDLE_FILES:
         try:
-            path = bundle_path(directory, name)
+            path = directory / name
             if stat.S_ISREG(path.lstat().st_mode):
                 files.append((name, path.read_bytes()))
                 continue
@@ -172,8 +95,8 @@ def _recorded_build(directory: Path, files: List[Tuple[str, bytes]]) -> Optional
     directory = Path(directory)
     manifest = provenance.read_manifest(directory / '_build.json', files)
     if manifest is None:
-        package_files = [(name[len('lite3/'):], data) for name, data in files if name.startswith('lite3/')]
-        manifest = provenance.read_manifest(directory / 'lite3' / '_build.json', package_files)
+        # The installed SDK manifest covers the full wheel, including client tools.
+        manifest = provenance.read_manifest(directory / 'lite3' / '_build.json')
         if manifest is not None:
             manifest = provenance.with_files(manifest, files)
     if (directory / 'VERSION').is_file():
