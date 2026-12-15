@@ -23,7 +23,7 @@
       const response = await fetch(url, {...options, signal: controller.signal, cache: 'no-store'});
       const control = url.startsWith('/api/');
       const header = control ? 'X-Lite3-Dev-Protocol' : 'X-Lite3-Camera-Protocol';
-      if (response.headers.get(header) !== (control ? '13' : '2')) {
+      if (response.headers.get(header) !== (control ? '14' : '2')) {
         throw new Error('Unsupported Lite3 protocol');
       }
       if (!response.ok) {

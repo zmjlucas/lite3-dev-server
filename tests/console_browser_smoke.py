@@ -200,7 +200,7 @@ def main():
             try:
                 self.send_response(code)
                 self.send_header('Content-Type', content_type)
-                self.send_header('X-Lite3-Dev-Protocol', '13')
+                self.send_header('X-Lite3-Dev-Protocol', '14')
                 self.send_header('X-Lite3-Camera-Protocol', '2')
                 for name, value in headers:
                     self.send_header(name, str(value))
