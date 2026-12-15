@@ -6,6 +6,14 @@ import sys
 from typing import Dict, Optional
 
 
+def host_key_help(target: str, jump: Optional[str]) -> str:
+    commands = 'ssh -J {} {}'.format(jump, target) if jump else 'ssh ' + target
+    if jump:
+        commands = 'ssh {} first, then {}'.format(jump, commands)
+    return ('For a new host, open a terminal and run {}. Verify each host key fingerprint with the '
+            'operator before accepting it. Exit each SSH session and retry.').format(commands)
+
+
 def ssh_environment(password: Optional[str]) -> Optional[Dict[str, str]]:
     if password is None:
         return None

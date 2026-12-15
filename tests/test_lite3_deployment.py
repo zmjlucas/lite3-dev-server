@@ -44,9 +44,11 @@ class PackageDeploymentTests(unittest.TestCase):
                 try:
                     install_service.install_service(root, [], release)
                     current = release.parents[1] / 'current'
-                    self.assertEqual(manage_service.installed_build(current, None), build.build_id)
+                    manager = manage_service.ServiceManager()
+                    manager.select_release(current)
+                    self.assertEqual(manager.expect_build, build.build_id)
                     with self.assertRaisesRegex(RuntimeError, 'Installed build changed'):
-                        manage_service.installed_build(current, 'sha256:' + '0' * 64)
+                        manage_service.ServiceManager(expect_build='sha256:' + '0' * 64).select_release(current)
                     second = release.parent / 'second'
                     with ZipFile(payload) as archive:
                         archive.extractall(second)

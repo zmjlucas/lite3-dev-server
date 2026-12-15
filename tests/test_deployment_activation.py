@@ -1,6 +1,8 @@
 """Exercise activation with a controlled systemd state and a local HTTP boundary."""
 import io
 import json
+from pathlib import Path
+import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -67,6 +69,28 @@ class ActivationTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, reason):
                     self.manager.restart()
                 self.manager.command.assert_not_called()
+
+    def test_rollback_verifies_protocols_for_the_selected_release(self):
+        build = 'sha256:' + 'a' * 64
+        headers = {'X-Lite3-Build': build}
+        self.response.getheader.side_effect = headers.get
+        self.response.read.return_value = json.dumps(dict(environment='dist', mode='hardware')).encode()
+        with tempfile.TemporaryDirectory() as directory:
+            for version, control, camera in (('0.14.0', '14', '2'), ('1.0.0', '15', '3')):
+                manifest = dict(version=version, build_id=build)
+                (Path(directory) / '_build.json').write_text(json.dumps(manifest), encoding='utf-8')
+                manager = manage_service.ServiceManager(expect_build=build)
+                manager.select_release(Path(directory))
+                headers.update({'X-Lite3-Release': version, 'X-Lite3-Dev-Protocol': control,
+                                'X-Lite3-Camera-Protocol': camera})
+                self.assertEqual(manager.http_identity()[1], build)
+                headers['X-Lite3-Camera-Protocol'] = '3' if camera == '2' else '2'
+                with self.assertRaisesRegex(RuntimeError, 'protocol'):
+                    manager.http_identity()
+                headers['X-Lite3-Release'] = '1.0.0' if version == '0.14.0' else '0.14.0'
+                headers['X-Lite3-Dev-Protocol'] = '15' if control == '14' else '14'
+                with self.assertRaisesRegex(RuntimeError, 'release'):
+                    manager.http_identity()
 
     def test_unexpected_build_reports_both_identities_without_second_restart(self):
         self.manager.http_identity.return_value = ('Ready', 'old')

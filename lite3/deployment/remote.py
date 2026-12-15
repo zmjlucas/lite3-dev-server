@@ -9,7 +9,7 @@ from typing import Iterable, List, Optional
 import zlib
 
 from lite3.connection import Profile
-from lite3.connection.askpass import ssh_environment
+from lite3.connection.askpass import host_key_help, ssh_environment
 from lite3.connection.tunnel import resolve_jump, ssh_options
 
 
@@ -82,6 +82,8 @@ class Remote:
                                  stderr=None if self.interactive else subprocess.PIPE)
         if outcome.returncode:
             detail = outcome.stderr or outcome.stdout or '{} exited with status {}'.format(command[0], outcome.returncode)
+            if outcome.returncode == 255 or 'host key verification failed' in detail.lower():
+                detail = detail.strip() + ' ' + host_key_help(self.target, self.jump)
             raise RuntimeError(detail.strip())
         return (outcome.stdout or '').strip()
 

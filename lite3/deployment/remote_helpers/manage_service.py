@@ -19,16 +19,6 @@ PROPERTIES = ("Id", "LoadState", "UnitFileState", "ActiveState", "SubState", "Ma
               "FragmentPath", "DropInPaths", "WorkingDirectory", "ExecStart")
 
 
-def installed_build(directory, expected):
-    manifest = json.loads((directory / "_build.json").read_text(encoding="utf-8"))
-    build = manifest.get("build_id") if isinstance(manifest, dict) else None
-    if not isinstance(build, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", build):
-        raise RuntimeError("Missing or invalid installed build")
-    if expected and expected != build:
-        raise RuntimeError("Installed build changed. Inspect the selected release before restarting.")
-    return build
-
-
 def process_identity(state):
     return state.get("MainPID", "0"), state.get("ExecMainStartTimestampMonotonic", "0")
 
@@ -71,8 +61,23 @@ class ServiceManager:
         self.lines = lines
         self.timeout = timeout
         self.expect_build = expect_build
+        self.expect_release = None
         self.privilege = []
         self.deadline = None
+
+    def select_release(self, directory):
+        """Bind both the build and its protocol checks to the selected installation."""
+        manifest = json.loads((directory / "_build.json").read_text(encoding="utf-8"))
+        build = manifest.get("build_id") if isinstance(manifest, dict) else None
+        if not isinstance(build, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", build):
+            raise RuntimeError("Missing or invalid installed build")
+        if self.expect_build and self.expect_build != build:
+            raise RuntimeError("Installed build changed. Inspect the selected release before restarting.")
+        version = manifest.get("version")
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            raise RuntimeError("Missing or invalid installed release")
+        self.expect_build = build
+        self.expect_release = version
 
     def remaining(self, maximum):
         if self.deadline is None:
@@ -118,8 +123,13 @@ class ServiceManager:
             with probe_timeout(timeout):
                 connection.request("GET", "/api/status")
                 response = connection.getresponse()
-                if (response.status != 200 or response.getheader("X-Lite3-Dev-Protocol") != "15"
-                        or response.getheader("X-Lite3-Camera-Protocol") != "3"):
+                release = response.getheader("X-Lite3-Release")
+                if self.expect_release and release != self.expect_release:
+                    raise RuntimeError("Expected Lite3 release {}, received {}".format(self.expect_release, release))
+                expected = ("14", "2") if release == "0.14.0" else ("15", "3")
+                protocols = (response.getheader("X-Lite3-Dev-Protocol"),
+                             response.getheader("X-Lite3-Camera-Protocol"))
+                if response.status != 200 or protocols != expected:
                     raise RuntimeError("HTTP port {} returned status {} with unsupported Lite3 protocol headers".format(
                         self.port, response.status))
                 body = response.read(65537)
@@ -295,7 +305,7 @@ def main(argv=None):
             manager.logs()
         else:
             selection = Path.home() / "lite3-dev-server" / "current"
-            manager.expect_build = installed_build(selection, manager.expect_build)
+            manager.select_release(selection)
             manager.restart()
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         if args.action == "idle":

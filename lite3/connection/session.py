@@ -11,7 +11,7 @@ from typing import Optional, Type
 from lite3._compatibility import Compatibility
 from . import tunnel
 from .profiles import Profile
-from .askpass import ssh_environment
+from .askpass import host_key_help, ssh_environment
 
 
 LOG = logging.getLogger('lite3.launcher')
@@ -44,8 +44,11 @@ class Connection:
         connection = cls(profile, 'http://127.0.0.1:{}'.format(port), jump, process)
         try:
             connection.verify(timeout)
-        except BaseException:
+        except BaseException as error:
+            code = process.poll()
             connection.close()
+            if isinstance(error, OSError) and code == 255:
+                raise OSError('{} {}'.format(error, host_key_help(profile.target, jump))) from error
             raise
         return connection
 

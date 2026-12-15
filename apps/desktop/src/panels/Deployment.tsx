@@ -13,6 +13,9 @@ export default function Deployment({ diagnostics = false }: {diagnostics?: boole
   const selected = state.profile ?? profile;
   const key = JSON.stringify(selected);
   const inspected = inspection?.key === key && !!inspection?.result;
+  const inventory = inspection?.result?.data;
+  const build = confirm === "Rollback" ? inventory?.previous_build :
+    confirm === "Restart" ? inventory?.selected_build || inventory?.build_id : inspection?.result?.build_id;
   const mayChange = !state.controlling && !state.reviewing && !state.recording && !state.busy &&
     (!state.connected || permissions(state).idle || !state.controlCompatible);
   async function service(action: string) {
@@ -50,7 +53,7 @@ export default function Deployment({ diagnostics = false }: {diagnostics?: boole
       close={() => setConfirm("")} submit={() => { if (mayChange) void service(confirm.toLowerCase()); }}>
       <b>{selected.name} · {inspection.result.target || selected.host}</b>
       <div>Current version · {state.service ?? "See inspection results"}</div>
-      <div>Build · {inspection.result.build_id || "—"}</div>
+      <div>Build · {build || "—"}</div>
       <div>Backup · {inspection.result.backup ?? "Unknown"}</div>
       <pre>{JSON.stringify(inspection.result.data ?? inspection.result.output, null, 2)}</pre>
     </Confirm>}
