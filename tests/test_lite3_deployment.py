@@ -43,9 +43,17 @@ class PackageDeploymentTests(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 try:
                     install_service.install_service(root, [], release)
+                    second = release.parent / 'second'
+                    with ZipFile(payload) as archive:
+                        archive.extractall(second)
+                    install_service.install_service(root, ['--source', 'none'], second)
+                    self.assertEqual((release.parents[1] / 'previous').resolve(), release)
+                    install_service.rollback(root, build.build_id)
+                    self.assertEqual((release.parents[1] / 'current').resolve(), release)
+                    self.assertEqual((release.parents[1] / 'previous').resolve(), second)
                 except RuntimeError as error:
                     self.fail('The installed package must be accepted: {}'.format(error))
-            self.assertEqual(len(units), 1)
+            self.assertEqual(units, [units[0], units[1], units[0]])
             analyzer = shutil.which('systemd-analyze')
             if sys.platform.startswith('linux') and analyzer:
                 unit = Path(directory) / install_service.SERVICE

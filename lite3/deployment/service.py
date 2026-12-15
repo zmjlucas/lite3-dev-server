@@ -35,10 +35,10 @@ class Service:
 
     def __init__(self, profile: Profile, *, password: Optional[str] = None,
                  progress: Optional[Callable[[Progress], None]] = None,
-                 backend: str = 'realsense', control_mode: str = 'hardware') -> None:
+                 interactive: bool = True, backend: str = 'realsense', control_mode: str = 'hardware') -> None:
         if backend not in ('realsense', 'none') or control_mode not in ('disabled', 'readonly', 'hardware'):
             raise ValueError('Check the camera backend and control mode.')
-        self.remote = Remote(profile, password)
+        self.remote = Remote(profile, password, interactive=interactive)
         self.profile = profile
         self.progress = progress
         self.backend = backend
@@ -109,6 +109,17 @@ class Service:
             return ServiceResult(action, self.remote.target, activation.output, build.build_id, backup,
                                  {'version': build.version, 'source_commit': build.source_commit,
                                   'upload_sha256': digest})
+
+    def rollback(self) -> ServiceResult:
+        previous = self.inspect().data.get('previous_build')
+        if not previous:
+            raise RuntimeError('There is no previous release to restore.')
+        self._manager('idle')
+        self._emit('rollback', 'Restore the previous release and its boot options.')
+        self.remote.ssh(remote_shell('install_service.sh', remote_source('install_service.py'),
+                                    'rollback', previous), privileged=True)
+        activation = self.restart(previous)
+        return ServiceResult('rollback', self.remote.target, activation.output, previous)
 
     def restart(self, expected_build: Optional[str] = None) -> ServiceResult:
         options = ['--expect-build', expected_build] if expected_build else []

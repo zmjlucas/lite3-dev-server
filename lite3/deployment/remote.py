@@ -1,11 +1,11 @@
 """Send maintenance commands to the perception host with native OpenSSH."""
 import base64
 import json
-import os
 from pathlib import Path
 import shlex
 import subprocess
-from typing import Optional
+from argparse import Namespace
+from typing import Iterable, List, Optional
 import zlib
 
 from lite3.connection import Profile
@@ -17,24 +17,24 @@ BUNDLE_ROOT = Path(__file__).resolve().parents[2]
 REMOTE_SCRIPTS = Path(__file__).resolve().parent / "remote_helpers"
 
 
-def quoted_command(arguments):
+def quoted_command(arguments: Iterable[object]) -> str:
     return " ".join(shlex.quote(str(argument)) for argument in arguments)
 
 
-def remote_source(name):
+def remote_source(name: str) -> str:
     return (REMOTE_SCRIPTS / name).read_text(encoding="utf-8")
 
 
-def remote_shell(name, *arguments):
+def remote_shell(name: str, *arguments: object) -> str:
     return quoted_command(["bash", "-lc", remote_source(name), "lite3-dev-server", *arguments])
 
 
-def ros_script(args):
+def ros_script(args: Namespace) -> str:
     return remote_shell("view_ros.sh", args.remote_port, args.ros_setup or "",
                         remote_source("check_camera_port.py"))
 
 
-def doctor_script(port):
+def doctor_script(port: int) -> str:
     package = BUNDLE_ROOT / 'lite3'
     module_paths = (
         ('lite3', package / '__init__.py', True),
@@ -63,28 +63,32 @@ def doctor_script(port):
 class Remote:
     """Keep the chosen SSH route fixed for one service operation."""
 
-    def __init__(self, profile: Profile, password: Optional[str] = None):
+    def __init__(self, profile: Profile, password: Optional[str] = None, *, interactive: bool = True):
         self.target = profile.target
         self.jump = resolve_jump(profile.target, profile.gateway, profile.direct)
         self.password = password
+        self.interactive = interactive and password is None
 
-    def run(self, command, *, privileged=False):
+    def run(self, command: List[str], *, privileged: bool = False) -> str:
         """Use the normal terminal for interactive CLI credentials."""
-        terminal = privileged and self.password is None
+        terminal = privileged and self.interactive
         secret = self.password + '\n' if privileged and self.password is not None else None
-        outcome = subprocess.run(command, input=secret, text=True, encoding='utf-8', errors='replace',
+        if not self.interactive and self.password is None:
+            command = [command[0], '-o', 'BatchMode=yes', *command[1:]]
+        outcome = subprocess.run(command, input=secret, stdin=None if self.interactive or secret else subprocess.DEVNULL,
+                                 text=True, encoding='utf-8', errors='replace',
                                  env=ssh_environment(self.password),
                                  stdout=None if terminal else subprocess.PIPE,
-                                 stderr=None if self.password is None else subprocess.PIPE)
+                                 stderr=None if self.interactive else subprocess.PIPE)
         if outcome.returncode:
             detail = outcome.stderr or outcome.stdout or '{} exited with status {}'.format(command[0], outcome.returncode)
             raise RuntimeError(detail.strip())
         return (outcome.stdout or '').strip()
 
-    def ssh(self, command, *, privileged=False):
-        tty = ['-tt'] if privileged and self.password is None else ['-T']
+    def ssh(self, command: str, *, privileged: bool = False) -> str:
+        tty = ['-tt'] if privileged and self.interactive else ['-T']
         return self.run(['ssh', *ssh_options(self.jump), *tty, self.target, command], privileged=privileged)
 
-    def upload(self, path: Path):
+    def upload(self, path: Path) -> None:
         self.ssh(remote_shell('prepare_deploy.sh'))
         self.run(['scp', *ssh_options(self.jump), str(path), self.target + ':lite3-dev-server/'])

@@ -22,6 +22,9 @@ def inspect(port, backend, control_mode):
               'selected_build': None, 'build_id': None}
     if manifest.is_file():
         result['selected_build'] = json.loads(manifest.read_text(encoding='utf-8')).get('build_id')
+    previous = Path.home() / 'lite3-dev-server/previous/_build.json'
+    if previous.is_file():
+        result['previous_build'] = json.loads(previous.read_text(encoding='utf-8')).get('build_id')
     connection = HTTPConnection('127.0.0.1', port, timeout=3)
     try:
         connection.request('OPTIONS', '/api/diagnostics')

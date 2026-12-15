@@ -1,6 +1,5 @@
 """Service selection and explicit activation for the command line."""
 import argparse
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -19,7 +18,7 @@ def configure(commands):
     deploy.add_argument('--control-mode', choices=('disabled', 'readonly', 'hardware'), default='hardware')
     deploy.add_argument('--yes', action='store_true', help='confirm the installation and service restart')
     service = commands.add_parser('service', help='inspect or manage the installed service')
-    service.add_argument('action', choices=('inspect', 'status', 'logs', 'restart'))
+    service.add_argument('action', choices=('inspect', 'status', 'logs', 'restart', 'rollback'))
     service.add_argument('--lines', type=int, default=50, help='number of recent journal entries')
     service.add_argument('--expect-build', help='require this build after restart')
     doctor = commands.add_parser('doctor', help='read host diagnostics')
@@ -53,6 +52,8 @@ def run(profile: Profile, args: argparse.Namespace) -> int:
             result = operation(archive)
     elif args.command == 'doctor':
         result = service.doctor()
+    elif args.action == 'rollback':
+        result = service.rollback()
     elif args.action == 'logs':
         result = service.logs(args.lines)
     elif args.action == 'restart':

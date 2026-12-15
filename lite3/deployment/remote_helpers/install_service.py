@@ -97,6 +97,26 @@ def install_service(home, options, directory):
         "WantedBy=multi-user.target",
         "",
     ])
+    publish(root, directory, unit)
+
+
+def rollback(home, expected):
+    root = home / 'lite3-dev-server'
+    directory = (root / 'previous').resolve()
+    if not (directory / SERVICE).is_file():
+        raise RuntimeError('The previous release has no saved boot service.')
+    sys.path.insert(0, str(directory))
+    try:
+        from lite3.bundle import server_build_info
+        build = server_build_info(directory)
+    finally:
+        sys.path.remove(str(directory))
+    if build.build_id == 'unknown' or build.build_id != expected:
+        raise RuntimeError('The previous release has changed. Inspect the target again.')
+    publish(root, directory)
+
+
+def publish(root, directory, unit=None):
     # Detect an unavailable system manager before requesting privileges or writing /etc.
     subprocess.run(["systemctl", "show", "--property=Version", "--value"],
                    stdout=subprocess.DEVNULL, check=True)
@@ -116,18 +136,22 @@ def install_service(home, options, directory):
         privilege = ["sudo", "-n"]
     # Pin the unit to an immutable release. Keep its options for manual rollback.
     source = directory / SERVICE
-    source.write_text(unit, encoding="utf-8")
+    if unit is not None:
+        source.write_text(unit, encoding="utf-8")
     target = "/etc/systemd/system/" + SERVICE
     pending = target + "." + directory.name
     subprocess.run(privilege + ["install", "-o", "root", "-g", "root", "-m", "644",
                                 str(source), pending], check=True)
     current = root / "current"
-    if current.is_symlink():
-        print("Previous release retained at {}".format(current.resolve()), flush=True)
     with tempfile.TemporaryDirectory(dir=str(root)) as temporary:
         link = Path(temporary) / "current"
         link.symlink_to(directory.relative_to(root), target_is_directory=True)
         subprocess.run(privilege + ["mv", "-fT", pending, target], check=True)
+        if current.is_symlink():
+            previous = Path(temporary) / "previous"
+            previous.symlink_to(current.resolve().relative_to(root), target_is_directory=True)
+            previous.replace(root / "previous")
+            print("Previous release retained at {}".format(current.resolve()), flush=True)
         link.replace(current)
     subprocess.run(privilege + ["systemctl", "daemon-reload"], check=True)
     subprocess.run(privilege + ["systemctl", "enable", SERVICE], check=True)
@@ -137,6 +161,9 @@ def install_service(home, options, directory):
 def main():
     try:
         home = Path.home()
+        if sys.argv[1] == 'rollback':
+            rollback(home, sys.argv[2])
+            return 0
         directory = stage_release(home / "lite3-dev-server", *sys.argv[1:4])
         install_service(home, sys.argv[4:], directory)
     except (ImportError, BadZipFile, OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
