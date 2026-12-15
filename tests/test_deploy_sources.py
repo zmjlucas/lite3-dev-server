@@ -15,7 +15,7 @@ BUILD = 'sha256:' + 'a' * 64
 
 
 class DeploymentSourceTests(unittest.TestCase):
-    def run_deploy(self, *arguments, git_available=True, build=BUILD, identity=None):
+    def run_deploy(self, *arguments, git_available=True, build=BUILD, identity=None, branch_layout=""):
         output, errors = io.StringIO(), io.StringIO()
         launchers = []
 
@@ -27,8 +27,8 @@ class DeploymentSourceTests(unittest.TestCase):
                 if command[1] == 'clone':
                     self.assertEqual(command[command.index('--branch') + 1], 'dev')
                     source = Path(command[-1])
-                    (source / 'src' / 'lite3' / 'tools').mkdir(parents=True)
-                    (source / 'src' / 'lite3' / 'tools' / 'launcher.py').touch()
+                    (source / branch_layout / 'lite3' / 'tools').mkdir(parents=True)
+                    (source / branch_layout / 'lite3' / 'tools' / 'launcher.py').touch()
                     (source / 'VERSION').write_text('9.0.0', encoding='utf-8')
                 return SimpleNamespace(returncode=0, stdout='a' * 40)
             if '-O' in command and 'check' in command:
@@ -78,10 +78,16 @@ class DeploymentSourceTests(unittest.TestCase):
         self.assertIn('client: {}, server: 8.7.6'.format(deploy.local_release()), output)
         self.assertIn('Running dev-server commit: bcd123', output)
         upload, restart = (command for command, _ in launchers)
+        self.assertEqual(Path(upload[2]).parts[-4:], ('source', 'lite3', 'tools', 'launcher.py'))
+        self.assertEqual(Path(launchers[0][1]['PYTHONPATH'].split(os.pathsep)[0]), Path(upload[2]).parents[2])
         self.assertEqual(upload[3], 'deploy')
         self.assertIn('--result-file', upload)
         self.assertEqual(restart[3:5], ['service', 'restart'])
         self.assertEqual(restart[-2:], ['--expect-build', BUILD])
+
+        code, _, errors, launchers = self.run_deploy('--source', 'dev:latest', branch_layout='src')
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(Path(launchers[0][0][2]).parts[-4:], ('src', 'lite3', 'tools', 'launcher.py'))
 
     def test_restart_requires_a_complete_deployment_result(self):
         for build in (None, 'sha256:abc', 123):

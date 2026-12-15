@@ -40,8 +40,8 @@ def main():
                 'fi\n'
                 'if [ "$1" = clone ]; then\n'
                 '  for destination do :; done\n'
-                '  mkdir -p "$destination/src/lite3/tools"\n'
-                '  cp "$FAKE_LAUNCHER" "$destination/src/lite3/tools/launcher.py"\n'
+                '  mkdir -p "$destination/lite3/tools"\n'
+                '  cp "$FAKE_LAUNCHER" "$destination/lite3/tools/launcher.py"\n'
                 'else\n'
                 '  printf "fixture-revision\\n"\n'
                 'fi\n', encoding='utf-8')

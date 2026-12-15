@@ -20,8 +20,8 @@ def parse_release(value: object) -> Optional[str]:
 def local_release() -> Optional[str]:
     """Read release metadata without inspecting build contents."""
     package = Path(__file__).resolve().parent
-    source_version = package.parent.parent / 'VERSION'
-    if package.parent.name == 'src' and source_version.is_file():
+    source_version = package.parent / 'VERSION'
+    if source_version.is_file():
         try:
             return parse_release(source_version.read_text(encoding='utf-8').strip())
         except OSError:

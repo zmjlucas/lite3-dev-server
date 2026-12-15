@@ -179,8 +179,8 @@ def _recorded_build(directory: Path, files: List[Tuple[str, bytes]]) -> Optional
         manifest = provenance.read_manifest(directory / 'lite3' / '_build.json', package_files)
         if manifest is not None:
             manifest = provenance.with_files(manifest, files)
-    if directory.name == 'src' and (directory.parent / 'VERSION').is_file():
-        return provenance.source_build_info(directory.parent, files, manifest)
+    if (directory / 'VERSION').is_file():
+        return provenance.source_build_info(directory, files, manifest)
     return manifest
 
 
@@ -196,7 +196,7 @@ def write_deployment_manifest(directory: Path, path: Path, files: List[Tuple[str
     directory = Path(directory)
     build = _recorded_build(directory, files)
     if build is None:
-        build = provenance.capture_build(directory.parent, files)
+        build = provenance.capture_build(directory, files)
     else:
         build = provenance.with_files(build, files)
     provenance.write_manifest(path, build, files)

@@ -17,7 +17,7 @@ from tests.fixtures.http_connection import ControlEndpoint
 
 class CrawlBundleTests(unittest.TestCase):
     def test_deployment_bundle_can_import_the_control_service(self):
-        files, unavailable = read_bundle(Path(__file__).resolve().parents[1] / 'src')
+        files, unavailable = read_bundle(Path(__file__).resolve().parents[1])
         self.assertEqual(unavailable, [])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

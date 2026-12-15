@@ -25,7 +25,7 @@ class LauncherProcess:
         self.stderr = tempfile.TemporaryFile(mode='w+t', encoding='utf-8')
         self.stdout = []
         self.lines = queue.Queue()
-        env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'), PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+        env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
         if os.name == 'nt':
             ssh_dir = Path(os.environ['WINDIR']) / 'System32' / 'OpenSSH'
             if not (ssh_dir / 'ssh.exe').is_file():

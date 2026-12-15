@@ -31,7 +31,6 @@ def partition(suite, worker):
 def main():
     if sys.argv[1:2] == ['--worker']:
         sys.path.insert(0, str(ROOT))
-        sys.path.insert(0, str(ROOT / 'src'))
         suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'))
         count = suite.countTestCases()
         if count != TEST_COUNT:

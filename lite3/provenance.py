@@ -118,7 +118,7 @@ def sdk_build_info(package: Path) -> BuildInfo:
         files, unavailable = read_bundle(package.parent)
         if not unavailable:
             manifest = read_manifest(package.parent / '_build.json', files)
-    root = package.parent.parent
-    if package == root / 'src' / 'lite3' and (root / 'VERSION').is_file():
+    root = package.parent
+    if package == root / 'lite3' and (root / 'VERSION').is_file():
         return source_build_info(root, source_files(package), manifest)
     return manifest if manifest is not None else UNKNOWN_BUILD

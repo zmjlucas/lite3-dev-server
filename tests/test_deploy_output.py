@@ -22,7 +22,7 @@ class DeployOutputTests(unittest.TestCase):
         child = ("import sys\nsys.stderr.write('Password: ')\nsys.stderr.flush()\n"
                  "sys.stdin.readline()\nsys.stderr.write('\\nAccess denied: Café\\n')\nsys.stderr.flush()\n")
 
-        env = dict(os.environ, NO_COLOR='1', PYTHONPATH=str(root / 'src'),
+        env = dict(os.environ, NO_COLOR='1', PYTHONPATH=str(root),
                    DEPLOY_TEST_CHILD=child, PYTHONIOENCODING='utf-8')
         process = subprocess.Popen([sys.executable, '-B', '-c', DRIVER], cwd=str(root), env=env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

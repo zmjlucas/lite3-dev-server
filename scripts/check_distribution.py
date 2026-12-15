@@ -49,12 +49,12 @@ def stage_dependencies(directory):
 
 def main():
     # All source checks use the declared Python 3.8 consumer contract.
-    run([sys.executable, '-m', 'mypy', '--strict', 'src/lite3/sdk'], cwd=ROOT)
+    run([sys.executable, '-m', 'mypy', '--strict', 'lite3/sdk'], cwd=ROOT)
     run([sys.executable, 'scripts/check_arm_range_types.py'], cwd=ROOT)
     run([sys.executable, 'scripts/check_dog_range_types.py'], cwd=ROOT)
     run([sys.executable, '-m', 'mypy', '--follow-imports=silent',
-         'src/lite3/server/control/application.py', 'src/lite3/server/control/service.py',
-         'src/lite3/server/dog/transitions.py', 'src/lite3/server/arm/gateway.py'], cwd=ROOT)
+         'lite3/server/control/application.py', 'lite3/server/control/service.py',
+         'lite3/server/dog/transitions.py', 'lite3/server/arm/gateway.py'], cwd=ROOT)
 
     with tempfile.TemporaryDirectory(prefix='lite3-sdk-check-') as directory:
         temporary = Path(directory)

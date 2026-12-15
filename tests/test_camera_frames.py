@@ -26,7 +26,7 @@ DEPTH = struct.pack('<4H', 0, 1000, 2500, 65535)
 class CameraFrameIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build_info = server_build_info(Path(__file__).resolve().parents[1] / 'src')
+        cls.build_info = server_build_info(Path(__file__).resolve().parents[1])
 
     def setUp(self):
         build_info = patch('lite3.server.http.server.server_build_info', return_value=self.build_info)

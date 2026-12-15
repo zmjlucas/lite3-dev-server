@@ -44,12 +44,8 @@ jobs:
           python -m pip install --disable-pip-version-check --only-binary=:all:
           -r tests/connection/requirements.txt .
       - name: Check deployment
-        env:
-          PYTHONPATH: src
         run: python -B -m unittest discover -s tests -p "test_*deploy*.py" -v
       - name: Check the deployment bundle
-        env:
-          PYTHONPATH: src
         run: python -B -m unittest discover -s tests -p "test_dog_crawl.py" -k deployment_bundle_can_import -v
       - name: Check connections
         run: python -B scripts/test_connections.py

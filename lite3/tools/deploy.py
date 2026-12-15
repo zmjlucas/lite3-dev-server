@@ -199,9 +199,12 @@ def deploy(args):
                 except subprocess.CalledProcessError as error:
                     raise RuntimeError('Cannot verify the upstream branch {}.'.format(branch)) from error
                 LOG.info('Upstream revision: %s', revision[:6])
-                source_path = str(source / 'src')
-                launcher_path = source / 'src' / 'lite3' / 'tools' / 'launcher.py'
-                if not launcher_path.is_file():
+                for package_root in (source, source / 'src'):
+                    launcher_path = package_root / 'lite3' / 'tools' / 'launcher.py'
+                    if launcher_path.is_file():
+                        source_path = str(package_root)
+                        break
+                else:
                     raise RuntimeError('The selected branch does not contain a packaged Lite3 launcher.')
             report_update(repository, client_release, source if branch == 'main' else None)
             env['PYTHONPATH'] = source_path + os.pathsep + env.get('PYTHONPATH', '')

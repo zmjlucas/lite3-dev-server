@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const Lite3DevClient = require('../src/lite3/server/http/web/dev_client.js');
+const Lite3DevClient = require('../lite3/server/http/web/dev_client.js');
 
 function reply(body, status = 200, protocol = '14') {
   return {ok: status < 400, status, headers: {get: () => protocol}, json: async () => body};
