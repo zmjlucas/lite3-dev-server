@@ -1,13 +1,14 @@
-import { Moon, Settings as Gear, Sun, X } from "lucide-react";
+import { BookOpen, Moon, Settings as Gear, Sun, X } from "lucide-react";
 import type { Theme } from "./theme";
 import "./settings.css";
 
 export type SettingsProps = {
   theme: Theme;
+  replay?(): void;
   onChange: (theme: Theme) => void;
 };
 
-export default function Settings({ theme, onChange, expanded }: SettingsProps & { expanded: boolean }) {
+export default function Settings({ theme, onChange, expanded, replay }: SettingsProps & { expanded: boolean }) {
   return <>
     <button className="settings-trigger" title="Settings" aria-label="Settings"
       popoverTarget="settings" aria-haspopup="dialog">
@@ -38,6 +39,8 @@ export default function Settings({ theme, onChange, expanded }: SettingsProps & 
           })}
         </div>
       </fieldset>
+      {replay && <button className="tutorial-replay" popoverTarget="settings" popoverTargetAction="hide"
+        onClick={replay}><BookOpen size={15}/>Replay tutorial</button>}
     </section>
   </>;
 }

@@ -12,6 +12,8 @@
   box-shadow: var(--shadow);
 }
 .expanded #settings { left: 170px; }
+.home-header #settings { inset: 50px 18px auto auto; }
+.tutorial-replay { width: 100%; margin-top: 14px; }
 #settings header { justify-content: space-between; margin-bottom: 14px; }
 #settings header button { padding: 4px; min-height: 24px; }
 #settings legend { padding: 0; margin-bottom: 8px; color: var(--muted); font-size: 12px; }

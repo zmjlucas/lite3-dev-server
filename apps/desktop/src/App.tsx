@@ -7,7 +7,9 @@ import { TriangleAlert, X } from "lucide-react";
 import { call, subscribe, type Profile, type StudioState } from "./bridge/client";
 import { Workspace, type WorkspaceHandle } from "./workspace/Workspace";
 import type { PanelId } from "./workspace/presets";
-import { SessionContext, defaultProfile, emptyState, permissions } from "./session";
+import { SessionContext, emptyState, permissions, preferredProfile } from "./session";
+import Home from "./Home";
+import { Tutorial, type TutorialStage } from "./Tutorial";
 import ActivityBar from "./ActivityBar";
 import TopBar, { Confirm } from "./TopBar";
 import StatusBar from "./StatusBar";
@@ -39,8 +41,10 @@ export default function App() {
   }, [theme]);
 
   const workspace = useRef<WorkspaceHandle>(null);
-  const [state, setState] = useState<StudioState>(emptyState);
+  const [state, setState] = useState<StudioState>(() => isTauri() ? { ...emptyState, busy: "startup" } : emptyState);
   const [selected, setSelected] = useState<Profile>();
+  const [tool, setTool] = useState<PanelId>();
+  const [tutorial, setTutorial] = useState<TutorialStage>();
   const [logs, setLogs] = useState<string[]>([]);
   const [progress, setProgress] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -55,6 +59,10 @@ export default function App() {
   }, []);
   const run = useCallback(async (method: string, params: Record<string, unknown> = {}) => {
     try {
+      if (method === "connect") {
+        setTool(undefined);
+        setError("");
+      }
       if (method === "service") setProgress([]);
       if (method === "take_control" || method === "connect") {
         setState(old => ({ ...old, busy: method }));
@@ -65,6 +73,7 @@ export default function App() {
       }
       return result ?? null;
     } catch (reason) {
+      if (method === "connect") setState(old => ({ ...old, busy: null }));
       log(String(reason));
       setError(String(reason));
       return undefined;
@@ -104,11 +113,30 @@ export default function App() {
         setError("The SDK process closed. Check the robot and restart Studio.");
       }
     });
-    void call<StudioState>("state").then(setState).catch(reason => setError(String(reason)));
+    void call<StudioState>("state").then(setState).catch(reason => {
+      setState(emptyState);
+      setError(String(reason));
+    });
     return stop;
   }, [log]);
 
-  const profile = selected ?? state.profile ?? state.profiles[0] ?? defaultProfile;
+  const profile = state.profile ?? selected ?? preferredProfile(state.profiles);
+  const home = !state.connected && !state.reviewing;
+  const stage = home ? "welcome" : "workspace";
+  const settings = {
+    theme,
+    onChange(value: typeof theme) {
+      localStorage.setItem(themeKey, value);
+      setTheme(value);
+    },
+    replay: state.reviewing || state.busy || tool ? undefined : () => setTutorial(stage),
+  };
+  const interrupted = permissions(state).interrupted;
+  const message = interrupted ? "Connection interrupted. Robot status is unavailable. " + state.error : error || state.error;
+  const alert = message && <div role="alert" className="alert">
+    <TriangleAlert size={15}/><span>{message}</span>
+    {error && !interrupted && <button aria-label="Dismiss" onClick={() => setError("")}><X size={14}/></button>}
+  </div>;
   function renderPanel(id: PanelId) {
     const Panel = panels[id as keyof typeof panels];
     return Panel ? <Panel/> : <External id={id} state={state}/>;
@@ -117,22 +145,26 @@ export default function App() {
   return <SessionContext.Provider value={{
     state, profile, logs, progress, run,
     edit: value => { if (permissions(state).canEdit) setSelected(value); },
-    open: id => workspace.current?.openPanel(id),
+    open: id => home ? setTool(id) : workspace.current?.openPanel(id),
   }}>
     <main className="studio-app">
-      <TopBar/>
-      {(error || state.error) && <div role="alert" className="alert">
-        <TriangleAlert size={15}/><span>{error || state.error}</span>
-        {error && <button aria-label="Dismiss" onClick={() => setError("")}><X size={14}/></button>}
-      </div>}
-      <div className="workbench">
-        <ActivityBar theme={theme} onChange={value => {
-          localStorage.setItem(themeKey, value);
-          setTheme(value);
-        }}/>
-        <Workspace theme={theme} ref={workspace} renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
-      </div>
-      <StatusBar/>
+      {home ? <Home {...settings} tool={tool} back={() => setTool(tool === "python" ? "sequence" : undefined)}
+        alert={alert} exited={exited} onError={setError}>
+        {(tool === "sequence" || tool === "python") &&
+          <div className="home-editor" hidden={tool === "python"}>{renderPanel("sequence")}</div>}
+        {tool && tool !== "sequence" && renderPanel(tool)}
+      </Home> : <>
+        <TopBar/>
+        {alert}
+        <div className="workbench">
+          <ActivityBar {...settings}/>
+          <Workspace key={state.reviewing ? "playback" : "live"} playback={state.reviewing}
+            theme={theme} ref={workspace} renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
+        </div>
+        <StatusBar/>
+      </>}
+      {!exited && !state.reviewing && !interrupted && !tool &&
+        <Tutorial key={stage} stage={stage} replay={tutorial === stage} close={() => setTutorial(undefined)}/>}
     </main>
     {confirmQuit && <Confirm title="Quit Lite3 Studio" accept={state.modified ? "Discard and quit" : "Stop and quit"}
       close={() => setConfirmQuit(false)} submit={() => void quit()}>

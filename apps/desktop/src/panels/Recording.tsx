@@ -1,7 +1,9 @@
-import {open,save} from "@tauri-apps/plugin-dialog"
+import {save} from "@tauri-apps/plugin-dialog"
 import {useCallback,useEffect,useRef,useState} from "react"
-import {Circle,FolderOpen,Pause,Play,Square} from "lucide-react"
+import {Circle,FileArchive,FileText,Pause,Play,Square,Video} from "lucide-react"
+import Dropdown from "../Dropdown"
 import {useSession} from "../session"
+import Range from "./Range"
 
 const mb=(bytes:number)=>((bytes||0)/1e6).toFixed(1)+" MB"
 export default function Recording({timeline}:{timeline:boolean}) {
@@ -18,10 +20,6 @@ export default function Recording({timeline}:{timeline:boolean}) {
     const ext=mode==="continuous"?"mcap":mode==="events"?"jsonl":"zip"
     const path=await save({defaultPath:"run."+ext,filters:[{name:"Recording",extensions:[ext]}]})
     if(path) await record("start",{path,mode,cameras:sources,fps})
-  }
-  async function load(){
-    const path=await open({filters:[{name:"Recording",extensions:["mcap","zip","jsonl"]}]})
-    if(path&&await record("open",{path})){setSelected([]);show("timeline")}
   }
   const [playing,setPlaying]=useState(false)
   const [speed,setSpeed]=useState(1)
@@ -67,15 +65,16 @@ export default function Recording({timeline}:{timeline:boolean}) {
     return ()=>clearInterval(timer)
   },[playing,timeline,speed,review.duration,seek])
   return <div className="panel stack">
-    <div className="row">
-      {state.reviewing?<button onClick={()=>{setPlaying(false);next.current=null;void record("close")}}>Close playback</button>:
-        <button disabled={!!state.recording||state.connected} onClick={load}><FolderOpen size={14}/>Open recording</button>}
-      {state.connected&&!state.recording&&<span className="muted">Disconnect for playback.</span>}
-      {!state.reviewing&&timeline&&<button onClick={()=>show("recording")}>Recording settings</button>}
-    </div>
-    {!timeline&&!state.reviewing&&<><label>Mode<select disabled={!!state.recording} value={mode} onChange={e=>setMode(e.target.value)}>
-      <option value="teaching">Teaching · ZIP</option><option value="events">Events · JSONL</option>
-      <option value="continuous">Continuous · MCAP</option></select></label>
+    {!state.reviewing&&timeline&&<>
+      <span className="muted">To play a recording, disconnect and select Open recording on the home screen.</span>
+      <button onClick={()=>show("recording")}>Recording settings</button>
+    </>}
+    {!timeline&&!state.reviewing&&<><label>Mode<Dropdown label="Mode" disabled={!!state.recording} value={mode} onChange={setMode}
+      options={[
+        {value:"teaching",label:"Teaching · ZIP",icon:FileArchive},
+        {value:"events",label:"Events · JSONL",icon:FileText},
+        {value:"continuous",label:"Continuous · MCAP",icon:Video},
+      ]}/></label>
       {mode!=="events"&&<div className="row">{["wide_angle","arm","depth"].map(source=><label key={source}>
         <input type="checkbox" checked={sources.includes(source)} disabled={!!state.recording}
         onChange={e=>setSources(e.target.checked?[...sources,source]:sources.filter(k=>k!==source))}/>{source}</label>)}</div>}
@@ -88,20 +87,22 @@ export default function Recording({timeline}:{timeline:boolean}) {
       <span className="muted">{info.path??"Events capture local commands. Use continuous mode to observe a script."}</span></>}
     {state.recording&&<div className="row"><input placeholder="Bookmark" value={label} onChange={e=>setLabel(e.target.value)}/>
       <button disabled={!label.trim()} onClick={()=>{void record("bookmark",{label});setLabel("")}}>Mark</button></div>}
-    {state.reviewing&&<span className="muted">{review.path} · {review.provenance}</span>}
-    {state.reviewing&&!timeline&&<button onClick={()=>show("timeline")}>Show timeline</button>}
+    {state.reviewing&&!timeline&&<>
+      <h2>Recording details</h2>
+      <span className="muted">{review.path}</span>
+      <span>{review.provenance}</span>
+      <button onClick={()=>show("timeline")}>Show timeline</button>
+    </>}
     {state.reviewing&&timeline&&<>
       <div className="row"><strong>Playback</strong><span className="mono">{Number(state.cursor??0).toFixed(2)} / {Number(review.duration).toFixed(2)} s</span></div>
       <div className="row">
         <button disabled={!review.duration} onClick={()=>setPlaying(!playing)}>
           {playing?<><Pause size={14}/>Pause</>:<><Play size={14}/>Play</>}
         </button>
-        <select value={speed} aria-label="Playback speed" onChange={e=>setSpeed(+e.target.value)}>
-          {[.25,.5,1,2].map(rate=><option key={rate} value={rate}>{rate}×</option>)}
-        </select>
+        <Dropdown value={String(speed)} label="Playback speed" onChange={value=>setSpeed(+value)}
+          options={[.25,.5,1,2].map(rate=>({value:String(rate),label:rate+"×"}))}/>
       </div>
-      <input type="range" min={0} max={review.duration} step={.001} value={state.cursor??0}
-        onChange={e=>jump(+e.target.value)} aria-label="Review time"/>
+      <Range label="Review time" min={0} max={review.duration} step={.001} value={state.cursor??0} onChange={jump}/>
       <div className="muted">Samples share a timeline. Sensor clocks can differ.</div>
       <span className="muted">{Object.entries(review.ages_ns??{}).map(([k,v])=>k+" "+(Number(v)/1e6).toFixed(0)+" ms").join(" · ")}</span>
       {Object.entries(review.gaps??{}).map(([k,v])=><div key={k} className="error">{k} · {String(v)}</div>)}

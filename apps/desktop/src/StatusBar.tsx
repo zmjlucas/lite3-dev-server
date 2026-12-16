@@ -28,8 +28,9 @@ export default function StatusBar() {
     <div style={{ flex: 1 }} />
     {state.connected && metrics && <span>{metrics.fps.toFixed(1)} fps · {metrics.latency?.toFixed(0) ?? "—"} ms</span>}
     <span>{state.busy || (state.reviewing ? "Recorded data" : "")}</span>
-    <button onClick={() => open("recording")} className={state.recording ? "error" : ""}>
-      <CircleDot size={13}/>{state.recording ? "Recording · " + state.recording : "Record"}
-    </button>
+    {!state.reviewing &&
+      <button data-panel="recording" onClick={() => open("recording")} className={state.recording ? "error" : ""}>
+        <CircleDot size={13}/>{state.recording ? "Recording · " + state.recording : "Record"}
+      </button>}
   </footer>;
 }

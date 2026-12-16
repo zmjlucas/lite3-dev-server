@@ -1,7 +1,27 @@
 import { useState } from "react";
-import { Cable, Save, Unplug } from "lucide-react";
-import { defaultProfile, permissions, target, useSession } from "../session";
+import { Cable, Globe, Network, RotateCcw, Save, Terminal, Unplug } from "lucide-react";
+import Dropdown from "../Dropdown";
+import { defaultProfile, permissions, rememberProfile, target, useSession, viewerRequest } from "../session";
 import type { Profile } from "../bridge/client";
+
+export function ProfilePicker({ onPick, disabled }: { onPick?(): void; disabled?: boolean }) {
+  const { state, profile, edit } = useSession();
+  const savedDefault = state.profiles.some(item => item.name === defaultProfile.name);
+  return <Dropdown label="Saved profile" icon={Network} disabled={disabled}
+    value={savedDefault && profile === defaultProfile ? "" : profile.name || undefined}
+    placeholder={profile.name || "Unsaved profile"}
+    options={[
+      { value: savedDefault ? "" : defaultProfile.name, label: savedDefault ? "Built-in default" : defaultProfile.name,
+        detail: target(defaultProfile), icon: savedDefault ? RotateCcw : Network },
+      ...state.profiles.map(item => ({ value: item.name, label: item.name, detail: target(item), icon: Network })),
+    ]}
+    onChange={name => {
+      onPick?.();
+      const selected = state.profiles.find(item => item.name === name);
+      rememberProfile(selected);
+      edit(selected ?? defaultProfile);
+    }}/>;
+}
 
 export default function Connection() {
   const { state, profile, edit, run } = useSession();
@@ -20,24 +40,19 @@ export default function Connection() {
     <h2>Connection profile</h2>
     <fieldset disabled={!canEdit} className="stack">
       <label>Saved profile
-        <select value={profile.name} onChange={e => {
-          setPassword("");
-          edit(state.profiles.find(p => p.name === e.target.value) ?? defaultProfile);
-        }}>
-          <option value="">Load defaults</option>
-          {state.profiles.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
-        </select>
+        <ProfilePicker disabled={!canEdit} onPick={() => setPassword("")}/>
       </label>
       <div className="grid2">
         <label>Name<input value={profile.name} onChange={e => update({ name: e.target.value })}/></label>
-        <label>Route<select value={route} onChange={e => {
-          const route = e.target.value;
+        <label>Route<Dropdown label="Route" value={route} disabled={!canEdit} options={[
+          { value: "ssh", label: "Managed SSH", detail: "Open an SSH tunnel", icon: Terminal },
+          { value: "http", label: "Direct HTTP", detail: "Use the host and port", icon: Network },
+          { value: "url", label: "External URL", detail: "Use a service URL", icon: Globe },
+        ]} onChange={next => {
+          if (next === route) return;
           setPassword("");
-          update({ url: route === "url" ? "http://192.168.1.103:8080" : null, jump: null, direct: route === "http" });
-        }}>
-          <option value="ssh">Managed SSH</option><option value="http">Direct HTTP</option>
-          <option value="url">External URL</option>
-        </select></label>
+          update({ url: next === "url" ? "http://192.168.1.103:8080" : null, jump: null, direct: next === "http" });
+        }}/></label>
       </div>
       <div className="grid2">
         <label>Perception host<input value={profile.host} onChange={e => update({ host: e.target.value })}/></label>
@@ -83,14 +98,16 @@ export default function Connection() {
           })}
         </div>
       </details>
-      <button onClick={() => void run("save_profile", { profile })}><Save size={14}/>Save profile</button>
+      <button onClick={async () => {
+        if (await run("save_profile", { profile })) rememberProfile(profile);
+      }}><Save size={14}/>Save profile</button>
     </fieldset>
     <span className="muted">Target · {target(state.profile ?? profile)}</span>
     {state.connected ?
       <button disabled={state.controlling || !!state.busy || !!state.recording} onClick={() => void run("disconnect")}>
         <Unplug size={15}/>Disconnect</button> :
       <button className="primary" disabled={!canEdit} onClick={() => {
-        void run("connect", { profile, password: password || undefined });
+        void run("connect", viewerRequest(profile, password));
         setPassword("");
       }}><Cable size={15}/>Connect as viewer</button>}
     {!canEdit && <span className="muted">End Studio work and disconnect to edit the profile.</span>}

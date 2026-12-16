@@ -3,6 +3,24 @@ import type { Profile, StudioState } from "./bridge/client";
 import type { PanelId } from "./workspace/presets";
 
 export const defaultProfile: Profile = { name: "default", host: "192.168.1.103", port: 8080, direct: false };
+const lastProfile = "lite3.profile";
+
+// Store only a reference. The SDK owns saved profiles, including their current addresses.
+export function rememberProfile(profile?: Profile) {
+  localStorage.setItem(lastProfile, profile?.name ?? "");
+}
+
+export function preferredProfile(profiles: Profile[]) {
+  const name = localStorage.getItem(lastProfile);
+  if (name === null) return profiles[0] ?? defaultProfile;
+  return profiles.find(profile => profile.name === name) ?? defaultProfile;
+}
+
+export function viewerRequest(profile: Profile, password?: string) {
+  const standardSSH = !profile.direct && !profile.url && !profile.jump && profile.host === defaultProfile.host;
+  return { profile, password: password || (standardSSH ? "'" : undefined) };
+}
+
 export const emptyState: StudioState = {
   profiles: [], profile: null, connected: false, controlling: false, status: null,
   sources: [], sdk: "—", service: null, recording: null, reviewing: false,
@@ -26,6 +44,7 @@ export function permissions(state: StudioState) {
   const latched = !!status?.estop;
   const recovering = status?.dog?.phase === "stopping" || status?.arm?.hardware_operation?.phase === "stopping";
   const live = state.connected && !state.reviewing;
+  const interrupted = Boolean(live && !status && state.error);
   const available = live && state.controlCompatible && !!status;
   const idle = available && !status.lease_active && !state.controlling && status.dog?.phase === "disarmed"
     && !["preflight", "moving", "stopping"].includes(status.arm?.hardware_operation?.phase)
@@ -35,7 +54,7 @@ export function permissions(state: StudioState) {
     recovering ? "Stop in progress" : !state.controlling ? "Take control to send commands" :
     state.busy ? "In progress · " + state.busy : "";
   return {
-    live, latched, recovering, idle, blocked,
+    live, interrupted, latched, recovering, idle, blocked,
     confirmQuit: Boolean(state.modified || state.recording || state.controlling),
     canEdit: !state.connected && !state.controlling && !state.busy && !state.reviewing,
     canAcquire: idle && !latched && !status.deployment_reserved && !state.busy && status.mode === "hardware",
@@ -50,9 +69,10 @@ export function target(profile: Profile) {
 }
 
 export function sessionLabel(state: StudioState) {
-  const { latched, recovering } = permissions(state);
+  const { latched, recovering, interrupted } = permissions(state);
   if (state.reviewing) return "Playback";
   if (!state.connected) return "Disconnected";
+  if (interrupted) return "Connection interrupted";
   if (latched) return "Stop latched";
   if (recovering) return "Recovering";
   if (state.busy === "take_control") return "Requesting control";
