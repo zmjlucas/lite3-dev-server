@@ -9,9 +9,9 @@ export default function ArmStatus() {
   const arm = state.status?.arm;
   const cached = arm?.cached_feedback;
   const operation = arm?.hardware_operation;
-  return <div className="panel stack">
-    <div className="row">
-      <span className="badge">{cached ? cached.moving ? "Moving" : "Stationary" : "No feedback"}</span>
+  return <div className="panel stack status-panel">
+    <div className="row status-summary">
+      <strong>{cached ? cached.moving ? "Moving" : "Stationary" : "No feedback"}</strong>
       <Age sample={cached}/>
     </div>
     <table><thead><tr><th>Joint</th><th>Measured °</th><th>Target °</th></tr></thead>

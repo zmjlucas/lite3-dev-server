@@ -5,6 +5,8 @@ import { Download, Save, Upload, RotateCcw, Plus, LayoutGrid } from "lucide-reac
 import { presets, titles, type PanelId, type Preset } from "./presets";
 import type { WorkspaceHandle } from "./Workspace";
 import { readLayout } from "./layouts";
+import Dropdown from "../Dropdown";
+import { panelIcons } from "./panelIcons";
 
 const prefix = "lite3.layout.";
 const filters = [{ name: "Studio layout", extensions: ["json"] }];
@@ -33,12 +35,9 @@ export function LayoutBar({ controller, current, report }: Props) {
     <LayoutGrid size={14} />
     {presets.map(name => <button key={name} aria-pressed={current === name}
       onClick={() => controller?.preset(name)}>{name}</button>)}
-    <div className="panel-picker"><Plus size={14}/> Panel
-      <select aria-label="Add panel" value="" onChange={e => controller?.openPanel(e.target.value as PanelId, true)}>
-        <option disabled value="">Add panel</option>
-        {Object.entries(titles).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
-      </select>
-    </div>
+    <Dropdown className="panel-picker" label="Add panel" icon={Plus} value="" placeholder="Panel"
+      onChange={value => controller?.openPanel(value as PanelId, true)}
+      options={Object.entries(titles).map(([value, label]) => ({ value, label, icon: panelIcons[value as PanelId] }))}/>
     <div style={{ flex: 1 }} />
     {editing ? <form className="row" onSubmit={e => {
       e.preventDefault();
@@ -50,13 +49,12 @@ export function LayoutBar({ controller, current, report }: Props) {
       <input autoFocus aria-label="Layout name" placeholder="Layout name" value={name}
         onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === "Escape") setEditing(false); }}/>
       <button type="submit">Save</button>
-    </form> : <select aria-label="Saved layouts" value="" onChange={e => {
-      try { controller?.restoreLayout(readLayout(localStorage.getItem(e.target.value)!)); }
-      catch (error) { failed(error); }
-    }}>
-      <option value="" disabled>Saved layouts</option>
-      {names.map(key => <option key={key} value={key}>{key.slice(prefix.length)}</option>)}
-    </select>}
+    </form> : <Dropdown className="saved-layouts" label="Saved layouts" value="" placeholder="Saved layouts"
+      icon={LayoutGrid} options={names.map(value => ({ value, label: value.slice(prefix.length) }))}
+      onChange={key => {
+        try { controller?.restoreLayout(readLayout(localStorage.getItem(key)!)); }
+        catch (error) { failed(error); }
+      }}/>}
     <button title="Save named layout" onClick={() => setEditing(!editing)}><Save size={14}/></button>
     <button title="Import layout" onClick={() => void exchange(false).catch(failed)}><Upload size={14}/></button>
     <button title="Export layout" onClick={() => void exchange(true).catch(failed)}><Download size={14}/></button>

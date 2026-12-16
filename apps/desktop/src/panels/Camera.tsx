@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Camera as Snapshot, Maximize2, ScanLine, VideoOff, ZoomIn, ZoomOut } from "lucide-react";
+import { Camera as Snapshot, Cctv, Focus, Maximize2, ScanLine, Video, VideoOff, ZoomIn, ZoomOut } from "lucide-react";
+import Dropdown from "../Dropdown";
 import { save } from "@tauri-apps/plugin-dialog";
 import { call, frame, subscribe, type Message, type StudioState } from "../bridge/client";
 import { useSession } from "../session";
@@ -14,6 +15,12 @@ type Stats = { frames: number; latency?: number; age: number; received: number; 
 export default function Camera({ id, state }: {id: CameraId; state: StudioState}) {
   const { open, run } = useSession();
   const options = useContext(CameraOptions);
+  const [visible, setVisible] = useState(!options);
+  const [full, setFull] = useState(false);
+  useEffect(() => options?.watchVisibility((shown, maximized) => {
+    setVisible(shown);
+    setFull(maximized);
+  }), [options]);
   const [saved, setSaved] = useState(options?.initial ?? { source: "", zoom: 1 });
   const {zoom} = saved;
   const source = state.reviewing || !state.sources.some(item => item.id === saved.source) ? "" : saved.source;
@@ -26,7 +33,6 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
   const [stats, setStats] = useState<Stats>();
   const [now, setNow] = useState(0);
   const [point, setPoint] = useState<{ x: number; y: number }>();
-  const [full, setFull] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const expand = useContext(PanelZoom);
   const sample = useRef<ReturnType<typeof unpack> | null>(null);
@@ -39,7 +45,7 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
     setStats(undefined);
     sample.current = null;
     setError("");
-    if (!enabled) return;
+    if (!visible || !enabled) return;
     const token = crypto.randomUUID();
     let active = true;
     let drawing = false;
@@ -119,7 +125,7 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
       stop();
       void call("unsubscribe", { token }).catch(console.error);
     };
-  }, [enabled, state.reviewing, id, kind, key, source]);
+  }, [visible, enabled, state.reviewing, id, kind, key, source]);
 
   function inspect(event: MouseEvent<HTMLCanvasElement>) {
     const data = sample.current;
@@ -140,10 +146,16 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
   return <div className={"camera" + (full ? " camera-full" : "")}
     onKeyDown={e => { if (e.key === "Escape") { expand(false); setFull(false); } }}>
     <div className="camera-bar">
-      <select aria-label="Camera source" disabled={state.reviewing} value={source} onChange={e => change({source: e.target.value})}>
-        <option value="">Auto · {kind === "wide_angle" ? "Wide angle" : kind === "depth" ? "RealSense" : "Arm"}</option>
-        {state.sources.map(entry => <option key={entry.id} value={entry.id}>{entry.label || entry.id}</option>)}
-      </select>
+      <Dropdown label="Camera source" disabled={state.reviewing} value={source} onChange={source => change({source})}
+        options={[
+          { value: "", label: "Auto · " + (kind === "wide_angle" ? "Wide angle" : kind === "depth" ? "RealSense" : "Arm"),
+            detail: "Follow the panel default", icon: Focus },
+          ...state.sources.map(entry => ({
+            value: entry.id, label: entry.label || entry.id,
+            detail: entry.error || [entry.backend, entry.usb_port ? "USB " + entry.usb_port : entry.device].filter(Boolean).join(" · "),
+            icon: entry.kind === "wide_angle" ? Cctv : entry.kind === "depth" ? ScanLine : Video,
+          })),
+        ]}/>
       <button title="Zoom out" disabled={zoom <= 1} onClick={() => change({zoom: Math.max(1, zoom - .5)})}><ZoomOut size={14}/></button>
       <button title="Zoom in" disabled={zoom >= 5} onClick={() => change({zoom: Math.min(5, zoom + .5)})}><ZoomIn size={14}/></button>
       <button title="Save RGB snapshot" disabled={!stats || !!stale} onClick={async () => {

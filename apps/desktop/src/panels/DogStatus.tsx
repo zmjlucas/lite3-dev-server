@@ -1,4 +1,5 @@
 import { useSession } from "../session";
+import "./status.css";
 
 export function fixed(value: unknown, precision = 2) {
   return typeof value === "number" && Number.isFinite(value) ? value.toFixed(precision) : "—";
@@ -15,17 +16,17 @@ export default function DogStatus() {
   const feedback = dog?.feedback;
   const angles = feedback?.orientation_deg;
   const balance = feedback?.balanced;
-  return <div className="panel stack">
-    <div className="row"><span className="badge">{feedback?.posture || "Posture unknown"}</span>
-      <Age sample={feedback}/></div>
-    <div className="grid2">
-      <span className="muted">Balance</span>
-      <span className={balance === false ? "error" : ""}>{balance == null ? "—" : balance ? "Stable" : "Lost"}</span>
-      <span className="muted">Motion</span><span>{dog?.phase || "—"}</span>
-    </div>
+  return <div className="panel stack status-panel">
+    <div className="row status-summary"><span>Posture</span><Age sample={feedback}/>
+      <strong>{feedback?.posture || "Unknown"}</strong></div>
+    <div className="row status-summary"><span>Balance</span>
+      <strong className={balance == null ? "" : balance ? "ok" : "error"}>
+        {balance == null ? "—" : balance ? "Stable" : "Lost"}
+      </strong></div>
+    <div className="row status-summary"><span>Motion</span><strong>{dog?.phase || "—"}</strong></div>
     {feedback?.reason && <span className="warn">{feedback.reason}</span>}
-    <div className="grid3">
-      {["roll", "pitch", "yaw"].map(axis => <div key={axis}><h3>{axis}</h3>{fixed(angles?.[axis], 1)}°</div>)}
+    <div className="status-angles">
+      {["roll", "pitch", "yaw"].map(axis => <div key={axis}><span>{axis}</span>{fixed(angles?.[axis], 1)}°</div>)}
     </div>
     <table><thead><tr><th>Velocity</th><th>Measured</th><th>Command</th></tr></thead>
       <tbody>{["vx", "vy", "yaw"].map(key => <tr key={key}>

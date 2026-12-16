@@ -1,7 +1,7 @@
 import { createContext, forwardRef, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { createDockview, type DockviewApi, type DockviewGroupPanel } from "dockview";
-import { ArrowUpRight, PanelTopOpen } from "lucide-react";
+import { createDockview, DefaultTab, type DockviewApi, type DockviewGroupPanel } from "dockview";
+import { ArrowUpRight, Dog, PanelTopOpen, Wrench } from "lucide-react";
 import { adaptLayout, readLayout, type CameraView, type WorkspaceLayout } from "./layouts";
 import { applyPreset, cameras, panelInfo, panelType, type PanelId, type Preset } from "./presets";
 import { applyTheme, dockviewTheme, type Theme } from "../theme";
@@ -21,19 +21,29 @@ export interface WorkspaceHandle {
 
 interface Props {
   theme: Theme;
+  playback?: boolean;
   renderPanel(id: PanelId): ReactNode;
   detachedHeader: ReactNode;
 }
-type ViewOptions = { initial?: CameraView; save(value: CameraView): void };
+type ViewOptions = {
+  initial?: CameraView;
+  save(value: CameraView): void;
+  watchVisibility(update: (visible: boolean, maximized: boolean) => void): (() => void) | undefined;
+};
 export const CameraOptions = createContext<ViewOptions | undefined>(undefined);
 export const PanelZoom = createContext<(expand: boolean) => void>(() => {});
 
-type Slot = { key?: number; options?: ViewOptions; zoom?: (expand: boolean) => void; element: HTMLElement; panel?: PanelId; group?: DockviewGroupPanel };
+type Slot = {
+  key?: number;
+  element: HTMLElement;
+  icon?: ReactNode;
+  panel?: PanelId;
+  group?: DockviewGroupPanel;
+  options?: ViewOptions;
+  zoom?: (expand: boolean) => void;
+};
 
-const latest = "lite3.workspace";
-const layoutKey = (preset: Preset, displays: string) => [latest, preset, displays].join(".");
-
-export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader, theme }, ref) {
+export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader, theme, playback }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const dock = useRef<DockviewApi | null>(null);
   const activeTheme = useRef(theme);
@@ -46,13 +56,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
   }, [theme]);
 
   const [slots, setSlots] = useState<Slot[]>([]);
-  const [preset, setPreset] = useState<Preset>("Monitor");
+  const initialPreset = playback ? "Review" : "Monitor";
+  const [preset, setPreset] = useState<Preset>(initialPreset);
   const [error, setError] = useState("");
   const [controller, setController] = useState<WorkspaceHandle>();
   useImperativeHandle(ref, () => controller!, [controller]);
 
   useEffect(() => {
-    let current: Preset = "Monitor";
+    const latest = playback ? "lite3.playback" : "lite3.workspace";
+    const layoutKey = (preset: Preset, displays: string) => [latest, preset, displays].join(".");
+    let current: Preset = initialPreset;
     let busy = true;
     let disposed = false;
     let timer = 0;
@@ -79,6 +92,17 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       theme: dockviewTheme(activeTheme.current),
       dndStrategy: "html5",
       popoutUrl: "/popout.html",
+      defaultTabComponent: "studio",
+      createTabComponent({ id }) {
+        const Icon = id === "dogStatus" ? Dog : id === "armStatus" ? Wrench : undefined;
+        if (!Icon) return;
+        const tab = new DefaultTab();
+        const element = document.createElement("span");
+        element.className = "studio-status-icon";
+        tab.element.prepend(element);
+        tab.addDisposables(mount({ element, icon: <Icon size={15} aria-hidden="true"/> }));
+        return tab;
+      },
       createComponent({ id }) {
         const element = document.createElement("div");
         element.className = "studio-content";
@@ -87,10 +111,21 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
           if (expand) panel?.maximize();
           else panel?.exitMaximized();
         };
-        const options = { initial: views[id], save(value: CameraView) {
-          views[id] = value;
-          scheduleSave();
-        }};
+        const options: ViewOptions = {
+          initial: views[id],
+          save(value) {
+            views[id] = value;
+            scheduleSave();
+          },
+          watchVisibility(update) {
+            const panel = api.getPanel(id)?.api;
+            if (!panel) return;
+            const sync = () => update(panel.isVisible, panel.isMaximized());
+            sync();
+            const listener = panel.onDidVisibilityChange(sync);
+            return () => listener.dispose();
+          },
+        };
         return { ...mount({ element, panel: panelType(id), zoom, options }), init() {} };
       },
       createRightHeaderActionComponent(group) {
@@ -219,9 +254,10 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       screens = key;
       const last = localStorage.getItem(latest);
       const fallback = previous ?? (last ? readLayout(last) : undefined);
-      const preferred = fallback?.preset ?? current;
+      const preferred = !previous && playback ? initialPreset : fallback?.preset ?? current;
       const saved = localStorage.getItem(layoutKey(preferred, screens));
-      load(preferred, saved ? readLayout(saved) : fallback, true);
+      const layout = saved ? readLayout(saved) : fallback;
+      load(preferred, layout?.preset === preferred ? layout : undefined, true);
     }
 
     api.onDidLayoutChange(scheduleSave);
@@ -229,11 +265,18 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     // Save before Dockview closes its children in the same unload event.
     window.addEventListener("beforeunload", persist, true);
     void windows.bind(window).then(restoreScreens).catch(reason => {
-      load("Monitor");
+      if (disposed) return;
+      load(initialPreset);
       report(reason);
-    }).finally(() => { if (!disposed) setController(actions); });
+    }).then(async () => {
+      if (playback) await api.popoutRestorationPromise;
+      if (disposed) return;
+      if (playback) actions.openPanel("timeline");
+      setController(actions);
+    });
 
     return () => {
+      persist();
       disposed = true;
       window.clearTimeout(timer);
       window.removeEventListener("focus", restoreScreens);
@@ -242,14 +285,14 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       api.dispose();
       windows.close(window);
     };
-  }, []);
+  }, [initialPreset, playback]);
 
   return <div className="studio-workspace">
     <LayoutBar controller={controller} current={preset} report={setError} />
     {error && <button className="workspace-error" onClick={() => setError("")}>{error}</button>}
     <div className="studio-grid" ref={container} />
-    {slots.map(({ key, element, panel, group, zoom, options }) => {
-      let content = detachedHeader;
+    {slots.map(({ key, element, panel, group, zoom, options, icon }) => {
+      let content = icon ?? detachedHeader;
       if (panel && zoom) content = <PanelZoom.Provider value={zoom}>
         <CameraOptions.Provider value={options}>{renderPanel(panel)}</CameraOptions.Provider>
       </PanelZoom.Provider>;

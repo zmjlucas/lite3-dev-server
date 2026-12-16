@@ -46,9 +46,8 @@ type Placement = [PanelId, PanelId?, ("right" | "below" | "within")?, number?];
 // The first open tab in a group stays visible.
 const panels: Record<Preset, Placement[]> = {
   Monitor: [
-    ["wide"], ["dogStatus", "wide", "right", 320], ["armStatus", "dogStatus", "below"],
-    ["rgb", "wide", "below"], ["depth", "rgb", "right"], ["armCamera", "wide", "right"],
-    ["plots", "armStatus", "within"],
+    ["wide"], ["armCamera", "wide", "within"], ["rgb", "wide", "within"], ["depth", "wide", "within"],
+    ["dogStatus", "wide", "right", 320], ["armStatus", "dogStatus", "below"], ["plots", "armStatus", "within"],
   ],
   Control: [
     ["wide"], ["armControl", "wide", "right", 405], ["dogControl", "armControl", "within"],
