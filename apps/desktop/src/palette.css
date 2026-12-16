@@ -22,7 +22,7 @@
   --control-line: #bdcbd8;
   --control-hover: #e4ecf4;
   --control-hover-line: #8da1b5;
-  --scrollbar: #b4c2ce;
+  --scrollbar: #a4b4c4;
   --shadow: 0 10px 36px #213e5a24, 0 2px 6px #213e5a12;
   --backdrop: #162c444d;
   --camera-view: #f7f9fc;
@@ -50,10 +50,10 @@
   --warn: #f5c56d;
   --alert-bg: #46252a;
   --alert-line: #82333c;
-  --control-line: #354658;
+  --control-line: #42566b;
   --control-hover: #304052;
-  --control-hover-line: #51687f;
-  --scrollbar: #435362;
+  --control-hover-line: #668099;
+  --scrollbar: #536779;
   --shadow: 0 16px 70px #0008;
   --backdrop: #040a10a8;
   --camera-view: #0b1016;

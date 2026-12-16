@@ -4,6 +4,7 @@ import { Code2, Download, FileJson } from "lucide-react"
 import type { PanelId } from "../workspace/presets"
 import { call, type StudioState } from "../bridge/client"
 import { useSession } from "../session"
+import Dropdown from "../Dropdown"
 import Camera from "./Camera"
 import SequenceEditor from "./SequenceEditor"
 import Recording from "./Recording"
@@ -31,10 +32,10 @@ function PythonPreview() {
   }
   return <div className="panel stack">
     <div className="row">
-      <select aria-label="Export style" value={mode} onChange={e=>setMode(e.target.value)}>
-        <option value="readable">Readable Python</option>
-        <option value="loader">JSON loader</option>
-      </select>
+      <Dropdown label="Export style" value={mode} onChange={setMode} options={[
+        {value:"readable",label:"Readable Python",icon:Code2},
+        {value:"loader",label:"JSON loader",icon:FileJson,detail:"Keep the sequence file beside the script"},
+      ]}/>
       <button disabled={!code} onClick={write}><Download size={14}/>Export .py</button>
     </div>
     <label>Script target<input value={target} onChange={e=>setTarget(e.target.value)}/></label>

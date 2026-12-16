@@ -3,6 +3,7 @@ import {open, save} from "@tauri-apps/plugin-dialog"
 import {ArrowDown, ArrowUp, ChevronRight, FilePlus, FolderOpen, Pause, Play, Plus, RotateCcw, Save, StepForward, Trash2} from "lucide-react"
 import {useSession, permissions} from "../session"
 import {Confirm} from "../TopBar"
+import Dropdown from "../Dropdown"
 import "./sequence.css"
 
 type Angle = {unit:"deg"|"rad",value:number}
@@ -90,15 +91,18 @@ export default function SequenceEditor() {
     <div className="row">
       <button title="New" onClick={()=>load("new")}><FilePlus size={14}/>New</button>
       <button onClick={()=>load("open")}><FolderOpen size={14}/>Open</button>
-      {!!state.recent?.length && <select aria-label="Recent files" value="" onChange={e=>load("open",e.target.value)}>
-        <option value="" disabled>Recent</option>{state.recent.map(p=><option key={p}>{p}</option>)}</select>}
+      {!!state.recent?.length && <Dropdown label="Recent files" value="" placeholder="Recent"
+        onChange={path=>load("open",path)} options={state.recent.map(path=>({
+          value:path,label:path.split(/[\\/]/).pop()||path,detail:path,icon:FolderOpen,
+        }))}/>}
       <button onClick={()=>state.path?file("save"):saveAs()}><Save size={14}/>Save</button>
       <button onClick={saveAs}>Save as…</button>
       <button onClick={()=>show("python")}>Python <ChevronRight size={12}/></button>
       <span className="muted">{state.modified?"● ":""}{state.path?.split(/[\\/]/).pop()??"Untitled"}</span>
     </div>
     <div className="row">
-      <select value={method} onChange={e=>choose(e.target.value)}>{methods.map(m=><option key={m}>{m}</option>)}</select>
+      <Dropdown label="Step method" value={method} onChange={choose}
+        options={methods.map(value=>({value,label:value}))}/>
       <button disabled={running||(method==="arm.move_to"&&!Object.keys(state.target).length)} onClick={()=>add(makeStep(method,state.target))}><Plus size={14}/>Add step</button>
       <button disabled={!selected||!index||running} title="Move up" onClick={()=>reorder(-1)}><ArrowUp size={14}/></button>
       <button disabled={!selected||index+1===doc.steps.length||running} title="Move down" onClick={()=>reorder(1)}><ArrowDown size={14}/></button>

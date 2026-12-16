@@ -1,54 +1,18 @@
 @import "./palette.css";
+@import "./controls.css";
 
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--text);
   background: var(--bg);
 }
-* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
+* { box-sizing: border-box; }
 body, #root, .studio-app { height: 100vh; margin: 0; overflow: hidden; }
 .studio-app { display: flex; flex-direction: column; }
 .workbench { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); }
 svg { flex-shrink: 0; }
-button, select, input, textarea {
-  font: inherit;
-  line-height: 1.3;
-  color: var(--text);
-  border: 1px solid var(--control-line);
-  background: var(--panel);
-  border-radius: 5px;
-  min-height: 29px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 5px 8px;
-}
-input[type=checkbox], input[type=radio] { vertical-align: middle; margin: 0 4px 0 0; min-height: 0; }
-input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(--accent); }
-input[type=range] { padding: 0; margin: 0; }
-button, select, summary { cursor: pointer; }
-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: var(--surface);
-  font-weight: 500;
-  white-space: nowrap;
-  transition: background-color .12s ease, border-color .12s ease;
-}
-button:not(:disabled):hover { background: var(--control-hover); color: var(--text); border-color: var(--control-hover-line); }
-button:active:not(:disabled) { transform: translateY(1px); }
-:disabled { opacity: .48; cursor: default; }
-:focus-visible, .drive-pad:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); font-weight: 650; }
-.primary:not(:disabled):hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--primary-text); }
-.danger, .estop { background: #953a43; color: white; border-color: #bf4d55; }
-.estop { font-size: 12px; font-weight: 750; letter-spacing: .4px; }
-.estop:not(:disabled) { background: #c52e39; }
-.estop:not(:disabled):hover, .danger:not(:disabled):hover { background: #a72531; color: white; border-color: #a72531; }
-button.estop:disabled { background: var(--alert-bg); color: var(--danger); opacity: 1; border-color: var(--alert-line); }
 h1, h2, h3, p, pre { margin: 0; }
 h2 { font-size: 15px; font-weight: 630; letter-spacing: -.15px; }
 h3 { margin: 6px 0; font-size: 11px; letter-spacing: .65px; text-transform: uppercase; color: var(--muted); }
@@ -58,7 +22,7 @@ pre { white-space: pre-wrap; background: var(--bg); padding: 10px; border-radius
 .log { border-bottom: 1px solid var(--line); padding: 5px 0; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 label, summary { color: var(--label); font-size: 12px; }
-label:has(> input:not([type=checkbox],[type=radio])), label:has(> select) {
+label:has(> input:not([type=checkbox],[type=radio])), label:has(> .studio-dropdown) {
   display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1;
 }
 details > summary { padding: 7px 0; }
@@ -67,9 +31,6 @@ th, td { text-align: right; padding: 6px 3px; border-bottom: 1px solid var(--lin
 th { color: var(--muted); font-weight: 500; }
 th:first-child, td:first-child { text-align: left; }
 td { font-variant-numeric: tabular-nums; }
-dialog { width: 380px; max-width: 90vw; background: var(--panel); border: 1px solid var(--control-line); border-radius: 10px; color: var(--text); box-shadow: var(--shadow); }
-dialog::backdrop { background: var(--backdrop); }
-dialog pre { overflow: auto; max-height: 30vh; }
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .row, .toolbar, .topbar, .owner, .mode, .brand, footer, .alert { display: flex; align-items: center; gap: 7px; }
 .row, .toolbar { flex-wrap: wrap; }
@@ -88,9 +49,9 @@ dialog pre { overflow: auto; max-height: 30vh; }
 .topbar { height: 51px; gap: 12px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--bar); }
 .topbar:not(.detached) { flex-shrink: 0; }
 .topbar.detached { height: 44px; gap: 8px; padding: 0 8px; }
+.playback-path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1; }
+.topbar .control-actions { flex-wrap: nowrap; flex-shrink: 0; }
 .brand { font-weight: 650; letter-spacing: -.25px; font-size: 14px; margin-right: 8px; }
-.brand b { font: 800 19px/1 -apple-system, sans-serif; letter-spacing: -1px; margin-right: 3px; }
-.brand b span { color: var(--accent); }
 .profile { min-width: 0; max-width: 340px; font-size: 12px; }
 .profile strong, .profile span, .owner, footer button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile span, .owner, footer { font-size: 12px; color: var(--muted); }
@@ -105,6 +66,10 @@ dialog pre { overflow: auto; max-height: 30vh; }
 .sidebar button, footer button { border-color: transparent; background: transparent; font-size: 12px; }
 .sidebar button { justify-content: flex-start; min-height: 33px; color: var(--muted); gap: 11px; }
 .sidebar button:nth-child(4), .sidebar button:nth-child(8), .sidebar button:nth-child(11) { margin-top: 9px; }
+@media (max-height: 650px) {
+  .sidebar { gap: 1px; }
+  .sidebar > button { min-height: 28px; padding-block: 3px; }
+}
 footer { height: 25px; font-size: 11px; padding: 0 12px; gap: 14px; border-top: 1px solid var(--line); }
 footer button { min-height: 20px; padding: 0 4px; }
 .drive-pad { border-radius: 5px; padding: 3px; }
@@ -122,13 +87,8 @@ kbd { font-weight: 600; font-size: 14px; }
   .owner { flex: 1; }
   .topbar.detached { gap: 5px; }
 }
-.joint-row { display: grid; align-items: center; grid-template-columns: minmax(60px, 1fr) 50px minmax(66px, 1fr) 68px; gap: 5px; }
-.joint-row button { width: 29px; }
-.joint-row input { width: 100%; }
 @container (max-width: 310px) {
   .panel { padding: 9px; }
   .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .joint-row { grid-template-columns: 58px 38px 55px 62px; }
-  .joint-row button { width: 26px; }
   table { font-size: 11px; }
 }
