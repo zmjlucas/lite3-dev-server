@@ -223,14 +223,21 @@ class ContinuousManagedTests(unittest.TestCase):
                     self.assertEqual(self.endpoint.bodies('dog/action'), [])
         asyncio.run(run())
 
-    def test_duration_limited_session_requires_timed_movement(self):
-        profile = Profile(url='http://127.0.0.1:8080', constraints={'max_duration': .1})
+    def test_session_limits_apply_to_held_input_and_timed_movement_defaults(self):
+        profile = Profile(url='http://127.0.0.1:8080', constraints={'max_duration': .1, 'max_speed': .1})
         with ManagedClient.connect(profile, startup_hook=None, poll_interval=.005, heartbeat_interval=.02) as client:
             with client.control() as control:
                 for ttl in (.03, .3):
                     with self.assertRaisesRegex(ValueError, 'timed movement'):
                         control.dog.velocity(vx=.1, ttl=ttl)
                 self.assertEqual(self.endpoint.bodies('dog/velocity'), [])
+                with self.assertRaisesRegex(ValueError, 'Exceeded duration'):
+                    control.continuous([('dog.move_forward', {})])
+                with self.assertRaisesRegex(ValueError, 'Exceeded speed'):
+                    control.continuous([('dog.move_forward', {'duration': .05}),
+                                        ('dog.turn_left', {'duration': .05, 'speed': None})])
+                self.assertEqual(self.endpoint.bodies('dog/action/sequence'), [])
+                self.assertEqual(self.endpoint.bodies('dog/action'), [])
                 self.assertEqual(control.dog.move_forward(duration=.05).phase, 'completed')
 
     def test_lying_walk_is_blocked_without_standing(self):

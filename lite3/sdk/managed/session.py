@@ -13,7 +13,7 @@ from typing import cast, Any, Awaitable, Callable, ContextManager, Iterator, Lis
 from .. import api, _records
 from ..devices import Arm, Dog, Params, action
 from ..settings import ExecutionSettings, readiness, requirements
-from .._public_types import ActionResult, SequenceResult, _wire_action, DevClientError
+from .._public_types import ActionResult, DogAction, SequenceResult, _wire_action, DevClientError
 from ._async_utils import drain
 from ._managed_lease import bounded_request
 
@@ -88,9 +88,12 @@ class Control:
             with settings.scope():
                 actions = []
                 for name, args in steps:
+                    step = action(name, args)
+                    if isinstance(step, DogAction):
+                        args = _records.dog_action_parameters(step.name, step.speed, step.duration)
                     if name != 'sequence.wait':
                         readiness(self._engine, name, args, settings).require()
-                    actions.append(_wire_action(action(name, args)))
+                    actions.append(_wire_action(step))
                 with self._engine._condition:
                     if not self.active:
                         raise RuntimeError('Control session ended before submission')
