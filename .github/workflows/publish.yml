@@ -1,0 +1,96 @@
+name: Publish release
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate
+          path: dist/candidate
+      - name: Create or complete the release draft
+        run: python3 -m scripts.release.publish draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    needs: draft
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.version == '1.0.0' && 'windows-11' || 'release' }}
+    permissions:
+      contents: write
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate
+          path: dist/candidate
+      - name: Verify the draft and publish those same files
+        run: python3 -m scripts.release.publish publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Install the public SDK in a clean environment
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sdk"
+          cd "$RUNNER_TEMP"
+          sdk/bin/python -m pip install "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/lite3_sdk-$VERSION-py3-none-any.whl"
+          sdk/bin/lite3 --version | grep -F "$VERSION"
+
+  pages:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: site
+      - name: Prepare the released site for this deployment attempt
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Check released SDK guide and search index
+        env:
+          SITE: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          curl --retry 5 --retry-all-errors -fsSL "$SITE" -o guide.html
+          curl --retry 5 --retry-all-errors -fsSL "${SITE%/}/search.json" -o search.json
+          test -s guide.html
+          test -s search.json
+          curl --retry 5 --retry-all-errors -fsSL "${SITE%/}/revision.txt?commit=$GITHUB_SHA" | grep -Fx "$GITHUB_SHA"
