@@ -78,6 +78,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     }
 
     let views: Record<string, CameraView> = {};
+    const editors = new Map<string, HTMLElement>();
     let nextKey = 1;
     function mount(slot: Slot) {
       slot.key = nextKey++;
@@ -104,8 +105,17 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
         return tab;
       },
       createComponent({ id }) {
+        const editor = editors.get(id);
+        if (editor) return { element: editor, init() {} };
         const element = document.createElement("div");
         element.className = "studio-content";
+        // Keep unapplied sequence fields and command text with this workspace.
+        // Dockview can remove and reattach the editor without unmounting React.
+        if (id === "sequence" || id === "repl") {
+          editors.set(id, element);
+          mount({ element, panel: id });
+          return { element, init() {} };
+        }
         const zoom = (expand: boolean) => {
           const panel = api.getPanel(id)?.api;
           if (expand) panel?.maximize();
@@ -292,9 +302,9 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     {error && <button className="workspace-error" onClick={() => setError("")}>{error}</button>}
     <div className="studio-grid" ref={container} />
     {slots.map(({ key, element, panel, group, zoom, options, icon }) => {
-      let content = icon ?? detachedHeader;
-      if (panel && zoom) content = <PanelZoom.Provider value={zoom}>
-        <CameraOptions.Provider value={options}>{renderPanel(panel)}</CameraOptions.Provider>
+      let content = panel ? renderPanel(panel) : icon ?? detachedHeader;
+      if (zoom) content = <PanelZoom.Provider value={zoom}>
+        <CameraOptions.Provider value={options}>{content}</CameraOptions.Provider>
       </PanelZoom.Provider>;
       if (group) {
         const detached = group.api.location.type === "popout";
