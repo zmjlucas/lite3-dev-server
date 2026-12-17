@@ -145,10 +145,8 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                 ' GlobalKnownHostsFile none\n IdentityAgent none\n ConnectTimeout 3\n',
                 encoding='utf-8',
             )
-            with patch(
-                'lite3.connection.setup.ssh_options',
-                side_effect=lambda jump: ['-F', str(config)] + (['-J', jump] if jump else []),
-            ):
+            options = [*tunnel.SSH_OPTIONS, '-F', config.as_posix()]
+            with patch.object(tunnel, 'SSH_OPTIONS', options):
                 profile = Profile(host='target', jump='gateway')
                 first = await ssh_setup(profile)
                 self.assertEqual(first.fingerprint, gateway_key.get_fingerprint())

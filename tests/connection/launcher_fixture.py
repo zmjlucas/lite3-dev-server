@@ -38,7 +38,7 @@ class LauncherProcess:
         bootstrap = ('import sys; from lite3.cli import main; '
                      'from lite3.connection import tunnel; tunnel.SSH_OPTIONS += ["-F", sys.argv[1]]; '
                      'sys.exit(main.main(sys.argv[2:]))')
-        command = [sys.executable, '-B', '-c', bootstrap, str(network.config),
+        command = [sys.executable, '-B', '-c', bootstrap, network.config.as_posix(),
                    'connect', '--host', 'lite3-ci-target',
                    '--local-port', str(port), '--remote-port', str(remote_port or network.port),
                    '--wait-timeout', '1']

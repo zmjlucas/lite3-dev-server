@@ -73,18 +73,22 @@ class ConnectionTests(unittest.TestCase):
     def test_viewer_exit_preserves_an_independent_owner(self):
         direct = Profile(host='lite3-ci-target', port=self.network.port)
         jump = Profile(host='lite3-ci-target', jump='lite3-ci-gateway', port=self.network.port)
-        with patch.object(ssh_tunnel, 'SSH_OPTIONS', [*ssh_tunnel.SSH_OPTIONS, '-F', str(self.network.config)]):
+        # ProxyJump passes -F through a shell, which consumes Windows backslashes.
+        options = [*ssh_tunnel.SSH_OPTIONS, '-F', self.network.config.as_posix()]
+        with patch.object(ssh_tunnel, 'SSH_OPTIONS', options):
             with Connection.open(direct, timeout=2) as first:
                 owner = DevClient(first.url, timeout=.5)
                 owner.acquire('external-owner')
-                with Connection.open(jump, timeout=2) as second:
-                    self.assertNotEqual(first.url, second.url)
-                    self.assertTrue(DevClient(second.url).status()['lease_active'])
-                    with Connection.open(Profile(url=second.url)) as external:
-                        self.assertFalse(external.owns_tunnel)
-                    self.assertTrue(DevClient(second.url).status()['lease_active'])
-                self.assertTrue(owner.heartbeat()['lease_active'])
-                owner.release()
+                try:
+                    with Connection.open(jump, timeout=2) as second:
+                        self.assertNotEqual(first.url, second.url)
+                        self.assertTrue(DevClient(second.url).status()['lease_active'])
+                        with Connection.open(Profile(url=second.url)) as external:
+                            self.assertFalse(external.owns_tunnel)
+                        self.assertTrue(DevClient(second.url).status()['lease_active'])
+                    self.assertTrue(owner.heartbeat()['lease_active'])
+                finally:
+                    owner.release()
 
     def test_parallel_clients_share_one_owner_and_keep_observers_connected(self):
         clients = [DevClient(self.urls[index % 3], timeout=.75) for index in range(9)]

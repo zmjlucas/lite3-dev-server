@@ -31,8 +31,12 @@ def main():
     assert find_spec('lite3.server') is None
     assert not {'cv2', 'numpy', 'serial', 'server', 'control'} & set(sys.modules)
     deployment = Path(sys.argv[1]).resolve()
+    # A Windows virtual environment runs a redirector process. Start the base
+    # interpreter directly so the child PID is the one serving HTTP and holding
+    # the reservation. The client still runs from the isolated SDK environment.
+    service_python = getattr(sys, '_base_executable', sys.executable) if os.name == 'nt' else sys.executable
     process = subprocess.Popen(
-        [sys.executable, '-E', '-S', '-B', '-u', '-m', 'lite3.server', '--source', 'none',
+        [service_python, '-E', '-S', '-B', '-u', '-m', 'lite3.server', '--source', 'none',
          '--control-mode', 'disabled', '--env', 'dist', '--bind', '127.0.0.1', '--port', '0'],
         cwd=str(deployment), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     lines = queue.Queue()
