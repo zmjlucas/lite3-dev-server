@@ -3,46 +3,44 @@ import { Bookmark, Minus, Plus, RefreshCw } from "lucide-react";
 import { permissions, useSession } from "../session";
 import { joints } from "./ArmStatus";
 import { Age, fixed } from "./DogStatus";
-import Dropdown from "../Dropdown";
+import { ManualOptions, useArmOptions } from "../arm/ArmSettings";
+import { ArmHistory, useArmCommand } from "../arm/ArmRecovery";
 import Range from "./Range";
 import "./arm-control.css";
 
 const limits = { base: 180, shoulder: 90, elbow: 90, wrist: 90, hand: 45 };
-const labels = {
-  step: "Step (°)", speed: "Speed (°/s)", acceleration: "Acceleration (°/s²)",
-  tolerance: "Tolerance (°)", timeout: "Timeout (s)",
-};
 
 export default function ArmControl() {
   const { state, run } = useSession();
   const [preview, setPreview] = useState<Record<string, number>>({});
   const [cleared, setCleared] = useState<string>();
-  const [settings, setSettings] = useState({ step: 2, speed: 20, acceleration: 45, tolerance: 5, timeout: 30 });
-  const [quintic, setQuintic] = useState(false);
+  const { effective: { step } } = useArmOptions();
+  const { blocked, send, dialog } = useArmCommand();
   const [live, setLive] = useState(false);
   const [pose, setPose] = useState("");
-  const { blocked } = permissions(state);
+  const { canSample } = permissions(state);
   const arm = state.status?.arm;
   const feedback = arm?.cached_feedback;
-  const disabled = !!blocked || !state.status?.capabilities?.arm;
-  const { step, ...motion } = settings;
+  const disabled = !!blocked;
+  const edited = Object.keys(preview);
+  const positions = feedback?.position_deg ?? {};
 
   useEffect(() => {
-    setPreview({});
+    if (!state.controlling) setPreview({});
     setCleared(undefined);
     setLive(false);
   }, [state.connected, state.profile?.name, state.controlling, state.reviewing]);
 
   function adjust(joint: typeof joints[number], sign: number) {
-    const value = preview[joint] ?? state.target[joint] ?? feedback?.position_deg?.[joint];
+    const value = preview[joint] ?? positions[joint];
     if (live) {
-      if (!disabled) void run("execute", { method: "arm.jog", args: { ...motion, [joint]: sign * step } });
+      if (!disabled) void send("arm.jog", { [joint]: sign * step });
     } else if (value != null) {
       setPreview({ ...preview, [joint]: Math.max(-limits[joint], Math.min(limits[joint], value + sign * step)) });
     }
   }
 
-  return <div className="panel stack" onBlur={event => {
+  return <div className="panel stack arm-control" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setLive(false);
   }}>
     <div className="row arm-heading">
@@ -51,15 +49,34 @@ export default function ArmControl() {
       <Age sample={feedback}/>
       <span className="muted">Step {step}°</span>
     </div>
-    {(blocked || arm?.reason) && <span className="muted">{blocked || arm.reason}</span>}
+    <div className="stack arm-readiness">
+      <div className="row">
+        <strong>{state.controlling ? "You have control" : "Viewing"}</strong>
+        {!state.controlling && state.status?.owner && <span>Owner · {state.status.owner}</span>}
+      </div>
+      <ArmHistory/>
+      <div className="row">
+        {arm?.reconnect_required ?
+          <button disabled={!canSample} onClick={() => void run("reconnect_arm")}>Reconnect arm</button> :
+          <button disabled={!canSample} onClick={() => void run("sample")}>Read fresh sample</button>}
+        <button onClick={async () => { if ((await run("sync")) !== undefined) setPreview({}); }}
+          disabled={!state.connected || state.reviewing || !!state.busy || !feedback?.fresh}>
+          <RefreshCw size={14}/>Sync</button>
+      </div>
+      <span className="muted">{feedback?.fresh ? "Sync copies readings for poses and offsets and clears edits." :
+        "Sync needs fresh readings. Each move requests its own reading."}
+        {state.controlling ? " Stop and release to sample manually." : " Sampling requires idle control and can reset the controller."}</span>
+      {feedback && !feedback.fresh && <span className="warn">Preview adjustments use the last reading. Live jog uses a new reading.</span>}
+    </div>
+    <ManualOptions/>
     <div className="joint-list">
       <div className="joint-heading muted">
         <span>Joint</span><span>Read °</span><span>Target °</span><span>Step</span>
       </div>
       {joints.map(joint => {
-        const measured = feedback?.position_deg?.[joint];
-        const value = preview[joint] ?? state.target[joint] ?? measured;
-        return <div key={joint} className="joint-row">
+        const measured = positions[joint];
+        const value = preview[joint] ?? positions[joint];
+        return <div key={joint} className={"joint-row" + (joint in preview ? " edited" : "")}>
           <label htmlFor={"target-" + joint}>{joint}</label>
           <span className="joint-read">{fixed(measured, 1)}</span>
           <input id={"target-" + joint} type="number" step="any" min={-limits[joint]} max={limits[joint]}
@@ -84,32 +101,24 @@ export default function ArmControl() {
         </div>;
       })}
     </div>
-    <div className="grid2 arm-actions">
-      <button onClick={async () => { if ((await run("sync")) !== undefined) setPreview({}); }}
-        disabled={!state.connected || state.reviewing}><RefreshCw size={14}/>Sync</button>
-      <button className="primary" disabled={disabled || !Object.keys(preview).length} onClick={async () => {
-        const result = await run("execute", { method: "arm.move_to", args: {
-          ...preview, ...motion, interpolation: quintic ? "quintic" : undefined,
-        } });
-        if (result !== undefined) setPreview({});
-      }}>Execute preview</button>
-    </div>
-    <label className={live ? "error" : ""}>
-      <input type="checkbox" checked={live} disabled={disabled && !live} onChange={event => setLive(event.target.checked)}/>
-      Live jog · each ± click moves one step
-    </label>
-    <div className="grid2">{Object.entries(labels).map(([key, label]) =>
-      <label key={key}>{label}<input type="number" step="any" min={key === "tolerance" ? 0 : 0.01}
-        value={settings[key as keyof typeof settings]}
-        onChange={e => setSettings({ ...settings, [key]: Number(e.target.value) })}/></label>)}
-      <label>Interpolation<Dropdown label="Interpolation" value={quintic ? "quintic" : "default"}
-        onChange={value => setQuintic(value === "quintic")}
-        options={[{ value: "default", label: "Default" }, { value: "quintic", label: "Quintic" }]}/></label>
-    </div>
     <div className="row">
       <input placeholder="Pose name" aria-label="Pose name" value={pose} onChange={event => setPose(event.target.value)}/>
       <button disabled={!pose.trim()} onClick={() => void run("save_pose", { name: pose.trim() })}>
         <Bookmark size={14}/>Save pose</button>
     </div>
+    <div className="arm-submit stack">
+      <label className={live ? "error" : ""}>
+        <input type="checkbox" checked={live} disabled={disabled && !live} onChange={event => setLive(event.target.checked)}/>
+        Live jog · each ± click moves one step
+      </label>
+      <div className="row arm-actions">
+        <span className={blocked ? "warn" : "muted"}>
+          {blocked || (edited.length ? "Send " + edited.join(", ") : "Edit a joint to enable preview.")}
+        </span>
+        <button className="primary" disabled={disabled || !edited.length}
+          onClick={() => void send("arm.move_to", preview, () => setPreview({}))}>Execute preview</button>
+      </div>
+    </div>
+    {dialog}
   </div>;
 }

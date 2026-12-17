@@ -54,7 +54,7 @@ export function permissions(state: StudioState) {
     recovering ? "Stop in progress" : !state.controlling ? "Take control to send commands" :
     state.busy ? "In progress · " + state.busy : "";
   return {
-    live, interrupted, latched, recovering, idle, blocked,
+    live, available, interrupted, latched, recovering, idle, blocked,
     confirmQuit: Boolean(state.modified || state.recording || state.controlling),
     canEdit: !state.connected && !state.controlling && !state.busy && !state.reviewing,
     canAcquire: idle && !latched && !status.deployment_reserved && !state.busy && status.mode === "hardware",

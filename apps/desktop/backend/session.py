@@ -40,6 +40,7 @@ class Session(Commands, Files):
                     service=features.release.server if features else None,
                     recording=self.recorder.mode if self.recorder else None, reviewing=self.review is not None,
                     busy=self.busy, error=self.error, target=self.target,
+                    armHistory=self.arm_history, pendingArm=self.pending_arm,
                     cameraCompatible=bool(features and features.camera),
                     controlCompatible=bool(features and features.control), sequence=self.sequence.to_dict(),
                     path=self.path, modified=self.modified, recent=self.recent,
@@ -65,8 +66,7 @@ class Session(Commands, Files):
                         self.error = str(error)
                 else:
                     if self.robot is robot:
-                        self.status = status
-                        self.error = None
+                        self.accept_status(status)
             if self.robot is robot:
                 if self.control and not self.control.active and not self.busy:
                     try:
@@ -82,6 +82,7 @@ class Session(Commands, Files):
 
     def release(self):
         control, self.control = self.control, None
+        self.pending_arm = False
         if control:
             try:
                 return control.stop_and_release()
@@ -95,6 +96,7 @@ class Session(Commands, Files):
             robot, self.robot = self.robot, None
             self.frames.set_robot(None)
             self.target = {}
+            self.arm_history = []
             self.profile = self.status = self.error = None
             self.sources = []
             if robot:
@@ -108,7 +110,7 @@ class Session(Commands, Files):
         try:
             robot.__enter__()
             if robot.compatibility.control:
-                self.status = asdict(robot.status())
+                self.accept_status(asdict(robot.status()))
             if robot.compatibility.camera:
                 try:
                     self.sources = robot.camera.sources().sources
@@ -124,6 +126,7 @@ class Session(Commands, Files):
         except BaseException:
             robot.close()
             self.status = self.robot = self.profile = None
+            self.arm_history = []
             raise
         self.log('Viewing ' + selected.name)
         return self.state()
@@ -137,7 +140,7 @@ class Session(Commands, Files):
             if self.review or not self.robot:
                 raise ValueError('Connect to a live robot')
             status = self.robot.emergency_stop()
-            self.status = asdict(status)
+            self.accept_status(asdict(status))
             try:
                 self.release()
             except Exception as error:
@@ -200,15 +203,15 @@ class Session(Commands, Files):
                                          tolerance=Deg(params.get('tolerance', 5)))
             self.control = control.__enter__()
             try:
-                self.status = asdict(self.robot.status())
+                self.accept_status(asdict(self.robot.status()))
                 self.export_settings = control.settings
             except BaseException:
                 self.release()
                 raise
             return True
-        if method == 'sample':
-            result = self.robot.arm.sample()
-            self.status = asdict(self.robot.status())
+        if method in ('sample', 'reconnect_arm'):
+            result = self.robot.arm.sample() if method == 'sample' else self.robot.arm.reconnect()
+            self.accept_status(asdict(self.robot.status()))
             return result
         if method == 'sync':
             return self.sync()
@@ -219,6 +222,10 @@ class Session(Commands, Files):
         if method == 'pending_result':
             if self.runner and self.runner.result.phase == 'pending':
                 return self.runner.reconcile()
+            if self.pending_arm:
+                control = self.require_control()
+                self.pending_arm = False
+                return self.arm_result(control.pending_result)
             return self.require_control().pending_result()
         if method == 'reset':
             return self.robot.reset(params['revision'])

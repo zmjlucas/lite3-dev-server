@@ -1,0 +1,17 @@
+.arm-result { font-size: 12px; line-height: 1.5; }
+.arm-result .row { justify-content: space-between; }
+.arm-result p { margin-top: 4px; }
+.arm-result td:first-child { text-transform: capitalize; }
+.arm-result table { margin-top: 4px; }
+.arm-miss, .arm-next {
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.arm-miss { border-left: 3px solid var(--warn); }
+.arm-miss > .row { margin-bottom: 6px; font-size: 12px; }
+.arm-history details[open] { max-height: 260px; overflow: auto; }
+.arm-history details .arm-result { padding: 8px 0; border-top: 1px solid var(--line); }
+.arm-next p { margin-top: 6px; }
+.arm-next + .row .estop { margin-left: auto; }

@@ -1,19 +1,24 @@
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { ChevronDown, CircleStop, Network, ShieldCheck, UserRound } from "lucide-react";
 import { permissions, sessionLabel, target, useSession } from "./session";
+import { useArmOptions } from "./arm/ArmSettings";
 import logo from "../src-tauri/icons/studio.svg";
 
-export function Confirm({ children, title, accept, close, submit }: {
-  children: ReactNode; title: string; accept: string; close(): void; submit(): void;
+export function Confirm({ children, title, accept, close, submit, disabled }: {
+  children: ReactNode; title: string; accept: string; close(): void; submit(): void; disabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+    cancel.current?.focus();
+  }, []);
   return <dialog ref={ref} onCancel={close} aria-label={title}>
     <form className="stack" onSubmit={event => { event.preventDefault(); close(); submit(); }}>
       <h2>{title}</h2>{children}
       <div className="row end">
-        <button type="button" autoFocus onClick={close}>Cancel</button>
-        <button className="primary" type="submit">{accept}</button>
+        <button type="button" ref={cancel} onClick={close}>Cancel</button>
+        <button className="primary" type="submit" disabled={disabled}>{accept}</button>
       </div>
     </form>
   </dialog>;
@@ -24,7 +29,7 @@ export default function TopBar({ detached = false }: { detached?: boolean }) {
   const [dialog, setDialog] = useState<"acquire" | "reset" | null>(null);
   const [pending, setPending] = useState(false);
   const [strict, setStrict] = useState(true);
-  const [tolerance, setTolerance] = useState(5);
+  const { defaults: { tolerance } } = useArmOptions();
   useEffect(() => { if (!state.controlling) setPending(false); }, [state.controlling]);
   const active = state.profile ?? profile;
   const { canAcquire, canReset, latched, live, interrupted } = permissions(state);
@@ -48,7 +53,7 @@ export default function TopBar({ detached = false }: { detached?: boolean }) {
     <div className="row control-actions">
       {!detached && (state.controlling ?
         <><button onClick={() => void run("release")}>Stop and release</button>
-          {pending ? <button onClick={async () => {
+          {pending || state.pendingArm ? <button onClick={async () => {
             if (await run("pending_result") !== undefined) setPending(false);
           }}>Check operation</button> :
             (state.busy === "execute" || state.busy === "command" || state.busy === "files") &&
@@ -68,8 +73,7 @@ export default function TopBar({ detached = false }: { detached?: boolean }) {
       <span>Verify the robot and clear the work area. Posture stays unchanged.</span>
       <span className="muted">Server {state.service ?? "—"} · {state.sources.length} camera sources</span>
       <label><input type="checkbox" checked={strict} onChange={event => setStrict(event.target.checked)}/> Strict verification</label>
-      <label>Joint tolerance (°)<input type="number" min={0.01} step="any" required value={tolerance}
-        onChange={event => setTolerance(event.target.valueAsNumber)}/></label>
+      <span>Arm tolerance · {tolerance}° from Settings</span>
     </Confirm>}
     {dialog === "reset" && <Confirm title="Reset stop" accept="Reset" close={() => setDialog(null)}
       submit={() => { if (canReset) void run("reset", { revision: state.status.safety_revision }); }}>

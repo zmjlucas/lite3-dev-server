@@ -71,7 +71,7 @@ export default function App() {
         setState(old => ({ ...old, busy: method }));
       }
       const result = await call(method, params);
-      if (method === "execute" && params.method !== "dog.velocity") {
+      if (method === "execute" && params.method !== "dog.velocity" && !result?.confirmation) {
         log(String(params.method) + " · " + (result?.phase ?? "Submitted"));
       }
       return result ?? null;

@@ -41,15 +41,27 @@
 
 @container (max-width: 365px) {
   .joint-heading, .joint-row { gap: 5px; }
-  .grid2.arm-actions { grid-template-columns: 1fr auto; }
 }
 @container (max-width: 265px) {
   .joint-heading, .joint-row { grid-template-columns: 1fr 1fr; }
   .joint-heading span:nth-child(n+3) { display: none; }
   .joint-steps { gap: 6px; justify-content: flex-start; }
-  .grid2.arm-actions { grid-template-columns: 1fr; }
 }
 @media (pointer: coarse) {
   .joint-list { --hit: 44px; }
   .joint-row .range { height: 44px; }
 }
+
+.arm-readiness { gap: 6px; font-size: 12px; }
+.joint-row.edited input[type=number] { border-color: var(--accent); background: var(--selected); }
+.arm-control { padding-bottom: 0; scroll-padding-bottom: 95px; }
+.arm-submit {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0;
+  gap: 8px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+.arm-actions span { font-size: 12px; flex: 1 1 110px; }
+.arm-actions button { margin-left: auto; }

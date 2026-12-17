@@ -2,11 +2,17 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 export type Profile = { name: string; host: string; port: number; jump?: string | null; url?: string | null; direct: boolean; constraints?: Record<string, unknown> }
+export type ArmOutcome = {
+  id: string; phase: string; reason?: string | null; code?: string | null
+  target?: Record<string, number> | null; measured?: Record<string, number> | null
+  tolerance?: number | null; joint?: string | null
+}
 export type StudioState = {
   profile: Profile | null; profiles: Profile[]; connected: boolean; controlling: boolean
   status: any; sources: any[]; sdk: string; service: string | null
   recording: string | null; reviewing: boolean; busy: string | null; error?: string
   controlCompatible: boolean; cameraCompatible: boolean; target: Record<string, number>
+  armHistory?: ArmOutcome[]; pendingArm?: boolean
   sequence?: any; evidence?: any; cursor?: number; progress?: any
   exportSettings?: { strict: boolean; tolerance: {value: number}; completion_frequency: number }
   path?: string; modified?: boolean; recent?: string[]; reviewInfo?: any; recordInfo?: any
