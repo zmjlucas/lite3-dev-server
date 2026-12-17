@@ -25,8 +25,10 @@ export class DriveInput {
     const direction = bindings[code as keyof typeof bindings];
     if (!direction) return;
     const [, , axis, sign] = direction;
+    const magnitude = axis === "yaw" ? turn : speed;
+    if (!Number.isFinite(magnitude) || magnitude <= 0) return;
     const args = { vx: 0, vy: 0, yaw: 0, ttl: 0.3 };
-    args[axis] = sign * (axis === "yaw" ? turn : speed);
+    args[axis] = sign * magnitude;
     this.held = code;
     const refresh = async () => {
       if (!this.focused()) return this.release(code);

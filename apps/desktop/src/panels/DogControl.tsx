@@ -70,6 +70,8 @@ export default function DogControl() {
       <label>Time (s)<input type="number" min="0.1" max="10" step="0.1" value={duration} disabled={keyboard}
         onChange={e => setDuration(Number(e.target.value))}/></label>
     </div>
+    {keyboard && (speed <= 0 || turn <= 0) &&
+      <span className="warn">Enter a positive speed for each direction you want to use.</span>}
     <button className={keyboard ? "primary" : ""} disabled={preparing || (!allowed && !keyboard)}
       onClick={() => void toggle()}><Keyboard size={15}/>
       {keyboard ? "Disable keyboard" : preparing ? "Preparing…" : "Enable keyboard"}</button>

@@ -3,6 +3,20 @@ import { DriveInput } from "./drive";
 
 afterEach(() => vi.useRealTimers());
 
+it("rejects negative drive magnitudes and accepts a corrected key press", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn(async () => true);
+  const drive = new DriveInput(send, () => true);
+  await drive.enable();
+  drive.press("KeyW", false, -0.1, 0.2);
+  drive.press("KeyQ", false, 0.1, -0.2);
+  await vi.advanceTimersByTimeAsync(110);
+  expect(send).toHaveBeenCalledTimes(1);
+  drive.press("KeyQ", false, 0.1, 0.2);
+  expect(send).toHaveBeenLastCalledWith("dog.velocity", { vx: 0, vy: 0, yaw: -0.2, ttl: 0.3 });
+  drive.release("KeyQ");
+});
+
 it("waits for preparation and a fresh focused key press before driving", async () => {
   vi.useFakeTimers();
   const send = vi.fn(async () => true);
