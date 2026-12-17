@@ -40,7 +40,17 @@ class PackageDeploymentTests(unittest.TestCase):
 
             with patch.object(install_service.os, 'getuid', return_value=0, create=True), \
                     patch.object(install_service.subprocess, 'run', side_effect=run), \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.ExitStack() as stack:
+                if sys.platform == 'win32':
+                    # Windows cannot replace an existing directory link in one rename.
+                    replace = Path.replace
+
+                    def replace_link(link, target):
+                        if link.is_symlink() and target.is_symlink():
+                            target.unlink()
+                        return replace(link, target)
+
+                    stack.enter_context(patch.object(Path, 'replace', replace_link))
                 try:
                     install_service.install_service(root, [], release)
                     current = release.parents[1] / 'current'
