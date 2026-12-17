@@ -1,16 +1,16 @@
 """Parse and validate device operations before opening a connection."""
 import argparse
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .main import Parser
 import asyncio
 import math
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lite3.protocol.dog import DOG_ACTIONS, MAX_ACTION_DURATION
 from lite3.sdk import JOINTS, Angle, Deg, ExecutionSettings, Rad, Robot, Sequence, load_profile
+
+
+if TYPE_CHECKING:
+    from .main import Parser
 
 
 def common(parser: argparse.ArgumentParser) -> None:

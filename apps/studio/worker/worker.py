@@ -15,9 +15,10 @@ if __name__ == '__main__':
 
         sys.exit(askpass_answer())
     if sys.argv[1:] == ['--build-info']:
+        import asyncio
         from importlib import import_module
         from importlib.metadata import version
-        from lite3.sdk import BUILD_INFO, inspect_payload
+        from lite3.sdk import BUILD_INFO, Maintenance, Profile
 
         for module in ('apps.studio.worker.session', 'apps.studio.worker.recordings', 'mcap.reader'):
             import_module(module)
@@ -26,7 +27,7 @@ if __name__ == '__main__':
         info['service_sha256'] = hashlib.sha256((root / 'lite3-server.zip').read_bytes()).hexdigest()
         info.update(
             sdk=BUILD_INFO._asdict(),
-            server=inspect_payload(root / 'lite3-server.zip')._asdict(),
+            server=asyncio.run(Maintenance(Profile()).payload())._asdict(),
             mcap=version('mcap'),
             ssh=shutil.which('ssh'),
             scp=shutil.which('scp'),

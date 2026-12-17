@@ -8,7 +8,7 @@ from functools import partial
 from lite3.connection import Profile
 from lite3.provenance import BuildInfo
 from .payload import build_payload
-from .remote import BUNDLE_ROOT
+from .remote import BUNDLE_ROOT, doctor_script, remote_source
 from .service import Progress, Service, ServiceResult
 
 
@@ -27,8 +27,16 @@ class Maintenance:
         return await asyncio.to_thread(lambda: operation(self._client()))
 
     async def payload(self) -> BuildInfo:
-        with tempfile.TemporaryDirectory() as directory:
-            return await asyncio.to_thread(build_payload, BUNDLE_ROOT, Path(directory) / 'service.zip')
+        """Check that diagnostics and bootstrap scripts are available before the first upload."""
+        def prepare() -> BuildInfo:
+            doctor_script(self.profile.port)
+            for name in ('inspect_service.py', 'deploy_helper.py', 'install_service.py',
+                         'install_service.sh', 'prepare_deploy.sh', 'manage_service.sh', 'manage_service.py'):
+                remote_source(name)
+            with tempfile.TemporaryDirectory() as directory:
+                return build_payload(BUNDLE_ROOT, Path(directory) / 'service.zip')
+
+        return await asyncio.to_thread(prepare)
 
     async def inspect(self) -> ServiceResult:
         return await self._run(Service.inspect)

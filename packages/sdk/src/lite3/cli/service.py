@@ -1,19 +1,19 @@
 """Service selection and explicit activation for the command line."""
 import argparse
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from .main import Parser
 import asyncio
 import sys
 import tempfile
 from pathlib import Path
-from typing import List
+from typing import TYPE_CHECKING, List
 
 from lite3.deployment import branch_payload, build_payload, inspect_payload
 from lite3.deployment.remote import BUNDLE_ROOT
 from lite3.deployment.service import ServiceResult
 from lite3.sdk import Maintenance, Profile
+
+
+if TYPE_CHECKING:
+    from .main import Parser
 
 
 def configure(commands: 'argparse._SubParsersAction[Parser]') -> List[argparse.ArgumentParser]:

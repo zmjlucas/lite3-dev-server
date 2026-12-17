@@ -17,8 +17,17 @@ def artifacts() -> tuple[Path, Path, Path]:
     wheel = DIST / f'lite3_sdk-{VERSION}-py3-none-any.whl'
     source = DIST / f'lite3_sdk-{VERSION}.tar.gz'
     archive = service()
-    if not (wheel.is_file() and source.is_file()) or capture_build(ROOT, []).source_dirty:
+    revision = capture_build(ROOT, [])
+    if not wheel.is_file() or not source.is_file():
         build_sdk()
+    elif not os.environ.get('GITHUB_ACTIONS'):
+        # A checkout can advance without changing VERSION. Rebuild local outputs
+        # in that case, while always checking the supplied CI candidate as-is.
+        with ZipFile(wheel) as installed:
+            manifest = json.loads(installed.read('lite3/_build.json'))
+        if (revision.source_dirty is not False or manifest['source_dirty']
+                or manifest['source_commit'] != revision.source_commit):
+            build_sdk()
     return wheel, source, archive
 
 

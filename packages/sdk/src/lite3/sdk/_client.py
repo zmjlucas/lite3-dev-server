@@ -1,4 +1,4 @@
-"""Synchronous Lite3 Dev Server client for Python 3.8 and later.
+"""Private blocking HTTP transport for Lite3 Service.
 
 Control reads retry transport failures. Commands do not retry or acquire ownership
 automatically. Explicit operation waits can renew an existing lease. Velocity TTL
