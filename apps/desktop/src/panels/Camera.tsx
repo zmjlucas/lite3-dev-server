@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Camera as Snapshot, Cctv, Focus, Maximize2, ScanLine, Video, VideoOff, ZoomIn, ZoomOut } from "lucide-react";
+import { Camera as Snapshot, Cctv, Maximize2, ScanLine, Video, VideoOff, ZoomIn, ZoomOut } from "lucide-react";
 import Dropdown from "../Dropdown";
 import { save } from "@tauri-apps/plugin-dialog";
 import { call, frame, subscribe, type Message, type StudioState } from "../bridge/client";
@@ -10,7 +10,7 @@ import "./camera.css";
 
 const kinds = { wide: "wide_angle", armCamera: "arm", rgb: "depth", depth: "depth" } as const;
 type CameraId = keyof typeof kinds;
-type Stats = { frames: number; latency?: number; age: number; received: number; limit: number };
+type Stats = { frames: number; latency?: number; age: number; received: number; limit: number; sourceId?: string };
 
 export default function Camera({ id, state }: {id: CameraId; state: StudioState}) {
   const { open, run } = useSession();
@@ -94,7 +94,7 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
       setError("");
       setStats({
         received, frames: fps, age: message.age_s ?? 0, latency: message.latency_ms,
-        limit: message.max_age_s ?? 1,
+        limit: message.max_age_s ?? 1, sourceId: message.source_id,
       });
     }
 
@@ -146,16 +146,13 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
   return <div className={"camera" + (full ? " camera-full" : "")}
     onKeyDown={e => { if (e.key === "Escape") { expand(false); setFull(false); } }}>
     <div className="camera-bar">
-      <Dropdown label="Camera source" disabled={state.reviewing} value={source} onChange={source => change({source})}
-        options={[
-          { value: "", label: "Auto · " + (kind === "wide_angle" ? "Wide angle" : kind === "depth" ? "RealSense" : "Arm"),
-            detail: "Follow the panel default", icon: Focus },
-          ...state.sources.map(entry => ({
-            value: entry.id, label: entry.label || entry.id,
-            detail: entry.error || [entry.backend, entry.usb_port ? "USB " + entry.usb_port : entry.device].filter(Boolean).join(" · "),
-            icon: entry.kind === "wide_angle" ? Cctv : entry.kind === "depth" ? ScanLine : Video,
-          })),
-        ]}/>
+      <Dropdown label="Camera source" disabled={state.reviewing} placeholder={state.reviewing ? "Playback" : undefined}
+        value={source || stats?.sourceId} onChange={source => change({source})}
+        options={state.sources.map(entry => ({
+          value: entry.id, label: entry.label || entry.id,
+          detail: entry.error || [entry.backend, entry.usb_port ? "USB " + entry.usb_port : entry.device].filter(Boolean).join(" · "),
+          icon: entry.kind === "wide_angle" ? Cctv : entry.kind === "depth" ? ScanLine : Video,
+        }))}/>
       <button title="Zoom out" disabled={zoom <= 1} onClick={() => change({zoom: Math.max(1, zoom - .5)})}><ZoomOut size={14}/></button>
       <button title="Zoom in" disabled={zoom >= 5} onClick={() => change({zoom: Math.min(5, zoom + .5)})}><ZoomIn size={14}/></button>
       <button title="Save RGB snapshot" disabled={!stats || !!stale} onClick={async () => {
