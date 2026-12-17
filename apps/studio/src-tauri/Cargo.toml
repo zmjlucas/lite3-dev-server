@@ -1,0 +1,18 @@
+[workspace]
+members = ["ipc"]
+
+[package]
+name = "lite3-studio"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+lite3-studio-ipc = { path = "ipc" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

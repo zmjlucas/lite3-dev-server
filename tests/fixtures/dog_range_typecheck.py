@@ -2,14 +2,14 @@
 from math import pi
 from typing import Final, Literal
 
-from lite3.sdk import (ManagedClient, DogActionName, VelocityParameters,
+from lite3.sdk import (Control, DogActionName, VelocityParameters,
                        validate_dog_action, validate_velocity)
 
 TURN_LEFT: Final = 'turn_left'
 MOVE_LEFT: Final = 'move_left'
 
 
-def check(robot: ManagedClient, name: DogActionName, turn: Literal['turn_right'],
+async def check(robot: Control, name: DogActionName, turn: Literal['turn_right'],
           either_turn: Literal['turn_left', 'turn_right'], dynamic: float,
           lateral: Literal['move_left', 'move_right'], flag: bool) -> None:
     validate_dog_action('move_forward')
@@ -68,32 +68,32 @@ def check(robot: ManagedClient, name: DogActionName, turn: Literal['turn_right']
     validate_dog_action(name='turn_right', speed=-.01)  # range-error
     validate_dog_action('turn_left', True)  # bool-error
 
-    robot.dog.move_forward(speed=0)
-    robot.dog.move_forward(duration=.5, speed=1)
-    robot.dog.move_backward(speed=dynamic)
-    robot.dog.move_backward(speed=1)
-    robot.dog.move_forward(speed=-.01)  # range-error
-    robot.dog.move_forward(speed=1.01)  # range-error
-    robot.dog.move_backward(speed=-.01)  # range-error
-    robot.dog.move_backward(speed=1.01)  # range-error
-    robot.dog.move_forward(speed=True)  # bool-error
-    robot.dog.move_backward(speed=flag)  # bool-error
-    robot.dog.move_left(speed=.5)
-    robot.dog.move_right(duration=1, speed=0)
-    robot.dog.move_left(speed=.51)  # range-error m/s
-    robot.dog.move_right(speed=-.1)  # range-error m/s
-    robot.dog.move_right(speed=flag)  # bool-error
+    await robot.dog.move_forward(speed=0)
+    await robot.dog.move_forward(duration=.5, speed=1)
+    await robot.dog.move_backward(speed=dynamic)
+    await robot.dog.move_backward(speed=1)
+    await robot.dog.move_forward(speed=-.01)  # range-error
+    await robot.dog.move_forward(speed=1.01)  # range-error
+    await robot.dog.move_backward(speed=-.01)  # range-error
+    await robot.dog.move_backward(speed=1.01)  # range-error
+    await robot.dog.move_forward(speed=True)  # bool-error
+    await robot.dog.move_backward(speed=flag)  # bool-error
+    await robot.dog.move_left(speed=.5)
+    await robot.dog.move_right(duration=1, speed=0)
+    await robot.dog.move_left(speed=.51)  # range-error m/s
+    await robot.dog.move_right(speed=-.1)  # range-error m/s
+    await robot.dog.move_right(speed=flag)  # bool-error
 
-    robot.dog.turn_left(speed=0)
-    robot.dog.turn_left(speed=.3)
-    robot.dog.turn_right(speed=dynamic)
-    robot.dog.turn_right(speed=.3)
-    robot.dog.turn_left(speed=-.01)  # range-error
-    robot.dog.turn_left(speed=.31)  # range-error
-    robot.dog.turn_right(speed=-.01)  # range-error
-    robot.dog.turn_right(speed=.31)  # range-error
-    robot.dog.turn_left(speed=False)  # bool-error
-    robot.dog.turn_right(speed=True)  # bool-error
+    await robot.dog.turn_left(speed=0)
+    await robot.dog.turn_left(speed=.3)
+    await robot.dog.turn_right(speed=dynamic)
+    await robot.dog.turn_right(speed=.3)
+    await robot.dog.turn_left(speed=-.01)  # range-error
+    await robot.dog.turn_left(speed=.31)  # range-error
+    await robot.dog.turn_right(speed=-.01)  # range-error
+    await robot.dog.turn_right(speed=.31)  # range-error
+    await robot.dog.turn_left(speed=False)  # bool-error
+    await robot.dog.turn_right(speed=True)  # bool-error
 
     VelocityParameters(-1)
     VelocityParameters(vx=1)
@@ -120,15 +120,15 @@ def check(robot: ManagedClient, name: DogActionName, turn: Literal['turn_right']
     validate_velocity(yaw=-.31)  # range-error rad/s
     validate_velocity(yaw=False)  # bool-error
 
-    robot.dog.velocity(vx=-1)
-    robot.dog.velocity(vx=1)
-    robot.dog.velocity(vx=dynamic)
-    robot.dog.velocity(vx=-1.01)  # range-error
-    robot.dog.velocity(vx=1.01)  # range-error
-    robot.dog.velocity(vx=False)  # bool-error
-    robot.dog.velocity(vy=-.5, yaw=.3)
-    robot.dog.velocity(vy=dynamic, yaw=dynamic)
-    robot.dog.velocity(vy=.51)  # range-error m/s
-    robot.dog.velocity(yaw=pi / 4)  # range-error rad/s
-    robot.dog.velocity(vy=True)  # bool-error
-    robot.dog.velocity(yaw=flag)  # bool-error
+    await robot.dog.velocity(vx=-1)
+    await robot.dog.velocity(vx=1)
+    await robot.dog.velocity(vx=dynamic)
+    await robot.dog.velocity(vx=-1.01)  # range-error
+    await robot.dog.velocity(vx=1.01)  # range-error
+    await robot.dog.velocity(vx=False)  # bool-error
+    await robot.dog.velocity(vy=-.5, yaw=.3)
+    await robot.dog.velocity(vy=dynamic, yaw=dynamic)
+    await robot.dog.velocity(vy=.51)  # range-error m/s
+    await robot.dog.velocity(yaw=pi / 4)  # range-error rad/s
+    await robot.dog.velocity(vy=True)  # bool-error
+    await robot.dog.velocity(yaw=flag)  # bool-error

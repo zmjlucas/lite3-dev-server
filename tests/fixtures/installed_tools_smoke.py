@@ -1,4 +1,5 @@
 """Check the installed command and the actual uploaded service outside the checkout."""
+import asyncio
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
+from lite3.sdk import Maintenance, Profile
 from lite3.bundle import server_build_info
 from lite3.deployment import build_payload
 from lite3.deployment.remote import BUNDLE_ROOT
@@ -25,6 +27,10 @@ def main():
         upload = root / 'service payload.zip'
         build = build_payload(BUNDLE_ROOT, upload)
         expected = json.loads(Path('expected-build.json').read_text(encoding='utf-8'))
+        assert hashlib.sha256(upload.read_bytes()).hexdigest() == expected['service_sha256']
+        version = subprocess.check_output([str(command), '--version'], text=True, timeout=5)
+        assert expected['version'] in version
+        assert asyncio.run(Maintenance(Profile()).payload()) == build
         assert build.source_commit == expected['source_commit']
         assert build.version == expected['version']
         if os.name != 'nt':
