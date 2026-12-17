@@ -24,6 +24,7 @@ def action(name, start=0, end=180):
 @pytest.fixture
 def jobs():
     jobs = [action(f"Check / {item['target']} / {item['suite']}") for item in CHECKS]
+    jobs.append(action('Check / linux-x64 / version', 0, 5))
     jobs += [action(f'Check / {target} / installed', 800, 840) for target in RUNNERS]
     jobs += [action('Check / linux-x64 / assets', 790, 815), action('Package / linux-x64 / studio', 180, 780)]
     return jobs
@@ -163,3 +164,12 @@ def test_version_sync_changes_only_the_studio_packages(tmp_path):
         if package['name'] == 'lite3-studio':
             package['version'] = new_version
     assert tomllib.loads((tmp_path / 'src-tauri/Cargo.lock').read_text())['package'] == before_cargo
+
+
+def test_partial_retry_keeps_prior_successes_and_replaces_only_the_failed_attempt(jobs):
+    failed = jobs[0]
+    failed['conclusion'] = 'failure'
+    retry = dict(failed, conclusion='success', run_attempt=2)
+    assert not verify_jobs([retry, *jobs], True)[1]
+    retry['conclusion'] = 'timed_out'
+    assert verify_jobs([retry, *jobs], True)[1] == [f"{failed['name']} ended with timed_out"]

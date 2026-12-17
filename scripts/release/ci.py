@@ -36,6 +36,7 @@ CHECKS = [
 def verify_jobs(jobs, packages):
     """Count the union of all test intervals on each OS and CPU, including failed jobs."""
     required = {f"Check / {job['target']} / {job['suite']}" for job in CHECKS}
+    required.add('Check / linux-x64 / version')
     if packages:
         required.update(f'Check / {target} / installed' for target in RUNNERS)
         required.add('Check / linux-x64 / assets')
@@ -45,12 +46,15 @@ def verify_jobs(jobs, packages):
     errors = []
     intervals = defaultdict(list)
     summary = ['| Job | Result | Start (UTC) | Finish (UTC) | Seconds |', '|---|---|---|---|---:|']
-    for job in jobs:
-        name = job['name']
+    # A partial rerun retains successful jobs from the preceding attempt.
+    by_name = {}
+    for job in sorted(jobs, key=lambda row: (row.get('run_attempt', 1), row.get('id', 0))):
+        by_name[job['name']] = job
+    for name, job in by_name.items():
         if not name.startswith(('Check / ', 'Package / ')):
             continue
-        _, target, suite = name.split(' / ', 2)
-        if not packages and suite in {'assets', 'installed', 'studio'} and job['conclusion'] == 'skipped':
+        _, target, _ = name.split(' / ', 2)
+        if job['conclusion'] == 'skipped' and name not in required:
             continue
         if job['conclusion'] != 'success':
             errors.append(f"{name} ended with {job['conclusion']}")
@@ -97,7 +101,7 @@ if __name__ == '__main__':
         route = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/jobs"
         pages = json.loads(
             subprocess.check_output(
-                ['gh', 'api', '--paginate', '--slurp', route + '?per_page=100&filter=latest']
+                ['gh', 'api', '--paginate', '--slurp', route + '?per_page=100&filter=all']
             )
         )
         report, failures = verify_jobs([job for page in pages for job in page['jobs']], sys.argv[2] == 'true')
