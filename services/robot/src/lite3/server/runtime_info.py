@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import sys
 
+from lite3.provenance import checkout_root
 from lite3.bundle import build_id, read_bundle
 
 
@@ -15,7 +16,7 @@ def bundle_version(directory):
 
 def runtime_identity(options, directory=None):
     """Capture once at startup, before a later deployment can replace the files."""
-    directory = Path(directory) if directory is not None else Path(__file__).resolve().parents[2]
+    directory = Path(directory) if directory is not None else checkout_root(Path(__file__).resolve().parents[1])
     config = {name: getattr(options, name, None) for name in (
         'source', 'device', 'camera_port', 'control_mode', 'env', 'dog_host',
         'dog_state_port', 'dog_state_interface', 'arm_device', 'arm_host',

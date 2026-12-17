@@ -8,7 +8,6 @@ import re
 import struct
 from typing import Dict, Iterable
 
-from lite3.server.camera import wide_angle
 
 SOURCE_KINDS = {"d435i": "depth", "sxw": "arm", "rtsp": "wide_angle"}
 _DISCOVERY_SESSION = os.urandom(16).hex()

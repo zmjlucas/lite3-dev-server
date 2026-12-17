@@ -1,5 +1,5 @@
 """Camera wire records for Lite3."""
-from typing import Dict, List, Literal, Optional, TypedDict, Union
+from typing import List, Literal, Optional, TypedDict
 
 
 CameraBackend = Literal['realsense', 'v4l2', 'rtsp', 'none']

@@ -1,5 +1,5 @@
 """Common wire records for Lite3."""
-from typing import Dict, List, Literal, Optional, TypedDict, Union
+from typing import Literal, TypedDict
 
 
 PROTOCOL_HEADER = 'X-Lite3-Dev-Protocol'

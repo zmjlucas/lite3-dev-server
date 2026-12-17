@@ -1,6 +1,6 @@
 """Dog motion definitions and wire records for Lite3."""
 from dataclasses import dataclass
-from typing import Dict, List, Literal, Optional, TypedDict, Union
+from typing import Dict, List, Literal, Optional, TypedDict
 
 from .common import MotionRequest
 

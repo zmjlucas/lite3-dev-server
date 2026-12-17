@@ -1,5 +1,5 @@
 """Control wire records for Lite3."""
-from typing import Dict, List, Literal, Optional, TypedDict, Union
+from typing import List, Optional, TypedDict
 
 from .arm import ArmStatus
 from .common import ControlMode, Environment, MotionOperation, TargetTransport

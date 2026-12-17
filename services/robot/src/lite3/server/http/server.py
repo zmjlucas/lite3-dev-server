@@ -9,6 +9,7 @@ from socketserver import TCPServer, ThreadingMixIn
 from lite3.protocol.common import CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION
 from lite3.protocol.requests import camera_request_body, request_body
 
+from lite3.provenance import checkout_root
 from lite3.bundle import server_build_info
 from lite3.server.control.application import ControlApplication
 from lite3.server.control.service import ControlError
@@ -35,7 +36,7 @@ class CameraHttpServer(ThreadingMixIn, HTTPServer):
     def __init__(self, port, frames, controller=None, bind=DEFAULT_BIND,
                  *, control, arm_gateway=None, runtime_info=None):
         self.application = ControlApplication(control, arm_gateway)
-        self.build_info = server_build_info(Path(__file__).resolve().parents[3])
+        self.build_info = server_build_info(checkout_root(Path(__file__).resolve().parents[2]))
         self.runtime_info = runtime_info
         self._frames = frames
         self.controller = controller

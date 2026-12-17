@@ -1,6 +1,6 @@
 """Primitive checks for Lite3 JSON response shapes."""
 import math
-from typing import Callable, Dict, List, Mapping, Optional, cast
+from typing import Callable, List, Mapping, Optional, cast
 
 
 _Check = Callable[[object, str], None]
