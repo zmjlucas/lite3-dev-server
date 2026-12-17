@@ -121,7 +121,7 @@ jobs:
         with:
           name: payload
           path: dist
-      - if: ${{ !startsWith(matrix.suite, 'sdk-') && matrix.suite != 'connections' }}
+      - if: ${{ !startsWith(matrix.suite, 'sdk-') && matrix.suite != 'connections' && matrix.suite != 'native' }}
         run: uv sync --frozen --no-group ssh-tests
       - if: matrix.suite == 'connections'
         name: Prepare isolated SSH endpoints
@@ -149,7 +149,10 @@ jobs:
       - if: matrix.suite == 'distribution'
         run: uv run --no-sync check dist
       - if: matrix.suite == 'worker'
-        run: uv run --no-sync python -m pytest apps/studio/tests
+        name: Test the Studio worker and its frozen executable
+        run: |
+          uv run --no-sync python -m pytest apps/studio/tests
+          uv run --no-sync python scripts/build_desktop.py
       - if: matrix.suite == 'service'
         run: |
           uv run --no-sync check device
@@ -178,7 +181,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
       - &node
-        if: matrix.suite == 'frontend' || matrix.suite == 'desktop' || matrix.suite == 'native'
+        if: matrix.suite == 'frontend' || matrix.suite == 'desktop'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
@@ -209,9 +212,23 @@ jobs:
           workspaces: apps/studio/src-tauri
           shared-key: ${{ matrix.target }}-${{ matrix.suite }}
       - if: matrix.suite == 'native'
-        name: Check native shell and real sidecar startup
+        name: Check the native worker protocol and lint the shell on each OS
+        working-directory: apps/studio/src-tauri
+        env:
+          # Debug builds use the source worker. The worker job tests the frozen binary.
+          TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
         run: |
-          uv run --no-sync check native
+          cargo fmt --all --check
+          if [[ "${{ matrix.target }}" == macos-x64 ]]; then
+            cargo clippy --locked -p lite3-studio-ipc --all-targets -- -D warnings
+          else
+            cargo clippy --locked --workspace --all-targets -- -D warnings
+          fi
+          if [[ "${{ matrix.target }}" == macos-arm64 ]]; then
+            cargo test --locked --workspace
+          else
+            cargo test --locked -p lite3-studio-ipc
+          fi
 
   desktop:
     needs: [plan, payload]

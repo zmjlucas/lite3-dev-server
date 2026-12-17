@@ -14,14 +14,16 @@ Describe what was tested on the robot, who observed it, and any failures or miss
 
 Delete this section for feature PRs. For releases, confirm `VERSION` and complete the declaration below using [the release procedure](../docs/development/releases.md). Keep one value per line. Retain the fields for your outcome. A waiver requires a separate human comment on this PR.
 
-Candidate: FULL_HEAD_SHA
-Components: AFFECTED_COMPONENTS
-Hardware: verified | waived | unnecessary
-Evidence: LINK_OR_SUMMARY
-Tester: @name
-Environment: ROBOT_AND_SYSTEM
-Scenarios: ACTIONS
-Results: OBSERVATIONS_AND_FAILURES
-Limits: UNTESTED_CASES
-Approver: @name
-Reason: REASON
+```text
+Candidate: <FULL_HEAD_SHA>
+Components: <AFFECTED_COMPONENTS>
+Hardware: <verified | waived | unnecessary>
+Evidence: <LINK_OR_SUMMARY>
+Tester: <@name>
+Environment: <ROBOT_AND_SYSTEM>
+Scenarios: <ACTIONS>
+Results: <OBSERVATIONS_AND_FAILURES>
+Limits: <UNTESTED_CASES>
+Approver: <@name>
+Reason: <REASON>
+```
