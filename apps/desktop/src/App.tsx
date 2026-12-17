@@ -93,12 +93,20 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri()) return;
-    const unlisten = getCurrentWindow().onCloseRequested(event => {
+    const main = getCurrentWindow();
+    const closePanel = main.listen<string>("studio-close-panel", ({ payload: label }) => {
+      if (workspace.current?.handleClosePanel(label)) return;
+      if (label === main.label) void main.close();
+    });
+    const unlisten = main.onCloseRequested(event => {
       event.preventDefault();
       if (permissions(active.current).confirmQuit) setConfirmQuit(true);
       else void quit();
     });
-    return () => { void unlisten.then(stop => stop()); };
+    return () => {
+      void closePanel.then(stop => stop());
+      void unlisten.then(stop => stop());
+    };
   }, [quit]);
 
   useEffect(() => {

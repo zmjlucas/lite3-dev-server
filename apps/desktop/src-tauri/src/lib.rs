@@ -1,9 +1,14 @@
+#[cfg(target_os = "macos")]
+mod menu;
 mod sidecar;
 mod windows;
 use tauri::Manager;
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(menu::handle);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             sidecar::start(app.handle().clone())?;
@@ -19,7 +24,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Could not start Lite3 Studio")
         .run(|app, event| {
-            // The application menu and Command-Q also need the editor close guard.
+            // Route other exit requests through the same close checks.
             if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
                 if let Some(main) = app.get_webview_window("main") {
                     api.prevent_exit();

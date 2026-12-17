@@ -36,6 +36,12 @@ export class StudioWindows {
     return this.bindings.get(view)?.bounds ?? screenBox(view);
   }
 
+  viewForLabel(label: string) {
+    for (const [view, binding] of this.bindings) {
+      if (binding.handle.label === label) return view;
+    }
+  }
+
   async bind(view: Window, panel?: string) {
     if (!isTauri()) return;
     // WebKit can inherit the opener's scripts for a window opened via window.open.

@@ -6,6 +6,7 @@ import { adaptLayout, readLayout, type CameraView, type WorkspaceLayout } from "
 import { applyPreset, cameras, panelInfo, panelType, type PanelId, type Preset } from "./presets";
 import { applyTheme, dockviewTheme, type Theme } from "../theme";
 import { StudioWindows, workAreas } from "./windows";
+import { createClosePanelHandler } from "./closePanel";
 import { LayoutBar } from "./LayoutBar";
 import "dockview/dist/styles/dockview.css";
 import "./workspace.css";
@@ -16,6 +17,7 @@ export interface WorkspaceHandle {
   detach(panelId: string): Promise<void>;
   dock(panelId: string): void;
   openPanel(id: PanelId, duplicate?: boolean): void;
+  handleClosePanel(label: string): boolean;
   preset(name: Preset, reset?: boolean): void;
 }
 
@@ -146,6 +148,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     });
 
     dock.current = api;
+    const closePanel = createClosePanelHandler(api);
     const children = new Map<Window, () => void>();
     api.onDidAddPopoutGroup(({ window: view, group }) => {
       applyTheme(view.document, activeTheme.current);
@@ -216,6 +219,9 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
 
     const actions: WorkspaceHandle = {
       saveLayout: snapshot,
+      handleClosePanel(label) {
+        return closePanel(windows.viewForLabel(label));
+      },
       restoreLayout(layout) {
         const clean = readLayout(JSON.stringify(layout));
         persist();
