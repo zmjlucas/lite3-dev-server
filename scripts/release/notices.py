@@ -113,7 +113,7 @@ def collect():
         )
     )
     for package in metadata['packages']:
-        if package['id'] == metadata['resolve']['root']:
+        if package['id'] in metadata['workspace_members']:
             continue
         path = Path(package['manifest_path']).parent
         label = f"Rust {package['name']} {package['version']}"

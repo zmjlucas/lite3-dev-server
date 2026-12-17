@@ -23,7 +23,7 @@ def run(*args: object, cwd: Path = ROOT) -> None:
         raise SystemExit(code)
 
 
-def desktop_tools() -> str:
+def rust_tools() -> None:
     runtime = ROOT / '.runtime'
     if not shutil.which('cargo'):
         local = next((runtime / 'rustup/toolchains').glob('stable-*/bin'), None)
@@ -31,9 +31,15 @@ def desktop_tools() -> str:
             os.environ['PATH'] = str(local) + os.pathsep + os.environ['PATH']
             os.environ.setdefault('RUSTUP_HOME', str(runtime / 'rustup'))
             os.environ.setdefault('CARGO_HOME', str(runtime / 'studio-cargo'))
+    if not shutil.which('cargo'):
+        raise SystemExit('Install the stable Rust toolchain.')
+
+
+def desktop_tools() -> str:
+    rust_tools()
     npm = shutil.which('npm')
-    if not npm or not shutil.which('cargo'):
-        raise SystemExit('Install Node.js with npm and the stable Rust toolchain.')
+    if not npm:
+        raise SystemExit('Install Node.js with npm.')
     marker = STUDIO / 'node_modules/.package-lock.json'
     if not marker.exists() or any((STUDIO / file).stat().st_mtime_ns > marker.stat().st_mtime_ns
                                   for file in ('package-lock.json', 'package.json')):
@@ -107,10 +113,10 @@ def check() -> None:
             for file in (ROOT / 'packages/sdk/src/lite3/deployment/remote_helpers').glob('*.sh'):
                 run('bash', '-n', file)
     elif choice == 'native':
-        desktop_tools()
+        rust_tools()
         run(sys.executable, 'scripts/build_desktop.py')
-        for command in (['fmt', '--check'], ['clippy', '--locked', '--all-targets', '--', '-D', 'warnings'],
-                        ['test', '--locked']):
+        for command in (['fmt', '--all', '--check'], ['clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings'],
+                        ['test', '--locked', '--workspace']):
             run('cargo', *command, cwd=STUDIO / 'src-tauri')
     elif choice == 'docs':
         run(sys.executable, '-m', 'scripts.check.docs')
