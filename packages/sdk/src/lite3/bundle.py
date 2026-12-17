@@ -6,7 +6,20 @@ from typing import Iterable, List, Optional, Tuple
 
 from . import _DEPENDENCY_ARCHIVE, provenance
 
+def source_path(root: Path, name: str) -> Path:
+    if not (root / 'packages/sdk/src').is_dir():
+        return root / name
+    if name == 'LICENSE':
+        return root / name
+    if name.startswith('lite3/server/'):
+        return root / 'services/robot/src' / name
+    if name.startswith('lite3/protocol/'):
+        return root / 'packages/protocol/src' / name
+    return root / 'packages/sdk/src' / name
+
+
 BUNDLE_FILES = (
+    'LICENSE',
     'lite3/__init__.py',
     'lite3/_logging.py',
     'lite3/bundle.py',
@@ -77,7 +90,7 @@ def read_bundle(directory: Path) -> Tuple[List[Tuple[str, bytes]], List[str]]:
     unavailable = []
     for name in BUNDLE_FILES:
         try:
-            path = directory / name
+            path = source_path(directory, name)
             if stat.S_ISREG(path.lstat().st_mode):
                 files.append((name, path.read_bytes()))
                 continue
@@ -121,5 +134,10 @@ def write_deployment_manifest(directory: Path, path: Path, files: List[Tuple[str
         build = provenance.capture_build(directory, files)
     else:
         build = provenance.with_files(build, files)
+    from lite3.protocol.common import CAMERA_PROTOCOL_VERSION, PROTOCOL_VERSION
+    import json
     provenance.write_manifest(path, build, files)
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    manifest.update(control_protocol=PROTOCOL_VERSION, camera_protocol=CAMERA_PROTOCOL_VERSION)
+    path.write_text(json.dumps(manifest, sort_keys=True) + '\n', encoding='utf-8')
     return build

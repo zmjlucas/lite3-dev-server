@@ -20,13 +20,14 @@ def parse_release(value: object) -> Optional[str]:
 def local_release() -> Optional[str]:
     """Read release metadata without inspecting build contents."""
     package = Path(__file__).resolve().parent
-    source_version = package.parent / 'VERSION'
+    from .provenance import checkout_root
+    source_version = checkout_root(package) / 'VERSION'
     if source_version.is_file():
         try:
             return parse_release(source_version.read_text(encoding='utf-8').strip())
         except OSError:
             return None
-    manifest = package.parent / '_build.json'
+    manifest = package / '_build.json'
     if manifest.is_file():
         try:
             version = json.loads(manifest.read_text(encoding='utf-8'))['version']
@@ -34,7 +35,7 @@ def local_release() -> Optional[str]:
             return None
     else:
         try:
-            version = metadata.version('lite3-dev-server')
+            version = metadata.version('lite3-sdk')
         except metadata.PackageNotFoundError:
             return None
     return parse_release(version)
@@ -45,7 +46,7 @@ class ReleaseVersions(NamedTuple):
     server: Optional[str]
 
     def __str__(self) -> str:
-        return 'Lite3 Dev Server versions (client: {}, server: {}).'.format(
+        return 'Lite3 versions (client: {}, server: {}).'.format(
             self.client or 'unknown', self.server or 'unknown')
 
     @property
@@ -61,9 +62,8 @@ class ReleaseVersions(NamedTuple):
 
 def checked_versions(headers: Message, *, camera: bool = False) -> ReleaseVersions:
     """Read both releases after the server passes the protocol checks."""
-    protocols = [(PROTOCOL_HEADER, PROTOCOL_VERSION)]
-    if camera:
-        protocols.append((CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION))
+    protocols = [(CAMERA_PROTOCOL_HEADER, CAMERA_PROTOCOL_VERSION) if camera else
+                 (PROTOCOL_HEADER, PROTOCOL_VERSION)]
     for header, expected in protocols:
         received = headers.get_all(header)
         if received is None or len(received) != 1 or received[0].strip(' \t') != expected:
@@ -93,5 +93,5 @@ def capabilities(headers: Message) -> Compatibility:
     versions = headers.get_all('X-Lite3-Release', [])
     release = parse_release(versions[0].strip()) if len(versions) == 1 else None
     return Compatibility(control == [PROTOCOL_VERSION], camera == [CAMERA_PROTOCOL_VERSION],
-                         len(control) == 1 and control[0] in ('12', '13', '14', PROTOCOL_VERSION),
+                         control == [PROTOCOL_VERSION],
                          ReleaseVersions(local_release(), release))

@@ -18,12 +18,12 @@ class PackageDeploymentTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve() / 'robot home % path'
-            release = root / 'lite3-dev-server' / 'releases' / 'installed'
+            release = root / 'lite3' / 'releases' / 'installed'
             from lite3.deployment.payload import build_payload
             from lite3.bundle import server_build_info
             payload = root / 'service payload.zip'
             root.mkdir()
-            build = build_payload(Path(__file__).resolve().parents[1], payload)
+            build = build_payload(Path(__file__).resolve().parents[3], payload)
             with ZipFile(payload) as archive:
                 archive.extractall(release)
             self.assertEqual(server_build_info(release), build)
@@ -31,8 +31,8 @@ class PackageDeploymentTests(unittest.TestCase):
 
             def run(command, **_kwargs):
                 if command[1] == 'list-unit-files':
-                    return SimpleNamespace(stdout=install_service.LEGACY_SERVICE)
-                if command[-1] == install_service.LEGACY_SERVICE:
+                    return SimpleNamespace(stdout=install_service.LEGACY_SERVICES[0])
+                if command[-1] in install_service.LEGACY_SERVICES:
                     return SimpleNamespace(stdout='ActiveState=inactive\nUnitFileState=disabled\n')
                 if command[0] == 'install':
                     units.append(Path(command[-2]).read_text(encoding='utf-8'))

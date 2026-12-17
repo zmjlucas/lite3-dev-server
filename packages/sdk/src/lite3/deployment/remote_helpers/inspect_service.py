@@ -8,8 +8,8 @@ import sys
 
 
 def inspect(port, backend, control_mode):
-    manifest = Path.home() / 'lite3-dev-server/current/_build.json'
-    unit = Path('/etc/systemd/system/lite3-dev-server.service')
+    manifest = Path.home() / 'lite3/current/_build.json'
+    unit = Path('/etc/systemd/system/lite3.service')
     missing = [command for command in ('systemctl', 'ss', 'flock') if not shutil.which(command)]
     if sys.version_info < (3, 8):
         missing.append('Python 3.8 or newer')
@@ -20,9 +20,11 @@ def inspect(port, backend, control_mode):
         missing.append('pyserial')
     result = {'installed': unit.is_file() or manifest.is_file(), 'missing': missing, 'running': False,
               'selected_build': None, 'build_id': None}
+    result['legacy_units'] = [name for name in ('lite3-dev-server.service', 'lite3-camera-server.service')
+                              if (unit.parent / name).exists()]
     if manifest.is_file():
         result['selected_build'] = json.loads(manifest.read_text(encoding='utf-8')).get('build_id')
-    previous = Path.home() / 'lite3-dev-server/previous/_build.json'
+    previous = Path.home() / 'lite3/previous/_build.json'
     if previous.is_file():
         result['previous_build'] = json.loads(previous.read_text(encoding='utf-8')).get('build_id')
     connection = HTTPConnection('127.0.0.1', port, timeout=3)

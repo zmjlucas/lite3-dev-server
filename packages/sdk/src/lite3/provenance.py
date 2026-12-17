@@ -22,7 +22,7 @@ def read_manifest(path: Path, files: Optional[Iterable[Tuple[str, bytes]]] = Non
     """Ignore absent or malformed provenance; never trust it as header text."""
     try:
         data = json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(data, dict) or set(data) != set(BuildInfo._fields) | {'files'}:
+        if not isinstance(data, dict) or set(data) - {'control_protocol', 'camera_protocol'} != set(BuildInfo._fields) | {'files'}:
             return None
         version, commit, dirty, build_id = (data[field] for field in BuildInfo._fields)
         if not isinstance(version, str) or not re.fullmatch(_VERSION + r'|unknown', version):
@@ -105,14 +105,30 @@ def source_build_info(root: Path, files: Iterable[Tuple[str, bytes]],
 
 
 def source_files(directory: Path) -> Iterable[Tuple[str, bytes]]:
+    frozen = directory.parent / 'lite3-server.zip'
+    if frozen.is_file() and not (directory / 'lite3-service.zip').is_file():
+        yield 'lite3-service.zip', frozen.read_bytes()
     for path in sorted(directory.rglob('*')):
-        if path.is_file() and (path.suffix in ('.py', '.sh') or path.name == 'py.typed'):
+        if path.is_file() and (path.suffix in ('.py', '.sh') or path.name in ('py.typed', 'lite3-service.zip')):
             yield path.relative_to(directory).as_posix(), path.read_bytes()
 
 
 def sdk_build_info(package: Path) -> BuildInfo:
     manifest = read_manifest(package / '_build.json')
-    root = package.parent
-    if package == root / 'lite3' and (root / 'VERSION').is_file():
-        return source_build_info(root, source_files(package), manifest)
+    if (package / '_build.json').is_file():
+        return manifest or UNKNOWN_BUILD
+    root = checkout_root(package)
+    if (root / 'VERSION').is_file():
+        return capture_build(root, sdk_sources(root))
     return manifest if manifest is not None else UNKNOWN_BUILD
+
+
+def checkout_root(package: Path) -> Path:
+    if package.parts[-4:] in (('packages', 'sdk', 'src', 'lite3'), ('services', 'robot', 'src', 'lite3')):
+        return package.parents[3]
+    return package.parent
+
+
+def sdk_sources(root: Path) -> Iterable[Tuple[str, bytes]]:
+    for component in ('sdk', 'protocol'):
+        yield from source_files(root / 'packages' / component / 'src/lite3')

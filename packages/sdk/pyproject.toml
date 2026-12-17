@@ -1,0 +1,30 @@
+# Release metadata copied into a clean staging directory by uv run build sdk.
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "lite3-sdk"
+dynamic = ["version"]
+requires-python = ">=3.11"
+description = "Async Python SDK and command-line tools for Lite3 Studio"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["rich>=13.9.4,<15", "typing-extensions>=4.13", "mcap>=1.7,<2"]
+
+[project.scripts]
+lite3 = "lite3.cli.main:main"
+
+[project.urls]
+Repository = "https://github.com/zmjlucas/lite3-studio"
+Documentation = "https://zmjlucas.github.io/lite3-studio/"
+
+[tool.hatch.version]
+path = "VERSION"
+pattern = '^(?P<version>\d+\.\d+\.\d+)'
+
+[tool.hatch.build.targets.sdist]
+include = ["/lite3", "/VERSION", "/LICENSE", "/pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["lite3"]

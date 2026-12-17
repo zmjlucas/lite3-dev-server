@@ -9,6 +9,7 @@ import tempfile
 from typing import Any, Callable, Dict, Optional
 
 from lite3.connection import Profile
+from lite3.protocol.common import PROTOCOL_VERSION
 from lite3.provenance import BuildInfo
 from .payload import build_payload, inspect_payload
 from .remote import BUNDLE_ROOT, Remote, doctor_script, quoted_command, remote_shell, remote_source
@@ -51,7 +52,7 @@ class Service:
     def _manager(self, action: str, *options: str) -> str:
         self._emit(action, 'Service {} on {}.'.format(action, self.remote.target))
         command = remote_shell('manage_service.sh', remote_source('manage_service.py'),
-                               action, '--port', self.profile.port, *options)
+                               action, '--port', self.profile.port, '--client-protocol', PROTOCOL_VERSION, *options)
         return self.remote.ssh(command, privileged=action != 'idle')
 
     def inspect(self) -> ServiceResult:

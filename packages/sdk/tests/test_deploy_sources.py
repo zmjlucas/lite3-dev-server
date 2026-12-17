@@ -16,7 +16,7 @@ class DeploymentSourceTests(unittest.TestCase):
     def test_branch_payload_uses_the_selected_package_and_revision(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            package = Path(__file__).resolve().parents[1] / 'lite3'
+            package = Path(__file__).resolve().parents[3]
             original_run = subprocess.run
 
             def run(command, **options):
@@ -25,7 +25,9 @@ class DeploymentSourceTests(unittest.TestCase):
                 if command[1] == 'clone':
                     self.assertEqual(command[command.index('--branch') + 1], 'dev')
                     source = Path(command[-1])
-                    shutil.copytree(package, source / 'lite3', ignore=shutil.ignore_patterns('__pycache__'))
+                    for folder in ('packages', 'services'):
+                        shutil.copytree(package / folder, source / folder, ignore=shutil.ignore_patterns('__pycache__'))
+                    shutil.copy(package / 'LICENSE', source)
                     (source / 'VERSION').write_text('9.0.0', encoding='utf-8')
                 return subprocess.CompletedProcess(command, 0, stdout='a' * 40)
 

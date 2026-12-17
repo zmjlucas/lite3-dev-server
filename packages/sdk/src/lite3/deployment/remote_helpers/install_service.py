@@ -11,8 +11,8 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 
-SERVICE = "lite3-dev-server.service"
-LEGACY_SERVICE = "lite3-camera-server.service"
+SERVICE = "lite3.service"
+LEGACY_SERVICES = ("lite3-dev-server.service", "lite3-camera-server.service")
 
 
 def unit_quote(value, command=False):
@@ -57,11 +57,11 @@ def stage_release(root, filename, checksum, expected_build):
 
 def install_service(home, options, directory):
     home = Path(home).absolute()
-    root = home / "lite3-dev-server"
+    root = home / "lite3"
     directory = directory.absolute()
     server = directory / "lite3" / "server" / "__main__.py"
     if not server.is_file():
-        raise RuntimeError("The deployed dev server is missing: " + str(server))
+        raise RuntimeError("The deployed Lite3 Service is missing: " + str(server))
     # systemd expands dollars in arguments, but not in its executable path. env
     # keeps a Python path containing a literal dollar in the argument position.
     command = ["/usr/bin/env", sys.executable, "-u", "-m", "lite3.server", "--retry-camera"] + options
@@ -74,7 +74,7 @@ def install_service(home, options, directory):
                      "NoNewPrivileges=true"] if passive_capture else [])
     unit = "\n".join([
         "[Unit]",
-        "Description=Lite3 Dev Server",
+        "Description=Lite3 Service",
         "After=network.target",
         "RequiresMountsFor=" + unit_quote(directory),
         "StartLimitIntervalSec=0",
@@ -101,7 +101,7 @@ def install_service(home, options, directory):
 
 
 def rollback(home, expected):
-    root = home / 'lite3-dev-server'
+    root = home / 'lite3'
     directory = (root / 'previous').resolve()
     if not (directory / SERVICE).is_file():
         raise RuntimeError('The previous release has no saved boot service.')
@@ -120,18 +120,19 @@ def publish(root, directory, unit=None):
     # Detect an unavailable system manager before requesting privileges or writing /etc.
     subprocess.run(["systemctl", "show", "--property=Version", "--value"],
                    stdout=subprocess.DEVNULL, check=True)
-    legacy_units = subprocess.run(
-        ["systemctl", "list-unit-files", "--no-legend", "--no-pager", LEGACY_SERVICE],
-        stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
-    if legacy_units.strip():
-        state = subprocess.run(
-            ["systemctl", "show", "--property=ActiveState,UnitFileState", LEGACY_SERVICE],
+    for legacy in LEGACY_SERVICES:
+        legacy_units = subprocess.run(
+            ["systemctl", "list-unit-files", "--no-legend", "--no-pager", legacy],
             stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
-        if not ({"ActiveState=inactive", "UnitFileState=disabled"} <= set(state.splitlines())):
-            raise RuntimeError("Stop and disable {} before installation.".format(LEGACY_SERVICE))
+        if legacy_units.strip():
+            state = subprocess.run(
+                ["systemctl", "show", "--property=ActiveState,UnitFileState", legacy],
+                stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
+            if not ({"ActiveState=inactive", "UnitFileState=disabled"} <= set(state.splitlines())):
+                raise RuntimeError("Stop and disable {} before installation.".format(legacy))
     privilege = []
     if os.getuid() != 0:
-        print("Installing the dev server boot service requires sudo on the perception host.", flush=True)
+        print("Installing the Lite3 boot service requires sudo on the perception host.", flush=True)
         subprocess.run(["sudo", "-v"] if sys.stdin.isatty() else ["sudo", "-S", "-v"], check=True)
         privilege = ["sudo", "-n"]
     # Pin the unit to an immutable release. Keep its options for manual rollback.
@@ -164,10 +165,10 @@ def main():
         if sys.argv[1] == 'rollback':
             rollback(home, sys.argv[2])
             return 0
-        directory = stage_release(home / "lite3-dev-server", *sys.argv[1:4])
+        directory = stage_release(home / "lite3", *sys.argv[1:4])
         install_service(home, sys.argv[4:], directory)
     except (ImportError, BadZipFile, OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
-        print("Dev server boot service installation failed: {}. A running systemd host and root/sudo "
+        print("Lite3 Service installation failed: {}. A running systemd host and root/sudo "
               "access are required.".format(error), file=sys.stderr)
         return 1
     return 0

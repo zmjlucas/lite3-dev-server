@@ -30,16 +30,13 @@ class ActivationTests(unittest.TestCase):
         self.response.read.return_value = json.dumps(dict(pid=42, expires_at=time.monotonic() + 5)).encode()
 
     def test_running_service_grants_reservation_before_one_verified_restart(self):
-        for protocol in ('12', '13', '14', '15'):
-            with self.subTest(protocol=protocol), redirect_stdout(io.StringIO()):
-                self.response.getheader.return_value = protocol
-                self.manager.unit.side_effect = [self.active, self.active, self.started, self.started]
-                self.manager.sockets.side_effect = ['pid=42', 'pid=43']
-                self.manager.command.reset_mock()
-                self.manager.restart()
-                self.assertEqual(self.connection.request.call_args[0][:2], ('POST', '/api/deployment/reserve'))
-                self.manager.command.assert_called_once_with(['systemctl', 'restart', manage_service.SERVICE], timeout=30)
-
+        with redirect_stdout(io.StringIO()):
+            self.manager.unit.side_effect = [self.active, self.active, self.started, self.started]
+            self.manager.sockets.side_effect = ['pid=42', 'pid=43']
+            self.manager.command.reset_mock()
+            self.manager.restart()
+            self.assertEqual(self.connection.request.call_args[0][:2], ('POST', '/api/deployment/reserve'))
+            self.manager.command.assert_called_once_with(['systemctl', 'restart', manage_service.SERVICE], timeout=30)
     def test_initial_start_and_conflicting_listener(self):
         inactive = dict(self.active, MainPID='0', ActiveState='inactive')
         with redirect_stdout(io.StringIO()):
@@ -77,7 +74,7 @@ class ActivationTests(unittest.TestCase):
         self.response.read.return_value = json.dumps(dict(environment='dist', mode='hardware')).encode()
         with tempfile.TemporaryDirectory() as directory:
             for version, control, camera in (('0.14.0', '14', '2'), ('1.0.0', '15', '3')):
-                manifest = dict(version=version, build_id=build)
+                manifest = dict(version=version, build_id=build, control_protocol=control, camera_protocol=camera)
                 (Path(directory) / '_build.json').write_text(json.dumps(manifest), encoding='utf-8')
                 manager = manage_service.ServiceManager(expect_build=build)
                 manager.select_release(Path(directory))

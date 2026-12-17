@@ -13,7 +13,7 @@ import sys
 import time
 
 
-SERVICE = "lite3-dev-server.service"
+SERVICE = "lite3.service"
 PROPERTIES = ("Id", "LoadState", "UnitFileState", "ActiveState", "SubState", "MainPID",
               "ExecMainStartTimestampMonotonic", "ExecMainStatus", "Result",
               "FragmentPath", "DropInPaths", "WorkingDirectory", "ExecStart")
@@ -56,12 +56,17 @@ def probe_timeout(seconds):
 
 
 class ServiceManager:
-    def __init__(self, port=8080, lines=50, timeout=30, expect_build=None):
+    def __init__(self, port=8080, lines=50, timeout=30, expect_build=None, client_protocol=None):
+        if client_protocol is None:
+            from lite3.protocol.common import PROTOCOL_VERSION
+            client_protocol = PROTOCOL_VERSION
+        self.client_protocol = client_protocol
         self.port = port
         self.lines = lines
         self.timeout = timeout
         self.expect_build = expect_build
         self.expect_release = None
+        self.protocols = None
         self.privilege = []
         self.deadline = None
 
@@ -78,6 +83,9 @@ class ServiceManager:
             raise RuntimeError("Missing or invalid installed release")
         self.expect_build = build
         self.expect_release = version
+        self.protocols = (manifest.get("control_protocol"), manifest.get("camera_protocol"))
+        if not all(isinstance(v, str) and v.isdecimal() for v in self.protocols):
+            raise RuntimeError("Invalid service protocol revisions in manifest")
 
     def remaining(self, maximum):
         if self.deadline is None:
@@ -126,10 +134,10 @@ class ServiceManager:
                 release = response.getheader("X-Lite3-Release")
                 if self.expect_release and release != self.expect_release:
                     raise RuntimeError("Expected Lite3 release {}, received {}".format(self.expect_release, release))
-                expected = ("14", "2") if release == "0.14.0" else ("15", "3")
+                expected = self.protocols
                 protocols = (response.getheader("X-Lite3-Dev-Protocol"),
                              response.getheader("X-Lite3-Camera-Protocol"))
-                if response.status != 200 or protocols != expected:
+                if response.status != 200 or (expected is not None and protocols != expected):
                     raise RuntimeError("HTTP port {} returned status {} with unsupported Lite3 protocol headers".format(
                         self.port, response.status))
                 body = response.read(65537)
@@ -184,8 +192,7 @@ class ServiceManager:
                     return None
                 response = connection.getresponse()
                 protocol = response.getheader("X-Lite3-Dev-Protocol")
-                # Earlier servers can reserve idle control for an upgrade.
-                if protocol not in ("12", "13", "14", "15"):
+                if protocol != self.client_protocol:
                     raise RuntimeError("Cannot verify idle control. Unsupported Lite3 protocol on port {}.".format(
                         self.port))
                 record = json.loads(response.read(4096))
@@ -284,12 +291,13 @@ def main(argv=None):
     parser.add_argument("--lines", type=int, default=50)
     parser.add_argument("--timeout", type=int, default=30)
     parser.add_argument("--expect-build")
+    parser.add_argument("--client-protocol")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or not 1 <= args.lines <= 10000 or not 1 <= args.timeout <= 300:
         parser.error("port, lines or timeout is outside its allowed range")
     if args.expect_build is not None and args.action != "restart":
         parser.error("--expect-build requires activation")
-    manager = ServiceManager(args.port, args.lines, args.timeout, args.expect_build)
+    manager = ServiceManager(args.port, args.lines, args.timeout, args.expect_build, args.client_protocol)
     try:
         if args.action == "idle":
             if manager.deployment_approval("check") is not None:
@@ -304,7 +312,7 @@ def main(argv=None):
         elif args.action == "logs":
             manager.logs()
         else:
-            selection = Path.home() / "lite3-dev-server" / "current"
+            selection = Path.home() / "lite3" / "current"
             manager.select_release(selection)
             manager.restart()
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

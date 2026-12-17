@@ -4,7 +4,7 @@ set -e
 manager=$1
 shift
 if [[ "$1" == restart ]]; then
-    exec 9>"$HOME/lite3-dev-server/.deployment.lock"
+    exec 9>"$HOME/lite3/.deployment.lock"
     flock -n 9 || { echo "Another deployment is in progress." >&2; exit 1; }
 fi
 exec python3 -c "$manager" "$@"

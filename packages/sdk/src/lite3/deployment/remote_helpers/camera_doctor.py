@@ -11,11 +11,10 @@ import sys
 import types
 
 if __package__:
-    from lite3.server.camera import sources as camera_sources
-    from lite3.server import runtime_info
+    from lite3.protocol.common import PROTOCOL_VERSION
 
 
-SERVICE = 'lite3-dev-server.service'
+SERVICE = 'lite3.service'
 DEFAULT_ARM = '/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0'
 MODULE_PROBE = "import importlib,sys; m=importlib.import_module(sys.argv[1]); print(getattr(m,'__version__','import OK'))"
 
@@ -50,7 +49,7 @@ def fetch_diagnostics(port):
     try:
         connection.request('OPTIONS', '/api/diagnostics')
         response = connection.getresponse()
-        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') not in ('12', '13', '14', '15'):
+        if response.status != 200 or response.getheader('X-Lite3-Dev-Protocol') != PROTOCOL_VERSION:
             raise ValueError('HTTP {}: compatible passive diagnostics unavailable'.format(response.status))
         body = response.read(1024 * 1024 + 1)
         if len(body) > 1024 * 1024:
@@ -214,7 +213,7 @@ def collect_report(options, module_probe=MODULE_PROBE):
         configuration[name] = options.get(name) or configuration.get(name) or default
     identity = service_identity(service, runtime, options.get('service_user'))
     account = identity.get('account')
-    location = Path(options.get('install_dir') or Path.home() / 'lite3-dev-server' / 'current')
+    location = Path(options.get('install_dir') or Path.home() / 'lite3' / 'current')
     directory = str(location.resolve())
     version = runtime_info.bundle_version(directory)
     installed = {'directory': directory, 'version': version,
@@ -295,9 +294,10 @@ def render_report(report):
 
 
 def main():
-    global camera_sources, runtime_info
+    global camera_sources, runtime_info, PROTOCOL_VERSION
     ros_diagnostic, module_probe, payload = sys.argv[1:]
     payload = json.loads(payload)
+    PROTOCOL_VERSION = payload["control_protocol"]
     # Trusted launcher sources travel in memory; no deployment or temporary files.
     for entry in payload['modules']:
         name = entry['name']

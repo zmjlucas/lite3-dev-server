@@ -8,12 +8,17 @@ from argparse import Namespace
 from typing import Iterable, List, Optional
 import zlib
 
+from zipfile import ZipFile
+from lite3.protocol.common import PROTOCOL_VERSION
+from lite3.bundle import source_path
+from lite3.provenance import checkout_root
+from .payload import embedded_payload
 from lite3.connection import Profile
 from lite3.connection.askpass import host_key_help, ssh_environment
 from lite3.connection.tunnel import resolve_jump, ssh_options
 
 
-BUNDLE_ROOT = Path(__file__).resolve().parents[2]
+BUNDLE_ROOT = checkout_root(Path(__file__).resolve().parents[1])
 REMOTE_SCRIPTS = Path(__file__).resolve().parent / "remote_helpers"
 
 
@@ -26,7 +31,7 @@ def remote_source(name: str) -> str:
 
 
 def remote_shell(name: str, *arguments: object) -> str:
-    return quoted_command(["bash", "-lc", remote_source(name), "lite3-dev-server", *arguments])
+    return quoted_command(["bash", "-lc", remote_source(name), "lite3", *arguments])
 
 
 def ros_script(args: Namespace) -> str:
@@ -46,9 +51,17 @@ def doctor_script(port: int) -> str:
         ('lite3.server.camera.wide_angle', package / 'server' / 'camera' / 'wide_angle.py', False),
         ('lite3.server.camera.sources', package / 'server' / 'camera' / 'sources.py', False),
     )
-    payload = {'modules': [{'name': name, 'source': path.read_text(encoding='utf-8'), 'package': is_package}
-                           for name, path, is_package in module_paths],
-               'options': {'remote_port': port}}
+    modules = []
+    embedded = embedded_payload()
+    for name, path, is_package in module_paths:
+        relative = path.relative_to(BUNDLE_ROOT).as_posix()
+        if embedded.is_file():
+            with ZipFile(embedded) as archive:
+                text = archive.read(relative).decode('utf-8')
+        else:
+            text = source_path(BUNDLE_ROOT, relative).read_text(encoding='utf-8')
+        modules.append({'name': name, 'source': text, 'package': is_package})
+    payload = {'modules': modules, 'control_protocol': PROTOCOL_VERSION, 'options': {'remote_port': port}}
     sources = [remote_source('camera_doctor.py'), remote_source('diagnose_ros.sh'),
                remote_source('probe_python_module.py'), json.dumps(payload)]
     packed = base64.b64encode(zlib.compress(json.dumps(sources).encode('utf-8'))).decode('ascii')
@@ -93,4 +106,4 @@ class Remote:
 
     def upload(self, path: Path) -> None:
         self.ssh(remote_shell('prepare_deploy.sh'))
-        self.run(['scp', *ssh_options(self.jump), str(path), self.target + ':lite3-dev-server/'])
+        self.run(['scp', *ssh_options(self.jump), str(path), self.target + ':lite3/'])

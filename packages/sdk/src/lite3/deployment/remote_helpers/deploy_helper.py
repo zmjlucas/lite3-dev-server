@@ -11,9 +11,9 @@ from urllib.request import ProxyHandler, build_opener
 
 def backup(home, systemd):
     paths = []
-    directory = home / 'lite3-dev-server'
-    unit = systemd / 'lite3-dev-server.service'
-    overrides = systemd / 'lite3-dev-server.service.d'
+    directory = home / 'lite3'
+    unit = systemd / 'lite3.service'
+    overrides = systemd / 'lite3.service.d'
     if directory.is_dir():
         paths.append(directory)
     if unit.is_file():
@@ -23,11 +23,11 @@ def backup(home, systemd):
     if not paths:
         return None
 
-    for previous in home.glob('lite3-dev-server-backup-*.tar.gz'):
+    for previous in home.glob('lite3-backup-*.tar.gz'):
         if previous.is_file() and not previous.is_symlink():
             previous.unlink()
 
-    descriptor, filename = tempfile.mkstemp(prefix='lite3-dev-server-backup-', suffix='.tar.gz', dir=str(home))
+    descriptor, filename = tempfile.mkstemp(prefix='lite3-backup-', suffix='.tar.gz', dir=str(home))
     try:
         with os.fdopen(descriptor, 'wb') as stream:
             with tarfile.open(fileobj=stream, mode='w:gz') as archive:

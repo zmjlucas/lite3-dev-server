@@ -3,22 +3,33 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+import shutil
 import stat
 import tempfile
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
-from lite3.bundle import BUNDLE_FILES, write_deployment_manifest
+from lite3.bundle import BUNDLE_FILES, source_path, write_deployment_manifest
 from lite3.provenance import BuildInfo, read_manifest
 from .dependencies import ARCHIVE_NAME, write_dependency_archive
+
+
+def embedded_payload() -> Path:
+    if getattr(sys, 'frozen', False):
+        return Path(sys._MEIPASS) / 'lite3-server.zip'
+    return Path(__file__).resolve().parents[1] / 'lite3-service.zip'
 
 
 def build_payload(root: Path, output: Path) -> BuildInfo:
     """Capture the runtime once. Return the identity the extracted service reports."""
     root = root.resolve()
-    files = [(name, read_deploy_source(root / name)) for name in BUNDLE_FILES]
+    embedded = embedded_payload()
+    if embedded.is_file():
+        shutil.copyfile(embedded, output)
+        return inspect_payload(output)
+    files = [(name, read_deploy_source(source_path(root, name))) for name in BUNDLE_FILES]
     with tempfile.TemporaryDirectory() as staging:
         dependencies = Path(staging) / ARCHIVE_NAME
-        write_dependency_archive(dependencies, read_deploy_source)
+        write_dependency_archive(root, dependencies, read_deploy_source)
         files.append((ARCHIVE_NAME, dependencies.read_bytes()))
         manifest = Path(staging) / '_build.json'
         build = write_deployment_manifest(root, manifest, files)
@@ -136,21 +147,19 @@ def branch_payload(branch: str, output: Path) -> BuildInfo:
     """Run the selected branch's builder in its own Python process."""
     if not branch or branch.startswith('-'):
         raise ValueError('Use a Git branch name.')
-    repository = os.environ.get('LITE3_DEV_SERVER_REPOSITORY') or 'https://github.com/zmjlucas/lite3-dev-server.git'
+    repository = os.environ.get('LITE3_STUDIO_REPOSITORY') or 'https://github.com/zmjlucas/lite3-studio.git'
     with tempfile.TemporaryDirectory(prefix='lite3-branch-') as directory:
         source = Path(directory) / 'source'
         subprocess.run(['git', 'clone', '--quiet', '--depth', '1', '--branch', branch, '--',
                         repository, str(source)], check=True)
         subprocess.run(['git', '-C', str(source), 'rev-parse', '--verify', 'refs/heads/' + branch],
                        stdout=subprocess.PIPE, check=True)
-        for package_root in (source, source / 'src'):
-            if (package_root / 'lite3/deployment/payload.py').is_file():
-                break
-        else:
-            raise ValueError('The selected branch does not have a Lite3 service payload builder.')
+        if not (source / 'packages/sdk/src/lite3/deployment/payload.py').is_file():
+            raise ValueError('The selected branch does not have the Lite3 service builder.')
         subprocess.run([sys.executable, '-I', '-B', '-c',
-                        'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); '
+                        'import sys; from pathlib import Path; root=Path(sys.argv[1]); '
+                        'sys.path[:0]=[str(root/p) for p in ("packages/sdk/src","packages/protocol/src")]; '
                         'from lite3.deployment.payload import build_payload; '
-                        'build_payload(Path(sys.argv[1]), Path(sys.argv[2]))',
-                        str(package_root), str(output.resolve())], check=True)
+                        'build_payload(root, Path(sys.argv[2]))',
+                        str(source), str(output.resolve())], check=True)
         return inspect_payload(output)
