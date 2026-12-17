@@ -1,11 +1,15 @@
 PYTHON ?= python3
 
-.PHONY: help check syntax syntax-device test sdk-check
+.PHONY: help studio check syntax syntax-device test sdk-check
 
 help:
+	@echo "make studio        Build and start Lite3 Studio for local development"
 	@echo "make check         Run syntax checks and offline tests"
 	@echo "make test          Run the local unit tests"
 	@echo "make sdk-check     Build and validate the installed SDK (install .[dev] first)"
+
+studio:
+	$(PYTHON) scripts/run_desktop.py
 
 check: syntax test
 
