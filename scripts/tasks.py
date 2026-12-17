@@ -94,7 +94,8 @@ def check() -> None:
     elif choice == 'lint':
         run(sys.executable, '-m', 'ruff', 'check', 'packages', 'services', 'apps/studio/worker', 'tests', 'scripts')
     elif choice == 'types':
-        run(sys.executable, '-m', 'mypy', '--strict', 'packages/sdk/src/lite3/sdk')
+        run(sys.executable, '-m', 'mypy', '--strict', 'packages/sdk/src/lite3/sdk',
+            'packages/sdk/src/lite3/cli', 'packages/sdk/src/lite3/deployment/async_service.py')
         for device in ('arm', 'dog'):
             run(sys.executable, f'scripts/check_{device}_range_types.py')
     elif choice == 'device':

@@ -1,23 +1,24 @@
 """Connect to Lite3, inspect the service or use the device commands."""
 import argparse
 import asyncio
-from dataclasses import asdict, is_dataclass
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
+from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from types import FrameType
-from typing import List, NoReturn, Optional
+from typing import Any, List, NoReturn, Optional
 from urllib.parse import urlencode
 
 from lite3._logging import configure_application_logging
 from lite3.connection import Connection, tunnel
-from lite3.sdk import Profile, load_profile, list_profiles, save_profile, DevClientError
 from lite3.connection.session import LOG
 from lite3.deployment.remote import ros_script
+from lite3.sdk import DevClientError, Profile, list_profiles, load_profile, save_profile
+
 from . import devices, service
 
 
@@ -83,8 +84,8 @@ def connect(profile: Profile, args: argparse.Namespace) -> int:
 
 
 class Parser(argparse.ArgumentParser):
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, allow_abbrev=False, **kwargs)
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(allow_abbrev=False, **kwargs)
 
     def error(self, message: str) -> NoReturn:
         raise ValueError(message)
@@ -135,6 +136,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return answer()
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        result: object
         args = parser().parse_args(argv)
         if args.profile and any(getattr(args, key, None) for key in ('host', 'jump', 'direct', 'remote_port', 'url')):
             raise ValueError('Choose a saved profile or explicit connection settings.')
@@ -159,17 +161,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                 save_profile(profile)
                 result = profile
             else:
-                result = asyncio.run(service.run(profile, args))
+                operation = asyncio.run(service.run(profile, args))
+                result = operation
                 if not args.json:
-                    if result.output:
-                        print(result.output)
-                    if result.build_id:
-                        print('Service build:', result.build_id)
+                    if operation.output:
+                        print(operation.output)
+                    if operation.build_id:
+                        print('Service build:', operation.build_id)
                     return 0
         else:
             result = asyncio.run(devices.run(args))
         ok = getattr(result, 'phase', None) not in ('failed', 'blocked', 'cancelled')
-        print(json.dumps(dict(ok=ok, result=result), default=lambda item: asdict(item) if is_dataclass(item) else str(item)))
+        print(json.dumps(dict(ok=ok, result=result), default=lambda item: asdict(item) if is_dataclass(item) and not isinstance(item, type) else str(item)))
         return 0 if ok else 1
     except KeyboardInterrupt:
         return 130

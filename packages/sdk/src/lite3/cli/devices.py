@@ -1,12 +1,16 @@
 """Parse and validate device operations before opening a connection."""
 import argparse
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .main import Parser
 import asyncio
 import math
 from pathlib import Path
 from typing import Any
 
 from lite3.protocol.dog import DOG_ACTIONS, MAX_ACTION_DURATION
-from lite3.sdk import Deg, ExecutionSettings, JOINTS, load_profile, Rad, Robot, Sequence
+from lite3.sdk import JOINTS, Angle, Deg, ExecutionSettings, Rad, Robot, Sequence, load_profile
 
 
 def common(parser: argparse.ArgumentParser) -> None:
@@ -22,7 +26,7 @@ def common(parser: argparse.ArgumentParser) -> None:
                         help='explicitly authorize a control change')
 
 
-def configure(commands: 'argparse._SubParsersAction[argparse.ArgumentParser]') -> None:
+def configure(commands: 'argparse._SubParsersAction[Parser]') -> None:
     for name in ('status', 'estop', 'reset'):
         child = commands.add_parser(name)
         common(child)
@@ -72,7 +76,7 @@ def configure(commands: 'argparse._SubParsersAction[argparse.ArgumentParser]') -
 
 async def run(args: argparse.Namespace) -> object:
     group = args.command
-    name = getattr(args, 'action', None)
+    name = getattr(args, 'action', '')
     motion = (group == 'dog' and name != 'status') or name in ('jog', 'move_to')
     if motion or group == 'reset' or name in ('reconnect', 'run', 'on', 'off'):
         if not args.execute:
@@ -84,7 +88,7 @@ async def run(args: argparse.Namespace) -> object:
     if name == 'operation' and not 1 <= len(args.operation_id) <= 128:
         raise ValueError('Check the operation ID')
     params: dict[str, Any] = {}
-    tolerance = Deg(5)
+    tolerance: Angle = Deg(5)
     if name in DOG_ACTIONS:
         params.update(speed=args.speed, duration=args.duration, timeout=args.action_timeout)
     if name in ('jog', 'move_to'):
@@ -126,8 +130,10 @@ async def run(args: argparse.Namespace) -> object:
             return dict(kind=frame.kind, path=str(args.output), sequence=frame.sequence)
         if group == 'speaker':
             if name == 'query':
-                return await robot.speaker.query()
-            return await robot.speaker.set_enabled(name == 'on')
+                await robot.speaker.query()
+            else:
+                await robot.speaker.set_enabled(name == 'on')
+            return await robot.speaker.status()
         if name == 'state':
             return await robot.arm.sample()
         if name == 'operation':

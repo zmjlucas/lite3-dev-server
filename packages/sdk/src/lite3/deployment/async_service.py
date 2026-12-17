@@ -3,6 +3,7 @@ import asyncio
 from collections.abc import Callable
 from pathlib import Path
 import tempfile
+from functools import partial
 
 from lite3.connection import Profile
 from lite3.provenance import BuildInfo
@@ -18,41 +19,37 @@ class Maintenance:
                  progress: Callable[[Progress], None] | None = None, interactive: bool = False,
                  backend: str = 'realsense', control_mode: str = 'hardware') -> None:
         self.profile = profile
-        self._options = dict(password=password, progress=progress, interactive=interactive,
-                             backend=backend, control_mode=control_mode)
+        self._client = partial(Service, profile, password=password, progress=progress,
+                               interactive=interactive, backend=backend, control_mode=control_mode)
 
-    async def _run(self, method: str, *args: object) -> ServiceResult:
-        # Route discovery, SSH prompts and transfers must stay off the event loop.
-        def invoke() -> ServiceResult:
-            client = Service(self.profile, **self._options)
-            return getattr(client, method)(*args)
-
-        return await asyncio.to_thread(invoke)
+    async def _run(self, operation: Callable[[Service], ServiceResult]) -> ServiceResult:
+        # Resolve the current route and perform the complete SSH operation off the event loop.
+        return await asyncio.to_thread(lambda: operation(self._client()))
 
     async def payload(self) -> BuildInfo:
         with tempfile.TemporaryDirectory() as directory:
             return await asyncio.to_thread(build_payload, BUNDLE_ROOT, Path(directory) / 'service.zip')
 
     async def inspect(self) -> ServiceResult:
-        return await self._run('inspect')
+        return await self._run(Service.inspect)
 
     async def install(self, payload: Path | None = None) -> ServiceResult:
-        return await self._run('install', payload)
+        return await self._run(lambda service: service.install(payload))
 
     async def upgrade(self, payload: Path | None = None) -> ServiceResult:
-        return await self._run('upgrade', payload)
+        return await self._run(lambda service: service.upgrade(payload))
 
     async def doctor(self) -> ServiceResult:
-        return await self._run('doctor')
+        return await self._run(Service.doctor)
 
     async def rollback(self) -> ServiceResult:
-        return await self._run('rollback')
+        return await self._run(Service.rollback)
 
     async def logs(self, lines: int = 50) -> ServiceResult:
-        return await self._run('logs', lines)
+        return await self._run(lambda service: service.logs(lines))
 
     async def status(self) -> ServiceResult:
-        return await self._run('status')
+        return await self._run(Service.status)
 
     async def restart(self, expected_build: str | None = None) -> ServiceResult:
-        return await self._run('restart', expected_build)
+        return await self._run(lambda service: service.restart(expected_build))

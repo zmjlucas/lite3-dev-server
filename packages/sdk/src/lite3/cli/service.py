@@ -1,18 +1,22 @@
 """Service selection and explicit activation for the command line."""
 import argparse
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .main import Parser
 import asyncio
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 from typing import List
 
-from lite3.sdk import Profile, Maintenance
-from lite3.deployment.service import ServiceResult
 from lite3.deployment import branch_payload, build_payload, inspect_payload
 from lite3.deployment.remote import BUNDLE_ROOT
+from lite3.deployment.service import ServiceResult
+from lite3.sdk import Maintenance, Profile
 
 
-def configure(commands: 'argparse._SubParsersAction[argparse.ArgumentParser]') -> List[argparse.ArgumentParser]:
+def configure(commands: 'argparse._SubParsersAction[Parser]') -> List[argparse.ArgumentParser]:
     deploy = commands.add_parser('deploy', help='install or upgrade and verify a service')
     sources = deploy.add_mutually_exclusive_group()
     sources.add_argument('--payload', type=Path, help='local Lite3 service ZIP')
