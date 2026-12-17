@@ -61,7 +61,13 @@ def build() -> None:
         if package['version'] != VERSION or crate['package']['version'] != VERSION:
             raise SystemExit('Refresh the Studio version files from VERSION before building.')
         os.environ['LITE3_SERVICE_ARCHIVE'] = str(service())
-        run(desktop_tools(), 'run', 'tauri', '--', 'build', cwd=STUDIO)
+        extra = []
+        if sys.platform == 'darwin' and os.environ.get('APPLE_SIGNING_IDENTITY', '-') == '-':
+            # Ad-hoc signatures have no Team ID. Library validation rejects the
+            # embedded Python framework after Tauri re-signs the one-file worker.
+            extra = ['--config', json.dumps({'bundle': {'macOS': {
+                'signingIdentity': '-', 'hardenedRuntime': False}}})]
+        run(desktop_tools(), 'run', 'tauri', '--', 'build', *extra, cwd=STUDIO)
 
 
 def test() -> None:
