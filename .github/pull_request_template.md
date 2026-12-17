@@ -1,12 +1,27 @@
-## Changes
+## Change
 
-Describe the problem and the new behavior.
+Describe the problem, affected components and observable result. Link the issue and explain any breaking API change.
 
-## Checks
+## Automated checks
 
-- [ ] `python -B scripts/check.py` (or `make check` on macOS/Linux)
-- [ ] Run the browser test for page or stream changes, or state why it does not apply.
-- [ ] Report automated tests and hardware results separately.
-- [ ] Use the robot connection defaults in README. Exclude private credentials, images from the test site, and `.superpowers/**` files.
+List the commands, platforms, results and untested targets. Link the Actions run. Include the SDK guide review for public API changes.
 
-Hardware environment and results, if applicable:
+## Hardware evidence
+
+Describe what was tested on the robot, who observed it, and any failures or missing checks. Keep raw logs and identifying information private.
+
+## Release to main
+
+Delete this section for feature PRs. For releases, confirm `VERSION` and complete the declaration below using [the release procedure](../docs/development/releases.md). Keep one value per line. Retain the fields for your outcome. A waiver requires a separate human comment on this PR.
+
+Candidate: FULL_HEAD_SHA
+Components: AFFECTED_COMPONENTS
+Hardware: verified | waived | unnecessary
+Evidence: LINK_OR_SUMMARY
+Tester: @name
+Environment: ROBOT_AND_SYSTEM
+Scenarios: ACTIONS
+Results: OBSERVATIONS_AND_FAILURES
+Limits: UNTESTED_CASES
+Approver: @name
+Reason: REASON

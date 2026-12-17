@@ -1,0 +1,16 @@
+name: Documentation
+description: Report an incorrect step, broken example or missing guide
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page URL or file and version
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What did you try to do?
+      description: Include the step, the outcome and any correction you suggest. Omit credentials and private device details.
+    validations:
+      required: true

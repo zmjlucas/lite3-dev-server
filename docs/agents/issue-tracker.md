@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and specifications for this repository live in GitHub Issues. Use the `gh` CLI. In this checkout, `origin` identifies `zmjlucas/lite3-dev-server`.
+Track work in GitHub Issues. Store accepted architecture decisions in [docs/adr](../adr/). Keep local planning files private. Use the `gh` CLI. In this checkout, `origin` identifies `zmjlucas/lite3-studio`.
 
 ## Issue operations
 

@@ -1,28 +1,44 @@
 name: Bug report
-description: Report a camera preview problem with steps to reproduce it
+description: Report a reproducible Lite3 Studio or SDK problem
 body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - Studio
+        - Python SDK
+        - CLI
+        - Connection or deployment
+        - Robot service
+        - Protocol
+        - Installer or release
+        - Other
+      multiple: true
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+    validations:
+      required: true
   - type: textarea
     id: environment
     attributes:
       label: Environment
-      description: Give the client OS and Python version, perception host environment, camera model, backend, and commit ID.
+      description: Include the OS, CPU, Python version if relevant, route and device models.
     validations:
       required: true
   - type: textarea
     id: reproduction
     attributes:
-      label: Steps to reproduce
-      description: Give the commands and steps to reproduce the problem. Use the robot connection defaults in README. Remove private credentials and private information.
+      label: How can we reproduce the problem?
+      description: Include the steps, expected result and actual result. Identify any physical actions.
     validations:
       required: true
   - type: textarea
-    id: behavior
+    id: evidence
     attributes:
-      label: Expected and actual results
-    validations:
-      required: true
-  - type: textarea
-    id: logs
-    attributes:
-      label: Logs and test conditions
-      description: Include relevant errors or /healthz output. Remove private host addresses and usernames, device serial numbers, ROS identifiers, and private paths. The documented robot defaults do not need to be removed. Do not attach unredacted camera images or hardware session logs. State whether the issue occurred in an offline test or with a real camera.
+      label: Evidence and limits
+      description: Separate automated results from hardware observations. Remove personal information, credentials, images and device identifiers.
