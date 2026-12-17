@@ -7,7 +7,8 @@ import { applyPreset, cameras, panelInfo, panelType, type PanelId, type Preset }
 import { applyTheme, dockviewTheme, type Theme } from "../theme";
 import { StudioWindows, workAreas } from "./windows";
 import { createClosePanelHandler } from "./closePanel";
-import { LayoutBar } from "./LayoutBar";
+import { LayoutControls } from "./LayoutBar";
+import type { ViewMenu } from "./viewMenu";
 import "dockview/dist/styles/dockview.css";
 import "./workspace.css";
 
@@ -23,6 +24,7 @@ export interface WorkspaceHandle {
 
 interface Props {
   theme: Theme;
+  viewMenu?: ViewMenu;
   playback?: boolean;
   renderPanel(id: PanelId): ReactNode;
   detachedHeader: ReactNode;
@@ -45,7 +47,7 @@ type Slot = {
   zoom?: (expand: boolean) => void;
 };
 
-export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader, theme, playback }, ref) {
+export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader, theme, playback, viewMenu }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const dock = useRef<DockviewApi | null>(null);
   const activeTheme = useRef(theme);
@@ -304,7 +306,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
   }, [initialPreset, playback]);
 
   return <div className="studio-workspace">
-    <LayoutBar controller={controller} current={preset} report={setError} />
+    <LayoutControls controller={controller} current={preset} report={setError} menu={viewMenu}/>
     {error && <button className="workspace-error" onClick={() => setError("")}>{error}</button>}
     <div className="studio-grid" ref={container} />
     {slots.map(({ key, element, panel, group, zoom, options, icon }) => {

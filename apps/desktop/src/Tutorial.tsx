@@ -25,9 +25,9 @@ const tour = [
 
 export type TutorialStage = "welcome" | "workspace";
 
-type Props = { stage: TutorialStage; replay: boolean; close(): void };
+type Props = { stage: TutorialStage; viewMenu: boolean; replay: boolean; close(): void };
 
-export function Tutorial({ stage, replay, close }: Props) {
+export function Tutorial({ stage, viewMenu, replay, close }: Props) {
   const key = "lite3.tutorial." + stage;
   const [seen, setSeen] = useState(() => localStorage.getItem(key) === "done");
   const [index, setIndex] = useState(0);
@@ -36,6 +36,7 @@ export function Tutorial({ stage, replay, close }: Props) {
   const intro = stage === "welcome";
   const steps = intro ? welcome : tour;
   const { title, text, icon: Icon } = steps[index];
+  const menuTip = !intro && index === 0 && viewMenu;
   const last = index === steps.length - 1;
   const visible = replay || !seen;
 
@@ -54,7 +55,7 @@ export function Tutorial({ stage, replay, close }: Props) {
     }
     const card = guide.current!;
     // Keep the tour non-modal so that the operator always has access to E-STOP.
-    const anchors = Array.from(document.querySelectorAll<HTMLElement>(tour[index].anchor));
+    const anchors = Array.from(document.querySelectorAll<HTMLElement>(menuTip ? ".studio-grid" : tour[index].anchor));
     const anchor = anchors.find(item => item.offsetWidth > 0) ??
       document.querySelector<HTMLElement>('.sidebar [data-panel="wide"]')!;
     anchor.classList.add("tour-highlight");
@@ -76,7 +77,7 @@ export function Tutorial({ stage, replay, close }: Props) {
       window.removeEventListener("resize", position);
       anchor.classList.remove("tour-highlight");
     };
-  }, [index, intro, visible]);
+  }, [index, intro, visible, menuTip]);
 
   if (!visible) return null;
   const content = <>
@@ -89,7 +90,9 @@ export function Tutorial({ stage, replay, close }: Props) {
     </div> : <Icon className="accent" size={20}/>}
     <div className="tutorial-copy" aria-live="polite">
       <h2 id="tutorial-title">{title}</h2>
-      <p>{text}</p>
+      <p>{menuTip
+        ? "Choose a preset from View. Control changes the layout. To request a control lease, select Take control. Use View → Add Panel to open a panel, then drag its tab to move it."
+        : text}</p>
     </div>
     <div className="tutorial-actions">
       <button className="skip-guide" onClick={finish}>Skip</button>

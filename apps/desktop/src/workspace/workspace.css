@@ -1,6 +1,7 @@
 :root { --studio-rail: #c4d1da; }
 [data-theme="dark"] { --studio-rail: #080e14; }
 .studio-workspace {
+  position: relative;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -31,12 +32,19 @@
 .layout-bar > svg { margin-right: 4px; }
 .layout-bar button[aria-pressed=true] { background: var(--selected); color: var(--accent); font-weight: 600; }
 .layout-bar .studio-dropdown { gap: 4px; }
-.layout-bar input { min-height: 24px; width: 130px; }
+.save-layout {
+  position: absolute;
+  inset: 12px 12px auto auto;
+  margin: 0;
+  width: 320px;
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  z-index: 110;
+}
 @container (max-width: 750px) {
   .layout-bar { padding-inline: 6px; gap: 2px; }
   .layout-bar > svg, .layout-bar .saved-layouts .dropdown-icon { display: none; }
   .layout-bar button { padding-inline: 5px; }
-  .layout-bar input { width: 100px; }
 }
 .workspace-error { border: none; color: var(--danger); border-radius: 0; }
 .studio-detached-bar { height: 44px; }

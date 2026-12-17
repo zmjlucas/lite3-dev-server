@@ -6,6 +6,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { TriangleAlert, X } from "lucide-react";
 import { call, subscribe, type Profile, type StudioState } from "./bridge/client";
 import { Workspace, type WorkspaceHandle } from "./workspace/Workspace";
+import { useViewMenu } from "./workspace/viewMenu";
 import type { PanelId } from "./workspace/presets";
 import { SessionContext, emptyState, permissions, preferredProfile } from "./session";
 import Home from "./Home";
@@ -41,6 +42,7 @@ export default function App() {
   }, [theme]);
 
   const workspace = useRef<WorkspaceHandle>(null);
+  const viewMenu = useViewMenu();
   const [state, setState] = useState<StudioState>(() => isTauri() ? { ...emptyState, busy: "startup" } : emptyState);
   const [selected, setSelected] = useState<Profile>();
   const [tool, setTool] = useState<PanelId>();
@@ -167,12 +169,12 @@ export default function App() {
         <div className="workbench">
           <ActivityBar {...settings}/>
           <Workspace key={state.reviewing ? "playback" : "live"} playback={state.reviewing}
-            theme={theme} ref={workspace} renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
+            theme={theme} ref={workspace} viewMenu={viewMenu} renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
         </div>
         <StatusBar/>
       </>}
       {!exited && !state.reviewing && !interrupted && !tool &&
-        <Tutorial key={stage} stage={stage} replay={tutorial === stage} close={() => setTutorial(undefined)}/>}
+        <Tutorial key={stage} stage={stage} viewMenu={!!viewMenu} replay={tutorial === stage} close={() => setTutorial(undefined)}/>}
     </main>
     {confirmQuit && <Confirm title="Quit Lite3 Studio" accept={state.modified ? "Discard and quit" : "Stop and quit"}
       close={() => setConfirmQuit(false)} submit={() => void quit()}>

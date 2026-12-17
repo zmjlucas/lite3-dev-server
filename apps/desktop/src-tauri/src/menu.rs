@@ -1,6 +1,6 @@
 use tauri::{
-    menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem, WINDOW_SUBMENU_ID},
-    AppHandle, Emitter, Manager, Wry,
+    menu::{Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID},
+    AppHandle, Emitter, Manager, ResourceId, Webview, Wry,
 };
 
 const CLOSE_PANEL: &str = "studio-close-panel";
@@ -39,6 +39,26 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         }
     }
     Ok(menu)
+}
+
+// Replace only View so that Studio keeps its Close Panel and Quit handlers.
+#[tauri::command]
+pub fn install_view_menu(webview: Webview, rid: ResourceId) -> tauri::Result<()> {
+    let view = webview.resources_table().get::<Submenu<Wry>>(rid)?;
+    let menu = webview
+        .app_handle()
+        .menu()
+        .ok_or(tauri::Error::UnexpectedMenuKind)?;
+    for (index, item) in menu.items()?.into_iter().enumerate() {
+        let MenuItemKind::Submenu(submenu) = item else {
+            continue;
+        };
+        if submenu.text()? == "View" {
+            menu.insert(view.as_ref(), index)?;
+            return menu.remove(&submenu);
+        }
+    }
+    Err(tauri::Error::UnexpectedMenuKind)
 }
 
 pub fn handle(app: &AppHandle, event: MenuEvent) {

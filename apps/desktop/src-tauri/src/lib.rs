@@ -16,6 +16,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            menu::install_view_menu,
             sidecar::request,
             sidecar::frame,
             windows::export_layout,
