@@ -172,7 +172,12 @@ def existing_session_options() -> List[str]:
     options = ["-N", "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
     try:
         version = subprocess.run(
-            ["ssh", "-V"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=2
+            ["ssh", "-V"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=2,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
         )
         match = re.search(r"OpenSSH(?:_for_Windows)?_(\d+)\.(\d+)", version.stdout)
     except (OSError, subprocess.TimeoutExpired):

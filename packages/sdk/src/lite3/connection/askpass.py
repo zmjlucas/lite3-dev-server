@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import sysconfig
 from typing import Dict, Optional
 
 
@@ -13,8 +14,8 @@ def host_key_help(target: str, jump: Optional[str]) -> str:
     if jump:
         commands = 'ssh {} first, then {}'.format(jump, commands)
     return (
-        'For a new host, open a terminal and run {}. Verify each host key fingerprint with the '
-        'operator before accepting it. Exit each SSH session and retry.'
+        'For a new host, retry in Studio and verify each host key fingerprint with the operator. '
+        'From a terminal, run {}. Exit each SSH session and retry.'
     ).format(commands)
 
 
@@ -25,10 +26,12 @@ def ssh_environment(password: Optional[str]) -> Optional[Dict[str, str]]:
         raise ValueError('Enter a password on one line.')
     if getattr(sys, 'frozen', False):
         helper = sys.executable
-    elif os.name == 'nt':
-        helper = str(Path(sys.executable).with_name('lite3.exe'))
-    else:
+    elif os.name != 'nt' and os.access(__file__, os.X_OK):
         helper = str(Path(__file__).resolve())
+    else:
+        # A wheel installer may strip the executable bit from package files.
+        entry = 'lite3.exe' if os.name == 'nt' else 'lite3'
+        helper = str(Path(sysconfig.get_path('scripts')) / entry)
     return dict(
         os.environ,
         SSH_ASKPASS=helper,

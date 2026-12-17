@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import unittest
@@ -42,6 +43,37 @@ flags: <UP,DONE,CLONING,STATIC>
 
 
 class RouteTests(unittest.TestCase):
+    def test_windows_and_linux_prefer_the_robot_gateway_when_usb_overlaps(self):
+        for platform, wifi, usb in (('win32', 12, 24), ('linux', 'wlan0', 'usb0')):
+
+            def route(device, gateway=None):
+                selection = {'dev': device}
+                if platform == 'win32':
+                    selection['gateway'] = gateway or '0.0.0.0'
+                    output = selection
+                else:
+                    if gateway:
+                        selection['gateway'] = gateway
+                    output = [selection]
+                return subprocess.CompletedProcess([], 0, json.dumps(output))
+
+            responses = [
+                route(usb),
+                route(wifi),  # Same host subnet on a USB network.
+                route(wifi, '192.168.2.1'),
+                route(wifi),  # Operating system already routes the robot.
+                route(usb),
+                route(usb, '192.168.1.1'),  # Direct cable with no gateway on-link.
+            ]
+            with (
+                self.subTest(platform=platform),
+                patch.object(sys, 'platform', platform),
+                patch.object(tunnel.subprocess, 'run', side_effect=responses),
+            ):
+                self.assertEqual(tunnel.resolve_jump('ysc@192.168.1.103'), 'ysc@192.168.2.1')
+                self.assertIsNone(tunnel.resolve_jump('ysc@192.168.1.103'))
+                self.assertIsNone(tunnel.resolve_jump('ysc@192.168.1.103'))
+
     def test_usb_attach_and_remove_rechecks_the_route(self):
         # A cached choice would remain sticky after the USB link changes.
         for name, gateway, expected in (
@@ -78,7 +110,13 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
 
         class LocalSSH(asyncssh.SSHServer):
             def begin_auth(self, username):
-                return False
+                return True
+
+            def password_auth_supported(self):
+                return True
+
+            def validate_password(self, username, password):
+                return username == 'ysc' and password == "'"
 
             def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
                 return dest_host == '127.0.0.1' and dest_port == target.get_port()
@@ -120,3 +158,6 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await ssh_setup(profile, approved=first), second)
                 self.assertTrue((await ssh_setup(profile, approved=second)).verified)
                 self.assertTrue((await ssh_setup(profile)).verified)
+                with self.assertRaisesRegex(OSError, 'sign-in failed') as failure:
+                    await ssh_setup(profile, password='temporary-test-value')
+                self.assertNotIn('temporary-test-value', str(failure.exception))

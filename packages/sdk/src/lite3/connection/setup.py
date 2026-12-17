@@ -36,11 +36,15 @@ async def ssh_setup(
     """
     if not deployment and (profile.direct or profile.url):
         return SshSetup(True)
+    return await asyncio.to_thread(_verify_route, profile, password, approved, deployment)
+
+
+def _verify_route(profile: Profile, password: str, approved: SshSetup | None, deployment: bool) -> SshSetup:
     tools = ('ssh', 'scp') if deployment else ('ssh',)
     missing = tuple(tool for tool in tools if not shutil.which(tool))
     if missing:
         return SshSetup(False, missing_tools=missing)
-    jump = await asyncio.to_thread(resolve_jump, profile.target, profile.gateway, profile.direct)
+    jump = resolve_jump(profile.target, profile.gateway, profile.direct)
     hops = [(profile.target, jump)]
     if jump:
         hops.insert(0, (jump, None))
@@ -70,8 +74,7 @@ async def ssh_setup(
                 'true',
             ]
             try:
-                result = await asyncio.to_thread(
-                    subprocess.run,
+                result = subprocess.run(
                     command,
                     env=env,
                     stdin=subprocess.DEVNULL,

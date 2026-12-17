@@ -90,6 +90,7 @@ class Remote:
             command = [command[0], '-o', 'BatchMode=yes', *command[1:]]
         outcome = subprocess.run(command, input=secret, stdin=None if self.interactive or secret else subprocess.DEVNULL,
                                  text=True, encoding='utf-8', errors='replace',
+                                 creationflags=0 if self.interactive else getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                                  env=ssh_environment(self.password),
                                  stdout=None if terminal else subprocess.PIPE,
                                  stderr=None if self.interactive else subprocess.PIPE)

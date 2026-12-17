@@ -51,7 +51,11 @@ class Connection:
             profile.target,
         ]
         process = subprocess.Popen(
-            command, stdout=subprocess.DEVNULL, stdin=subprocess.DEVNULL, env=ssh_environment(password)
+            command,
+            stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            env=ssh_environment(password),
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) if password else 0,
         )
         connection = cls(profile, 'http://127.0.0.1:{}'.format(port), jump, process)
         try:

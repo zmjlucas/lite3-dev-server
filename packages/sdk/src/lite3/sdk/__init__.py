@@ -23,7 +23,7 @@ from lite3.protocol.verification import ReasonCode
 from lite3._compatibility import Compatibility
 from lite3.connection import Profile, list_profiles, save_profile, load_profile, SshSetup, ssh_setup, askpass_answer
 from lite3.deployment.async_service import Maintenance
-from lite3.deployment import inspect_payload
+from lite3.deployment import Progress, ServiceResult, inspect_payload
 from .managed._policy import SequenceStatus
 from .managed.robot import Diagnostics, Robot
 from ._public_types import (ActionResult, CameraClientError, CleanupError, ExecutionError, VerificationError,
@@ -82,5 +82,5 @@ __all__ = [
     'Readiness', 'ControlCapabilities', 'Profile', 'load_profile', 'list_profiles', 'save_profile',
     'Diagnostics', 'Compatibility', 'Sequence', 'Step', 'Runner', 'RunResult', 'export_python',
     'Recorder', 'Recording', 'Review', 'TimelineSample', 'review_steps', 'CommandPreview', 'preview',
-    'inspect_payload', 'Maintenance', 'ssh_setup', 'askpass_answer', 'SshSetup', 'JOINTS', 'METHODS', 'requirements',
+    'inspect_payload', 'Maintenance', 'Progress', 'ServiceResult', 'ssh_setup', 'askpass_answer', 'SshSetup', 'JOINTS', 'METHODS', 'requirements',
 ]
