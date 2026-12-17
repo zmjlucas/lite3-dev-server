@@ -1,6 +1,8 @@
 """Exercise the same gates used for candidate checks and production publication."""
 
 from datetime import datetime, timedelta, timezone
+import json
+from unittest.mock import patch
 
 import pytest
 
@@ -8,7 +10,7 @@ from scripts.release.artifacts import BUNDLES, SERVICE, SOURCE, WHEEL, checksums
 from scripts.release.ci import CHECKS, RUNNERS, verify_jobs
 from scripts.release.linux_notices import appimage_notices
 from scripts.release.policy import declaration, suggest, validate_version
-from scripts.release.publish import compare_assets, windows_evidence
+from scripts.release.publish import compare_assets, stage_draft, windows_evidence
 
 
 def action(name, start=0, end=180):
@@ -97,6 +99,30 @@ Results: Capture failed after hot-plug"""
     approval['user']['type'] = 'Bot'
     with pytest.raises(ValueError, match='human'):
         declaration(body, sha, [approval])
+
+
+def test_new_draft_upload_uses_creation_response_before_release_list_refreshes(tmp_path):
+    archive = tmp_path / 'SDK.zip'
+    archive.write_bytes(b'validated archive')
+    sha = 'd' * 40
+    draft = {
+        'id': 51,
+        'draft': True,
+        'target_commitish': sha,
+        'upload_url': 'https://uploads.github.com/repos/owner/project/releases/51/assets{?name,label}',
+        'assets': [],
+    }
+    uploaded = {'name': archive.name, 'digest': 'sha256:' + digest(archive)}
+    with patch('scripts.release.publish.subprocess.check_output') as request:
+        request.side_effect = [json.dumps(draft), json.dumps(uploaded)]
+        result = stage_draft(None, sha, 'Release notes', tmp_path)
+        create, upload = request.call_args_list
+    assert json.loads(create.kwargs['input'])['target_commitish'] == sha
+    assert draft['upload_url'].split('{')[0] + '?name=SDK.zip' in upload.args[0]
+    assert not compare_assets(result, tmp_path)
+    with patch('scripts.release.publish.subprocess.check_output') as request:
+        assert stage_draft(result, sha, 'Release notes', tmp_path) == result
+        request.assert_not_called()
 
 
 def test_draft_retry_detects_incomplete_assets_and_refuses_changed_installer(tmp_path):

@@ -1,12 +1,14 @@
 """Publish a complete candidate from its main merge commit. No package is rebuilt here."""
 
 from collections import defaultdict
+import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
 
 from scripts.release.artifacts import VERSION, checksums, digest, filename
 from scripts.release.policy import REPOSITORY, api, changes, evidence_for, release_pr
@@ -36,6 +38,48 @@ def compare_assets(release, directory):
         if local.get(name) != checksum:
             raise ValueError(f'Unexpected or changed remote file {name}. Retire the failed draft first.')
     return sorted(local.keys() - remote.keys())
+
+
+def stage_draft(draft, commit, notes, directory):
+    """Use the draft and asset responses while GitHub updates its release listing."""
+    if draft is None:
+        payload = {
+            'tag_name': TAG,
+            'target_commitish': commit,
+            'name': f'Lite3 Studio {VERSION}',
+            'body': notes,
+            'draft': True,
+        }
+        draft = json.loads(
+            subprocess.check_output(
+                ['gh', 'api', '--method', 'POST', f'repos/{REPOSITORY}/releases', '--input', '-'],
+                input=json.dumps(payload).encode(),
+            )
+        )
+    if not draft['draft'] or draft['target_commitish'] != commit:
+        raise ValueError('Expected an unpublished draft for this commit')
+    endpoint = draft['upload_url'].partition('{')[0]
+    for name in compare_assets(draft, directory):
+        path = directory / name
+        asset = subprocess.check_output(
+            [
+                'gh',
+                'api',
+                '--method',
+                'POST',
+                endpoint + '?' + urlencode({'name': name}),
+                '--header',
+                'Content-Type: application/octet-stream',
+                '--header',
+                f'Content-Length: {path.stat().st_size}',
+                '--input',
+                str(path),
+            ]
+        )
+        draft['assets'].append(json.loads(asset))
+    if compare_assets(draft, directory):
+        raise ValueError('Draft is incomplete')
+    return draft
 
 
 def verify_public(commit):
@@ -108,34 +152,7 @@ if __name__ == '__main__':
     notes, comments = prepare(sha)
     installer_hash = digest(CANDIDATE / filename('windows-x64', 'exe'))
     if sys.argv[1] == 'draft':
-        if not releases:
-            subprocess.run(
-                [
-                    'gh',
-                    'release',
-                    'create',
-                    TAG,
-                    '--draft',
-                    '--title',
-                    f'Lite3 Studio {VERSION}',
-                    '--target',
-                    sha,
-                    '--notes-file',
-                    '-',
-                ],
-                input=notes,
-                text=True,
-                check=True,
-            )
-            releases = [r for r in api('releases?per_page=100', pages=True) if r['tag_name'] == TAG]
-        (draft,) = releases
-        missing = compare_assets(draft, CANDIDATE)
-        if missing:
-            subprocess.run(
-                ['gh', 'release', 'upload', TAG, *(CANDIDATE / name for name in missing)], check=True
-            )
-        if compare_assets(api(f"releases/{draft['id']}"), CANDIDATE):
-            sys.exit('Draft is incomplete')
+        draft = stage_draft(releases[0] if releases else None, sha, notes, CANDIDATE)
         Path(os.environ['GITHUB_STEP_SUMMARY']).write_text(
             f"[Release draft]({draft['html_url']})\n\nWindows installer SHA-256 `{installer_hash}`\n",
             encoding='utf-8',
