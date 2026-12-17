@@ -10,25 +10,11 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
-from scripts.release.artifacts import VERSION, checksums, digest, filename
+from scripts.release.artifacts import VERSION, checksums, digest
 from scripts.release.policy import REPOSITORY, api, changes, evidence_for, release_pr
 
 TAG = f'v{VERSION}'
 CANDIDATE = Path('dist/candidate')
-
-
-def windows_evidence(comments, owner, checksum):
-    for comment in comments:
-        user = comment['user']
-        if user['type'] != 'User' or user['login'] != owner:
-            continue
-        match = re.match(rf'^Windows 11 passed {checksum} build (\d+(?:\.\d+)*)\b', comment['body'].strip())
-        if match:
-            return (
-                f"Windows 11 build {match[1]}. @{owner} verified installation, launch, idle worker response "
-                f"and clean exit for `{checksum}`. [Owner report]({comment['html_url']})"
-            )
-    raise ValueError('Missing Windows 11 owner report for this exact installer')
 
 
 def compare_assets(release, directory):
@@ -99,7 +85,7 @@ def verify_public(commit):
 
 def prepare(commit):
     pr = release_pr(commit)
-    evidence, comments = evidence_for(pr)
+    evidence = evidence_for(pr)
     span = changes(VERSION, commit)
     history = subprocess.check_output(
         ['git', 'log', '--no-merges', '--format=%s%x1f%b%x1e', span], encoding='utf-8'
@@ -125,7 +111,7 @@ def prepare(commit):
         '## Verification',
         f"[Hosted checks and images](https://github.com/{REPOSITORY}/actions/runs/{os.environ['GITHUB_RUN_ID']}) "
         'cover Ubuntu 22.04 x64, Windows Server 2025 x64 and macOS 15 on Intel and Apple Silicon. '
-        'Windows 10 desktop remains unverified.',
+        'Windows 10 and 11 desktop behavior is outside the scope of these checks.',
         '## Hardware',
         evidence,
     ]
@@ -134,7 +120,7 @@ def prepare(commit):
             notes += ['## ' + category, '\n'.join(groups[category][:50])]
             if len(groups[category]) > 50:
                 notes.append(f'See [full history](https://github.com/{REPOSITORY}/commits/{commit}/).')
-    return '\n\n'.join(notes), comments
+    return '\n\n'.join(notes)
 
 
 if __name__ == '__main__':
@@ -149,20 +135,17 @@ if __name__ == '__main__':
         sys.exit(0)
     if releases and releases[0]['target_commitish'] != sha:
         sys.exit('Retire the unpublished draft for the previous commit before retrying')
-    notes, comments = prepare(sha)
-    installer_hash = digest(CANDIDATE / filename('windows-x64', 'exe'))
+    notes = prepare(sha)
     if sys.argv[1] == 'draft':
         draft = stage_draft(releases[0] if releases else None, sha, notes, CANDIDATE)
         Path(os.environ['GITHUB_STEP_SUMMARY']).write_text(
-            f"[Release draft]({draft['html_url']})\n\nWindows installer SHA-256 `{installer_hash}`\n",
+            f"[Release draft]({draft['html_url']})\n",
             encoding='utf-8',
         )
     elif sys.argv[1] == 'publish':
         (draft,) = releases
         if compare_assets(draft, CANDIDATE):
             sys.exit('Draft is incomplete')
-        if VERSION == '1.0.0':
-            notes += '\n\n' + windows_evidence(comments, REPOSITORY.split('/')[0], installer_hash)
         subprocess.run(
             ['gh', 'release', 'edit', TAG, '--draft=false', '--latest', '--notes-file', '-'],
             input=notes,

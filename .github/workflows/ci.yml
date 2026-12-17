@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 
-# A new push must never replace a pending release or interrupt the Windows 11 hold.
+# Queue each push to main so that every release can finish.
 concurrency:
   group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'production' || github.run_id }}
   queue: max

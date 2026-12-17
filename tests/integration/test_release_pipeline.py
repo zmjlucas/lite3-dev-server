@@ -10,7 +10,7 @@ from scripts.release.artifacts import BUNDLES, SERVICE, SOURCE, WHEEL, checksums
 from scripts.release.ci import CHECKS, RUNNERS, verify_jobs
 from scripts.release.linux_notices import appimage_notices
 from scripts.release.policy import declaration, suggest, validate_version
-from scripts.release.publish import compare_assets, stage_draft, windows_evidence
+from scripts.release.publish import compare_assets, stage_draft
 
 
 def action(name, start=0, end=180):
@@ -139,18 +139,9 @@ def test_draft_retry_detects_incomplete_assets_and_refuses_changed_installer(tmp
     installer = tmp_path / filename('windows-x64', 'exe')
     draft = {'assets': [{'name': installer.name, 'digest': 'sha256:' + digest(installer)}]}
     assert WHEEL in compare_assets(draft, tmp_path)
-    owner = {'type': 'User', 'login': 'owner'}
-    report = {
-        'user': owner,
-        'body': f'Windows 11 passed {digest(installer)} build 26100.1',
-        'html_url': 'https://github.com/',
-    }
-    assert '26100.1' in windows_evidence([report], 'owner', digest(installer))
     installer.write_bytes(b'updated contents')
     with pytest.raises(ValueError, match='changed'):
         compare_assets(draft, tmp_path)
-    with pytest.raises(ValueError, match='Windows 11'):
-        windows_evidence([report], 'owner', digest(installer))
 
 
 def test_relocated_appimage_libraries_and_helpers_get_their_package_notices(tmp_path):

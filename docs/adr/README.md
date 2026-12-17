@@ -16,4 +16,6 @@ Python 3.13 builds the desktop worker. The SDK serves Python 3.11–3.15. A robo
 
 ## 004. Preserve release evidence
 
-Use [the release procedure](../development/releases.md) to record platform timings, hardware outcomes and installer checks. CI counts overlapping check intervals once per target. The first Windows 11 check applies to a particular installer hash. A hardware waiver must identify the candidate and the person who approved it.
+Use [the release procedure](../development/releases.md) to record platform timings, hardware outcomes and installer checks. CI counts overlapping check intervals once per target. A hardware waiver must identify the candidate and the person who approved it.
+
+The [Windows 11 report for v1.0.0](https://github.com/zmjlucas/lite3-studio/pull/58#issuecomment-7809256941) applies only to the installer identified by its SHA-256 digest. Later releases use GitHub-hosted runners for installer checks.

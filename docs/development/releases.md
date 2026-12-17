@@ -4,7 +4,7 @@ Use `dev` for daily work. A merge into `main` starts a release. That release inc
 
 ## Configure GitHub
 
-Set these rules in the public repository before the first release. Check the actual rule set after each change. A workflow file alone cannot block a direct push.
+Check the repository rules after each configuration change. A workflow file alone cannot block a direct push.
 
 | Setting | Required configuration |
 | --- | --- |
@@ -12,7 +12,7 @@ Set these rules in the public repository before the first release. Check the act
 | Stable branch | Require a PR into `main`, a merge commit, and the checks `CI gate` and `Release policy`. Set required approvals to zero. |
 | Both branches | Block deletion and force pushes. Disable automatic branch deletion after merge. Keep `dev` after every release. |
 | Releases | Enable [release immutability](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository). Check the setting as a repository administrator before publication. |
-| Environments | Restrict `windows-11`, `release` and `github-pages` to `main`. Add the repository owner as the required reviewer of `windows-11`. Permit self-review. Later releases use `release` with no approval step. |
+| Environments | Restrict `release` and `github-pages` to `main`. Both run without a required reviewer. |
 | Pages | Select GitHub Actions as the source. The [publication workflow](../../.github/workflows/publish.yml) deploys the SDK site after publication. |
 
 Make sure GitHub has registered both check names before you require them. Use a feature PR and a release PR to confirm the expected checks. Review any branch-rule exceptions and keep a record of the rules that need manual enforcement.
@@ -72,27 +72,13 @@ Reason: <why this release can proceed>
 Results: <failed, incomplete or unperformed checks>
 ```
 
-Reassess the record whenever the candidate changes. A waiver applies only to robot checks. It leaves all automated checks and the Windows 11 requirement in force.
+Reassess the record whenever the candidate changes. A waiver applies only to robot checks. All automated checks remain required.
 
 ## Publish from main
 
-Merge after both required checks pass. CI repeats the checks on the exact clean `main` commit. Its draft has five installers, the SDK wheel, source distribution, service ZIP, third-party notices and a checksum file for the other nine assets. Review the signing status and installation warnings. The Windows runner uses Windows Server. Record desktop versions separately.
+Merge after both required checks pass. CI repeats the checks on the exact clean `main` commit. Its draft has five installers, the SDK wheel, source distribution, service ZIP, third-party notices and a checksum file for the other nine assets. Review the signing status and installation warnings.
 
-### First release on Windows 11
-
-Only `v1.0.0` waits for the owner's Windows 11 check. Download the Windows installer from the release draft or the `main` run's `candidate` artifact. Compare its digest to the draft job summary.
-
-```powershell
-Get-FileHash -Algorithm SHA256 .\Lite3-Studio_1.0.0_windows-x64.exe
-```
-
-Install the application on Windows 11. Start it disconnected, check that the worker reaches idle, open and close a panel, and exit. Confirm that the worker exits. Record the Windows build number from `winver`. After all checks pass, the owner posts a PR comment with this first line and adds the observed results below it.
-
-```text
-Windows 11 passed <64 lowercase SHA-256 digits> build <Windows build number>
-```
-
-Approve the `windows-11` deployment in the same Actions run. A changed installer requires another Windows 11 check and a new report. If a check fails, keep the draft unpublished and record the failure. Later versions use GitHub-hosted runners for desktop verification. Windows 10 desktop behavior remains unverified until tested there.
+GitHub-hosted runners install and start Studio on each target. The Windows check runs on Windows Server 2025 x64. It verifies the installer and application on that image. Publication proceeds automatically through the `release` environment without a separate Windows desktop review.
 
 ## Verify or recover
 
@@ -101,6 +87,6 @@ The workflow compares the draft files with the candidate, publishes the same byt
 | Failure | Recovery |
 | --- | --- |
 | A job failed and the source is unchanged | Choose **Re-run failed jobs** for the same commit. Retain the candidate and verified files. A partial draft can accept missing files when all existing files match. |
-| Files changed or a source fix is necessary | Retire the unpublished draft. Review the corrected candidate in another PR. Repeat its checks. Finish `1.0.0` before advancing to a later version. |
+| Files changed or a source fix is necessary | Retire the unpublished draft. Review the corrected candidate in another PR. Repeat its checks. |
 | A published binary needs correction | Choose a new patch version. Keep the previous tag and files intact. |
 | The SDK site failed after publication | Retry the failed Pages job from that release run. Verify the site's home page, search index and commit in [revision.txt](https://zmjlucas.github.io/lite3-studio/revision.txt). Preserve the public release and use the same released commit. |

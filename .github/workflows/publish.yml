@@ -34,7 +34,7 @@ jobs:
   publish:
     needs: draft
     runs-on: ubuntu-24.04
-    environment: ${{ inputs.version == '1.0.0' && 'windows-11' || 'release' }}
+    environment: release
     permissions:
       contents: write
       pull-requests: read

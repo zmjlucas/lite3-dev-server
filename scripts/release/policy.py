@@ -117,7 +117,7 @@ def evidence_for(pr):
     comments = api(f"issues/{pr['number']}/comments?per_page=100", pages=True)
     files = api(f"pulls/{pr['number']}/files?per_page=100", pages=True)
     changed = [item[key] for item in files for key in ('filename', 'previous_filename') if key in item]
-    return declaration(pr['body'] or '', pr['head']['sha'], comments, changed), comments
+    return declaration(pr['body'] or '', pr['head']['sha'], comments, changed)
 
 
 def release_pr(commit):
@@ -151,6 +151,6 @@ if __name__ == '__main__':
     pr = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))['pull_request']
     head = pr['head']['sha']
     changes(Path('VERSION').read_text().strip(), head)
-    evidence, _ = evidence_for(pr)
+    evidence = evidence_for(pr)
     Path(os.environ['GITHUB_STEP_SUMMARY']).write_text(evidence, encoding='utf-8')
     print('Release policy passed')
