@@ -12,7 +12,8 @@ import zipfile
 from scripts.release.ci import RUNNERS
 
 BUNDLES = {
-    'linux-x64': ('deb', 'AppImage'),
+    # Check the standalone image before apt can install extra libraries or binaries.
+    'linux-x64': ('AppImage', 'deb'),
     'macos-arm64': ('dmg',),
     'macos-x64': ('dmg',),
     'windows-x64': ('exe',),

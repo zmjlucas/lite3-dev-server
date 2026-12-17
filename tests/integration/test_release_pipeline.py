@@ -6,6 +6,7 @@ import pytest
 
 from scripts.release.artifacts import BUNDLES, SERVICE, SOURCE, WHEEL, checksums, digest, filename
 from scripts.release.ci import CHECKS, RUNNERS, verify_jobs
+from scripts.release.linux_notices import appimage_notices
 from scripts.release.policy import declaration, suggest, validate_version
 from scripts.release.publish import compare_assets, windows_evidence
 
@@ -124,6 +125,33 @@ def test_draft_retry_detects_incomplete_assets_and_refuses_changed_installer(tmp
         compare_assets(draft, tmp_path)
     with pytest.raises(ValueError, match='Windows 11'):
         windows_evidence([report], 'owner', digest(installer))
+
+
+def test_relocated_appimage_libraries_and_helpers_get_their_package_notices(tmp_path):
+    system = tmp_path / 'system'
+    info = system / 'var/lib/dpkg/info'
+    doc = system / 'usr/share/doc/webkit'
+    common = system / 'usr/share/common-licenses'
+    image = tmp_path / 'squashfs-root'
+    lib = image / 'usr/lib'
+    helpers = lib / 'webkit'
+    for path in (info, doc, common, helpers):
+        path.mkdir(parents=True)
+    (helpers / 'WebKitWebProcess').write_bytes(b'\x7fELF')
+    (lib / 'libwebkit.so.1').write_bytes(b'\x7fELF')
+    (info / 'webkit:amd64.list').write_text(
+        '/usr/lib/x86_64-linux-gnu/libwebkit.so.1\n/usr/lib/webkit/WebKitWebProcess\n'
+    )
+    (info / 'unrelated.list').write_text('/usr/lib/libunused.so.1\n')
+    (doc / 'copyright').write_text('See /usr/share/common-licenses/LGPL-2.1.')
+    (common / 'LGPL-2.1').write_text('Shared license text')
+    notices = appimage_notices(image, system)
+    assert 'WebKitWebProcess' in notices['AppImage package webkit']
+    assert 'libwebkit.so.1' in notices['AppImage package webkit']
+    assert 'Shared license text' in notices.values()
+    (lib / 'orphan.so').write_bytes(b'\x7fELF')
+    with pytest.raises(ValueError, match='orphan.so'):
+        appimage_notices(image, system)
 
 
 def test_hardware_declaration_follows_the_actual_release_diff():

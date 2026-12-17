@@ -10,11 +10,14 @@ import re
 import subprocess
 import sys
 import sysconfig
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from packaging.requirements import Requirement
 
-from scripts.release.artifacts import DIST, SERVICE
+from scripts.release.artifacts import DIST, SERVICE, filename
+from scripts.release.installed import install
+from scripts.release.linux_notices import appimage_notices
 
 STUDIO = Path('apps/studio')
 NAMES = ('license', 'licence', 'copying', 'notice', 'copyright', 'unlicense')
@@ -29,6 +32,10 @@ def upstream(path):
         text = subprocess.check_output(
             [
                 'curl',
+                '--connect-timeout',
+                '10',
+                '--max-time',
+                '60',
                 '--retry',
                 '3',
                 '--fail',
@@ -146,9 +153,21 @@ def collect():
     library = rust / 'share/doc/rust/COPYRIGHT-library.html'
     if library.exists():
         notices['Rust standard library'] = library.read_text(encoding='utf-8')
-    if sys.platform == 'win32':
-        notices['Microsoft Edge WebView2 Runtime'] = (
-            'https://developer.microsoft.com/microsoft-edge/webview2/'
+    if sys.platform == 'linux':
+        package = DIST / 'linux-x64' / filename('linux-x64', 'AppImage')
+        with TemporaryDirectory() as directory:
+            install(package.resolve(), Path(directory))
+            notices.update(appimage_notices(Path(directory) / 'squashfs-root'))
+    elif sys.platform == 'win32':
+        notices['Microsoft Edge WebView2 Runtime (Evergreen)'] = (
+            'Copyright Microsoft Corporation. All rights reserved.\n'
+            'Lite3 Studio for Windows includes the Evergreen Standalone Installer.\n'
+            'To read the Microsoft Software License Terms, select x64 under Evergreen Standalone Installer at\n'
+            'https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section\n'
+            'WebView2 includes Microsoft Defender SmartScreen. When enabled, SmartScreen collects and '
+            'sends information about you to Microsoft to check sites and downloads.\n'
+            'Microsoft Privacy Statement: https://aka.ms/privacy\n'
+            'SmartScreen: https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen'
         )
     return notices
 
