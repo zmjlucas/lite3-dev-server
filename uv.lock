@@ -400,7 +400,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "asyncssh" },
     { name = "build" },
     { name = "hatchling" },
     { name = "mypy" },
@@ -412,6 +411,9 @@ dev = [
     { name = "wheel" },
     { name = "zensical" },
 ]
+ssh-tests = [
+    { name = "asyncssh" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -422,7 +424,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "asyncssh", specifier = "==2.24.2" },
     { name = "build", specifier = ">=1.2,<2" },
     { name = "hatchling", specifier = ">=1.26" },
     { name = "mypy", specifier = ">=1.18,<2" },
@@ -434,6 +435,7 @@ dev = [
     { name = "wheel" },
     { name = "zensical", specifier = "==0.1.4" },
 ]
+ssh-tests = [{ name = "asyncssh", specifier = "==2.24.2" }]
 
 [[package]]
 name = "lz4"

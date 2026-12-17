@@ -75,9 +75,9 @@ jobs:
             uv.lock
             services/robot/requirements.txt
       - run: |
-          uv sync --frozen
-          uv run build service
-          uv run build sdk
+          uv sync --frozen --no-group ssh-tests
+          uv run --no-sync build service
+          uv run --no-sync build sdk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: payload
@@ -92,7 +92,7 @@ jobs:
     needs: [plan, payload]
     name: Check / ${{ matrix.target }} / ${{ matrix.suite }}
     env:
-      CACHE_VARIANT: ${{ startsWith(matrix.suite, 'sdk-') && matrix.suite || 'python-3.13' }}
+      CACHE_VARIANT: ${{ matrix.suite == 'connections' && 'ssh-tests' || startsWith(matrix.suite, 'sdk-') && matrix.suite || 'python-3.13' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.checks) }}
@@ -121,8 +121,17 @@ jobs:
         with:
           name: payload
           path: dist
-      - if: ${{ !startsWith(matrix.suite, 'sdk-') }}
-        run: uv sync --frozen
+      - if: ${{ !startsWith(matrix.suite, 'sdk-') && matrix.suite != 'connections' }}
+        run: uv sync --frozen --no-group ssh-tests
+      - if: matrix.suite == 'connections'
+        name: Prepare isolated SSH endpoints
+        # Intel macOS has to compile cryptography. This build is only used by
+        # the loopback test server. Keep release compilation settings separate.
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_DEBUG: "0"
+        run: uv sync --frozen --no-default-groups --group ssh-tests
       - if: startsWith(matrix.suite, 'sdk-')
         name: SDK runtime
         env:
@@ -133,18 +142,18 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y build-essential
           fi
-          uv run --frozen --python "${SUITE#sdk-}" --no-dev --with pytest --with pytest-asyncio \
+          uv run --frozen --python "${SUITE#sdk-}" --no-default-groups --with pytest --with pytest-asyncio \
             python -m pytest packages/sdk/tests
       - if: matrix.suite == 'connections'
-        run: uv run test connection
+        run: uv run --no-sync test connection
       - if: matrix.suite == 'distribution'
-        run: uv run check dist
+        run: uv run --no-sync check dist
       - if: matrix.suite == 'worker'
-        run: uv run python -m pytest apps/studio/tests
+        run: uv run --no-sync python -m pytest apps/studio/tests
       - if: matrix.suite == 'service'
         run: |
-          uv run check device
-          uv run test service
+          uv run --no-sync check device
+          uv run --no-sync test service
           mkdir "$RUNNER_TEMP/robot"
           unzip -q dist/lite3-service-*.zip -d "$RUNNER_TEMP/robot"
           docker run --rm -v "$RUNNER_TEMP/robot:/robot:ro" -w /robot python:3.8-slim \
@@ -152,13 +161,13 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/robot:/robot:ro" -w /robot python:3.6-slim \
             python -I -S -B -c 'import runpy; runpy.run_path("lite3/server/arm/worker.py")'
       - if: matrix.suite == 'protocol' || matrix.suite == 'integration'
-        run: uv run test "${{ matrix.suite }}"
+        run: uv run --no-sync test "${{ matrix.suite }}"
       - if: matrix.suite == 'quality'
         run: |
-          uv run check lint
-          uv run check types
+          uv run --no-sync check lint
+          uv run --no-sync check types
       - if: matrix.suite == 'docs'
-        run: uv run check docs
+        run: uv run --no-sync check docs
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.suite == 'docs'
         run: echo "$GITHUB_SHA" > site/revision.txt
       - if: matrix.suite == 'docs' && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -202,7 +211,7 @@ jobs:
       - if: matrix.suite == 'native'
         name: Check native shell and real sidecar startup
         run: |
-          uv run check native
+          uv run --no-sync check native
 
   desktop:
     needs: [plan, payload]
@@ -225,10 +234,10 @@ jobs:
       - *rust
       - name: Build for the current host
         run: |
-          uv sync --frozen
-          uv run build studio
-          uv run python -m scripts.release.artifacts collect "${{ matrix.target }}"
-          uv run python -m scripts.release.notices "${{ matrix.target }}"
+          uv sync --frozen --no-group ssh-tests
+          uv run --no-sync build studio
+          uv run --no-sync python -m scripts.release.artifacts collect "${{ matrix.target }}"
+          uv run --no-sync python -m scripts.release.notices "${{ matrix.target }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}

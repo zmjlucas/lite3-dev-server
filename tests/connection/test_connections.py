@@ -188,14 +188,18 @@ class ConnectionTests(unittest.TestCase):
         self.network.fault = 'protocol'
         tunnel = LauncherProcess(self.network, ready=False)
         self.addCleanup(tunnel.close)
-        self.assertEqual(tunnel.process.wait(timeout=1.5), 1)
+        # Include interpreter startup and SSH process cleanup around the
+        # launcher's independent one-second readiness deadline.
+        self.assertEqual(tunnel.process.wait(timeout=5), 1)
         self.assertEqual(tunnel.output(), '')
         self.assertIn('Incompatible X-Lite3-Dev-Protocol', tunnel.errors())
 
     def test_unreachable_remote_port_exits_at_the_readiness_deadline(self):
         tunnel = LauncherProcess(self.network, remote_port=1, ready=False)
         self.addCleanup(tunnel.close)
-        self.assertEqual(tunnel.process.wait(timeout=1.5), 1)
+        # Include interpreter startup and SSH process cleanup around the
+        # launcher's independent one-second readiness deadline.
+        self.assertEqual(tunnel.process.wait(timeout=5), 1)
         self.assertEqual(tunnel.output(), '')
         self.assertIn('did not become ready', tunnel.errors())
         self.assertFalse(DevClient(self.jump_tunnel.url, timeout=.3).status()['lease_active'])

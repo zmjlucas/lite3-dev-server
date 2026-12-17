@@ -13,9 +13,12 @@ dependencies = [
     "typing-extensions>=4.13",
 ]
 
+[tool.uv]
+default-groups = ["dev", "ssh-tests"]
+
 [dependency-groups]
+ssh-tests = ["asyncssh==2.24.2"]
 dev = [
-    "asyncssh==2.24.2",
     "build>=1.2,<2",
     "hatchling>=1.26",
     "mypy>=1.18,<2",

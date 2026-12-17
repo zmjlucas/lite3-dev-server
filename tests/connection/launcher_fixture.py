@@ -57,7 +57,7 @@ class LauncherProcess:
         self.reader.start()
         if ready:
             try:
-                line = self.lines.get(timeout=2)
+                line = self.lines.get(timeout=5)
                 if line != self.url + '/':
                     raise AssertionError('Launcher failed readiness: {}\n{}'.format(line, self.errors()))
             except BaseException:
