@@ -108,13 +108,14 @@ class Commands:
             if commit:
                 self.save_pose(text[5:].strip())
             return dict(method='save_pose', args={}, target=self.target, source='commanded')
-        proposed = preview(text, self.target, self.measured())
+        measured = self.measured()
+        proposed = preview(text, self.target, measured)
         # The SDK can construct a jog at send time even if Studio lacks a current angle.
         if proposed.method == 'arm.jog' and proposed.blocked:
             match = re.fullmatch(r'jog\s+([a-z]+)=?([+-]?(?:\d+(?:\.\d*)?|\.\d+))', text.lower().strip())
             if match:
                 joint = next((key for key in JOINTS if match[1] in (key, key[0])), None)
-                if joint:
+                if joint and joint not in measured:
                     delta = float(match[2])
                     validate_arm_jog(joint, delta)
                     proposed = CommandPreview('arm.jog', {joint: delta}, {}, 'delta')

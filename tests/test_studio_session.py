@@ -161,6 +161,10 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(done.phase, 'completed')
         self.assertEqual(done.operation.target_position_deg.hand, 1)
         self.assertEqual(self.endpoint.bodies('arm/state'), [])
+        studio.status['arm']['cached_feedback'] = dict(fresh=True, position_deg={'elbow': 80.})
+        preview = studio.handle('preview', {'text': 'jog e+15'})
+        self.assertTrue(preview.blocked)
+        self.assertEqual(preview.target, {'elbow': 95.})
 
     def test_imported_or_new_arm_steps_get_reviewed_defaults_in_their_own_units(self):
         studio = self.studio
