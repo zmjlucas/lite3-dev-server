@@ -8,11 +8,14 @@ __pycache__/
 .venv/
 .venv-docs/
 venv/
+.cache/
+.mypy_cache/
 .pytest_cache/
 .ruff_cache/
 .coverage
 htmlcov/
 build/
+!scripts/build/
 dist/
 /site/
 *.egg-info/
@@ -39,3 +42,10 @@ camera_hardware_test*.md
 *~
 
 AGENTS.md
+
+# Studio build products
+apps/studio/node_modules/
+apps/studio/src-tauri/target/
+apps/studio/src-tauri/gen/
+apps/studio/src-tauri/binaries/
+apps/studio/*.tsbuildinfo

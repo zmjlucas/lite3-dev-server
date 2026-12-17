@@ -1,51 +1,76 @@
 [build-system]
-requires = ["setuptools>=61"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
 
 [project]
-name = "lite3-dev-server"
+name = "lite3-workspace"
 dynamic = ["version"]
-description = "Typed Lite3 SDK and robot deployment tools"
-readme = "README.md"
-requires-python = ">=3.8"
-# The deployed dependencies must also run on the robot's Python 3.8 interpreter.
+description = "Development commands for Lite3 Studio and the Python SDK"
+requires-python = ">=3.11"
 dependencies = [
+    "mcap>=1.7,<2",
     "rich>=13.9.4,<15",
-    "markdown-it-py>=2.2,<4",
-    "pygments>=2.13,<2.20",
-    "typing-extensions>=4.6,<4.14",
+    "typing-extensions>=4.13",
 ]
 
-[project.optional-dependencies]
-arm = ["pyserial>=3.5,<4"]
-camera = ["numpy>=1.19.5", "opencv-python>=4.5"]
-realsense = ["numpy>=1.19.5", "opencv-python>=4.5", "pyrealsense2>=2.50"]
-dev = ["build>=1.2,<2", "mypy==1.14.1", "setuptools>=61", "wheel"]
+[tool.uv]
+default-groups = ["dev", "ssh-tests"]
+
+[dependency-groups]
+ssh-tests = ["asyncssh==2.24.2"]
+dev = [
+    "build>=1.2,<2",
+    "hatchling>=1.26",
+    "mypy>=1.18,<2",
+    "pyinstaller>=6.16,<7; python_version == '3.13'",
+    "pytest>=8,<10",
+    "pytest-asyncio>=0.24,<2",
+    "ruff>=0.12",
+    "setuptools>=77",
+    "wheel",
+    "zensical==0.1.4",
+]
 
 [project.scripts]
-lite3-control = "lite3.sdk.cli:main"
-lite3-launcher = "lite3.tools.launcher:main"
-lite3-deploy = "lite3.tools.deploy:main"
+studio = "scripts.tasks:studio"
+check = "scripts.tasks:check"
+test = "scripts.tasks:test"
+build = "scripts.tasks:build"
+lite3 = "lite3.cli.main:main"
 
-[project.urls]
-Repository = "https://github.com/zmjlucas/lite3-dev-server"
+[tool.hatch.version]
+path = "VERSION"
+pattern = '^(?P<version>\d+\.\d+\.\d+)'
 
-[tool.setuptools]
-package-dir = {"" = "src"}
-include-package-data = false
+[tool.hatch.build]
+dev-mode-dirs = [".", "packages/sdk/src", "packages/protocol/src", "services/robot/src"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
-include = ["lite3", "lite3.*"]
+[tool.hatch.build.targets.wheel]
+packages = ["scripts"]
 
-[tool.setuptools.package-data]
-lite3 = ["py.typed", "_build.json", "server/http/web/*.html", "server/http/web/*.js", "tools/remote/*.py", "tools/remote/*.sh"]
-"lite3.sdk" = ["py.typed"]
-
-[tool.setuptools.dynamic]
-version = {file = "VERSION"}
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = [".", "packages/sdk/src", "packages/protocol/src", "services/robot/src"]
+testpaths = ["packages/sdk/tests", "packages/protocol/tests", "services/robot/tests", "apps/studio/tests", "tests/integration"]
+addopts = "--import-mode=importlib"
 
 [tool.mypy]
-python_version = "3.8"
-mypy_path = "src"
+python_version = "3.11"
+mypy_path = "packages/sdk/src:packages/protocol/src:services/robot/src"
 explicit_package_bases = true
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+extend-exclude = ["**/src-tauri/target", "**/node_modules", "**/src-tauri/gen"]
+
+[tool.ruff.format]
+quote-style = "preserve"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true

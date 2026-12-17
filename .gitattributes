@@ -4,6 +4,10 @@
 *.html text eol=lf
 *.md text eol=lf
 *.yml text eol=lf
-Makefile text eol=lf
+*.toml text eol=lf
+*.svg binary
+*.ico binary
+*.icns binary
+*.png binary
 LICENSE text eol=lf
 *.jpg binary

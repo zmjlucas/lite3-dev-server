@@ -1,29 +1,26 @@
 [project]
-site_name = "Lite3 Dev Server"
-site_description = "Practical guides for using the Lite3 Dev Server."
-site_url = "https://zmjlucas.github.io/lite3-dev-server/"
-repo_url = "https://github.com/zmjlucas/lite3-dev-server"
-repo_name = "zmjlucas/lite3-dev-server"
-docs_dir = "docs/user"
+site_name = "Lite3 Python SDK"
+site_description = "Connect to a Lite3 robot, read feedback and control the dog and R5 arm with Python."
+site_url = "https://zmjlucas.github.io/lite3-studio/"
+repo_url = "https://github.com/zmjlucas/lite3-studio"
+repo_name = "zmjlucas/lite3-studio"
+docs_dir = "docs/sdk"
 site_dir = "site"
 extra_css = ["assets/stylesheets/branding.css"]
-extra_javascript = ["https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js"]
 nav = [
-  { "User documentation" = [
-    { "Start here" = "index.md" },
-    { "Lite3 dog control" = "dog.md" },
-    { "R5 arm control" = "arm.md" },
+  { "Use the SDK" = [
+    { "Read your first status" = "index.md" },
+    { "Connections and setup" = "connections.md" },
+    { "Control and cancellation" = "control.md" },
+    { "Dog, arm and speaker" = "devices.md" },
     { "Cameras" = "cameras.md" },
-    { "Speakers" = "speakers.md" },
-    { "Browser console" = "browser-console.md" },
-    { "Python SDK and command-line reference" = "sdk-cli.md" },
-    { "Managed client startup hooks" = "startup-hook.md" },
+    { "Sequences" = "sequences.md" },
+    { "Recordings" = "recordings.md" },
     { "Troubleshooting" = "troubleshooting.md" },
   ] },
-  { "Developer documentation" = [
-    { "System design" = "system-design.md" },
-    { "Develop and test" = "development.md" },
-    { "Maintain the project and wiki" = "maintenance.md" },
+  { "Develop the SDK" = [
+    { "Development" = "development.md" },
+    { "Contribute" = "contributing.md" },
   ] },
 ]
 

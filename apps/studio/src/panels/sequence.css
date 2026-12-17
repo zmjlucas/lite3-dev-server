@@ -1,0 +1,10 @@
+.sequence-editor {container-type:inline-size}
+.steps {display:grid; grid-template-columns:minmax(0,1fr) minmax(148px,30%); gap:12px; align-items:start}
+.step-list {min-height:88px; border:1px solid var(--line); border-radius:5px; overflow:hidden}
+.step-list button {display:grid; width:100%; align-items:center; grid-template-columns:24px max-content minmax(0,1fr) auto; text-align:left; border:0; border-radius:0; border-bottom:1px solid var(--line); background:transparent}
+.step-list .chosen {box-shadow:inset 2px 0 var(--accent); background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.step-list small {overflow:hidden; text-overflow:ellipsis}
+.step-list .mono,.step-list small {color:var(--muted)}
+.step-fields label, .step-parameter {display:flex; align-items:center; justify-content:space-between; gap:4px}
+.step-fields input {width:48%}
+@container (max-width:480px) {.steps {grid-template-columns:1fr}}

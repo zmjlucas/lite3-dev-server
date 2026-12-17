@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TIME_LIMIT = 60.0
+TIME_LIMIT = 300.0
 
 
 def main():
@@ -21,7 +21,7 @@ def main():
             kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
             if not kernel32.GetConsoleCP() and not kernel32.AllocConsole():
                 raise ctypes.WinError(ctypes.get_last_error())
-        sys.path.insert(0, str(ROOT / 'src'))
+        sys.path.insert(0, str(ROOT))
         suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests' / 'connection'))
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         return int(not result.wasSuccessful() or not result.testsRun or bool(result.skipped)

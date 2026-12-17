@@ -23,9 +23,10 @@ def main():
             expected[number] = 'incompatible type'
     with tempfile.TemporaryDirectory(prefix='lite3-arm-mypy-') as directory:
         config = Path(directory) / 'mypy.ini'
-        config.write_text('[mypy]\npython_version = 3.8\nstrict = True\n'
+        config.write_text('[mypy]\npython_version = 3.11\nstrict = True\n'
                           'plugins = lite3.sdk.mypy_plugin\n', encoding='utf-8')
         environment = dict(os.environ)
+        environment.pop('MYPYPATH', None)
         command = [sys.executable, '-m', 'mypy', '--config-file', str(config), '--no-incremental']
         if arguments.installed_python:
             package_path = subprocess.check_output([arguments.installed_python, '-I', '-c',
@@ -34,7 +35,8 @@ def main():
             command.extend(('--python-executable', arguments.installed_python))
             working_directory = Path.cwd()
         else:
-            environment['PYTHONPATH'] = os.pathsep.join((str(ROOT / 'src'), environment.get('PYTHONPATH', '')))
+            environment['PYTHONPATH'] = os.pathsep.join(str(ROOT / 'packages' / name / 'src') for name in ('sdk', 'protocol'))
+            environment['MYPYPATH'] = environment['PYTHONPATH']
             working_directory = ROOT
         command.append(str(FIXTURE))
         result = subprocess.run(command, cwd=str(working_directory),

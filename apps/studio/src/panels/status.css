@@ -1,0 +1,37 @@
+.panel.status-panel {
+  --status-fill: #edf2f7;
+  gap: 10px;
+  padding: 12px 13px;
+}
+[data-theme="dark"] .status-panel { --status-fill: #202d3b; }
+.status-summary { justify-content: space-between; font-size: 12px; color: var(--muted); }
+.status-summary strong { font-weight: 550; }
+.status-summary strong:not(.ok, .error) { color: var(--text); }
+.status-summary :is(.ok, .error)::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: 2px;
+  background: currentColor;
+}
+.status-angles {
+  display: flex;
+  padding: 6px 0;
+  border-radius: 3px;
+  background: var(--status-fill);
+  text-align: center;
+}
+.status-angles div { flex: 1; }
+.status-angles div + div { border-left: 1px solid var(--line); }
+.status-angles span { display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px; text-transform: capitalize; }
+.status-panel th { font-size: 11px; }
+.status-panel td, .status-panel th { padding: 5px 4px; }
+.status-panel td { border: none; }
+.status-panel tbody tr:nth-child(even) { background: var(--status-fill); }
+@container (max-width: 235px) {
+  .panel.status-panel { padding-inline: 7px; }
+  .status-panel th, .status-panel td { padding-inline: 2px; font-size: 11px; white-space: normal; }
+}

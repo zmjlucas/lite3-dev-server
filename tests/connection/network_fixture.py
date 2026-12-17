@@ -16,7 +16,7 @@ from lite3.server.http.server import CameraHttpServer, CameraRequestHandler
 class ConnectionHandler(CameraRequestHandler):
     def connection_request(self):
         fixture = self.server.fixture
-        allowed = ('/healthz', '/api/status') if self.command == 'GET' else (
+        allowed = ('/healthz', '/api/diagnostics', '/api/status') if self.command == 'GET' else (
             '/api/control/acquire', '/api/control/heartbeat', '/api/control/release')
         with fixture.lock:
             fixture.requests.append(self.path)
@@ -33,7 +33,7 @@ class ConnectionHandler(CameraRequestHandler):
             return False
         if fault == 'protocol':
             self.send_response(503)
-            self.send_header('X-Lite3-Camera-Protocol', '2')
+            self.send_header('X-Lite3-Camera-Protocol', '0')
             self.send_header('X-Lite3-Dev-Protocol', '0')
             self.send_header('Content-Length', '0')
             self.end_headers()

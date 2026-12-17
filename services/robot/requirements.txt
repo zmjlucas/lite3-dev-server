@@ -1,0 +1,6 @@
+# Pure Python packages for the perception host. Keep Python 3.8 support.
+rich==13.9.4
+markdown-it-py==3.0.0
+mdurl==0.1.2
+pygments==2.19.2
+typing-extensions==4.13.2
