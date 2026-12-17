@@ -15,10 +15,16 @@ RUNNERS = {
     'windows-x64': 'windows-2025',
 }
 TARGETS = [{'target': name, 'runner': runner} for name, runner in RUNNERS.items()]
+# Limit Mac runner requests. The Intel SSH fixture builds cryptography from
+# source, so it can run in parallel with the SDK, worker and Rust checks.
+PLATFORM_CHECKS = {
+    'macos-arm64': ('platform',),
+    'macos-x64': ('platform', 'connections'),
+}
 CHECKS = [
     dict(target, suite=suite)
     for target in TARGETS
-    for suite in ('connections', 'worker', 'native', 'distribution')
+    for suite in PLATFORM_CHECKS.get(target['target'], ('connections', 'worker', 'native', 'distribution'))
 ] + [
     dict(TARGETS[0], suite=suite)
     for suite in (

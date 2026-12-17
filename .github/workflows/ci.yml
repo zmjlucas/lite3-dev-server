@@ -122,7 +122,12 @@ jobs:
           name: payload
           path: dist
       - if: ${{ !startsWith(matrix.suite, 'sdk-') && matrix.suite != 'connections' && matrix.suite != 'native' }}
-        run: uv sync --frozen --no-group ssh-tests
+        run: |
+          if [[ "${{ matrix.target }}" == macos-arm64 ]]; then
+            uv sync --frozen
+          else
+            uv sync --frozen --no-group ssh-tests
+          fi
       - if: matrix.suite == 'connections'
         name: Prepare isolated SSH endpoints
         # Intel macOS has to compile cryptography. This build is only used by
@@ -144,11 +149,13 @@ jobs:
           fi
           uv run --frozen --python "${SUITE#sdk-}" --no-default-groups --with pytest --with pytest-asyncio \
             python -m pytest packages/sdk/tests
-      - if: matrix.suite == 'connections'
+      - if: matrix.suite == 'connections' || matrix.target == 'macos-arm64'
+        name: Test SSH and SCP connections
         run: uv run --no-sync test connection
-      - if: matrix.suite == 'distribution'
+      - if: matrix.suite == 'distribution' || matrix.suite == 'platform'
+        name: Verify the installed SDK and command line
         run: uv run --no-sync check dist
-      - if: matrix.suite == 'worker'
+      - if: matrix.suite == 'worker' || matrix.suite == 'platform'
         name: Test the Studio worker and its frozen executable
         run: |
           uv run --no-sync python -m pytest apps/studio/tests
@@ -206,12 +213,12 @@ jobs:
               librsvg2-dev libssl-dev libfuse2 patchelf
           fi
       - &rust
-        if: ${{ !inputs.cold && (matrix.suite == 'native' || matrix.suite == 'desktop') }}
+        if: ${{ !inputs.cold && (matrix.suite == 'native' || matrix.suite == 'desktop' || matrix.target == 'macos-arm64') }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/studio/src-tauri
           shared-key: ${{ matrix.target }}-${{ matrix.suite }}
-      - if: matrix.suite == 'native'
+      - if: matrix.suite == 'native' || matrix.suite == 'platform'
         name: Check the native worker protocol and lint the shell on each OS
         working-directory: apps/studio/src-tauri
         env:

@@ -29,6 +29,8 @@ The [CI workflow](../../.github/workflows/ci.yml) runs on `dev` pushes and on PR
 | Distribution, connections, Studio worker and native shell | Windows x64, macOS Intel, macOS Apple Silicon, Linux x64 | Installed SDK, SSH and SCP, worker startup and shutdown, Cargo checks |
 | Installed Studio | Same four desktop targets | Installation, idle worker, opening and closing a panel, clean exit and matching service digest |
 
+The Mac jobs share a runner for distribution, worker and native checks. Apple Silicon also runs connection checks there. Intel runs connection checks in parallel because its SSH test dependency needs a source build.
+
 Every target runs the Rust message reader tests and starts the frozen Python worker. Clippy checks the full shell on Linux, Windows and Apple Silicon. The Intel Mac checks the message reader with Clippy. Apple Silicon also runs every test in the Cargo workspace. The candidate jobs build and launch the complete shell on each target.
 
 Use **Actions → CI → Run workflow** on `dev` to make a candidate. For a cold measurement, enable the cache exclusion option. Then run once with caches enabled to populate them. Repeat on the same commit and check the restore logs for cache hits. Download the `candidate` artifact and inspect `SHA256SUMS` and `THIRD-PARTY-NOTICES.txt`. Match the artifact to its commit and record the runner images, timing summaries and check results. A candidate run has no publication or Pages step.
