@@ -109,11 +109,25 @@ async def test_wait_cancellation_preserves_single_recorded_step_and_lease(operat
         async with robot.record("wait", "events", directory=tmp_path) as recorder:
             await recorder.bookmark("Ready")
             async with robot.control() as control:
-                task = asyncio.create_task(control.wait(1))
-                assert await asyncio.to_thread(started.wait, 1)
-                control.cancel_wait()
-                with pytest.raises(WaitCancelled):
-                    await task
+                # Force the worker to start before submit() returns its Future.
+                pool = control._control._pool
+                submit = pool.submit
+                resume = Event()
+
+                def submit_and_hold(*args):
+                    future = submit(*args)
+                    assert resume.wait(2)
+                    return future
+
+                with patch.object(pool, "submit", side_effect=submit_and_hold):
+                    task = asyncio.create_task(control.wait(1))
+                    try:
+                        assert await asyncio.to_thread(started.wait, 1)
+                        control.cancel_wait()
+                    finally:
+                        resume.set()
+                    with pytest.raises(WaitCancelled):
+                        await task
                 with pytest.raises(ControlBusyError):
                     await control.wait(1)
                 finish.set()

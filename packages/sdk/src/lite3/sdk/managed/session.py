@@ -102,7 +102,6 @@ class _Session:
                 return execution.run_sequence() if batch else execution.run_action()
         with self._lock:
             self._require()
-            self._interrupted.clear()
             self._pending = self._pool.submit(self._robot._record_call, steps, settings, send)
         while not self._pending.done():
             if self._interrupted.wait(.01):
@@ -155,10 +154,6 @@ class _Session:
         if status.dog.phase != 'ready' or not status.lease_active:
             raise RuntimeError('Drive mode is unavailable')
         return status
-
-    def cancel_wait(self) -> None:
-        if self._pending is not None:
-            self._interrupted.set()
 
     def pending_result(self) -> Any:
         pending = self._pending
@@ -215,6 +210,7 @@ class Control:
     async def _call(self, operation: Any, *args: Any) -> Any:
         if self._busy:
             raise ControlBusyError('An operation is already in progress')
+        self._control._interrupted.clear()
         self._busy = True
         try:
             future = asyncio.get_running_loop().run_in_executor(None, copy_context().run, operation, *args)
@@ -254,7 +250,9 @@ class Control:
         return cast(ActionResult, await self._call(self._control.wait, seconds))
 
     def cancel_wait(self) -> None:
-        self._control.cancel_wait()
+        # The operation can start before submit() returns its pending Future.
+        if self._busy:
+            self._control._interrupted.set()
 
     async def pending_result(self) -> ActionResult | SequenceResult:
         return cast(ActionResult | SequenceResult, await self._call(self._control.pending_result))
