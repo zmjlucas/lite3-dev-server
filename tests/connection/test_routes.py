@@ -1,4 +1,5 @@
 """USB phone tethering inputs at the launcher's OS command boundary."""
+
 import contextlib
 import io
 import subprocess
@@ -44,11 +45,13 @@ class RouteTests(unittest.TestCase):
     def test_usb_attach_and_remove_rechecks_the_route(self):
         # A cached choice would remain sticky after the USB link changes.
         for name, gateway, expected in (
-                ('wifi', GATEWAY, None),
-                ('usb_default', GATEWAY, 'ysc@192.168.2.1'),
-                ('usb_overlap', GATEWAY, 'ysc@192.168.2.1'),
-                ('wifi', GATEWAY, None),
-                ('direct_cable', '', None)):
+            ('wifi', GATEWAY, None),
+            ('usb_default', GATEWAY, 'ysc@192.168.2.1'),
+            ('usb_overlap', GATEWAY, 'ysc@192.168.2.1'),
+            ('wifi', GATEWAY, None),
+            ('direct_cable', '', None),
+        ):
+
             def run(command, **kwargs):
                 if command == ['networksetup', '-listallhardwareports']:
                     return subprocess.CompletedProcess(command, 0, WIFI)
@@ -57,7 +60,63 @@ class RouteTests(unittest.TestCase):
                 self.assertEqual(command, ['route', '-n', 'get', '192.168.1.103'])
                 return subprocess.CompletedProcess(command, 0, ROUTES[name])
 
-            with self.subTest(link=name), patch.object(sys, 'platform', 'darwin'), \
-                    patch.object(tunnel.subprocess, 'run', side_effect=run), \
-                    contextlib.redirect_stderr(io.StringIO()):
+            with (
+                self.subTest(link=name),
+                patch.object(sys, 'platform', 'darwin'),
+                patch.object(tunnel.subprocess, 'run', side_effect=run),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
                 self.assertEqual(tunnel.resolve_jump('ysc@192.168.1.103'), expected)
+
+
+class SetupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_verify_both_hosts_before_first_install(self):
+        import tempfile
+        from pathlib import Path
+        import asyncssh
+        from lite3.sdk import Profile, ssh_setup
+
+        class LocalSSH(asyncssh.SSHServer):
+            def begin_auth(self, username):
+                return False
+
+            def connection_requested(self, dest_host, dest_port, orig_host, orig_port):
+                return dest_host == '127.0.0.1' and dest_port == target.get_port()
+
+        def complete(process):
+            process.exit(0 if process.command == 'true' else 1)
+
+        async def start(key):
+            server = await asyncssh.create_server(
+                LocalSSH, '127.0.0.1', 0, server_host_keys=[key], process_factory=complete
+            )
+            self.addAsyncCleanup(server.wait_closed)
+            self.addCleanup(server.close)
+            return server
+
+        gateway_key = asyncssh.generate_private_key('ssh-ed25519')
+        target_key = asyncssh.generate_private_key('ssh-ed25519')
+        target = await start(target_key)
+        gateway = await start(gateway_key)
+        with tempfile.TemporaryDirectory(prefix='lite3-ssh-') as directory:
+            config = Path(directory) / 'ssh_config'
+            hosts = Path(directory) / 'known_hosts'
+            config.write_text(
+                f'Host target\n Port {target.get_port()}\nHost gateway\n Port {gateway.get_port()}\n'
+                f'Host *\n HostName 127.0.0.1\n UserKnownHostsFile "{hosts.as_posix()}"\n'
+                ' GlobalKnownHostsFile none\n IdentityAgent none\n ConnectTimeout 3\n',
+                encoding='utf-8',
+            )
+            with patch(
+                'lite3.connection.setup.ssh_options',
+                side_effect=lambda jump: ['-F', str(config)] + (['-J', jump] if jump else []),
+            ):
+                profile = Profile(host='target', jump='gateway')
+                first = await ssh_setup(profile)
+                self.assertEqual(first.fingerprint, gateway_key.get_fingerprint())
+                self.assertFalse(hosts.exists())
+                second = await ssh_setup(profile, approved=first)
+                self.assertEqual(second.fingerprint, target_key.get_fingerprint())
+                self.assertEqual(await ssh_setup(profile, approved=first), second)
+                self.assertTrue((await ssh_setup(profile, approved=second)).verified)
+                self.assertTrue((await ssh_setup(profile)).verified)

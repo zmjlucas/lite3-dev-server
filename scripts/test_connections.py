@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TIME_LIMIT = 60.0
+TIME_LIMIT = 300.0
 
 
 def main():

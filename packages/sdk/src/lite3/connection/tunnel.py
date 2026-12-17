@@ -1,9 +1,11 @@
 """Select SSH routes and check the HTTP service before publishing a URL."""
+
 from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 import ipaddress
 import logging
+import json
 import re
 import socket
 import subprocess
@@ -17,8 +19,7 @@ from lite3._compatibility import Compatibility, capabilities
 
 
 LOG = logging.getLogger('lite3.launcher')
-SSH_OPTIONS = ["-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
-               "-o", "ServerAliveCountMax=3"]
+SSH_OPTIONS = ["-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 ROBOT_NETWORK = ipaddress.IPv4Network("192.168.1.0/24")
 ROBOT_GATEWAY = "192.168.2.1"
 
@@ -32,9 +33,13 @@ class Route(NamedTuple):
 def macos_route(address: str) -> Optional[Route]:
     """Read the kernel's IPv4 route. Do not send packets or change the route."""
     try:
-        result = subprocess.run(["route", "-n", "get", address],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, timeout=2)
+        result = subprocess.run(
+            ["route", "-n", "get", address],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
@@ -57,9 +62,13 @@ def macos_route(address: str) -> Optional[Route]:
 def macos_wifi_interfaces() -> Set[str]:
     """Find Wi-Fi hardware interfaces. USB network interfaces also use enN names."""
     try:
-        result = subprocess.run(["networksetup", "-listallhardwareports"],
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, timeout=2)
+        result = subprocess.run(
+            ["networksetup", "-listallhardwareports"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return set()
     if result.returncode:
@@ -78,12 +87,44 @@ def macos_wifi_interfaces() -> Set[str]:
     return interfaces
 
 
+def system_route(address: str) -> Optional[Route]:
+    """Read the selected interface and next hop without changing the host route."""
+    if sys.platform == 'darwin':
+        return macos_route(address)
+    if sys.platform == 'win32':
+        script = (
+            f"Find-NetRoute -RemoteIPAddress {ipaddress.IPv4Address(address)} | "
+            "Where-Object { $_.NextHop } | Select-Object -First 1 "
+            "@{Name='dev'; Expression={$_.InterfaceIndex}}, "
+            "@{Name='gateway'; Expression={$_.NextHop}} | ConvertTo-Json -Compress"
+        )
+        command = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script]
+    elif sys.platform.startswith('linux'):
+        command = ['ip', '-j', 'route', 'get', address]
+    else:
+        return None
+    try:
+        output = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=4,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        )
+        if output.returncode:
+            return None
+        data = json.loads(output.stdout)
+        route = data[0] if isinstance(data, list) else data
+        gateway = route.get('gateway')
+        return Route(str(route['dev']), gateway, gateway in (None, '0.0.0.0'))
+    except (OSError, ValueError, IndexError, KeyError, AttributeError, subprocess.TimeoutExpired):
+        return None
+
+
 def resolve_jump(target: str, jump: Optional[str] = None, direct: bool = False) -> Optional[str]:
     """Select one path for SSH and SCP per command. Use manual options when supplied."""
     if jump or direct:
         return jump
-    if sys.platform != "darwin":
-        return None
     username, separator, host = target.rpartition("@")
     try:
         address = ipaddress.IPv4Address(host)
@@ -93,30 +134,32 @@ def resolve_jump(target: str, jump: Optional[str] = None, direct: bool = False) 
     if address not in ROBOT_NETWORK:
         return None
 
-    destination = macos_route(str(address))
-    gateway = macos_route(ROBOT_GATEWAY)
-    wifi = gateway.interface if gateway and gateway.on_link and gateway.interface in macos_wifi_interfaces() else None
+    destination = system_route(str(address))
+    gateway = system_route(ROBOT_GATEWAY)
+    wifi = gateway.interface if gateway and gateway.on_link else None
+    if wifi and sys.platform == 'darwin' and wifi not in macos_wifi_interfaces():
+        wifi = None
     path = "route not available"
     if destination:
-        path = "{} via {}".format(destination.interface,
-                                 "on-link" if destination.on_link else destination.gateway)
+        path = "{} via {}".format(
+            destination.interface, "on-link" if destination.on_link else destination.gateway
+        )
         # A phone can use the same subnet as the perception host.
         # If robot Wi-Fi is available, use it instead of a local link on another network interface.
-        direct_link = (destination.on_link and
-                       (not wifi or destination.interface == wifi))
-        if direct_link or (wifi and
-                destination.gateway == ROBOT_GATEWAY and
-                destination.interface == wifi):
+        direct_link = destination.on_link and (not wifi or destination.interface == wifi)
+        if direct_link or (wifi and destination.gateway == ROBOT_GATEWAY and destination.interface == wifi):
             LOG.info("Route: direct to %s (%s)", host, path)
             return None
     if wifi:
         jump = (username + separator if separator else "") + ROBOT_GATEWAY
-        LOG.info("Route: %s (%s). SSH jump host: %s on %s",
-                 host, path, jump, wifi)
+        LOG.info("Route: %s (%s). SSH jump host: %s on %s", host, path, jump, wifi)
         return jump
-    LOG.warning("Route: direct to %s (%s). The launcher did not find a robot gateway on a local Wi-Fi link. "
-                "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.",
-                host, path)
+    LOG.warning(
+        "Route: direct to %s (%s). The launcher did not find a robot gateway on a local Wi-Fi link. "
+        "Check the robot Wi-Fi connection. To select the route manually, use --jump ysc@192.168.2.1 or --direct.",
+        host,
+        path,
+    )
     return None
 
 
@@ -128,8 +171,9 @@ def existing_session_options() -> List[str]:
     # Keep ownership of the forward when SSH config enables sharing or backgrounding.
     options = ["-N", "-T", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ControlPersist=no"]
     try:
-        version = subprocess.run(["ssh", "-V"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, timeout=2)
+        version = subprocess.run(
+            ["ssh", "-V"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=2
+        )
         match = re.search(r"OpenSSH(?:_for_Windows)?_(\d+)\.(\d+)", version.stdout)
     except (OSError, subprocess.TimeoutExpired):
         match = None
@@ -139,8 +183,11 @@ def existing_session_options() -> List[str]:
     return options
 
 
-def wait_for_existing_server(process: Optional[subprocess.Popen[bytes]], url: str, timeout: float) -> Compatibility:
+def wait_for_existing_server(
+    process: Optional[subprocess.Popen[bytes]], url: str, timeout: float
+) -> Compatibility:
     """Verify the forwarded listener without proxies, redirects or remote commands."""
+
     def interrupt_probe(sock: socket.socket) -> None:
         # A per-read socket timeout alone permits a slow response to exceed the deadline.
         try:
@@ -158,7 +205,9 @@ def wait_for_existing_server(process: Optional[subprocess.Popen[bytes]], url: st
     while time.monotonic() < deadline:
         code = process.poll() if process else None
         if code is not None:
-            raise OSError("SSH tunnel exited before the existing dev server was verified (status {}).".format(code))
+            raise OSError(
+                "SSH tunnel exited before the existing Lite3 Service was verified (status {}).".format(code)
+            )
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
@@ -180,8 +229,10 @@ def wait_for_existing_server(process: Optional[subprocess.Popen[bytes]], url: st
                     last_error = "HTTP response exceeded the readiness deadline"
                     break
                 if response.status != 200 and not (path == "/healthz" and response.status == 503):
-                    raise RuntimeError("The forwarded listener returned HTTP {} at {}. "
-                                       "Check the target and --remote-port.".format(response.status, path))
+                    raise RuntimeError(
+                        "The forwarded listener returned HTTP {} at {}. "
+                        "Check the target and --remote-port.".format(response.status, path)
+                    )
                 support = capabilities(response.headers)
                 if not (support.control or support.camera or support.maintenance):
                     raise RuntimeError("Incompatible X-Lite3-Dev-Protocol and camera protocol.")
@@ -200,16 +251,18 @@ def wait_for_existing_server(process: Optional[subprocess.Popen[bytes]], url: st
         remaining = deadline - time.monotonic()
         if remaining > 0:
             time.sleep(min(0.15, remaining))
-    raise OSError("Existing dev server did not become ready within {} seconds: {}. "
-                  "Check SSH, the running service and --remote-port; adjust --wait-timeout if needed.".format(
-                      timeout, last_error))
+    raise OSError(
+        "The Lite3 Service did not become ready within {} seconds: {}. "
+        "Check SSH, the running service and --remote-port; adjust --wait-timeout if needed.".format(
+            timeout, last_error
+        )
+    )
 
 
 def free_port(port: int) -> int:
     with socket.socket() as listener:
         # Windows SO_REUSEADDR can take an occupied listener address.
-        listener.setsockopt(socket.SOL_SOCKET,
-                            getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+        listener.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
         try:
             listener.bind(("127.0.0.1", port))
             listener.listen(1)

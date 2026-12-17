@@ -1,4 +1,5 @@
 """Local connection settings shared by scripts, the CLI and Lite3 Studio."""
+
 from dataclasses import asdict, dataclass, field
 import json
 import os
@@ -11,6 +12,7 @@ from urllib.parse import urlsplit
 @dataclass(frozen=True)
 class Profile:
     """An explicit URL uses an external connection. Otherwise direct selects HTTP."""
+
     name: str = 'default'
     host: str = '192.168.1.103'
     jump: Optional[str] = None
@@ -29,8 +31,15 @@ class Profile:
             raise ValueError('Use an HTTP port from 1 to 65535.')
         if self.url is not None:
             parsed = urlsplit(self.url)
-            if (parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None
-                    or parsed.path not in ('', '/') or parsed.query or parsed.fragment or parsed.port == 0):
+            if (
+                parsed.scheme not in ('http', 'https')
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.path not in ('', '/')
+                or parsed.query
+                or parsed.fragment
+                or parsed.port == 0
+            ):
                 raise ValueError('Use an HTTP base URL without credentials, query or path.')
         if not isinstance(self.direct, bool) or not isinstance(self.constraints, dict):
             raise ValueError('Check the route and constraints in this profile.')
@@ -47,7 +56,9 @@ class Profile:
 
 
 def _path() -> Path:
-    return Path(os.environ.get('LITE3_PROFILES', str(Path.home() / '.config/lite3/profiles.json'))).expanduser()
+    return Path(
+        os.environ.get('LITE3_PROFILES', str(Path.home() / '.config/lite3/profiles.json'))
+    ).expanduser()
 
 
 def list_profiles() -> Tuple[Profile, ...]:
