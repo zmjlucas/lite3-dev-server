@@ -1,4 +1,5 @@
 """Freeze the native Studio worker and check its SDK and deployable service."""
+import asyncio
 import hashlib
 import json
 import os
@@ -12,6 +13,37 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / 'apps/studio'
 TAURI = DESKTOP / 'src-tauri'
+
+
+async def check_worker(executable, cwd, environment):
+    # EOF cancels outstanding requests. Keep the pipe open through the reply,
+    # just as the native shell does, then verify that EOF stops the worker.
+    process = await asyncio.create_subprocess_exec(
+        str(executable), cwd=cwd, env=environment, stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE)
+    try:
+        async with asyncio.timeout(30):
+            request = {'request_id': 'probe', 'method': 'state', 'params': {}}
+            process.stdin.write((json.dumps(request) + '\n').encode())
+            await process.stdin.drain()
+            while line := await process.stdout.readline():
+                reply = json.loads(line)
+                if reply.get('request_id') == 'probe':
+                    if 'error' in reply:
+                        raise RuntimeError(reply['error'])
+                    state = reply['data']
+                    break
+            else:
+                raise RuntimeError('Worker exited before it reported its initial state.')
+            process.stdin.close()
+            await process.stdout.read()
+            if await process.wait():
+                raise RuntimeError('Worker failed on shutdown.')
+            return state
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
 
 
 def main():
@@ -68,11 +100,7 @@ def main():
         # Exercise the normal IPC entry point, including a new sequence and EOF cleanup.
         isolated = dict(os.environ, HOME=temporary, USERPROFILE=temporary,
                         LITE3_PROFILES=str(staging / 'profiles.json'))
-        request = {'request_id': 'probe', 'method': 'state', 'params': {}}
-        output = subprocess.check_output([str(standalone)], input=json.dumps(request) + '\n',
-                                         cwd=staging, env=isolated, text=True, timeout=30)
-        replies = [json.loads(line) for line in output.splitlines()]
-        state, = (reply['data'] for reply in replies if reply.get('request_id') == 'probe')
+        state = asyncio.run(check_worker(standalone, staging, isolated))
         if state['sdk'] != info.version or state['connected'] or state['controlling'] or state['sequence']['steps']:
             raise RuntimeError('The frozen worker did not start as an idle viewer.')
         shutil.copy2(standalone, worker)
