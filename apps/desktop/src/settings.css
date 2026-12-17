@@ -4,6 +4,8 @@
   inset: auto auto 28px 49px;
   margin: 0;
   width: 296px;
+  max-height: calc(100vh - 64px);
+  overflow: auto;
   padding: 14px 16px 16px;
   color: var(--text);
   background: var(--panel);
@@ -13,6 +15,12 @@
 }
 .expanded #settings { left: 170px; }
 .home-header #settings { inset: 50px 18px auto auto; }
+#settings .arm-defaults { margin-top: 16px; gap: 9px; }
+.interpolation { grid-column: 1 / -1; }
+#settings .arm-defaults .primary { margin-left: auto; background: var(--primary); color: var(--primary-text); }
+#settings .arm-defaults .row button { margin-top: 0; padding-inline: 9px; }
+.manual-options summary { line-height: 1.6; }
+.manual-options[open] summary { margin-bottom: 4px; }
 .tutorial-replay { width: 100%; margin-top: 14px; }
 #settings header { justify-content: space-between; margin-bottom: 14px; }
 #settings header button { padding: 4px; min-height: 24px; }

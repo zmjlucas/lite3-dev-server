@@ -1,5 +1,6 @@
 import { BookOpen, Moon, Settings as Gear, Sun, X } from "lucide-react";
 import type { Theme } from "./theme";
+import { ArmDefaults } from "./arm/ArmSettings";
 import "./settings.css";
 
 export type SettingsProps = {
@@ -39,6 +40,7 @@ export default function Settings({ theme, onChange, expanded, replay }: Settings
           })}
         </div>
       </fieldset>
+      <ArmDefaults/>
       {replay && <button className="tutorial-replay" popoverTarget="settings" popoverTargetAction="hide"
         onClick={replay}><BookOpen size={15}/>Replay tutorial</button>}
     </section>

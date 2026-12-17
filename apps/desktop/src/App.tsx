@@ -26,6 +26,7 @@ import ArmControl from "./panels/ArmControl";
 import SpeakerControl from "./panels/SpeakerControl";
 import Repl from "./panels/Repl";
 import External from "./panels/External";
+import { ArmSettingsProvider } from "./arm/ArmSettings";
 import "./studio.css";
 
 const panels = {
@@ -157,6 +158,7 @@ export default function App() {
     edit: value => { if (permissions(state).canEdit) setSelected(value); },
     open: id => home ? setTool(id) : workspace.current?.openPanel(id),
   }}>
+    <ArmSettingsProvider controlling={state.controlling}>
     <main className="studio-app">
       {home ? <Home {...settings} tool={tool} back={() => setTool(tool === "python" ? "sequence" : undefined)}
         alert={alert} exited={exited} onError={setError}>
@@ -176,6 +178,7 @@ export default function App() {
       {!exited && !state.reviewing && !interrupted && !tool &&
         <Tutorial key={stage} stage={stage} viewMenu={!!viewMenu} replay={tutorial === stage} close={() => setTutorial(undefined)}/>}
     </main>
+    </ArmSettingsProvider>
     {confirmQuit && <Confirm title="Quit Lite3 Studio" accept={state.modified ? "Discard and quit" : "Stop and quit"}
       close={() => setConfirmQuit(false)} submit={() => void quit()}>
       {state.modified && <p>Discard unsaved sequence edits? Cancel to save your changes first.</p>}

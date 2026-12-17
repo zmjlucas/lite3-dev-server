@@ -71,7 +71,7 @@ export default function Connection() {
         <summary>Motion requirements</summary>
         <div className="stack">
           <div className="grid2">{Object.entries({
-            max_speed: "Max speed (m/s or rad/s)", max_duration: "Max duration (s)", tolerance_deg: "Tolerance (°)",
+            max_speed: "Max speed (m/s or rad/s)", max_duration: "Max duration (s)", tolerance_deg: "Dog posture check tolerance (°)",
           }).map(([key, label]) => <label key={key}>{label}
             <input type="number" min="0" step="any" value={String(requirements[key] ?? "")} placeholder="Default"
               onChange={e => limit(key, e.target.value === "" ? undefined : Number(e.target.value))}/>

@@ -40,7 +40,8 @@ function PythonPreview() {
     </div>
     <label>Script target<input value={target} onChange={e=>setTarget(e.target.value)}/></label>
     {state.exportSettings&&<span className={state.exportSettings.strict?"muted":"warn"}>
-      {state.exportSettings.strict?"Strict":"Relaxed"} verification · {state.exportSettings.tolerance.value}° · {state.exportSettings.completion_frequency} Hz
+      {state.exportSettings.strict?"Strict":"Relaxed"} verification · Session tolerance {state.exportSettings.tolerance.value}° · {state.exportSettings.completion_frequency} Hz.
+      {" "}Each arm step uses its saved tolerance when specified.
     </span>}
     {mode==="loader" && <span className="muted"><FileJson size={12}/> Keep the saved sequence beside this script.</span>}
     {error && <span className="error">{error}</span>}

@@ -1,11 +1,38 @@
 """Local sequence editing and portable exports. Only run and step can submit work."""
 from pathlib import Path
 import json
+import math
 from lite3.sdk import Deg
+from lite3.sdk.devices import JOINTS
 from lite3.sdk.settings import requirements
-from lite3.sequence import Sequence, export_python
+from lite3.sequence import Sequence, codec, export_python
 
 RECENT = Path.home() / '.config' / 'lite3' / 'recent.json'
+
+
+def apply_arm_defaults(data, defaults, steps):
+    """Resolve missing options before the SDK fills in its own sequence defaults."""
+    changed = False
+    for step in steps:
+        method = step['method']
+        if method not in ('arm.move_to', 'arm.jog', 'arm.set_adaptive_elasticity'):
+            continue
+        args = step.setdefault('args', {})
+        options = {'timeout': defaults['timeout']}
+        if method != 'arm.set_adaptive_elasticity':
+            targets = data['poses'][step['pose']] if 'pose' in step else args
+            unit = next(targets[key]['unit'] for key in JOINTS if key in targets)
+            speed = defaults['jogSpeed' if method == 'arm.jog' else 'speed']
+            for key, value in (('speed', speed), ('acceleration', defaults['acceleration']),
+                               ('tolerance', defaults['tolerance'])):
+                options[key] = dict(unit=unit, value=math.radians(value) if unit == 'rad' else value)
+            if method == 'arm.move_to' and defaults['interpolation'] == 'quintic':
+                options['interpolation'] = 'quintic'
+        for key, value in options.items():
+            if key not in args:
+                args[key] = value
+                changed = True
+    return changed
 
 
 class Files:
@@ -26,7 +53,7 @@ class Files:
         self.modified = True
         return self.sequence.to_dict()
 
-    def files(self, op, path=None, data=None, mode='readable', target=None):
+    def files(self, op, path=None, data=None, mode='readable', target=None, arm_defaults=None):
         if op in ('pause', 'confirm', 'reconcile'):
             if not self.runner:
                 raise ValueError('No sequence in progress')
@@ -49,15 +76,25 @@ class Files:
             return code
         if self.runner and self.runner.result.phase in ('running', 'pending'):
             raise ValueError('Finish or reconcile the active step first')
+        changed = False
         if op == 'new':
             self.sequence = Sequence(constraints=self.robot.constraints if self.robot else {})
             self.path = None
         elif op == 'edit':
+            if arm_defaults:
+                apply_arm_defaults(data, arm_defaults, data['steps'][-1:])
             candidate = Sequence.from_dict(data)
             requirements(candidate.constraints)
             self.sequence = candidate
         elif op == 'open':
-            candidate = Sequence.load(path)
+            text = Path(path).read_text(encoding='utf-8')
+            candidate = codec.loads(text)
+            if arm_defaults:
+                # Keep the original omissions and the codec's duplicate-key checks.
+                data = json.loads(text)
+                changed = apply_arm_defaults(data, arm_defaults, data['steps'])
+                if changed:
+                    candidate = Sequence.from_dict(data)
             requirements(candidate.constraints)
             self.sequence = candidate
         elif op == 'save':
@@ -71,7 +108,7 @@ class Files:
             RECENT.parent.mkdir(parents=True, exist_ok=True)
             RECENT.write_text(json.dumps(self.recent), encoding='utf8')
         if op != 'rewind':
-            self.modified = op == 'edit'
+            self.modified = op == 'edit' or changed
         if op != 'save':
             self.runner = None
         return self.sequence.to_dict()

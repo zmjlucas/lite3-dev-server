@@ -2,6 +2,7 @@ import {useState} from "react"
 import {open, save} from "@tauri-apps/plugin-dialog"
 import {ArrowDown, ArrowUp, ChevronRight, FilePlus, FolderOpen, Pause, Play, Plus, RotateCcw, Save, StepForward, Trash2} from "lucide-react"
 import {useSession, permissions} from "../session"
+import {useArmOptions} from "../arm/ArmSettings"
 import {Confirm} from "../TopBar"
 import Dropdown from "../Dropdown"
 import "./sequence.css"
@@ -18,14 +19,14 @@ const filters = [{name:"Lite3 sequence",extensions:["json"]}]
 const deg = (value:number):Angle=>({unit:"deg",value})
 const format = (v:Parameter) => typeof v==="object" ? v.value+(v.unit==="deg"?"°":" rad"):String(v)
 
-function makeStep(method:string, target:Record<string,number>): Step {
+function makeStep(method:string, target:Record<string,number>, step:number): Step {
   if (method==="wait") return {method,args:{seconds:1}}
   if (method==="checkpoint") return {method,args:{label:"Check position"}}
-  const args:Step["args"]={timeout:30}
+  const args:Step["args"]=method.startsWith("arm.")?{}:{timeout:30}
   if(moves.includes(method)) Object.assign(args,{duration:1,speed:.1})
   if(method==="dog.stand_still") args.duration=1
   if(method.includes("set_")) args.enabled=true
-  if(method==="arm.jog") args.elbow=deg(1)
+  if(method==="arm.jog") args.elbow=deg(step)
   if(method==="arm.move_to") for (const [key,v] of Object.entries(target)) args[key]=deg(v)
   return {method,args}
 }
@@ -57,6 +58,7 @@ function Properties({step,apply}:{step:Step, apply:(step:Step)=>void}) {
 
 export default function SequenceEditor() {
   const {state,run,open:show} = useSession()
+  const {defaults:armDefaults}=useArmOptions()
   const doc:Doc=state.sequence??{version:1,steps:[],poses:{},constraints:{}}
   const [index,select]=useState(0)
   const [method,choose]=useState("dog.stand_up")
@@ -65,9 +67,9 @@ export default function SequenceEditor() {
   const selected=doc.steps[index]
   const running=evidence?.phase==="running"
   const blocked=permissions(state).blocked
-  const file=(op:string,args:object={})=>run("files",{op,...args})
+  const file=(op:string,args:object={})=>run("files",{op,...args,...(op==="open"?{arm_defaults:armDefaults}:{})})
   async function change(steps:Step[],next=index) {
-    const updated=await file("edit",{data:{...doc,steps}})
+    const updated=await file("edit",{data:{...doc,steps},arm_defaults:steps.length>doc.steps.length?armDefaults:undefined})
     if(updated) select(Math.max(0,Math.min(steps.length-1,next)))
   }
   function add(step:Step){void change([...doc.steps,step],doc.steps.length)}
@@ -103,14 +105,14 @@ export default function SequenceEditor() {
     <div className="row">
       <Dropdown label="Step method" value={method} onChange={choose}
         options={methods.map(value=>({value,label:value}))}/>
-      <button disabled={running||(method==="arm.move_to"&&!Object.keys(state.target).length)} onClick={()=>add(makeStep(method,state.target))}><Plus size={14}/>Add step</button>
+      <button disabled={running||(method==="arm.move_to"&&!Object.keys(state.target).length)} onClick={()=>add(makeStep(method,state.target,armDefaults.step))}><Plus size={14}/>Add step</button>
       <button disabled={!selected||!index||running} title="Move up" onClick={()=>reorder(-1)}><ArrowUp size={14}/></button>
       <button disabled={!selected||index+1===doc.steps.length||running} title="Move down" onClick={()=>reorder(1)}><ArrowDown size={14}/></button>
       <button disabled={!selected||running} title="Remove step" onClick={()=>reorder(0)}><Trash2 size={14}/></button>
       {method==="arm.move_to"&&!Object.keys(state.target).length && <span className="muted">Sync or set an arm target first.</span>}
     </div>
     {Object.keys(doc.poses).length>0 && <div className="row"><span className="muted">Saved poses</span>
-      {Object.keys(doc.poses).map(p=><button key={p} onClick={()=>add({method:"arm.move_to",pose:p,args:{timeout:30}})}>+ {p}</button>)}</div>}
+      {Object.keys(doc.poses).map(p=><button key={p} onClick={()=>add({method:"arm.move_to",pose:p,args:{}})}>+ {p}</button>)}</div>}
     <div className="steps">
       <div className="step-list">{doc.steps.length===0?<div className="empty">Add a device step, a wait or a checkpoint.</div>:
         doc.steps.map((step,i)=><button key={i} className={i===index?"chosen":""} onClick={()=>select(i)}>
