@@ -1,16 +1,16 @@
-"""Strict and relaxed decisions through the public Python clients."""
+"""Strict and relaxed decisions in the execution engine and async control sessions."""
 import time
 import unittest
 from unittest.mock import patch
 
 import lite3.sdk as sdk
 from lite3.sdk import _defaults
+from lite3.sdk.managed._managed import Engine
 from lite3.sdk import _public_types as steps
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.arm.worker import FeedbackUnavailable
 from lite3.server.control.service import ControlService
 from lite3.server.dog.state import DogStateReceiver
-from lite3.server.dog.transitions import POSTURE_TOGGLE
 from tests.fixtures.arm import FakeTransport
 from tests.fixtures.control import DatagramSink, state_packet
 from tests.fixtures.http_connection import ControlEndpoint
@@ -18,7 +18,7 @@ from tests.fixtures.http_connection import ControlEndpoint
 URL = 'http://127.0.0.1:8080'
 
 
-class VerificationTests(unittest.TestCase):
+class VerificationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.addCleanup(_defaults.set_default_strict, _defaults.get_default_strict())
         self.transport = FakeTransport()
@@ -30,17 +30,18 @@ class VerificationTests(unittest.TestCase):
         opener = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         opener.start()
         self.addCleanup(opener.stop)
-        self.actions = [steps.ArmAction(sdk.ArmTargets(hand=sdk.Deg(9))),
-                        steps.ArmAction(sdk.ArmTargets(hand=sdk.Deg(18)))]
+        self.target = sdk.ArmTargets(hand=sdk.Deg(9))
+        self.actions = [steps._wire_action(steps.ArmAction(target))
+                        for target in (self.target, sdk.ArmTargets(hand=sdk.Deg(18)))]
         feedback = self.transport.read_state()
         frozen = patch.object(self.transport, 'read_state', return_value=feedback)
         frozen.start()
         self.addCleanup(frozen.stop)
 
     def test_default_miss_stops_before_second_target_and_preserves_evidence(self):
-        with sdk.ManagedClient(URL, startup_hook=None) as robot:
+        with Engine(URL) as robot:
             with self.assertRaises(sdk.VerificationError) as exc:
-                robot._run_sequence(self.actions)
+                robot.run_sequence(self.actions)
         result = exc.exception.result
         self.assertEqual(result.reason_code, sdk.ReasonCode.TARGET_OUTSIDE_TOLERANCE)
         self.assertEqual(result.trace[0].operation.observed_position_deg.hand, 0)
@@ -48,7 +49,7 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(len(self.transport.targets), 1)
         self.assertFalse(self.control.status()['lease_active'])
 
-    def test_mode_is_captured_once_and_each_miss_is_logged_once(self):
+    async def test_mode_is_captured_once_and_each_miss_is_logged_once(self):
         _defaults.set_default_strict(False)
         write = self.transport.write_targets
 
@@ -57,9 +58,9 @@ class VerificationTests(unittest.TestCase):
             write(*args)
 
         with patch.object(self.transport, 'write_targets', side_effect=switch), \
-                sdk.ManagedClient(URL, startup_hook=None) as robot:
+                Engine(URL) as robot:
             with self.assertLogs('lite3.sdk', 'WARNING') as logs:
-                result = robot._run_sequence(self.actions)
+                result = robot.run_sequence(self.actions)
                 sdk.flush_logging()
             self.assertEqual(result.status, sdk.SequenceStatus.FINISHED)
             self.assertEqual([step.phase for step in result.trace], ['failed', 'failed'])
@@ -70,15 +71,15 @@ class VerificationTests(unittest.TestCase):
                 self.assertIn('{}/2'.format(index), record.getMessage())
             self.assertEqual([body['strict'] for body in self.endpoint.bodies('arm/action')], [False, False])
             with self.assertRaises(sdk.VerificationError) as exc:
-                with robot.control(strict=True) as session:
-                    session.arm.move_to(hand=self.actions[0].targets.hand)
+                async with sdk.Robot(URL) as client, client.control(strict=True) as session:
+                    await session.arm.move_to(hand=self.target.hand)
             self.assertEqual(exc.exception.result.phase, 'failed')
 
     def test_initial_capability_check_names_the_blocked_step_before_any_dispatch(self):
         _defaults.set_default_strict(False)
-        with sdk.ManagedClient(URL, startup_hook=None) as robot:
+        with Engine(URL) as robot:
             with self.assertLogs('lite3.sdk.diagnostics', 'ERROR') as logs:
-                result = robot._run_sequence([self.actions[0], steps.DogAction('move_forward')])
+                result = robot.run_sequence([self.actions[0], steps.DogAction('move_forward')])
         self.assertEqual(result.trace, (None, None))
         self.assertFalse(self.transport.targets)
         self.assertIn('DogAction [2/2]', logs.output[0])
@@ -88,9 +89,9 @@ class VerificationTests(unittest.TestCase):
         self.transport.read_state.side_effect = FeedbackUnavailable()
         target = sdk.ArmTargets(base=sdk.Deg(10), shoulder=sdk.Deg(20), elbow=sdk.Deg(30),
                                 wrist=sdk.Deg(40), hand=sdk.Deg(6))
-        with sdk.ManagedClient(URL, poll_interval=.003, startup_hook=None) as robot:
+        with Engine(URL, poll_interval=.003) as robot:
             with self.assertLogs('lite3.sdk.diagnostics', 'WARNING') as logs:
-                result = robot._run_sequence([steps.ArmAction(target, timeout=.01), steps.Stall(.001)])
+                result = robot.run_sequence([steps._wire_action(steps.ArmAction(target, timeout=.01)), steps.Stall(.001)])
         self.assertEqual(result.status, sdk.SequenceStatus.FINISHED)
         self.assertEqual(result.trace[0].phase, 'commanded_unverified')
         self.assertEqual(result.trace[0].reason_code, sdk.ReasonCode.FEEDBACK_UNAVAILABLE)
@@ -100,21 +101,21 @@ class VerificationTests(unittest.TestCase):
         self.assertIn('Final arm feedback unavailable', logs.output[0])
 
     def test_missing_final_feedback_is_distinct_from_a_missing_start(self):
-        with sdk.ManagedClient(URL, poll_interval=.003, startup_hook=None) as robot:
+        with Engine(URL, poll_interval=.003) as robot:
             reading = self.transport.read_state()
             self.transport.read_state.side_effect = [reading] + [FeedbackUnavailable()] * 8
-            arm = steps.ArmAction(self.actions[0].targets, timeout=.01)
+            arm = steps._wire_action(steps.ArmAction(self.target, timeout=.01))
             with self.assertRaises(sdk.VerificationError) as caught:
-                robot._run(arm)
+                robot.run(arm)
             result = caught.exception.result
             self.assertEqual(result.phase, 'commanded_unverified')
             self.assertEqual(result.operation.writes, 1)
             self.assertEqual(result.reason_code, sdk.ReasonCode.FEEDBACK_UNAVAILABLE)
             with self.assertRaises(sdk.ExecutionError) as blocked:
-                robot._run(arm)
+                robot.run(arm)
             self.assertEqual(blocked.exception.result.operation.writes, 0)
             _defaults.set_default_strict(False)
-            trace = robot._run_sequence([arm, steps.Stall(.001)]).trace
+            trace = robot.run_sequence([arm, steps.Stall(.001)]).trace
             self.assertEqual(trace[0].phase, 'failed')
             self.assertIsNone(trace[1])
 
@@ -129,11 +130,11 @@ class VerificationTests(unittest.TestCase):
             return reply
 
         with patch.object(self.endpoint, 'open', side_effect=fail_release), \
-                sdk.ManagedClient(URL, poll_interval=.003, startup_hook=None) as robot:
+                Engine(URL, poll_interval=.003) as robot:
             for strict in (True, False):
                 _defaults.set_default_strict(strict)
                 with self.assertRaises(sdk.CleanupError) as caught:
-                    robot._run(self.actions[0])
+                    robot.run(self.actions[0])
                 self.assertEqual(caught.exception.result.phase, 'failed')
                 self.assertEqual(caught.exception.result.reason_code, sdk.ReasonCode.TARGET_OUTSIDE_TOLERANCE)
 
@@ -142,7 +143,9 @@ class DogRoutineTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(_defaults.set_default_strict, _defaults.get_default_strict())
         _defaults.set_default_strict(False)
-        clock = lambda: time.monotonic() * 12
+        def clock():
+            return time.monotonic() * 12
+
         receiver = DogStateReceiver('127.0.0.1', clock=clock)
         self.packet = None
         snapshot = receiver.snapshot
@@ -154,7 +157,7 @@ class DogRoutineTests(unittest.TestCase):
 
         self.sink = DatagramSink()
         self.transport = FakeTransport()
-        self.arm = steps.ArmAction(sdk.ArmTargets(hand=sdk.Deg(25)))
+        self.arm = steps._wire_action(steps.ArmAction(sdk.ArmTargets(hand=sdk.Deg(25))))
         self.walk = steps.DogAction('move_forward', duration=.2)
         self.control = ControlService(dog_host='127.0.0.1', dog_state=receiver, clock=clock,
                                       arm_gateway=ArmMotionGateway('/dev/testR5', transport=self.transport))
@@ -167,12 +170,12 @@ class DogRoutineTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.control.start()
         self.addCleanup(self.control.close)
-        self.robot = sdk.ManagedClient(URL, startup_hook=None, poll_interval=.003, heartbeat_interval=.02,
-                                       preparation_timeout=1)
+        self.robot = Engine(URL, poll_interval=.003, heartbeat_interval=.02,
+                                       preparation_timeout=10)
         self.addCleanup(self.robot.close)
 
     def test_standing_must_be_confirmed_before_a_new_walk_even_in_relaxed_mode(self):
-        result = self.robot._run_sequence([self.walk, self.arm])
+        result = self.robot.run_sequence([self.walk, self.arm])
         self.assertEqual(result.status, sdk.SequenceStatus.FAILED)
         self.assertEqual(result.reason_code, sdk.ReasonCode.FEEDBACK_UNAVAILABLE)
         self.assertEqual(self.endpoint.bodies('dog/action/sequence'), [])
@@ -186,12 +189,12 @@ class DogRoutineTests(unittest.TestCase):
                 self.packet = state_packet(need_move=1)
 
         self.sink.after_send = lose_balance
-        result = self.robot._run_sequence([self.walk, steps.DogAction('turn_right'), self.arm])
+        result = self.robot.run_sequence([self.walk, steps.DogAction('turn_right'), self.arm])
         self.assertEqual(result.reason_code, sdk.ReasonCode.DOG_UNBALANCED)
         self.assertEqual(result.trace[0].reason_code, sdk.ReasonCode.DOG_UNBALANCED)
         self.assertEqual(result.trace[1:], (None, None))
         self.assertFalse(self.control.status()['lease_active'])
         self.assertEqual(self.control.status()['dog']['phase'], 'disarmed')
         self.assertFalse(self.transport.targets)
-        self.assertEqual(self.robot._run(self.arm).phase, 'completed')
+        self.assertEqual(self.robot.run(self.arm).phase, 'completed')
         self.assertEqual(len(self.transport.targets), 1)

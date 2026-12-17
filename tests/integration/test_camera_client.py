@@ -3,13 +3,12 @@ import threading
 import unittest
 from pathlib import Path
 
-import lite3.sdk as sdk
-from lite3.sdk._preview import CameraClient
+from lite3.sdk._camera import CameraClient
 from lite3.server.camera.sessions import LatestFrame
 from lite3.server.control.service import ControlService
 from lite3.server.http.server import CameraHttpServer
 
-JPEG = (Path(__file__).parent / 'fixtures/camera-frame.jpg').read_bytes()
+JPEG = (Path(__file__).parents[1] / 'fixtures/camera-frame.jpg').read_bytes()
 
 
 class CameraHttpTests(unittest.TestCase):
@@ -25,13 +24,10 @@ class CameraHttpTests(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
 
     def test_remote_probes_recognize_the_service_when_capture_fails(self):
-        from lite3.deployment.remote_helpers import camera_doctor, ensure_camera, manage_service
+        from lite3.deployment.remote_helpers import camera_doctor, manage_service
 
         self.frames.fail('Disconnected')
         port = self.server.server_port
-        self.assertTrue(ensure_camera.camera_available(port, control_mode='disabled'))
-        with self.assertRaises(RuntimeError):
-            ensure_camera.camera_available(port, control_mode='hardware')
         report = camera_doctor.fetch_diagnostics(port)
         self.assertEqual(report['state'], 'observed', report)
         self.assertEqual(report['snapshot']['camera']['status'], 'error')
@@ -49,4 +45,4 @@ class CameraHttpTests(unittest.TestCase):
             self.frames.fail('Disconnected')
             self.assertEqual(list(stream), [])
             self.assertTrue(stream.closed)
-        self.assertEqual(client.health().status, 'error')
+        self.assertEqual(client.health()['status'], 'error')

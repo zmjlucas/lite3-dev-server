@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import lite3.sdk as sdk
 from lite3.sdk import _public_types as steps
-from lite3.sdk._direct import DevClient
-from lite3.cli import devices as cli
+from lite3.sdk._client import DevClient
+from lite3.cli import main as cli
 from lite3.server.control import service as control
 from tests.fixtures.control import (
     DatagramSink,
@@ -25,7 +25,14 @@ class DogActionTests(unittest.TestCase):
     def setUp(self):
         self.clock = ManualClock()
         self.sink = DatagramSink()
-        patcher = patch.object(control.socket, 'socket', return_value=self.sink)
+        socket = control.socket.socket
+
+        def socket_factory(*args, **kwargs):
+            if args[:2] == (control.socket.AF_INET, control.socket.SOCK_DGRAM):
+                return self.sink
+            return socket(*args, **kwargs)
+
+        patcher = patch.object(control.socket, 'socket', side_effect=socket_factory)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.service = hardware_service(self.clock)
@@ -87,7 +94,7 @@ class DogActionTests(unittest.TestCase):
         self.tick_after(.05)
         self.assertEqual(self.nonzero()[-1][:2], (0x0140, .1))
 
-    def test_direct_methods_submit_timed_actions_and_read_their_results(self):
+    def test_transport_submits_timed_actions_and_read_their_results(self):
         endpoint = ControlEndpoint(self.service)
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             for name, speed in (('move_forward', .1), ('move_backward', .1),
@@ -102,25 +109,32 @@ class DogActionTests(unittest.TestCase):
                         if self.service.status()['dog']['actions_enabled']:
                             break
                         client.heartbeat()
-                    state = getattr(client, name)(duration=.25)
-                    self.assertEqual((state.dog.action.name, state.dog.action.speed), (name, speed))
+                    state = client.dog_action(name, duration=.25)
+                    action = state['dog']['action']
+                    self.assertEqual((action['name'], action['speed']), (name, speed))
                     self.assertEqual(endpoint.bodies('dog/action')[-1]['duration'], .25)
                     self.service._tick()
                     self.tick_after(.25)
-                    self.assertEqual(client.dog_action_status(state.dog.action.id).phase, 'completed')
+                    self.assertEqual(client.dog_action_status(action['id'])['phase'], 'completed')
 
     def test_lateral_cli_commands_reach_the_writer(self):
         endpoint = ControlEndpoint(self.service)
-        with patch('lite3.sdk._client.build_opener', return_value=endpoint), patch(
-                'lite3.sdk.managed._managed_execution._Execution.pause',
-                side_effect=self.tick_after), patch('lite3.sdk.managed._managed_execution._Execution.poll_cleanup',
-                side_effect=lambda *args: (self.tick_after(.25), self.service.status())[1]):
+        request = endpoint.open
+
+        def progress(message, timeout):
+            if message.selector == '/api/status':
+                finish_stop(self.service, self.clock)
+            return request(message, timeout)
+
+        with patch('lite3.sdk._client.build_opener', return_value=endpoint), \
+                patch.object(endpoint, 'open', side_effect=progress), \
+                patch('lite3.sdk.managed._managed_execution._Execution.pause', side_effect=self.tick_after):
             for name, options, vy in (('move_left', [], .1), ('move_right', ['--speed', '.5'], -.5)):
                 with self.subTest(name=name), redirect_stdout(io.StringIO()) as output:
                     finish_stop(self.service, self.clock)
                     self.tick_after(0)
                     self.sink.packets.clear()
-                    code = cli.main(['dog', name, '--duration', '.2', '--execute'] + options)
+                    code = cli.main(['--json', '--url', 'http://127.0.0.1:8080', 'dog', name, '--duration', '.2', '--execute'] + options)
                     self.assertEqual(code, 0, output.getvalue())
                     action = json.loads(output.getvalue())['result']['status']['dog']['action']
                     self.assertEqual((action['name'], action['phase']), (name, 'completed'))

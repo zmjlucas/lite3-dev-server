@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import lite3.sdk as sdk
-from lite3.sdk._preview import CameraClient
+from lite3.sdk._camera import CameraClient
 from lite3.bundle import server_build_info
 from lite3.server.camera import wide_angle
 from lite3.server.camera.controller import CaptureController
@@ -27,7 +27,7 @@ DEPTH = struct.pack('<4H', 0, 1000, 2500, 65535)
 class CameraFrameIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build_info = server_build_info(Path(__file__).resolve().parents[1])
+        cls.build_info = server_build_info(Path(__file__).resolve().parents[2])
 
     def setUp(self):
         build_info = patch('lite3.server.http.server.server_build_info', return_value=self.build_info)
@@ -78,7 +78,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
 
     def test_concurrent_named_reads_reuse_captures_and_keep_viewer_selection(self):
         async def check():
-            async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
+            async with sdk.Robot(self.url, startup_hook=None) as robot:
                 return await asyncio.gather(
                     robot.camera.frame('wide_angle'),
                     robot.camera.frame('arm'),
@@ -101,7 +101,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         client = CameraClient(self.url)
         self.assertEqual(client.get_frame('arm').image, arm.image)
         self.assertCountEqual(self.capture_starts, ['realsense', 'rtsp', 'v4l2'])
-        self.assertEqual(client.sources().selected, 'front')
+        self.assertEqual(client.sources()['selected'], 'front')
         self.assertEqual(client.snapshot(), b'preview-with-depth')
 
     def test_source_id_response_must_match_the_request(self):
@@ -123,7 +123,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         self.release_capture.clear()
 
         async def read():
-            async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
+            async with sdk.Robot(self.url, startup_hook=None) as robot:
                 pending = asyncio.create_task(robot.camera.frame(source_id='second', timeout=.5))
                 loop = asyncio.get_running_loop()
                 self.assertTrue(await loop.run_in_executor(None, self.second_started.wait, .5))

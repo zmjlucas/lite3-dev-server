@@ -6,15 +6,15 @@ import time
 import unittest
 
 import lite3.sdk as sdk
-from lite3.sdk._direct import DevClient
+
 from lite3.server.camera.sessions import LatestFrame
 from lite3.server.control.service import ControlService
 from lite3.server.dog.state import DogStateReceiver
 from lite3.server.http.server import CameraHttpServer
 
 
-class SpeakerSocketIntegrationTests(unittest.TestCase):
-    def test_real_loopback_http_udp_commands_and_feedback(self):
+class SpeakerSocketIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_loopback_http_udp_commands_and_feedback(self):
         sink = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sink.bind(('127.0.0.1', 0))
         sink.settimeout(.5)
@@ -33,17 +33,17 @@ class SpeakerSocketIntegrationTests(unittest.TestCase):
         self.addCleanup(worker.join, 1)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        client = DevClient('http://127.0.0.1:{}'.format(server.server_port))
+        client = await self.enterAsyncContext(sdk.Robot('http://127.0.0.1:{}'.format(server.server_port)))
 
-        client.set_speaker(True)
+        await client.speaker.set_enabled(True)
         self.assertEqual(sink.recvfrom(64)[0], struct.pack('<III', 0x2101030D, 1, 0))
-        client.query_speaker()
+        await client.speaker.query()
         self.assertEqual(sink.recvfrom(64)[0], struct.pack('<III', 0x2101030D, 2, 0))
         sink.sendto(struct.pack('<III', 0x11050F08, 1, 0), ('127.0.0.1', feedback_port))
         deadline = time.monotonic() + 1.0
-        state = client.speaker_status()
+        state = await client.speaker.status()
         while state.enabled is None and time.monotonic() < deadline:
             threading.Event().wait(.01)
-            state = client.speaker_status()
+            state = await client.speaker.status()
         self.assertIs(state.enabled, True)
         self.assertIsNotNone(state.age_s)

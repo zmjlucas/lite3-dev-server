@@ -1,5 +1,4 @@
 """Adaptive elasticity through the real control path and a serial boundary."""
-import asyncio
 import time
 import unittest
 from unittest.mock import patch
@@ -7,14 +6,14 @@ from unittest.mock import patch
 import lite3.sdk as sdk
 from lite3.sdk import _defaults
 from lite3.sdk import _public_types as steps
-from lite3.sdk import AsyncManagedClient, ManagedClient
+from lite3.sdk.managed._managed import Engine
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.control.service import ControlService
 from tests.fixtures.arm import ElasticTransport
 from tests.fixtures.http_connection import ControlEndpoint
 
 
-class AdaptiveElasticityTests(unittest.TestCase):
+class AdaptiveElasticityTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.transport = ElasticTransport()
         self.gateway = ArmMotionGateway('/dev/testR5', transport=self.transport)
@@ -22,16 +21,11 @@ class AdaptiveElasticityTests(unittest.TestCase):
         self.endpoint = ControlEndpoint(self.service, self.gateway)
         self.addCleanup(self.service.close)
 
-    def test_managed_clients_apply_both_vendor_modes_before_initial_targets(self):
+    async def test_control_applies_both_vendor_modes_before_initial_targets(self):
         with patch('lite3.sdk._client.build_opener', return_value=self.endpoint):
-            with ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                enabled = robot.arm.set_adaptive_elasticity(True)
-
-            async def disable():
-                async with AsyncManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                    return await robot.arm.set_adaptive_elasticity(False)
-
-            disabled = asyncio.run(disable())
+            async with sdk.Robot('http://127.0.0.1:8080') as robot, robot.control() as owner:
+                enabled = await owner.arm.set_adaptive_elasticity(True)
+                disabled = await owner.arm.set_adaptive_elasticity(False)
 
         self.assertEqual((enabled.phase, disabled.phase), ('commanded_unverified', 'commanded_unverified'))
         self.assertTrue(enabled.operation.enabled)
@@ -51,8 +45,8 @@ class AdaptiveElasticityTests(unittest.TestCase):
 
         with patch('lite3.sdk._client.build_opener', return_value=self.endpoint), \
                 patch.object(self.gateway, '_clock', clock), \
-                ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-            result = robot._run_sequence([steps.SetAdaptiveElasticity(True, timeout=.1),
+                Engine('http://127.0.0.1:8080') as robot:
+            result = robot.run_sequence([steps.SetAdaptiveElasticity(True, timeout=.1),
                                          steps.SetAdaptiveElasticity(False)])
 
         self.assertEqual(result.status, sdk.SequenceStatus.TIMED_OUT)
@@ -67,8 +61,8 @@ class AdaptiveElasticityTests(unittest.TestCase):
         _defaults.set_default_strict(False)
         with patch('lite3.sdk._client.build_opener', return_value=self.endpoint), \
                 patch.object(self.transport.port, 'write', return_value=1):
-            with ManagedClient('http://127.0.0.1:8080', startup_hook=None) as robot:
-                result = robot._run_sequence([steps.SetAdaptiveElasticity(True), steps.SetAdaptiveElasticity(False)])
+            with Engine('http://127.0.0.1:8080') as robot:
+                result = robot.run_sequence([steps.SetAdaptiveElasticity(True), steps.SetAdaptiveElasticity(False)])
         self.assertEqual(result.status, sdk.SequenceStatus.FAILED, result)
         self.assertEqual(result.reason_code, sdk.ReasonCode.TRANSPORT_ERROR)
         self.assertEqual([step.phase for step in result.results], ['fault'])

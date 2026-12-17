@@ -5,7 +5,7 @@ import math
 import unittest
 from unittest.mock import patch
 
-from lite3.sdk._direct import DevClient
+from lite3.sdk import Robot
 from lite3.server.arm.gateway import ArmGateway
 from lite3.server.arm.motion import ArmMotionGateway
 from lite3.server.arm.worker import SerialSession
@@ -30,8 +30,8 @@ class SerialPort:
         pass
 
 
-class ArmPublicFeedbackTests(unittest.TestCase):
-    def test_raw_shoulder_sign_reaches_live_and_cached_sdk_feedback(self):
+class ArmPublicFeedbackTests(unittest.IsolatedAsyncioTestCase):
+    async def test_raw_shoulder_sign_reaches_live_and_cached_sdk_feedback(self):
         port = SerialPort({'T': 1051, 'b': math.pi / 6, 'e': 0, 'w': 0, 't': 0})
         session = SerialSession('/dev/testR5')
         session._port = port
@@ -48,12 +48,12 @@ class ArmPublicFeedbackTests(unittest.TestCase):
 
         with patch.object(transport, '_start'), patch.object(transport, '_exchange', side_effect=exchange), \
                 patch('lite3.sdk._client.build_opener', return_value=endpoint):
-            with DevClient('http://127.0.0.1:8080') as client:
+            async with Robot('http://127.0.0.1:8080') as client:
                 for raw_shoulder, expected, move in ((-math.pi / 4, 45, 1), (math.pi / 6, -30, 0)):
                     with self.subTest(raw_shoulder=raw_shoulder):
                         port.frame.update(s=raw_shoulder, move=move)
-                        state = client.arm_state()
-                        cached = client.status().arm.cached_feedback
+                        state = await client.arm.sample()
+                        cached = (await client.status()).arm.cached_feedback
                         self.assertTrue(state.observed)
                         self.assertIsNotNone(cached)
                         self.assertIs(state.moving, bool(move))
