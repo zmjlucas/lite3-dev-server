@@ -6,6 +6,7 @@ import time
 import unittest
 
 import lite3.sdk as sdk
+from lite3.sdk._direct import DevClient
 from lite3.server.camera.sessions import LatestFrame
 from lite3.server.control.service import ControlService
 from lite3.server.dog.state import DogStateReceiver
@@ -32,7 +33,7 @@ class SpeakerSocketIntegrationTests(unittest.TestCase):
         self.addCleanup(worker.join, 1)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        client = sdk.DevClient('http://127.0.0.1:{}'.format(server.server_port))
+        client = DevClient('http://127.0.0.1:{}'.format(server.server_port))
 
         client.set_speaker(True)
         self.assertEqual(sink.recvfrom(64)[0], struct.pack('<III', 0x2101030D, 1, 0))

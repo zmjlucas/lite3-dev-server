@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import lite3.sdk as sdk
+from lite3.sdk._direct import DevClient
 from lite3.bundle import read_bundle
 from lite3.server.control.service import ControlService
 from lite3.server.dog.state import DogStateReceiver
@@ -17,7 +18,7 @@ from tests.fixtures.http_connection import ControlEndpoint
 
 class CrawlBundleTests(unittest.TestCase):
     def test_deployment_bundle_can_import_the_control_service(self):
-        files, unavailable = read_bundle(Path(__file__).resolve().parents[1] / 'src')
+        files, unavailable = read_bundle(Path(__file__).resolve().parents[1])
         self.assertEqual(unavailable, [])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -47,7 +48,7 @@ class ExplicitCrawlClientTests(unittest.TestCase):
         client_transport = patch('lite3.sdk._client.build_opener', return_value=self.endpoint)
         client_transport.start()
         self.addCleanup(client_transport.stop)
-        self.client = sdk.DevClient('http://127.0.0.1:8080', target='hardware')
+        self.client = DevClient('http://127.0.0.1:8080', target='hardware')
         self.client.acquire()
         self.client.stand_up_if_not()
         for _ in range(6):

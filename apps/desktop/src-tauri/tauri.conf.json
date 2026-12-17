@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Lite3 Studio",
+  "version": "0.1.0",
+  "identifier": "com.zmjlucas.lite3-studio",
+  "build": {
+    "beforeDevCommand": "python ../../scripts/build_desktop.py --if-missing && npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "python ../../scripts/build_desktop.py && npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lite3 Studio",
+        "create": false,
+        "width": 1360,
+        "height": 860,
+        "minWidth": 860,
+        "minHeight": 560,
+        "center": true,
+        "preventOverflow": true,
+        "backgroundColor": "#f3f6fa",
+        "dragDropEnabled": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "externalBin": ["binaries/lite3-worker"],
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller" }
+    },
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"]
+  }
+}

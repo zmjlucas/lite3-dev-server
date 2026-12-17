@@ -23,3 +23,19 @@ class ManagedVersionTests(unittest.TestCase):
         self.assertEqual(entered, [])
         opener.open.assert_called_once()
         self.assertIsNone(opener.open.call_args.args[0].data)
+
+    def test_camera_and_upgrade_are_independent_from_control(self):
+        from lite3._compatibility import capabilities
+        headers = Message()
+        headers[sdk.PROTOCOL_HEADER] = '14'
+        headers[sdk.CAMERA_PROTOCOL_HEADER] = sdk.CAMERA_PROTOCOL_VERSION
+        features = capabilities(headers)
+        self.assertTrue(features.camera and features.maintenance)
+        self.assertFalse(features.control)
+        headers.replace_header(sdk.PROTOCOL_HEADER, sdk.PROTOCOL_VERSION)
+        headers.replace_header(sdk.CAMERA_PROTOCOL_HEADER, '2')
+        headers['X-Lite3-Release'] = '0.14.0'
+        features = capabilities(headers)
+        self.assertTrue(features.control and features.maintenance)
+        self.assertFalse(features.camera)
+        self.assertIn('differ', features.release.warning)

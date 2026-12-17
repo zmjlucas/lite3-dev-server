@@ -9,8 +9,8 @@ from setuptools.command.sdist import sdist
 
 
 ROOT = Path(__file__).resolve().parent
-PACKAGE = ROOT / 'src' / 'lite3'
-sys.path.insert(0, str(ROOT / 'src'))
+PACKAGE = ROOT / 'lite3'
+sys.path.insert(0, str(ROOT))
 from lite3 import provenance  # noqa: E402
 
 
@@ -33,7 +33,7 @@ class SdistCommand(sdist):
     def make_release_tree(self, base_dir, files):
         info = provenance.sdk_build_info(PACKAGE)
         super().make_release_tree(base_dir, files)
-        output = Path(base_dir) / 'src' / 'lite3'
+        output = Path(base_dir) / 'lite3'
         contents = list(provenance.source_files(output))
         provenance.write_manifest(output / '_build.json', provenance.with_files(info, contents), contents)
 

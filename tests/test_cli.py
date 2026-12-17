@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from lite3.sdk import cli
+from lite3.cli import devices as cli
 from lite3.server.control.service import ControlService
 from tests.fixtures.arm import initialized_gateway
 from tests.fixtures.http_connection import ControlEndpoint
@@ -37,12 +37,12 @@ class CliOfflineTests(unittest.TestCase):
             self.assert_argument_error(['dog', name, '--speed', '.501', '--duration', '1', '--execute'])
 
     def test_arm_motion_validates_and_sends_converted_degrees(self):
-        base = ['arm', 'action', '--base', str(math.pi / 18), '--speed', str(math.pi),
+        base = ['arm', 'move_to', '--base', str(math.pi / 18), '--speed', str(math.pi),
                 '--acceleration', str(1000 * math.pi), '--execute']
         self.assert_argument_error(base)
         self.assert_argument_error(base + ['--unit', 'rad', '--tolerance', '-1'])
         self.assert_argument_error(base + ['--unit', 'rad', '--completion-frequency', '0'])
-        self.assert_argument_error(['arm', 'action', '--base', '181', '--unit', 'deg',
+        self.assert_argument_error(['arm', 'move_to', '--base', '181', '--unit', 'deg',
                                     '--execute'])
         self.assert_argument_error(['arm', 'jog', 'elbow', '--delta', '1', '--speed', '361', '--unit', 'deg',
                                     '--execute'])

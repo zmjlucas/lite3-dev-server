@@ -1,7 +1,5 @@
 """Verify deployment archives before the server can use them."""
-import contextlib
 import hashlib
-import io
 import json
 import shutil
 import tempfile
@@ -14,8 +12,9 @@ from zipfile import ZipFile
 class DeployedDependenciesTests(TestCase):
     def test_publication_requires_a_complete_verified_release(self):
         from lite3 import bundle
-        from lite3.tools import launcher
-        from lite3.tools.remote import install_service
+        from lite3.connection import Profile
+        from lite3.deployment import Service
+        from lite3.deployment.remote_helpers import install_service
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -24,20 +23,27 @@ class DeployedDependenciesTests(TestCase):
             original = previous / 'original'
             original.write_text('selected')
             uploads = []
-            def capture(command):
+            commands = []
+            def capture(command, **kwargs):
+                commands.append(command)
                 if command[0] == 'scp':
                     uploads.append(Path(shutil.copy(command[-2], root)))
-                return 0
+                if 'inspect(port,' in command[-1]:
+                    return '{"installed": false}'
+                return 'null'
 
-            args = launcher.parser().parse_args(['deploy', 'robot', '--backend', 'none', '--direct'])
-            with patch.object(launcher.subprocess, 'call', side_effect=capture), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(launcher.deploy(args, None), 0)
+            service = Service(Profile(host='robot'), backend='none')
+            with patch.object(service.remote, 'run', side_effect=capture):
+                result = service.install()
             upload, = uploads
             with ZipFile(upload) as archive:
                 build = json.loads(archive.read('_build.json'))['build_id']
             data = upload.read_bytes()
             digest = hashlib.sha256(data).hexdigest()
+            self.assertIn(digest, commands[-2][-1])
+            self.assertIn(build, commands[-2][-1])
+            self.assertEqual(result.build_id, build)
+            self.assertEqual(result.data['upload_sha256'], digest)
             upload.write_bytes(data[:200])
             with self.assertRaisesRegex(ValueError, 'damaged upload'):
                 install_service.stage_release(root, upload.name, digest, build)

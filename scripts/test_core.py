@@ -10,7 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEST_COUNT = 93
+TEST_COUNT = 137
 TIME_LIMIT = 5.0
 WORKERS = 8
 
@@ -31,7 +31,6 @@ def partition(suite, worker):
 def main():
     if sys.argv[1:2] == ['--worker']:
         sys.path.insert(0, str(ROOT))
-        sys.path.insert(0, str(ROOT / 'src'))
         suite = unittest.defaultTestLoader.discover(str(ROOT / 'tests'))
         count = suite.countTestCases()
         if count != TEST_COUNT:

@@ -25,7 +25,7 @@ class LauncherProcess:
         self.stderr = tempfile.TemporaryFile(mode='w+t', encoding='utf-8')
         self.stdout = []
         self.lines = queue.Queue()
-        env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'), PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+        env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
         if os.name == 'nt':
             ssh_dir = Path(os.environ['WINDIR']) / 'System32' / 'OpenSSH'
             if not (ssh_dir / 'ssh.exe').is_file():
@@ -35,14 +35,14 @@ class LauncherProcess:
             raise RuntimeError('OpenSSH is required')
         # A closed proxy port catches accidental proxy use in launcher probes.
         env.update(http_proxy='http://127.0.0.1:1', HTTP_PROXY='http://127.0.0.1:1', no_proxy='', NO_PROXY='')
-        bootstrap = ('import sys; from lite3.tools import launcher; '
-                     'launcher.SSH_OPTIONS += ["-F", sys.argv[1]]; '
-                     'sys.exit(launcher.main(sys.argv[2:]))')
+        bootstrap = ('import sys; from lite3.cli import main; '
+                     'from lite3.connection import tunnel; tunnel.SSH_OPTIONS += ["-F", sys.argv[1]]; '
+                     'sys.exit(main.main(sys.argv[2:]))')
         command = [sys.executable, '-B', '-c', bootstrap, str(network.config),
-                   'view', 'lite3-ci-target', '--existing-only', '--url-only',
+                   'connect', '--host', 'lite3-ci-target',
                    '--local-port', str(port), '--remote-port', str(remote_port or network.port),
                    '--wait-timeout', '1']
-        command += ['--jump', 'lite3-ci-gateway'] if jump else ['--direct']
+        command += ['--jump', 'lite3-ci-gateway'] if jump else []
         self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=self.stderr,
                                         text=True, env=env, creationflags=(
                                             subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0))

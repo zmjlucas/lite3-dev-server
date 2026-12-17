@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import lite3.sdk as sdk
+from lite3.sdk._preview import CameraClient
 from lite3.bundle import server_build_info
 from lite3.server.camera import wide_angle
 from lite3.server.camera.controller import CaptureController
@@ -26,7 +27,7 @@ DEPTH = struct.pack('<4H', 0, 1000, 2500, 65535)
 class CameraFrameIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build_info = server_build_info(Path(__file__).resolve().parents[1] / 'src')
+        cls.build_info = server_build_info(Path(__file__).resolve().parents[1])
 
     def setUp(self):
         build_info = patch('lite3.server.http.server.server_build_info', return_value=self.build_info)
@@ -79,9 +80,9 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         async def check():
             async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
                 return await asyncio.gather(
-                    robot.get_camera_frame('wide_angle'),
-                    robot.get_camera_frame('arm'),
-                    robot.get_camera_frame('depth'),
+                    robot.camera.frame('wide_angle'),
+                    robot.camera.frame('arm'),
+                    robot.camera.frame('depth'),
                 )
 
         wide, arm, front = asyncio.run(check())
@@ -90,10 +91,14 @@ class CameraFrameIntegrationTests(unittest.TestCase):
         self.assertEqual((front.image, front.depth.data), (b'front-jpeg', DEPTH))
         self.assertEqual((front.depth.width, front.depth.height, front.depth.scale), (2, 2, .001))
         self.assertIsNone(front.depth.distance_m(0, 0))
+        self.assertGreater(front.sequence, 0)
+        self.assertLessEqual(front.age_s, front.max_age_s)
+        self.assertGreater(front.received_ns, 0)
+        self.assertGreater(front.published_monotonic, 0)
         self.assertAlmostEqual(front.depth.distance_m(0, 1), 2.5)
         with self.assertRaises(IndexError):
             front.depth.distance_m(2, 1)
-        client = sdk.CameraClient(self.url)
+        client = CameraClient(self.url)
         self.assertEqual(client.get_frame('arm').image, arm.image)
         self.assertCountEqual(self.capture_starts, ['realsense', 'rtsp', 'v4l2'])
         self.assertEqual(client.sources().selected, 'front')
@@ -108,7 +113,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
 
         with patch.object(CameraRequestHandler, '_camera_frame_data', wrong_identity):
             with self.assertRaisesRegex(sdk.CameraClientError, 'identity changed'):
-                sdk.CameraClient(self.url).get_frame(source_id='arm')
+                CameraClient(self.url).get_frame(source_id='arm')
 
     def test_cancelling_an_async_read_preserves_the_shared_capture(self):
         for event in self.ready.values():
@@ -119,7 +124,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
 
         async def read():
             async with sdk.AsyncManagedClient(self.url, startup_hook=None) as robot:
-                pending = asyncio.create_task(robot.get_camera_frame(source_id='second', timeout=.5))
+                pending = asyncio.create_task(robot.camera.frame(source_id='second', timeout=.5))
                 loop = asyncio.get_running_loop()
                 self.assertTrue(await loop.run_in_executor(None, self.second_started.wait, .5))
                 pending.cancel()
@@ -128,7 +133,7 @@ class CameraFrameIntegrationTests(unittest.TestCase):
                 self.release_capture.set()
                 with self.assertRaises(asyncio.CancelledError):
                     await pending
-                frame = await robot.get_camera_frame(source_id='second')
+                frame = await robot.camera.frame(source_id='second')
                 self.assertEqual(frame.image, b'second-jpeg')
 
         try:

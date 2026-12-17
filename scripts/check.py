@@ -16,16 +16,18 @@ def main():
     parser.add_argument("--shell", action="store_true", help="also check remote Bash syntax (requires Bash)")
     parser.add_argument("--device-syntax", action="store_true", help="check robot Python 3.8 syntax and standalone arm worker Python 3.6 syntax (use Python 3.8-3.12)")
     args = parser.parse_args()
+    if not (ROOT / "lite3/__init__.py").is_file():
+        parser.error("Cannot find the lite3 package")
     if args.device_syntax:
         if sys.version_info >= (3, 13):
             parser.error("Use Python 3.8-3.12 to check Python 3.6 syntax")
-        sources = sorted((ROOT / "src/lite3").rglob("*.py"))
+        sources = sorted((ROOT / "lite3").rglob("*.py"))
         grammar = (3, 8)
-        worker = ROOT / "src/lite3/server/arm/worker.py"
+        worker = ROOT / "lite3/server/arm/worker.py"
         ast.parse(worker.read_text(encoding="utf-8"), filename=str(worker), feature_version=(3, 6))
         print("PASS: standalone arm worker Python 3.6 syntax", flush=True)
     else:
-        sources = [path for folder in ("src", "scripts", "tests") for path in sorted((ROOT / folder).rglob("*.py"))]
+        sources = [path for folder in ("lite3", "scripts", "tests") for path in sorted((ROOT / folder).rglob("*.py"))]
         grammar = (3, 8)
     for path in sources:
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=grammar)
@@ -34,7 +36,7 @@ def main():
         bash = shutil.which("bash")
         if not bash:
             parser.error("--shell requires Bash; omit it for native Windows checks")
-        for folder in ("src/lite3/tools/remote", "tests/fixtures"):
+        for folder in ("lite3/deployment/remote_helpers", "tests/fixtures"):
             for path in sorted((ROOT / folder).glob("*.sh")):
                 subprocess.run([bash, "-n", str(path)], check=True)
         print("PASS: remote Bash syntax", flush=True)

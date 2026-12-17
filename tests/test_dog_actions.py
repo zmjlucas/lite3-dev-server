@@ -6,7 +6,9 @@ import unittest
 from unittest.mock import patch
 
 import lite3.sdk as sdk
-from lite3.sdk import cli
+from lite3.sdk import _public_types as steps
+from lite3.sdk._direct import DevClient
+from lite3.cli import devices as cli
 from lite3.server.control import service as control
 from tests.fixtures.control import (
     DatagramSink,
@@ -40,14 +42,19 @@ class DogActionTests(unittest.TestCase):
         self.service._dog_state._accept_datagram(state_packet(motion=motion), ('127.0.0.1', 50000))
         self.service._tick()
 
-    def test_direction_actions_map_to_native_axes_and_complete_with_stop(self):
+    def test_direction_actions_clear_axes_and_return_to_ready_under_one_owner(self):
+        self.ready()
+        seq = 1
         for name, vx, vy, yaw in (('move_forward', .1, 0, 0), ('move_backward', -.1, 0, 0),
                                   ('move_left', 0, .1, 0), ('move_right', 0, -.1, 0),
                                   ('turn_left', 0, 0, -.1), ('turn_right', 0, 0, .1)):
             with self.subTest(name=name):
-                self.ready()
+                self.tick_after(0)
+                self.service.dispatch('control/heartbeat', {'lease': self.lease})
+                self.sink.packets.clear()
+                seq += 1
                 state = self.service.dispatch('dog/action', dict(
-                    lease=self.lease, seq=2, name=name, duration=1., speed=.1))
+                    lease=self.lease, seq=seq, name=name, duration=1., speed=.1))
                 self.assertEqual(state['dog']['action']['phase'], 'running')
                 self.assertFalse(state['dog']['actions_enabled'])
                 self.service._tick()
@@ -61,14 +68,31 @@ class DogActionTests(unittest.TestCase):
                 self.assertEqual(state['dog']['action']['phase'], 'completed')
                 self.assertEqual(state['dog']['action']['remaining_s'], 0)
                 self.assertEqual(state['dog']['velocity'], dict(vx=0, vy=0, yaw=0))
-                self.assertFalse(state['lease_active'])
+                self.assertTrue(state['lease_active'])
+                self.assertEqual(state['dog']['phase'], 'ready')
+                self.assertEqual({code: value for code, value, kind, _ in self.sink.packets if kind == 1},
+                                 {0x0140: 0, 0x0145: 0, 0x0141: 0})
+
+    def test_standing_owner_can_prepare_velocity_without_a_posture_command(self):
+        lease = self.service.dispatch('control/acquire', {'owner': 'drive'})['lease']
+        self.tick_after(0)
+        self.service.dispatch('dog/prepare-drive', dict(lease=lease, seq=1))
+        for _ in range(5):
+            self.tick_after(.21)
+        state = self.service.status()['dog']
+        self.assertTrue(state['raw_velocity_ready'])
+        self.assertIsNone(state['posture_action'])
+        self.assertNotIn(0x21010202, [packet[0] for packet in self.sink.packets])
+        self.service.dispatch('dog/velocity', dict(lease=lease, seq=2, vx=.1, vy=0, yaw=0, ttl=.3))
+        self.tick_after(.05)
+        self.assertEqual(self.nonzero()[-1][:2], (0x0140, .1))
 
     def test_direct_methods_submit_timed_actions_and_read_their_results(self):
         endpoint = ControlEndpoint(self.service)
         with patch('lite3.sdk._client.build_opener', return_value=endpoint):
             for name, speed in (('move_forward', .1), ('move_backward', .1),
                                 ('move_left', .1), ('move_right', .1), ('turn_left', .2), ('turn_right', .2)):
-                with self.subTest(name=name), sdk.DevClient('http://127.0.0.1:8080') as client:
+                with self.subTest(name=name), DevClient('http://127.0.0.1:8080') as client:
                     finish_stop(self.service, self.clock)
                     self.tick_after(0)
                     client.acquire()
@@ -88,7 +112,9 @@ class DogActionTests(unittest.TestCase):
     def test_lateral_cli_commands_reach_the_writer(self):
         endpoint = ControlEndpoint(self.service)
         with patch('lite3.sdk._client.build_opener', return_value=endpoint), patch(
-                'lite3.sdk._cli_execution.time', monotonic=self.clock, sleep=self.tick_after):
+                'lite3.sdk.managed._managed_execution._Execution.pause',
+                side_effect=self.tick_after), patch('lite3.sdk.managed._managed_execution._Execution.poll_cleanup',
+                side_effect=lambda *args: (self.tick_after(.25), self.service.status())[1]):
             for name, options, vy in (('move_left', [], .1), ('move_right', ['--speed', '.5'], -.5)):
                 with self.subTest(name=name), redirect_stdout(io.StringIO()) as output:
                     finish_stop(self.service, self.clock)
@@ -96,7 +122,7 @@ class DogActionTests(unittest.TestCase):
                     self.sink.packets.clear()
                     code = cli.main(['dog', name, '--duration', '.2', '--execute'] + options)
                     self.assertEqual(code, 0, output.getvalue())
-                    action = json.loads(output.getvalue())['result']['dog']['action']
+                    action = json.loads(output.getvalue())['result']['status']['dog']['action']
                     self.assertEqual((action['name'], action['phase']), (name, 'completed'))
                     self.assertEqual(self.nonzero()[-1][:2], (0x0145, vy))
 
@@ -244,10 +270,10 @@ class DogSpeedValidationTests(unittest.TestCase):
         self.assertEqual(sdk.validate_dog_action('move_left', 0), sdk.Velocity(0, 0, 0))
         for speed in (-.01, .501, float('nan'), float('inf'), True):
             with self.subTest(lateral=speed), self.assertRaises(ValueError):
-                sdk.DogAction('move_left', speed=speed)
+                steps.DogAction('move_left', speed=speed)
         for speed in (-.01, 1.01, float('nan'), float('inf'), True):
             with self.subTest(speed=speed), self.assertRaises(ValueError):
-                sdk.DogAction('move_forward', speed=speed)
+                steps.DogAction('move_forward', speed=speed)
         sdk.validate_velocity(vx=-1.0, vy=.5, yaw=-.3)
         sdk.VelocityParameters(vx=1.0, vy=-.5, yaw=.3)
         for axis, value in [('vx', 1.01), ('vy', .501), ('yaw', .301)]:

@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from lite3.tools import launcher
+from lite3.connection import tunnel
 
 WIFI = "Hardware Port: Wi-Fi\nDevice: en0\n\nHardware Port: iPhone USB\nDevice: en7\n"
 GATEWAY = """route to: 192.168.2.1
@@ -43,7 +43,6 @@ flags: <UP,DONE,CLONING,STATIC>
 class RouteTests(unittest.TestCase):
     def test_usb_attach_and_remove_rechecks_the_route(self):
         # A cached choice would remain sticky after the USB link changes.
-        args = launcher.parser().parse_args(['view', 'ysc@192.168.1.103', '--existing-only'])
         for name, gateway, expected in (
                 ('wifi', GATEWAY, None),
                 ('usb_default', GATEWAY, 'ysc@192.168.2.1'),
@@ -59,6 +58,6 @@ class RouteTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, ROUTES[name])
 
             with self.subTest(link=name), patch.object(sys, 'platform', 'darwin'), \
-                    patch.object(launcher.subprocess, 'run', side_effect=run), \
+                    patch.object(tunnel.subprocess, 'run', side_effect=run), \
                     contextlib.redirect_stderr(io.StringIO()):
-                self.assertEqual(launcher.resolve_jump(args), expected)
+                self.assertEqual(tunnel.resolve_jump('ysc@192.168.1.103'), expected)

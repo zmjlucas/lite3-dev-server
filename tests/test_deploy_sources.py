@@ -1,92 +1,63 @@
-"""Check deployment sources and the build ID used for restart."""
-import contextlib
-import io
+"""Test service selection, build identity and activation at the SSH boundary."""
 import json
-import os
-import subprocess
-import unittest
 from pathlib import Path
-from types import SimpleNamespace
+import shutil
+import subprocess
+import tempfile
+import unittest
 from unittest.mock import patch
 
-from lite3.tools import deploy
-
-BUILD = 'sha256:' + 'a' * 64
+from lite3.connection import Profile
+from lite3.deployment import Service
+from lite3.deployment.payload import branch_payload, inspect_payload
 
 
 class DeploymentSourceTests(unittest.TestCase):
-    def run_deploy(self, *arguments, git_available=True, build=BUILD, identity=None):
-        output, errors = io.StringIO(), io.StringIO()
-        launchers = []
+    def test_branch_payload_uses_the_selected_package_and_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = Path(__file__).resolve().parents[1] / 'lite3'
+            original_run = subprocess.run
 
-        def which(name):
-            return None if name == 'git' and not git_available else '/fake/' + name
-
-        def run(command, **_kwargs):
-            if command[0] == '/fake/git':
+            def run(command, **options):
+                if command[0] != 'git':
+                    return original_run(command, **options)
                 if command[1] == 'clone':
                     self.assertEqual(command[command.index('--branch') + 1], 'dev')
                     source = Path(command[-1])
-                    (source / 'src' / 'lite3' / 'tools').mkdir(parents=True)
-                    (source / 'src' / 'lite3' / 'tools' / 'launcher.py').touch()
+                    shutil.copytree(package, source / 'lite3', ignore=shutil.ignore_patterns('__pycache__'))
                     (source / 'VERSION').write_text('9.0.0', encoding='utf-8')
-                return SimpleNamespace(returncode=0, stdout='a' * 40)
-            if '-O' in command and 'check' in command:
-                if identity is None:
-                    raise subprocess.CalledProcessError(1, command)
-                return SimpleNamespace(returncode=0)
-            if command[-1] == 'python3 - identity':
-                return SimpleNamespace(returncode=0, stdout=json.dumps(identity))
-            return SimpleNamespace(returncode=1, stdout='')
+                return subprocess.CompletedProcess(command, 0, stdout='a' * 40)
 
-        def remote_action(_target, _route, action, _helper, _env):
-            return 'null' if action == 'backup' else 'Robot control is idle.'
+            with patch('subprocess.run', side_effect=run):
+                output = root / 'service.zip'
+                selected = branch_payload('dev', output)
+            self.assertEqual(selected.version, '9.0.0')
+            self.assertEqual(inspect_payload(output), selected)
 
-        def stream_launcher(command, env, _verbose):
-            launchers.append((command, env.copy()))
-            if command[3] == 'deploy' and build is not None:
-                result = Path(command[command.index('--result-file') + 1])
-                result.write_text(json.dumps({'build_id': build}), encoding='utf-8')
+    def test_upgrade_uses_local_payload_and_verifies_the_activated_build(self):
+        calls = []
+        service = Service(Profile(host='robot'))
 
-        with patch.dict(os.environ, LITE3_DEV_SERVER_REPOSITORY='fixture-repository'), \
-                patch.object(deploy.shutil, 'which', side_effect=which), \
-                patch.object(deploy.subprocess, 'run', side_effect=run), \
-                patch.object(deploy, 'remote_action', side_effect=remote_action), \
-                patch.object(deploy, 'stream_launcher', side_effect=stream_launcher), \
-                contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
-            code = deploy.main(list(arguments))
-        return code, output.getvalue(), errors.getvalue(), launchers
+        def run(command, **kwargs):
+            calls.append(command)
+            if 'inspect(port,' in command[-1]:
+                return json.dumps({'installed': True})
+            if command[-1].endswith(' backup'):
+                return json.dumps({'path': 'previous.tar.gz'})
+            return ''
 
-    def test_default_and_local_use_the_installed_launcher_without_git(self):
-        launcher = Path(deploy.__file__).resolve().parent / 'launcher.py'
-        for source in ([], ['--source', 'local']):
-            with self.subTest(source=source):
-                code, output, errors, launchers = self.run_deploy(*source, '--direct', git_available=False)
-                self.assertEqual(code, 0, errors)
-                self.assertEqual(len(launchers), 2)
-                self.assertEqual(Path(launchers[0][0][2]), launcher)
-                self.assertEqual(Path(launchers[0][1]['PYTHONPATH'].split(os.pathsep)[0]),
-                                 launcher.parents[2])
-                self.assertEqual(launchers[1][0][-2:], ['--expect-build', BUILD])
-                self.assertIn('installed package', output.lower())
-                self.assertIn('client: {}, server: unknown'.format(deploy.local_release()), output)
+        with patch.object(service.remote, 'run', side_effect=run):
+            result = service.upgrade()
+        commands = [call[-1] for call in calls]
+        self.assertIn(' idle ', commands[1])
+        self.assertEqual(result.backup, 'previous.tar.gz')
+        self.assertIn('--expect-build ' + result.build_id, commands[-1])
 
-    def test_branch_launcher_passes_the_deployed_build_to_restart(self):
-        identity = {'commit': 'bcd123' + '0' * 34, 'release': '8.7.6'}
-        code, output, errors, launchers = self.run_deploy('--source', 'dev:latest', identity=identity)
-        self.assertEqual(code, 0, errors)
-        self.assertIn('client: {}, server: 8.7.6'.format(deploy.local_release()), output)
-        self.assertIn('Running dev-server commit: bcd123', output)
-        upload, restart = (command for command, _ in launchers)
-        self.assertEqual(upload[3], 'deploy')
-        self.assertIn('--result-file', upload)
-        self.assertEqual(restart[3:5], ['service', 'restart'])
-        self.assertEqual(restart[-2:], ['--expect-build', BUILD])
-
-    def test_restart_requires_a_complete_deployment_result(self):
-        for build in (None, 'sha256:abc', 123):
-            with self.subTest(build=build):
-                code, _, errors, launchers = self.run_deploy(build=build)
-                self.assertEqual(code, 1, errors)
-                self.assertIn('deployment result', errors)
-                self.assertEqual([command[3] for command, _ in launchers], ['deploy'])
+    def test_busy_owner_prevents_upload_and_restart(self):
+        service = Service(Profile(host='robot'))
+        with patch.object(service.remote, 'run',
+                          side_effect=['{"installed": true}', RuntimeError('Control is busy.')]) as command:
+            with self.assertRaisesRegex(RuntimeError, 'busy'):
+                service.upgrade()
+            self.assertTrue(all(call.args[0][0] == 'ssh' for call in command.call_args_list))

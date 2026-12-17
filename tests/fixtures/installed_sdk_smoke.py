@@ -14,8 +14,10 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 import lite3.sdk as sdk
-from lite3.sdk import AsyncManagedClient, CameraClient, CameraFrameUnavailable, DevClient, Velocity, validate_dog_action
-from lite3.tools.remote.manage_service import ServiceManager
+from lite3.sdk import AsyncManagedClient, ManagedClient, CameraFrameUnavailable, Velocity, validate_dog_action
+from lite3.deployment.remote_helpers.inspect_service import inspect
+from lite3.deployment.remote_helpers.manage_service import ServiceManager
+from lite3.server.runtime_info import bundle_version
 
 
 def main():
@@ -28,13 +30,6 @@ def main():
         key: expected[key] for key in sdk.BuildInfo._fields}
     assert find_spec('server') is None
     assert not {'cv2', 'numpy', 'serial', 'server', 'control'} & set(sys.modules)
-    previous_tolerance = sdk.get_default_tolerance()
-    sdk.set_default_tolerance(sdk.Deg(2))
-    action = sdk.ArmAction(sdk.ArmTargets(base=sdk.Deg(0)))
-    sdk.set_default_tolerance(sdk.Deg(3))
-    assert action.tolerance == sdk.Deg(2)
-    assert sdk.ArmJog('base', sdk.Deg(1)).tolerance == sdk.Deg(3)
-    sdk.set_default_tolerance(previous_tolerance)
     deployment = Path(sys.argv[1]).resolve()
     process = subprocess.Popen(
         [sys.executable, '-E', '-S', '-B', '-u', '-m', 'lite3.server', '--source', 'none',
@@ -52,27 +47,30 @@ def main():
             assert response.headers['X-Lite3-Release'] == expected['version']
             assert response.headers['X-Lite3-Source-Commit'] == (expected['source_commit'] or 'unknown')
             assert response.headers['X-Lite3-Build'] == deployed['build_id']
-        for path, content in (('/', b'Observation console'),
-                              ('/static/console.js', b'/api/diagnostics'),
-                              ('/static/dev_client.js', b'DevClient')):
-            with reader.open(origin + path, timeout=2) as response:
-                assert content in response.read(), path
-        camera = CameraClient(origin)
-        health = camera.health()
-        assert health.source == 'none' and health.status == 'starting'
-        assert camera.sources().sources == [] and camera.sources().selected is None
-        for read_frame in (camera.snapshot, camera.stream):
+        with reader.open(origin + '/api/diagnostics', timeout=2) as response:
+            snapshot = json.load(response)
+            assert response.headers['X-Lite3-Build'] == deployed['build_id']
+        runtime = snapshot['runtime']
+        assert runtime['pid'] == process.pid
+        assert Path(runtime['directory']).resolve() == deployment
+        assert runtime['version'] == bundle_version(deployment)
+        assert runtime['version']['sha256'] and snapshot['camera']['source'] == 'none'
+        assert snapshot['control']['mode'] == 'disabled'
+        inventory = inspect(urlsplit(origin).port, 'none', 'disabled')
+        assert inventory['pid'] == process.pid and inventory['build_id'] == deployed['build_id']
+        with ManagedClient(origin, startup_hook=None) as robot:
+            assert not robot.camera.sources().sources
             try:
-                read_frame()
-            except CameraFrameUnavailable as error:
-                assert error.status == 503 and error.health == health
+                robot.camera.frame('wide_angle', timeout=.25)
+            except sdk.CameraClientError:
+                assert robot.arm.status().motion_enabled is False
             else:
                 raise AssertionError('Camera without capture returned a frame')
-        assert validate_dog_action('turn_left', .1, 1.) == Velocity(vx=0., vy=0., yaw=-.1)
-        with DevClient(origin, target='hardware') as robot:
+            assert validate_dog_action('turn_left', .1, 1.) == Velocity(vx=0., vy=0., yaw=-.1)
             status = robot.status()
             assert status.mode == 'disabled' and status.environment == 'dist'
-            assert not status.lease_active and not robot.preflight('acquire').ok
+            assert not status.deployment_reserved
+            assert not status.lease_active and not robot.dog.status().motion_enabled
             assert validate_dog_action('move_left', .5, capabilities=status.dog.capabilities,
                                        limits=status.dog.limits) == Velocity(vx=0., vy=.5, yaw=0.)
             assert validate_dog_action('move_right', capabilities=status.dog.capabilities,
@@ -84,15 +82,19 @@ def main():
 
         async def check_observations():
             async with AsyncManagedClient(origin, startup_hook=None) as robot:
-                status = await robot.get_status()
+                status = await robot.status()
                 assert status.mode == 'disabled' and not status.lease_active
         asyncio.run(check_observations())
 
-        executable = Path(sys.executable).with_name('lite3-control.exe' if os.name == 'nt' else 'lite3-control')
-        result = subprocess.run([str(executable), '--url', origin], capture_output=True, text=True, timeout=5)
+        executable = Path(sys.executable).with_name('lite3.exe' if os.name == 'nt' else 'lite3')
+        verified = subprocess.run([str(executable), 'connect', '--url', origin],
+                                  capture_output=True, text=True, timeout=5)
+        assert verified.returncode == 0, verified.stderr
+        assert verified.stdout.strip() == origin.rstrip('/') + '/', verified.stdout
+        result = subprocess.run([str(executable), '--url', verified.stdout.strip()], capture_output=True, text=True, timeout=5)
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)['result']['mode'] == 'disabled'
-        print('PASS: installed SDK provenance, activation reservation, HTTP status, camera health, assets and control CLI')
+        print('PASS: installed SDK provenance, activation reservation, HTTP status, camera health, diagnostics and control CLI')
     finally:
         process.terminate()
         try:

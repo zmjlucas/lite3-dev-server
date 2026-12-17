@@ -1,0 +1,61 @@
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f6fa;
+  --panel: #ffffff;
+  --bar: #ffffff;
+  --sidebar: #f7f9fc;
+  --tabs: #ecf1f6;
+  --surface: #f5f8fb;
+  --line: #d4dee8;
+  --text: #192c3c;
+  --label: #3d5266;
+  --muted: #52677a;
+  --accent: #007568;
+  --selected: #d5f3ec;
+  --primary: #00796c;
+  --primary-hover: #006457;
+  --primary-text: white;
+  --danger: #af2635;
+  --warn: #915500;
+  --alert-bg: #ffedef;
+  --alert-line: #e9b4b9;
+  --control-line: #bdcbd8;
+  --control-hover: #e4ecf4;
+  --control-hover-line: #8da1b5;
+  --scrollbar: #a4b4c4;
+  --shadow: 0 10px 36px #213e5a24, 0 2px 6px #213e5a12;
+  --backdrop: #162c444d;
+  --camera-view: #f7f9fc;
+  --camera-dot: #d2dce7;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1016;
+  --panel: #161e27;
+  --bar: #131b24;
+  --sidebar: #10161e;
+  --tabs: #11171e;
+  --surface: #202b37;
+  --line: #2b3847;
+  --text: #e0e9f2;
+  --label: #bccad8;
+  --muted: #9badc0;
+  --accent: #4cddc8;
+  --selected: #164141;
+  --primary: #3ac9b5;
+  --primary-hover: #69e4d2;
+  --primary-text: #092320;
+  --danger: #ff9798;
+  --warn: #f5c56d;
+  --alert-bg: #46252a;
+  --alert-line: #82333c;
+  --control-line: #42566b;
+  --control-hover: #304052;
+  --control-hover-line: #668099;
+  --scrollbar: #536779;
+  --shadow: 0 16px 70px #0008;
+  --backdrop: #040a10a8;
+  --camera-view: #0b1016;
+  --camera-dot: #1c2632;
+}

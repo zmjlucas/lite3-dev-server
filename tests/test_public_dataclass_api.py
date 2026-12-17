@@ -6,6 +6,8 @@ from dataclasses import is_dataclass
 from unittest.mock import patch
 
 import lite3.sdk as sdk
+from lite3.sdk import _public_types as steps
+from lite3.sdk._direct import DevClient
 from lite3.server.control.service import ControlService
 from tests.fixtures.arm import initialized_gateway
 from tests.fixtures.http_connection import ControlEndpoint
@@ -30,18 +32,26 @@ class PublicDataclassTests(unittest.TestCase):
         self.addCleanup(warning_context.__exit__, None, None, None)
         warnings.simplefilter('ignore', UserWarning)
 
+    def test_camera_only_connection_rejects_control_before_sending_a_command(self):
+        with patch('lite3.server.http.server.PROTOCOL_VERSION', '14'):
+            with sdk.ManagedClient('http://127.0.0.1:8080', startup_hook=None) as client:
+                self.assertTrue(client.compatibility.camera)
+                self.assertFalse(client.compatibility.control)
+                with self.assertRaises(sdk.DevClientError):
+                    client.emergency_stop()
+                self.assertFalse(any(data is not None for _, data in self.endpoint.calls))
+
     def test_direct_partial_target_and_jog_use_full_names_and_dataclass_results(self):
-        with sdk.DevClient('http://127.0.0.1:8080') as client:
-            acquired = client.acquire('public-contract')
-            self.assertTrue(is_dataclass(acquired))
-            status = client.arm_action(sdk.ArmTargets(base=sdk.Deg(10), hand=sdk.Deg(-3)),
-                                       speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
-            self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
-            client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=2, poll_interval=.005)
-            status = client.arm_jog('elbow', sdk.Deg(2), speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
-            client.wait_arm_operation(status.arm.hardware_operation.operation_id, timeout=2, poll_interval=.005)
-            self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
-            observed = client.arm_state()
+        with sdk.ManagedClient('http://127.0.0.1:8080', startup_hook=None, poll_interval=.005) as client:
+            with client.control(tolerance=sdk.Deg(2)) as session:
+                result = session.arm.move_to(base=sdk.Deg(10), hand=sdk.Deg(-3),
+                                             speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
+                self.assertTrue(is_dataclass(result))
+                self.assertEqual(self.endpoint.bodies('arm/action')[-1]['targets'], {'b': 10, 'h': -3})
+                session.arm.jog(elbow=sdk.Deg(2), speed=sdk.Deg(359), acceleration=sdk.Deg(100000))
+                self.assertEqual(self.endpoint.bodies('arm/jog')[-1]['joint'], 'e')
+                self.assertEqual(len(self.endpoint.bodies('control/acquire')), 1)
+            observed = client.arm.sample()
             self.assertEqual(observed.position_deg.elbow, 2)
             self.assertEqual(observed.position_deg.hand, -3)
 
@@ -62,10 +72,9 @@ class PublicDataclassTests(unittest.TestCase):
                 raise TimeoutError('Lost operation reply')
             return response
 
-        action = sdk.ArmAction(sdk.ArmTargets(hand=sdk.Deg(10)))
         with patch.object(self.endpoint, 'open', side_effect=drop_first_poll), \
                 sdk.ManagedClient('http://127.0.0.1:8080', poll_interval=.005, startup_hook=None) as robot:
-            result = robot.run(action)
+            result = robot.arm.move_to(hand=sdk.Deg(10))
         self.assertTrue(lost_reply)
         self.assertEqual(result.phase, 'completed')
         self.assertGreaterEqual(len(self.endpoint.bodies('arm/operation')), 2)
@@ -73,7 +82,7 @@ class PublicDataclassTests(unittest.TestCase):
         self.assertEqual(len(self.transport.targets), 1)
 
     def test_timeout_retains_typed_operation_and_can_be_stopped(self):
-        with sdk.DevClient('http://127.0.0.1:8080') as client:
+        with DevClient('http://127.0.0.1:8080') as client:
             client.acquire('timeout-contract')
             status = client.arm_action(sdk.ArmTargets(hand=sdk.Deg(10)), interpolation='quintic')
             with self.assertRaises(sdk.DevClientTimeout) as caught:

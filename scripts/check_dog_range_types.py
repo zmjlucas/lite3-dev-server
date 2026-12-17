@@ -33,7 +33,7 @@ def main():
             command.extend(('--python-executable', arguments.installed_python))
             working_directory = Path.cwd()
         else:
-            environment['PYTHONPATH'] = os.pathsep.join((str(ROOT / 'src'), environment.get('PYTHONPATH', '')))
+            environment['PYTHONPATH'] = os.pathsep.join((str(ROOT), environment.get('PYTHONPATH', '')))
             working_directory = ROOT
         command.append(str(FIXTURE))
         result = subprocess.run(command, cwd=str(working_directory),
