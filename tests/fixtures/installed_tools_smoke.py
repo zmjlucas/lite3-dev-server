@@ -25,6 +25,9 @@ def main():
         upload = root / 'service payload.zip'
         build = build_payload(BUNDLE_ROOT, upload)
         expected = json.loads(Path('expected-build.json').read_text(encoding='utf-8'))
+        assert hashlib.sha256(upload.read_bytes()).hexdigest() == expected['service_sha256']
+        version = subprocess.check_output([str(command), '--version'], text=True, timeout=5)
+        assert expected['version'] in version
         assert build.source_commit == expected['source_commit']
         assert build.version == expected['version']
         if os.name != 'nt':

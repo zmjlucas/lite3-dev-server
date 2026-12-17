@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from lite3.cli import devices as cli
+from lite3.cli import main as cli
 from lite3.server.control.service import ControlService
 from tests.fixtures.arm import initialized_gateway
 from tests.fixtures.http_connection import ControlEndpoint
@@ -16,7 +16,7 @@ class CliOfflineTests(unittest.TestCase):
     def invoke(self, arguments):
         output, diagnostic = io.StringIO(), io.StringIO()
         with redirect_stdout(output), redirect_stderr(diagnostic):
-            with patch('socket.socket', side_effect=AssertionError('Command used a network socket')):
+            with patch('socket.socket.connect', side_effect=AssertionError('Command used a network socket')):
                 code = cli.main(arguments)
         return code, output.getvalue(), diagnostic.getvalue()
 

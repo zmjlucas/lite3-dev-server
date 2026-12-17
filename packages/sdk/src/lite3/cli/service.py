@@ -1,12 +1,14 @@
 """Service selection and explicit activation for the command line."""
 import argparse
+import asyncio
 from pathlib import Path
 import sys
 import tempfile
 from typing import List
 
-from lite3.connection import Profile
-from lite3.deployment import Service, branch_payload, build_payload, inspect_payload
+from lite3.sdk import Profile, Maintenance
+from lite3.deployment.service import ServiceResult
+from lite3.deployment import branch_payload, build_payload, inspect_payload
 from lite3.deployment.remote import BUNDLE_ROOT
 
 
@@ -26,45 +28,43 @@ def configure(commands: 'argparse._SubParsersAction[argparse.ArgumentParser]') -
     return [deploy, service, doctor]
 
 
-def run(profile: Profile, args: argparse.Namespace) -> int:
-    service = Service(profile, progress=lambda event: print(event.message, file=sys.stderr, flush=True),
+async def run(profile: Profile, args: argparse.Namespace) -> ServiceResult:
+    service = Maintenance(profile, interactive=not args.json, progress=lambda event: print(event.message, file=sys.stderr, flush=True),
                       backend=getattr(args, 'backend', 'realsense'),
                       control_mode=getattr(args, 'control_mode', 'hardware'))
     if args.command == 'deploy':
         with tempfile.TemporaryDirectory(prefix='lite3-selected-') as directory:
             archive = args.payload or Path(directory) / 'service.zip'
             if args.payload:
-                build = inspect_payload(archive)
+                build = await asyncio.to_thread(inspect_payload, archive)
             elif args.source == 'local':
-                build = build_payload(BUNDLE_ROOT, archive)
+                build = await asyncio.to_thread(build_payload, BUNDLE_ROOT, archive)
             else:
                 branch, _, revision = args.source.partition(':')
                 if revision != 'latest':
                     raise ValueError('Use --source local or BRANCH:latest.')
-                build = branch_payload(branch, archive)
-            current = service.inspect()
-            print(current.target, current.output)
-            print('Selected Lite3 Server', build.version, build.build_id)
+                build = await asyncio.to_thread(branch_payload, branch, archive)
+            current = await service.inspect()
+            print(current.target, current.output, file=sys.stderr)
+            print('Selected Lite3 Service', build.version, build.build_id, file=sys.stderr)
             if current.data.get('missing'):
                 raise RuntimeError('Missing host requirements: ' + ', '.join(current.data['missing']))
             operation = service.upgrade if current.data['installed'] else service.install
-            if not args.yes and input('Save a backup and activate this build? [y/N] ').strip().lower() != 'y':
-                return 1
-            result = operation(archive)
+            if not args.yes:
+                print('Save a backup and activate this build? [y/N] ', file=sys.stderr, flush=True)
+                if (await asyncio.to_thread(input)).strip().lower() != 'y':
+                    raise RuntimeError('Installation cancelled.')
+            result = await operation(archive)
     elif args.command == 'doctor':
-        result = service.doctor()
+        result = await service.doctor()
     elif args.action == 'rollback':
-        result = service.rollback()
+        result = await service.rollback()
     elif args.action == 'logs':
-        result = service.logs(args.lines)
+        result = await service.logs(args.lines)
     elif args.action == 'restart':
-        result = service.restart(args.expect_build)
+        result = await service.restart(args.expect_build)
     elif args.action == 'inspect':
-        result = service.inspect()
+        result = await service.inspect()
     else:
-        result = service.status()
-    if result.output:
-        print(result.output)
-    if result.build_id:
-        print('Service build:', result.build_id)
-    return 0
+        result = await service.status()
+    return result
