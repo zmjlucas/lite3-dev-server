@@ -8,13 +8,13 @@
 
 Lite3 Studio is a desktop application and Python SDK for the DEEP Robotics Lite3 quadruped and R5 arm.
 
-## Why we built it
+## Why?
 
-A task such as picking up an object uses the dog, arm and cameras together. Each device has its own interface. Studio brings their feedback into one workspace. You can teach a sequence there, review the recording and export a Python program. Scripts and Studio use the same robot service and control limits.
+Lite3 Studio unifies dog, arm and camera control, wrapping around their hardware interfaces. You can teach an action sequence, review the recording and export Python programs.
 
-## Install
+## Installation
 
-**Studio.** Download the installer for your computer from [GitHub Releases](https://github.com/zmjlucas/lite3-studio/releases). Choose Windows 10 22H2 or 11 x64, macOS 15 or later on Apple Silicon or Intel, or Linux x64. See the [Studio guide](docs/studio/README.md) for installation warnings and first setup.
+**Studio.** Download the installer for your computer from [GitHub Releases](https://github.com/zmjlucas/lite3-studio/releases). See the [Studio guide](docs/studio/README.md) for installation warnings and first setup.
 
 **Python SDK.** Use Python 3.11–3.15. Install the SDK wheel from GitHub Releases.
 
@@ -23,9 +23,9 @@ python -m pip install https://github.com/zmjlucas/lite3-studio/releases/download
 lite3 --version
 ```
 
-Start with [read-only status](https://zmjlucas.github.io/lite3-studio/). For the development version, see the [local SDK guide](docs/sdk/index.md) and [build instructions](CONTRIBUTING.md).
+## Documentation
 
-Keep the robot on a [trusted private network](SECURITY.md). Installing a client leaves the robot unchanged.
+Start [here](https://zmjlucas.github.io/lite3-studio/). For the development version, see the [local SDK guide](docs/sdk/index.md) and [build instructions](CONTRIBUTING.md).
 
 ## Licenses
 
