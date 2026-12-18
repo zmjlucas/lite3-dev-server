@@ -16,7 +16,7 @@ A task such as picking up an object uses the dog, arm and cameras together. Each
 
 **Studio.** Download the installer for your computer from [GitHub Releases](https://github.com/zmjlucas/lite3-studio/releases). Choose Windows 10 22H2 or 11 x64, macOS 15 or later on Apple Silicon or Intel, or Linux x64. See the [Studio guide](docs/studio/README.md) for installation warnings and first setup.
 
-**Python SDK.** Use Python 3.11–3.15. Once the 1.0.0 release is available, install its wheel in your Python environment.
+**Python SDK.** Use Python 3.11–3.15. Install the SDK wheel from GitHub Releases.
 
 ```sh
 python -m pip install https://github.com/zmjlucas/lite3-studio/releases/download/v1.0.0/lite3_sdk-1.0.0-py3-none-any.whl
