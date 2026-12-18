@@ -39,6 +39,8 @@ Use **Actions → CI → Run workflow** on `dev` to make a candidate. For a cold
 
 If the limit fails, open the `CI gate` summary and inspect the longest jobs and their cache logs. Check setup costs, compiler work and the duration of each installed package check separately. Repeat the cold and warm measurements after the fix.
 
+GitHub keeps build artifacts for seven days on `dev` pushes, pull requests and manual runs. If an artifact expires, rerun the full workflow to rebuild it. Pushes to `main` use the repository default.
+
 ## Prepare the release PR
 
 1. Review all changes since the last published version. Set `VERSION` to the agreed `X.Y.Z` release. Run `uv run python -m scripts.release.version` to update the Studio manifests and lockfiles. Include the changed files in the PR. A Studio-only fix also releases an SDK wheel.
