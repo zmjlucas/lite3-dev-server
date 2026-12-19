@@ -78,10 +78,14 @@ export function ArmDefaults() {
 export function ManualOptions() {
   const { overrides, change, defaults, effective } = useArmOptions();
   const edited = Object.keys(overrides).length > 0;
-  return <details className="manual-options">
-    <summary>{edited ? "Manual overrides" : "Arm defaults"} · {effective.tolerance}° · {effective.timeout} s ·
-      {" "}{effective.speed}°/s move · {effective.jogSpeed}°/s jog</summary>
-    <div className="stack">
+  return <details className={edited ? "manual-options has-overrides" : "manual-options"}>
+    <summary>
+      <span className="manual-options-title">{edited ? "Manual overrides" : "Arm defaults"}</span>
+      <span className="mono manual-options-summary">
+        {effective.tolerance}° · {effective.timeout} s · {effective.speed}°/s move · {effective.jogSpeed}°/s jog
+      </span>
+    </summary>
+    <div className="stack manual-options-body">
       <span className="muted">Blank fields use Settings. Overrides apply to Arm Control and the REPL until you release control.</span>
       <Fields values={overrides} update={change} fallback={defaults}/>
       {edited && <button type="button" onClick={() => change({})}>Clear overrides</button>}

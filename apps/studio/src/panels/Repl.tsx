@@ -36,31 +36,41 @@ export default function Repl() {
       await send(preview.method, preview.args, sent);
     } else if (await run("command", { text }) !== undefined) sent();
   }
-  return <div className="panel stack">
-    <form className="row" onSubmit={async event => {
+  return <div className="panel stack repl-panel">
+    <form className="repl-bar" onSubmit={async event => {
       event.preventDefault();
       const result = await run("preview", { text });
       if (result) setReview({ text, result });
     }}>
-      <Terminal size={16}/><input className="mono" style={{ flex: 1 }} aria-label="Command"
-        placeholder="e-30, jog e-30, sync, save pose1" value={text} onChange={e => edit(e.target.value)}/>
+      <div className="repl-input-wrap">
+        <Terminal size={14} className="repl-icon" aria-hidden="true"/>
+        <input className="mono" aria-label="Command"
+          placeholder="e-30, jog e-30, sync, save pose1" value={text} onChange={e => edit(e.target.value)}/>
+      </div>
       <button type="submit" disabled={!text.trim()}>Preview</button>
       <button type="button" className="primary" disabled={!preview || !!blocked}
         onClick={() => void execute()}><Play size={13}/>Execute</button>
     </form>
-    <span className="muted">Use e-30 for a target offset. Use jog e-30 for a measured offset.</span>
-    {preview && <div className="stack">
-      <div className="row"><span className="mono">{preview.method}</span>
-        <span className="badge">{preview.source}</span>
-        {Object.entries(preview.source === "delta" ? preview.args : preview.target).map(([name, angle]) =>
-          <span key={name}>{name} {angle.toFixed(3)}°</span>)}
-        {preview.source === "delta" && <span className="muted">Lite3 Service reads the starting angle at execution.</span>}
+    <span className="panel-note">Use e-30 for a target offset. Use jog e-30 for a measured offset.</span>
+    {preview && <div className="panel-card stack repl-preview">
+      <div className="repl-preview-head">
+        <code className="repl-method">{preview.method}</code>
+        <span className="badge focus">{preview.source}</span>
       </div>
-      {blocked && <span className="warn">{blocked}</span>}
+      <div className="repl-chips">
+        {Object.entries(preview.source === "delta" ? preview.args : preview.target).map(([name, angle]) =>
+          <span key={name} className="badge mono">{name} {angle.toFixed(3)}°</span>)}
+      </div>
+      {preview.source === "delta" &&
+        <span className="panel-note">Lite3 Service reads the starting angle at execution.</span>}
+      {blocked && <span className="panel-callout warn">{blocked}</span>}
     </div>}
     <ManualOptions/>
-    <div className="row">{history.map((entry, index) =>
-      <button type="submit" key={index} className="mono" onClick={() => edit(entry)}>{entry}</button>)}</div>
+    {history.length > 0 && <section className="panel-section">
+      <h3 className="section-eyebrow">Recent commands</h3>
+      <div className="repl-history">{history.map((entry, index) =>
+        <button type="button" key={index} className="mono repl-history-chip" onClick={() => edit(entry)}>{entry}</button>)}</div>
+    </section>}
     {dialog}
   </div>;
 }

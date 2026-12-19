@@ -2,6 +2,7 @@
 
 @import "./palette.css";
 @import "./controls.css";
+@import "./panels/panels.css";
 
 @layer reset {
   * {
