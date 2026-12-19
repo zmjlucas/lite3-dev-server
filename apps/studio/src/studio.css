@@ -529,7 +529,7 @@
     width: 196px;
     padding-inline: 6px;
   }
-  .sidebar button {
+  .sidebar button:not(:where(#settings *)) {
     position: relative;
     width: 100%;
     border-color: transparent;
@@ -543,16 +543,16 @@
     gap: 8px;
     border-radius: 4px;
   }
-  .sidebar.expanded button {
+  .sidebar.expanded button:not(:where(#settings *)) {
     justify-content: flex-start;
     padding-inline: 8px;
   }
-  .sidebar button:enabled:hover {
+  .sidebar button:not(:where(#settings *)):enabled:hover {
     background: var(--bg-hover);
     border-color: transparent;
     color: var(--text-primary);
   }
-  .sidebar button[data-state="active"] {
+  .sidebar button:not(:where(#settings *))[data-state="active"] {
     color: var(--text-primary);
   }
   .sidebar-palette {
@@ -758,7 +758,7 @@
     .sidebar-group-items {
       gap: 1px;
     }
-    .sidebar button {
+    .sidebar button:not(:where(#settings *)) {
       min-height: 26px;
       padding-block: 3px;
     }
