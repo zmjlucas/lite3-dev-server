@@ -6,8 +6,8 @@ use std::{
     },
 };
 use tauri::{
-    webview::NewWindowResponse, App, LogicalPosition, Manager, Position, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    webview::NewWindowResponse, App, LogicalPosition, Manager, Position, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 const SIDE_GAP: f64 = 14.0;
@@ -175,7 +175,11 @@ fn compute_native_placement(
             continue;
         }
         if let Ok(p) = win.outer_position() {
-            let s = win.scale_factor().ok().filter(|v| *v > 0.0).unwrap_or(m_scale);
+            let s = win
+                .scale_factor()
+                .ok()
+                .filter(|v| *v > 0.0)
+                .unwrap_or(m_scale);
             existing.push((p.x as f64 / s, p.y as f64 / s));
         }
     }
@@ -291,19 +295,20 @@ pub fn open(app: &App) -> tauri::Result<()> {
                                         .unwrap_or(1.0);
                                     let lx = phys.x as f64 / scale;
                                     let ly = phys.y as f64 / scale;
-                                    if (lx - initial_x).abs() > DRAG_SAVE_THRESHOLD
-                                        || (ly - initial_y).abs() > DRAG_SAVE_THRESHOLD
-                                    {
-                                        if let Ok(mut map) = store.lock() {
-                                            map.insert(
-                                                role_key.clone(),
-                                                SavedPlacement {
-                                                    x: lx,
-                                                    y: ly,
-                                                    monitor: work_rect,
-                                                },
-                                            );
-                                        }
+                                    let moved = (lx - initial_x).abs() > DRAG_SAVE_THRESHOLD
+                                        || (ly - initial_y).abs() > DRAG_SAVE_THRESHOLD;
+                                    if !moved {
+                                        return;
+                                    }
+                                    if let Ok(mut map) = store.lock() {
+                                        map.insert(
+                                            role_key.clone(),
+                                            SavedPlacement {
+                                                x: lx,
+                                                y: ly,
+                                                monitor: work_rect,
+                                            },
+                                        );
                                     }
                                 }
                             });
@@ -422,7 +427,8 @@ mod tests {
             h: 854.0,
         };
         let first = deduce_utility_placement(main, work, 520.0, 600.0, &[], None);
-        let second = deduce_utility_placement(main, work, 520.0, 600.0, &[(first.x, first.y)], None);
+        let second =
+            deduce_utility_placement(main, work, 520.0, 600.0, &[(first.x, first.y)], None);
         assert!((second.x - first.x).abs() >= 22.0 || (second.y - first.y).abs() >= 22.0);
         assert!(second.y + second.h + TITLEBAR_ESTIMATE <= work.y + work.h - EDGE_MARGIN + 1.0);
     }
@@ -443,7 +449,8 @@ mod tests {
         };
         let conn = deduce_utility_placement(main, work, 520.0, 600.0, &[], None);
         let deploy = deduce_utility_placement(main, work, 560.0, 640.0, &[(conn.x, conn.y)], None);
-        assert!(deploy.x >= 450.0, "expected deploy near center, got {}", deploy.x);
+        let x = deploy.x;
+        assert!(x >= 450.0, "expected deploy near center, got {x}");
         assert!((deploy.x - conn.x).abs() >= 32.0 || (deploy.y - conn.y).abs() >= 26.0);
         assert!(deploy.y + deploy.h + TITLEBAR_ESTIMATE <= work.y + work.h - EDGE_MARGIN + 1.0);
     }
