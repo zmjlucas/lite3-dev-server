@@ -1,91 +1,159 @@
-:root { --studio-rail: #c4d1da; }
-[data-theme="dark"] { --studio-rail: #080e14; }
-.studio-workspace {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  container-type: inline-size;
+@layer reset, tokens, base, controls, chrome, workspace, panels, overlays;
+
+@layer workspace {
+  .studio-workspace {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    container-type: inline-size;
+  }
+  .studio-grid {
+    flex: 1;
+    min-height: 0;
+    padding: 3px;
+    background: var(--bg-canvas);
+  }
+  .studio-content {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    container-type: inline-size;
+  }
+  .studio-actions {
+    display: flex;
+    align-items: center;
+    padding-right: 4px;
+  }
+  .studio-actions button {
+    border-color: transparent;
+    background: transparent;
+    min-height: 22px;
+    min-width: 22px;
+    padding: 2px 5px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .studio-actions button:enabled:hover {
+    background: var(--bg-hover);
+    border-color: transparent;
+    color: var(--text-primary);
+  }
+  .save-layout {
+    position: absolute;
+    inset: 8px 12px auto auto;
+    margin: 0;
+    width: 320px;
+    max-height: calc(100% - 20px);
+    overflow: auto;
+    z-index: 110;
+  }
+  .workspace-error {
+    border: 0;
+    border-bottom: 1px solid color-mix(in oklch, var(--danger) 28%, transparent);
+    background: var(--danger-soft);
+    color: var(--danger);
+    border-radius: 0;
+    justify-content: flex-start;
+    font-size: 12px;
+    padding: 5px 12px;
+  }
+  .studio-status-icon {
+    display: inline-flex;
+    margin-right: 6px;
+    color: var(--text-muted);
+  }
 }
-.studio-grid { flex: 1; min-height: 0; padding: 7px; background: var(--studio-rail); }
-.studio-content { width: 100%; height: 100%; overflow: hidden; container-type: inline-size; }
-.studio-actions { display: flex; align-items: center; padding-right: 3px; }
-.studio-actions button, .layout-bar button {
-  border-color: transparent;
-  background: transparent;
-  min-height: 24px;
-  padding: 3px 7px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.layout-bar {
-  display: flex;
-  align-items: center;
-  height: 38px;
-  gap: 4px;
-  padding: 0 8px 0 12px;
-  color: var(--muted);
-  background: var(--sidebar);
-}
-.layout-bar > svg { margin-right: 4px; }
-.layout-bar button[aria-pressed=true] { background: var(--selected); color: var(--accent); font-weight: 600; }
-.layout-bar .studio-dropdown { gap: 4px; }
-.save-layout {
-  position: absolute;
-  inset: 12px 12px auto auto;
-  margin: 0;
-  width: 320px;
-  max-height: calc(100% - 24px);
-  overflow: auto;
-  z-index: 110;
-}
-@container (max-width: 750px) {
-  .layout-bar { padding-inline: 6px; gap: 2px; }
-  .layout-bar > svg, .layout-bar .saved-layouts .dropdown-icon { display: none; }
-  .layout-bar button { padding-inline: 5px; }
-}
-.workspace-error { border: none; color: var(--danger); border-radius: 0; }
-.studio-detached-bar { height: 44px; }
-body .dv-popout-window { top: 44px !important; height: calc(100% - 44px) !important; }
+
+/* dockview.css is imported unlayered, so vendor overrides stay unlayered to win the cascade. */
 body :is(.dockview-theme-light, .dockview-theme-dark) {
-  --dv-tabs-and-actions-container-height: 33px;
-  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tabs-and-actions-container-font-size: 11.5px;
   --dv-tabs-container-scrollbar-color: var(--scrollbar);
   --dv-separator-border: transparent;
-  --dv-group-view-background-color: var(--panel);
-  --dv-tabs-and-actions-container-background-color: var(--panel);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--panel);
+  --dv-group-view-background-color: var(--bg-panel);
+  --dv-tabs-and-actions-container-background-color: var(--bg-chrome);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-panel);
   --dv-activegroup-hiddenpanel-tab-background-color: transparent;
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--panel);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-panel);
   --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
-  --dv-tab-divider-color: var(--accent);
-  --dv-activegroup-visiblepanel-tab-color: var(--accent);
-  --dv-activegroup-hiddenpanel-tab-color: var(--muted);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--accent);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--muted);
-  --dv-drag-over-border: 1px solid var(--accent);
-  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 18%, transparent);
-  --dv-drag-over-border-color: var(--accent);
-  --dv-active-sash-color: var(--accent);
+  --dv-tab-divider-color: var(--border-subtle);
+  --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-icon-hover-background-color: var(--bg-hover);
+  --dv-drag-over-border: 1px solid var(--focus);
+  --dv-drag-over-background-color: color-mix(in oklch, var(--focus) 14%, transparent);
+  --dv-drag-over-border-color: var(--focus);
+  --dv-active-sash-color: var(--focus);
   --dv-active-sash-transition-delay: 0s;
-  --dv-tab-close-icon-size: 12px;
+  --dv-tab-close-icon-size: 11px;
 }
-body .dv-dockview { background: var(--studio-rail); }
-.dv-dockview .dv-groupview { border-radius: 3px; }
-.dv-groupview > .dv-tabs-and-actions-container { border-bottom: 1px solid var(--line); }
-.dv-groupview .dv-tabs-container .dv-tab::before { display: none; }
-.dv-groupview .dv-active-tab { box-shadow: inset 0 -2px var(--accent); }
-.dv-groupview .dv-inactive-tab:hover .dv-default-tab-content { color: var(--accent); }
-.dv-default-tab-content { font-weight: 500; }
-.dv-active-tab .dv-default-tab-content { font-weight: 600; }
-.dv-default-tab-action { opacity: .58; }
-.dv-default-tab-action:hover { opacity: 1; }
-.dv-default-tab-action .dv-svg { width: 12px; height: 12px; }
-.studio-status-icon { display: inline-flex; margin-right: 7px; color: var(--muted); }
-.dv-single-tab .dv-active-tab, .dv-tab:has(.studio-status-icon) { padding-left: 12px; }
-.dv-single-tab .dv-active-tab, .dv-active-tab:has(.studio-status-icon) { box-shadow: inset 3px 0 var(--accent); }
-.dv-single-tab .dv-active-tab .dv-default-tab, .dv-active-tab:has(.studio-status-icon) .dv-default-tab {
-  color: var(--text);
+body .dv-dockview {
+  background-color: var(--bg-canvas);
+}
+.dv-dockview .dv-groupview {
+  border-radius: 3px;
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-panel);
+  overflow: hidden;
+}
+.dv-dockview .dv-groupview.dv-active-group {
+  border-color: var(--focus);
+}
+.dv-dockview .dv-resize-container {
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+}
+.dv-dockview .dv-resize-container > .dv-groupview {
+  border-radius: 6px;
+  border-color: var(--border-strong);
+}
+.dv-dockview .dv-resize-container > .dv-groupview.dv-active-group {
+  border-color: var(--focus);
+}
+.dv-groupview > .dv-tabs-and-actions-container {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.dv-groupview .dv-tabs-container .dv-tab::before {
+  display: none;
+}
+.dv-groupview.dv-active-group .dv-active-tab {
+  box-shadow: inset 0 -2px var(--focus);
+}
+.dv-groupview.dv-inactive-group .dv-active-tab {
+  box-shadow: inset 0 -2px var(--border-strong);
+}
+.dv-groupview .dv-inactive-tab:hover .dv-default-tab-content {
+  color: var(--text-primary);
+}
+.dv-default-tab-content {
+  font-weight: 500;
+}
+.dv-active-tab .dv-default-tab-content {
+  font-weight: 580;
+}
+.dv-groupview.dv-inactive-group .dv-active-tab .dv-default-tab-content {
+  font-weight: 520;
+}
+.dv-groupview.dv-active-group .dv-active-tab .studio-status-icon {
+  color: var(--text-primary);
+}
+.dv-default-tab-action {
+  opacity: 0.6;
+}
+.dv-default-tab-action:hover {
+  opacity: 1;
+}
+.dv-default-tab-action .dv-svg {
+  width: 11px;
+  height: 11px;
+}
+.dv-single-tab .dv-active-tab,
+.dv-tab:has(.studio-status-icon) {
+  padding-left: 10px;
 }

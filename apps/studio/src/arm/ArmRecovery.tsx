@@ -16,14 +16,14 @@ function Result({ result }: { result: ArmOutcome }) {
   return <div className="arm-result">
     <div className="row">
       <strong>{result.joint ? "Jog" : "Move"} · {result.phase.replaceAll("_", " ")}</strong>
-      {result.tolerance != null && <span>Tolerance {result.tolerance}°</span>}
+      {result.tolerance != null && <span className="badge mono">Tolerance {result.tolerance}°</span>}
     </div>
     {result.reason && <p>{result.reason}</p>}
     {readings.length > 0 && <table>
       <thead><tr><th>Joint</th><th>Target °</th><th>Read °</th><th>Error °</th></tr></thead>
       <tbody>{(missed.length ? missed : readings).map(row =>
         <tr key={row.joint} className={row.outside ? "warn" : ""}>
-          <td>{row.joint}</td><td>{fixed(row.target)}</td><td>{fixed(row.measured)}</td><td>{fixed(row.error)}</td>
+          <td>{row.joint}</td><td className="mono">{fixed(row.target)}</td><td className="mono">{fixed(row.measured)}</td><td className="mono">{fixed(row.error)}</td>
         </tr>)}</tbody>
     </table>}
   </div>;
@@ -78,9 +78,9 @@ export function useArmCommand() {
     <Result result={review.previous}/>
     <div className="arm-next">
       <strong>{review.request.method === "arm.jog" ? "New jog · relative change" : "New move · target angles"}</strong>
-      <p>{joints.filter(name => name in review.request.args).map(name =>
+      <p className="mono">{joints.filter(name => name in review.request.args).map(name =>
         name + " " + review.request.args[name] + "°").join(" · ")}</p>
-      <p>{review.request.args.speed}°/s · {review.request.args.acceleration}°/s² · {review.request.args.timeout} s
+      <p className="mono">{review.request.args.speed}°/s · {review.request.args.acceleration}°/s² · {review.request.args.timeout} s
         {" · "}Tolerance {review.request.args.tolerance}°{review.request.args.interpolation && " · Quintic"}</p>
     </div>
     {blocked && <span className="warn">{blocked}</span>}

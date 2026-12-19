@@ -11,13 +11,19 @@ export default function SpeakerControl() {
     const data = await run("execute", { method, args: { enabled } });
     if (data !== undefined) setResult(data?.enabled == null ? "Request sent" : data.enabled ? "Enabled" : "Disabled");
   }
-  return <div className="panel stack">
-    <h2>Speaker</h2>
-    <fieldset className="row" disabled={!!blocked}>
+  const badgeClass = result === "Enabled" ? "badge ok" : result === "Disabled" ? "badge" : "badge focus";
+  return <div className="panel stack speaker-panel">
+    <div className="panel-head">
+      <h2>Speaker</h2>
+      {result && <span className={badgeClass}>{result}</span>}
+    </div>
+    <fieldset aria-label="Speaker controls" className="segmented-actions speaker-actions" disabled={!!blocked}>
       <button type="button" onClick={() => void submit()}>Read status</button>
-      <button type="button" onClick={() => void submit(true)}><Volume2 size={15}/>Enable</button>
-      <button type="button" onClick={() => void submit(false)}><VolumeX size={15}/>Disable</button>
+      <button type="button" onClick={() => void submit(true)}><Volume2 size={14}/>Enable</button>
+      <button type="button" onClick={() => void submit(false)}><VolumeX size={14}/>Disable</button>
     </fieldset>
-    <span className="muted">{blocked || result}</span>
+    <div className={blocked ? "panel-callout warn" : "speaker-readout mono"}>
+      {blocked || result || "Ready"}
+    </div>
   </div>;
 }

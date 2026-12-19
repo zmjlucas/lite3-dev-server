@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search } from "lucide-react";
+import { Network, Search } from "lucide-react";
 import { Confirm } from "../TopBar";
 import { permissions, useSession } from "../session";
 
@@ -39,40 +39,61 @@ export default function Deployment({ diagnostics = false }: {diagnostics?: boole
       setPassword("");
     }
   }
-  return <div className="panel stack">
-    <h2>{diagnostics ? "Service diagnostics" : "Set up Lite3 Service"}</h2>
-    <button type="button" onClick={() => open("connection")}>{selected.name} · {selected.host}</button>
+  return <div className="panel stack deploy-panel">
+    <div className="panel-head">
+      <h2>{diagnostics ? "Service diagnostics" : "Set up Lite3 Service"}</h2>
+      <button type="button" className="deploy-profile mono" onClick={() => open("connection")}>
+        <Network size={13}/>{selected.name} · {selected.host}
+      </button>
+    </div>
     <label>SSH password · ysc<input type="password" placeholder="Robot default" autoComplete="off" value={password}
       onChange={e => setPassword(e.target.value)}/></label>
-    <div className="row">
-      <button type="button" disabled={!!working} onClick={() => void service("inspect")}><Search size={14}/>Inspect</button>
+    <div className="deploy-actions">
+      <button type="button" className="primary" disabled={!!working} title="Inspect the robot host over SSH" onClick={() => void service("inspect")}>
+        <Search size={13}/>Inspect</button>
       {["status", "doctor", "logs"].map(action =>
-        <button type="button" key={action} disabled={!!working} onClick={() => void service(action)}>{action}</button>)}
+        <button type="button" key={action} className="mono" disabled={!!working} onClick={() => void service(action)}>{action}</button>)}
     </div>
     {!diagnostics && <>
-      <span className="muted">Inspect the host over SSH. Verify each new fingerprint with the operator.</span>
-      {inspected && <div className="stack">
-        <b>{installed ? "Installed" : "No Lite3 Service installation"} · {inspection.result.target}</b>
-        <span>Selected service · {inventory?.payload?.version}</span>
-        {!!missing.length && <div role="alert" className="alert">Ask the operator to install these robot requirements, then inspect again. {missing.join(", ")}</div>}
-        {legacy && <span>Existing service · {legacy}. Review the backup and replacement before activation.</span>}
+      {inspected && <div className="panel-card stack deploy-summary">
+        <div className="deploy-summary-head">
+          <span className={installed ? "badge ok" : "badge warn"}>
+            {installed ? "Installed" : "No Lite3 Service installation"}
+          </span>
+          <span className="mono panel-path">{inspection.result.target}</span>
+        </div>
+        <div className="deploy-kv">
+          <span>Selected service</span>
+          <span className="mono">{inventory?.payload?.version ?? "—"}</span>
+        </div>
+        {!!missing.length && <div role="alert" className="panel-callout error">Ask the operator to install these robot requirements, then inspect again. {missing.join(", ")}</div>}
+        {legacy && <span className="panel-callout warn">Existing service · {legacy}. Review the backup and replacement before activation.</span>}
       </div>}
-      <div className="grid2">{["Install", "Upgrade", "Restart", "Rollback"].map(action =>
-        <button type="button" key={action} disabled={!canRun(action)}
-          onClick={() => setConfirm(action)}>{action}</button>)}</div>
+      <section className="panel-section">
+        <h3 className="section-eyebrow">Lifecycle</h3>
+        <div className="grid2 deploy-lifecycle">{["Install", "Upgrade", "Restart", "Rollback"].map(action =>
+          <button type="button" key={action} disabled={!canRun(action)}
+            onClick={() => setConfirm(action)}>{action}</button>)}</div>
+      </section>
     </>}
-    {working && <div className="accent">Running {working}…</div>}
-    {progress.length > 0 && <pre>{progress.slice(-8).join("\n")}</pre>}
-    {output && <pre>{JSON.stringify(output, null, 2)}</pre>}
+    {working && <div className="panel-callout focus">Running {working}…</div>}
+    {progress.length > 0 && <div className="panel-code-wrap">
+      <div className="panel-code-head"><span className="section-eyebrow">Progress</span></div>
+      <pre className="mono panel-code">{progress.slice(-8).join("\n")}</pre>
+    </div>}
+    {output && <div className="panel-code-wrap">
+      <div className="panel-code-head"><span className="section-eyebrow">Output</span></div>
+      <pre className="mono panel-code">{JSON.stringify(output, null, 2)}</pre>
+    </div>}
     {confirm && inspected && <Confirm title={confirm + " Lite3 Service"} accept={confirm}
       close={() => setConfirm("")} submit={() => { if (mayChange) void service(confirm.toLowerCase()); }}>
       <b>{selected.name} · {inspection.result.target || selected.host}</b>
       <div>Current version · {inventory?.release ?? state.service ?? "No running version"}</div>
       <div>Build · {build || "—"}</div>
       {(confirm === "Install" || confirm === "Upgrade") && <>
-        <p>Studio will activate Lite3 Service and restart it. Check that the dog is disarmed and all arm operations have finished.</p>
-        {installed && <p>Studio retains the previous build and replaces the previous backup archive. Save any backup you need first. To restore the previous build, inspect the host and select Rollback.</p>}
-        {legacy && <p>Earlier units · {legacy}. Keep their files and boot settings for manual restoration. Rollback applies to versions installed as lite3.service.</p>}
+        <p>Activate and restart Lite3 Service on this host. Ensure the robot is idle first.</p>
+        {installed && <p>The previous build is kept for Rollback.</p>}
+        {legacy && <p>Existing legacy units ({legacy}) remain untouched for manual restoration.</p>}
       </>}
       <pre>{JSON.stringify(inspection.result.data ?? inspection.result.output, null, 2)}</pre>
     </Confirm>}

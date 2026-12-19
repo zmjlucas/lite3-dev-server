@@ -59,6 +59,17 @@ export function readLayout(text: string): WorkspaceLayout {
   }
 
   const layout: SerializedDockview = { grid: grid(dock.grid), panels };
+  if (dock.floatingGroups?.length) {
+    layout.floatingGroups = dock.floatingGroups.map(({ data, grid: childGrid, position }) => {
+      check(data || childGrid);
+      check(position && Number.isFinite(position.width) && position.width > 0 && Number.isFinite(position.height) && position.height > 0);
+      return {
+        data: data ? group(data) : undefined,
+        grid: childGrid ? grid(childGrid) : undefined,
+        position,
+      };
+    });
+  }
   layout.popoutGroups = dock.popoutGroups?.map(({ position, data, grid: childGrid, gridReferenceGroup }) => {
     check(data || childGrid);
     return {
@@ -72,7 +83,7 @@ export function readLayout(text: string): WorkspaceLayout {
   const saved: Record<string, CameraView> = {};
   for (const [id, value] of Object.entries(views ?? {})) {
     if (!Object.hasOwn(panels, id) || !cameras.includes(panelInfo(id).component)) continue;
-    check(typeof value.source === "string" && Number.isFinite(value.zoom) && value.zoom >= 1 && value.zoom <= 5);
+    check(typeof value.source === "string" && Number.isFinite(value.zoom) && value.zoom >= 1 && value.zoom <= 8);
     saved[id] = { source: value.source, zoom: value.zoom };
   }
   return { schema: 1, preset, main: bounds(main), dock: layout, views: saved };

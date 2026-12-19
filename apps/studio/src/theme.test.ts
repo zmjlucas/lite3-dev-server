@@ -30,3 +30,8 @@ it("keeps a detached window and its Dockview tabs in sync on repeated changes", 
     expect(classes).toEqual(new Set(["dv-popout-window", dockviewTheme(theme).className]));
   }
 });
+
+it("uses tight 3px Premiere-style gutters for both Light and Dark Dockview themes", () => {
+  expect(dockviewTheme("light")).toMatchObject({ className: "dockview-theme-light", gap: 3, colorScheme: "light" });
+  expect(dockviewTheme("dark")).toMatchObject({ className: "dockview-theme-dark", gap: 3, colorScheme: "dark" });
+});

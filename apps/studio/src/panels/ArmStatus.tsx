@@ -9,21 +9,49 @@ export default function ArmStatus() {
   const arm = state.status?.arm;
   const cached = arm?.cached_feedback;
   const operation = arm?.hardware_operation;
+  const armState = cached ? cached.moving ? "moving" : "stationary" : "none";
+  const armLabel = cached ? cached.moving ? "Moving" : "Stationary" : "No feedback";
+
   return <div className="panel stack status-panel">
-    <div className="row status-summary">
-      <strong>{cached ? cached.moving ? "Moving" : "Stationary" : "No feedback"}</strong>
+    <div className="status-head">
+      <span className="status-arm-state" data-state={armState}>{armLabel}</span>
       <Age sample={cached}/>
     </div>
-    <table><thead><tr><th>Joint</th><th>Measured °</th><th>Target °</th></tr></thead>
-      <tbody>{joints.map(joint => <tr key={joint}><td>{joint}</td>
-        <td>{fixed(cached?.position_deg?.[joint])}</td>
-        <td>{fixed(operation?.target_position_deg?.[joint] ?? state.target?.[joint])}</td>
-      </tr>)}</tbody>
-    </table>
-    {operation && <span>Operation · {operation.phase} {operation.reason}</span>}
-    {arm?.reason && <div className="warn">{arm.reason}</div>}
-    <button type="button" disabled={!permissions(state).canSample} onClick={() => void run("sample")}>
-      <RefreshCw size={14}/>Read fresh sample</button>
-    <span className="muted">Requires idle control. Opening the serial port can reset the controller.</span>
+    <div className="status-table-wrap">
+      <table>
+        <thead>
+          <tr><th>Joint</th><th>Measured °</th><th>Target °</th></tr>
+        </thead>
+        <tbody>
+          {joints.map(joint => (
+            <tr key={joint}>
+              <td className="status-joint">{joint}</td>
+              <td className="mono">{fixed(cached?.position_deg?.[joint])}</td>
+              <td className="mono">{fixed(operation?.target_position_deg?.[joint] ?? state.target?.[joint])}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    {operation && (
+      <div className="status-ops">
+        <div className="status-op">
+          <span className="status-op-name">Operation</span>
+          <span className="badge mono">{operation.phase}</span>
+          {operation.reason && <span className="status-op-reason">{operation.reason}</span>}
+        </div>
+      </div>
+    )}
+    {arm?.reason && <div className="status-callout warn">{arm.reason}</div>}
+    <div className="status-action">
+      <button
+        type="button"
+        disabled={!permissions(state).canSample}
+        title="Read fresh joint angles while idle (opening the serial port can reset the arm controller)"
+        onClick={() => void run("sample")}
+      >
+        <RefreshCw size={13} strokeWidth={1.9}/>Sample
+      </button>
+    </div>
   </div>;
 }

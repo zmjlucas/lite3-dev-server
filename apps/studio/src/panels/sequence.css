@@ -1,10 +1,348 @@
-.sequence-editor {container-type:inline-size}
-.steps {display:grid; grid-template-columns:minmax(0,1fr) minmax(148px,30%); gap:12px; align-items:start}
-.step-list {min-height:88px; border:1px solid var(--line); border-radius:5px; overflow:hidden}
-.step-list button {display:grid; width:100%; align-items:center; grid-template-columns:24px max-content minmax(0,1fr) auto; text-align:left; border:0; border-radius:0; border-bottom:1px solid var(--line); background:transparent}
-.step-list .chosen {box-shadow:inset 2px 0 var(--accent); background:color-mix(in srgb,var(--accent) 10%,transparent)}
-.step-list small {overflow:hidden; text-overflow:ellipsis}
-.step-list .mono,.step-list small {color:var(--muted)}
-.step-fields label, .step-parameter {display:flex; align-items:center; justify-content:space-between; gap:4px}
-.step-fields input {width:48%}
-@container (max-width:480px) {.steps {grid-template-columns:1fr}}
+@layer reset, tokens, base, controls, chrome, workspace, panels, overlays;
+
+@layer panels {
+  .sequence-editor {
+    container-type: inline-size;
+    gap: 10px;
+    padding-bottom: 0;
+  }
+
+  .seq-toolbar,
+  .seq-composer,
+  .seq-poses,
+  .seq-transport {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .seq-toolbar {
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .seq-toolbar button,
+  .seq-toolbar .studio-dropdown {
+    min-height: 27px;
+    padding: 3px 8px;
+    font-size: 12px;
+  }
+
+  .seq-python-btn {
+    color: var(--text-secondary);
+    background: var(--bg-panel);
+  }
+
+  .seq-file-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    padding: 3px 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 3px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .seq-dirty-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warn);
+    flex-shrink: 0;
+  }
+
+  .seq-composer .studio-dropdown {
+    flex: 1 1 160px;
+    justify-content: space-between;
+    background: var(--bg-panel);
+  }
+
+  .seq-reorder {
+    display: inline-flex;
+    align-items: center;
+    gap: 0;
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--bg-panel);
+  }
+
+  .seq-reorder button {
+    border: 0;
+    border-radius: 0;
+    min-height: 26px;
+    width: 28px;
+    padding: 0;
+    background: transparent;
+  }
+
+  .seq-reorder button + button {
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .seq-poses {
+    padding: 6px 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+  }
+
+  .seq-poses button {
+    min-height: 24px;
+    padding: 2px 7px;
+    font-size: 11.5px;
+    background: var(--bg-panel);
+  }
+
+  .steps {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(190px, 34%);
+    gap: 10px;
+    align-items: start;
+  }
+
+  .step-list {
+    min-height: 96px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .step-list .empty {
+    min-height: 96px;
+    padding: 16px;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .step-list button {
+    display: grid;
+    width: 100%;
+    align-items: center;
+    grid-template-columns: 24px max-content minmax(0, 1fr) auto;
+    gap: 8px;
+    min-height: 34px;
+    padding: 6px 10px;
+    text-align: left;
+    font-weight: 480;
+    border: 0;
+    border-radius: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    background: transparent;
+  }
+
+  .step-list button:last-child {
+    border-bottom: 0;
+  }
+
+  .step-list button:enabled:hover {
+    background: var(--bg-surface);
+    border-color: var(--border-subtle);
+  }
+
+  .step-list button.chosen {
+    box-shadow: inset 2px 0 var(--focus);
+    background: var(--focus-soft);
+  }
+
+  .step-list button.chosen:enabled:hover {
+    background: var(--focus-soft);
+  }
+
+  .step-index {
+    color: var(--text-muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .step-name {
+    font-weight: 560;
+    color: var(--text-primary);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .step-list small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+
+  .step-marker {
+    color: var(--focus);
+    font-size: 11px;
+    font-weight: 600;
+    justify-self: end;
+  }
+
+  .step-inspector {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .step-inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 10px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .step-inspector-head strong {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .step-fields {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .step-parameter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .step-parameter-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-transform: capitalize;
+  }
+
+  .step-parameter-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .step-fields input:not([type="checkbox"]) {
+    width: 82px;
+    min-height: 25px;
+    padding: 2px 6px;
+    font-size: 11.5px;
+  }
+
+  .step-fields input[type="checkbox"] {
+    margin-right: 0;
+  }
+
+  .step-group-field {
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+  }
+
+  .step-fields .step-group-field input:not([type="checkbox"]) {
+    width: 100%;
+  }
+
+  .step-joint-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .step-joint-chips button {
+    min-height: 23px;
+    padding: 1px 6px;
+    font-size: 11px;
+    background: var(--bg-surface);
+  }
+
+  .step-remove-btn {
+    min-height: 24px;
+    width: 24px;
+    padding: 0;
+    background: transparent;
+    border-color: var(--border-subtle);
+    color: var(--text-muted);
+  }
+
+  .step-apply-btn {
+    width: 100%;
+    margin-top: 2px;
+  }
+
+  .seq-trace {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    padding: 0 10px;
+  }
+
+  .seq-trace summary {
+    padding: 6px 0;
+    font-size: 11.5px;
+    font-weight: 520;
+  }
+
+  .seq-trace[open] {
+    padding-bottom: 10px;
+  }
+
+  .seq-trace pre {
+    max-height: 180px;
+    overflow: auto;
+  }
+
+  .seq-transport {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: auto -12px 0;
+    padding: 9px 12px 10px;
+    border-top: 1px solid var(--border-default);
+    background: var(--bg-chrome);
+  }
+
+  .seq-transport-status {
+    margin-left: auto;
+    font-size: 11.5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @container (max-width: 310px) {
+    .seq-transport {
+      margin-inline: -9px;
+      padding-inline: 9px;
+    }
+  }
+
+  @container (max-width: 500px) {
+    .steps {
+      grid-template-columns: 1fr;
+    }
+
+    .seq-file-name {
+      margin-left: 0;
+    }
+  }
+}

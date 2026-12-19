@@ -1,0 +1,178 @@
+@layer reset, tokens, base, controls, chrome, workspace, panels, overlays;
+
+@layer panels {
+  .panel.plots-panel {
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .plots-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 22px;
+  }
+
+  .plots-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    line-height: 1.25;
+    color: var(--text-primary);
+  }
+
+  .plots-mode::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex-shrink: 0;
+  }
+
+  .plots-mode[data-mode="playback"] {
+    color: var(--focus);
+    background: var(--focus-soft);
+    border-color: color-mix(in oklch, var(--focus) 26%, transparent);
+  }
+
+  .plots-mode[data-mode="playback"]::before {
+    background: var(--focus);
+  }
+
+  .plots-window {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .plot-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px 7px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    min-width: 0;
+  }
+
+  .plot-card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .plot-axis {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .plot-value {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    font-size: 12.5px;
+    line-height: 1.2;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .plot-value strong {
+    font-weight: 620;
+  }
+
+  .plot-unit {
+    font-size: 10.5px;
+    font-weight: 450;
+    color: var(--text-muted);
+  }
+
+  .plot-chart {
+    position: relative;
+    height: 52px;
+    width: 100%;
+  }
+
+  .plot-chart svg {
+    display: block;
+    width: 100%;
+    height: 52px;
+  }
+
+  .plot-baseline {
+    stroke: var(--border-default);
+    stroke-width: 1;
+    stroke-dasharray: 2 2;
+  }
+
+  .plot-area {
+    fill: color-mix(in oklch, var(--focus) 14%, transparent);
+    stroke: none;
+  }
+
+  .plot-stroke {
+    fill: none;
+    stroke: var(--focus);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .plot-tick {
+    position: absolute;
+    right: 2px;
+    font-size: 9.5px;
+    line-height: 1;
+    color: var(--text-muted);
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .plot-tick-max {
+    top: 1px;
+  }
+
+  .plot-tick-min {
+    bottom: 1px;
+  }
+
+  .plot-dot {
+    position: absolute;
+    z-index: 1;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--focus);
+    box-shadow: 0 0 0 1.5px var(--bg-panel);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+
+  @container (max-width: 235px) {
+    .panel.plots-panel {
+      padding: 8px;
+      gap: 6px;
+    }
+
+    .plot-card {
+      padding: 7px 8px 6px;
+    }
+
+    .plot-value {
+      font-size: 11.5px;
+    }
+  }
+}

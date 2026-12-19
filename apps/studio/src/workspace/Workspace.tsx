@@ -1,4 +1,4 @@
-import { createContext, forwardRef, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { createContext, forwardRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createDockview, DefaultTab, type DockviewApi, type DockviewGroupPanel } from "dockview";
 import { ArrowUpRight, Dog, PanelTopOpen, Wrench } from "lucide-react";
@@ -7,10 +7,19 @@ import { applyPreset, cameras, panelInfo, panelType, type PanelId, type Preset }
 import { applyTheme, dockviewTheme, type Theme } from "../theme";
 import { StudioWindows, workAreas } from "./windows";
 import { createClosePanelHandler } from "./closePanel";
-import { LayoutControls } from "./LayoutBar";
+import { LayoutHost, type LayoutHostState } from "./LayoutBar";
+import type { LayoutCommands } from "./layoutCommands";
 import type { ViewMenu } from "./viewMenu";
 import "dockview/dist/styles/dockview.css";
 import "./workspace.css";
+
+export type WorkspaceSummary = {
+  preset: Preset;
+  commands?: LayoutCommands;
+  savedNames: string[];
+  openPanels: ReadonlySet<PanelId>;
+  activePanel?: PanelId;
+};
 
 export interface WorkspaceHandle {
   saveLayout(): WorkspaceLayout;
@@ -26,8 +35,8 @@ interface Props {
   theme: Theme;
   viewMenu?: ViewMenu;
   playback?: boolean;
+  onSummary?(summary: WorkspaceSummary): void;
   renderPanel(id: PanelId): ReactNode;
-  detachedHeader: ReactNode;
 }
 type ViewOptions = {
   initial?: CameraView;
@@ -47,10 +56,12 @@ type Slot = {
   zoom?: (expand: boolean) => void;
 };
 
-export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader, theme, playback, viewMenu }, ref) {
+export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, theme, playback, viewMenu, onSummary }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const dock = useRef<DockviewApi | null>(null);
   const activeTheme = useRef(theme);
+  const onSummaryRef = useRef(onSummary);
+  onSummaryRef.current = onSummary;
   useLayoutEffect(() => {
     activeTheme.current = theme;
     const api = dock.current;
@@ -64,7 +75,30 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
   const [preset, setPreset] = useState<Preset>(initialPreset);
   const [error, setError] = useState("");
   const [controller, setController] = useState<WorkspaceHandle>();
+  const [layoutState, setLayoutState] = useState<LayoutHostState>(() => ({ savedNames: [] }));
+  const [panelState, setPanelState] = useState<{ openPanels: ReadonlySet<PanelId>; activePanel?: PanelId }>(
+    () => ({ openPanels: new Set() }),
+  );
+  const handleLayoutState = useCallback((next: LayoutHostState) => {
+    setLayoutState(next);
+  }, []);
   useImperativeHandle(ref, () => controller!, [controller]);
+
+  const summary = useMemo<WorkspaceSummary>(() => ({
+    preset,
+    commands: layoutState.commands,
+    savedNames: layoutState.savedNames,
+    openPanels: panelState.openPanels,
+    activePanel: panelState.activePanel,
+  }), [preset, layoutState.commands, layoutState.savedNames, panelState.openPanels, panelState.activePanel]);
+
+  useEffect(() => {
+    onSummaryRef.current?.(summary);
+  }, [summary]);
+
+  useEffect(() => () => {
+    onSummaryRef.current?.({ preset: initialPreset, savedNames: [], openPanels: new Set() });
+  }, [initialPreset]);
 
   useEffect(() => {
     const latest = playback ? "lite3.playback" : "lite3.workspace";
@@ -105,7 +139,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
         const element = document.createElement("span");
         element.className = "studio-status-icon";
         tab.element.prepend(element);
-        tab.addDisposables(mount({ element, icon: <Icon size={15} aria-hidden="true"/> }));
+        tab.addDisposables(mount({ element, icon: <Icon size={13} aria-hidden="true"/> }));
         return tab;
       },
       createComponent({ id }) {
@@ -149,34 +183,41 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       },
     });
 
+    const emitPanels = () => {
+      if (disposed) return;
+      const open = new Set<PanelId>();
+      for (const panel of api.panels) {
+        try { open.add(panelType(panel.id)); } catch { /* ignore unknown panel ids */ }
+      }
+      let activePanel: PanelId | undefined;
+      const activeId = api.activePanel?.id;
+      if (activeId) {
+        try { activePanel = panelType(activeId); } catch { /* ignore unknown panel ids */ }
+      }
+      setPanelState(prev => {
+        if (prev.activePanel === activePanel && prev.openPanels.size === open.size &&
+            [...open].every(id => prev.openPanels.has(id))) {
+          return prev;
+        }
+        return { openPanels: open, activePanel };
+      });
+    };
+    const panelListeners = [
+      api.onDidAddPanel(emitPanels),
+      api.onDidRemovePanel(emitPanels),
+      api.onDidActivePanelChange(emitPanels),
+    ];
+
     dock.current = api;
     const closePanel = createClosePanelHandler(api);
-    const children = new Map<Window, () => void>();
     api.onDidAddPopoutGroup(({ window: view, group }) => {
       applyTheme(view.document, activeTheme.current);
-      const element = view.document.createElement("div");
-      element.className = "studio-detached-bar";
-      view.document.body.prepend(element);
-      children.set(view, mount({ element }).dispose);
       void windows.bind(view, group.panels[0]?.id).catch(report);
     });
     api.onWillClosePopoutWindow(({ window: view }) => {
-      children.get(view)?.();
-      children.delete(view);
       windows.close(view);
     });
     api.onDidOpenPopoutWindowFail(event => report("Could not open a panel window (" + event.reason + ")"));
-
-    let dropped = false;
-    api.onDidDrop(() => { dropped = true; });
-    api.onWillDragPanel(({ panel, nativeEvent }) => {
-      dropped = false;
-      const source = panel.group.element.ownerDocument;
-      source.addEventListener("dragend", event => {
-        if (dropped || nativeEvent.defaultPrevented) return;
-        void windows.detach(api, panel, event).catch(report);
-      }, { capture: true, once: true });
-    });
 
     function snapshot(): WorkspaceLayout {
       const dock = api.toJSON();
@@ -215,6 +256,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       }
       void api.popoutRestorationPromise.finally(() => {
         busy = false;
+        emitPanels();
         scheduleSave();
       });
     }
@@ -259,7 +301,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       },
       async detach(id) {
         const panel = api.getPanel(id);
-        if (panel) await windows.detach(api, panel);
+        if (!panel) return;
+        const gridRect = container.current?.getBoundingClientRect();
+        const groupRect = panel.group.element.getBoundingClientRect();
+        const maxW = Math.max(360, (gridRect?.width ?? 900) - 48);
+        const maxH = Math.max(260, (gridRect?.height ?? 600) - 48);
+        const width = Math.min(maxW, Math.max(420, Math.round(groupRect.width || 560)));
+        const height = Math.min(maxH, Math.max(300, Math.round(groupRect.height || 380)));
+        const x = Math.max(16, Math.round(((gridRect?.width ?? width) - width) / 2));
+        const y = Math.max(16, Math.round(((gridRect?.height ?? height) - height) / 2));
+        api.addFloatingGroup(panel, { width, height, x, y });
       },
     };
 
@@ -299,6 +350,7 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       window.clearTimeout(timer);
       window.removeEventListener("focus", restoreScreens);
       window.removeEventListener("beforeunload", persist, true);
+      for (const listener of panelListeners) listener.dispose();
       dock.current = null;
       api.dispose();
       windows.close(window);
@@ -306,23 +358,26 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
   }, [initialPreset, playback]);
 
   return <div className="studio-workspace">
-    <LayoutControls controller={controller} current={preset} report={setError} menu={viewMenu}/>
+    <LayoutHost controller={controller} current={preset} report={setError} menu={viewMenu} onState={handleLayoutState}/>
     {error && <button type="button" className="workspace-error" onClick={() => setError("")}>{error}</button>}
     <div className="studio-grid" ref={container} />
     {slots.map(({ key, element, panel, group, zoom, options, icon }) => {
-      let content = panel ? renderPanel(panel) : icon ?? detachedHeader;
+      let content = panel ? renderPanel(panel) : icon;
       if (zoom) content = <PanelZoom.Provider value={zoom}>
         <CameraOptions.Provider value={options}>{content}</CameraOptions.Provider>
       </PanelZoom.Provider>;
       if (group) {
-        const detached = group.api.location.type === "popout";
-        const label = detached ? "Dock active tab" : "Detach active tab";
+        const detached = group.api.location.type === "floating" || group.api.location.type === "popout";
+        const label = detached ? "Dock tab back into workspace" : "Float active tab";
         content = <button type="button" title={label} aria-label={label} onClick={() => {
           const active = group.activePanel;
           if (!active) return;
-          if (active.api.location.type === "popout") controller?.dock(active.id);
-          else void controller?.detach(active.id).catch(error => setError(String(error)));
-        }}>{detached ? <PanelTopOpen size={14}/> : <ArrowUpRight size={15}/>}</button>;
+          if (active.api.location.type === "floating" || active.api.location.type === "popout") {
+            controller?.dock(active.id);
+          } else {
+            void controller?.detach(active.id).catch(error => setError(String(error)));
+          }
+        }}>{detached ? <PanelTopOpen size={13}/> : <ArrowUpRight size={14}/>}</button>;
       }
       return createPortal(content, element, key);
     })}

@@ -20,17 +20,28 @@ export default function StatusBar() {
   }, []);
   const mismatch = state.connected && (!state.controlCompatible || !state.cameraCompatible);
   return <footer>
-    <Radio size={14}/>
-    <span>SDK {state.sdk}</span><span>Service {state.service || "—"}</span>
-    {mismatch ? <button type="button" className="error" onClick={() => open("diagnostics")}>
-      <TriangleAlert size={13}/>Protocol mismatch</button> :
-      state.service && state.sdk !== state.service && <span className="warn">Versions differ</span>}
+    <span className="status-group">
+      <Radio size={13} className={state.connected ? "ok" : ""}/>
+      <span className="mono">SDK {state.sdk}</span>
+      <span className="status-sep" aria-hidden="true">·</span>
+      <span className="mono">Service {state.service || "—"}</span>
+      {mismatch ? <button type="button" className="status-badge error" onClick={() => open("diagnostics")}>
+        <TriangleAlert size={12}/>Protocol mismatch</button> :
+        state.service && state.sdk !== state.service && <span className="badge warn status-badge">Versions differ</span>}
+    </span>
     <div style={{ flex: 1 }} />
-    {state.connected && metrics && <span>{metrics.fps.toFixed(1)} fps · {metrics.latency?.toFixed(0) ?? "—"} ms</span>}
-    <span>{state.busy || (state.reviewing ? "Recorded data" : "")}</span>
-    {!state.reviewing &&
-      <button type="button" data-panel="recording" onClick={() => open("recording")} className={state.recording ? "error" : ""}>
-        <CircleDot size={13}/>{state.recording ? "Recording · " + state.recording : "Record"}
-      </button>}
+    <span className="status-group">
+      {state.connected && metrics && <span className="mono">{metrics.fps.toFixed(1)} fps · {metrics.latency?.toFixed(0) ?? "—"} ms</span>}
+      {(state.busy || state.reviewing) && <span className="badge status-badge status-busy">
+        {state.busy && <i className="status-spinner" aria-hidden="true"/>}
+        {state.busy || "Recorded data"}
+      </span>}
+      {!state.reviewing &&
+        <button type="button" data-panel="recording" onClick={() => open("recording")} className={state.recording ? "record-btn active" : "record-btn"}>
+          {state.recording
+            ? <><i className="rec-dot" aria-hidden="true"/>REC · {state.recording}</>
+            : <><CircleDot size={12}/>Record</>}
+        </button>}
+    </span>
   </footer>;
 }

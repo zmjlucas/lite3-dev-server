@@ -1,52 +1,85 @@
-input.range {
-  --track: linear-gradient(to right, var(--accent) var(--fill), var(--line) var(--fill));
-  --thumb: var(--accent);
-  appearance: none;
-  display: block;
-  width: 100%;
-  height: 25px;
-  min-height: 0;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  background: transparent;
-  cursor: ew-resize;
-}
-.range.unset {
-  --track: repeating-linear-gradient(to right, var(--control-line) 0 6px, transparent 6px 10px);
-  --thumb: transparent;
-}
-.range:not(.unset):is(:hover, :focus-visible) {
-  --halo: 0 0 0 4px color-mix(in srgb, var(--accent) 15%, transparent);
-}
-.range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 4px;
-  background: var(--track);
-}
-.range::-webkit-slider-thumb {
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
-  border: none;
-  border-radius: 50%;
-  background: var(--thumb);
-  box-shadow: var(--halo, none);
-}
-.range::-moz-range-track {
-  height: 4px;
-  border-radius: 4px;
-  background: var(--track);
-}
-.range::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: none;
-  border-radius: 50%;
-  background: var(--thumb);
-  box-shadow: var(--halo, none);
-}
-@media (forced-colors: active) {
-  input.range { --thumb: Highlight; --track: CanvasText; }
+@layer reset, tokens, base, controls, chrome, workspace, panels, overlays;
+
+@layer panels {
+  input.range {
+    --track: linear-gradient(to right, var(--focus) var(--fill), var(--border-default) var(--fill));
+    --thumb: var(--focus);
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 22px;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    cursor: ew-resize;
+  }
+
+  .range.unset {
+    --track: repeating-linear-gradient(to right, var(--border-strong) 0 5px, transparent 5px 9px);
+    --thumb: transparent;
+  }
+
+  .range:not(.unset):is(:hover, :focus-visible) {
+    --halo: 0 0 0 3px color-mix(in oklch, var(--focus) 20%, transparent);
+  }
+
+  .range::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  .range::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4.5px;
+    border: 2px solid var(--bg-panel);
+    border-radius: 50%;
+    background: var(--thumb);
+    box-shadow: var(--halo, 0 0 0 1px color-mix(in oklch, var(--focus) 30%, transparent));
+    transition: box-shadow 110ms ease, transform 110ms ease;
+  }
+
+  .range.unset::-webkit-slider-thumb {
+    border: 0;
+    box-shadow: none;
+  }
+
+  .range::-moz-range-track {
+    height: 3px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+
+  .range::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--bg-panel);
+    border-radius: 50%;
+    background: var(--thumb);
+    box-shadow: var(--halo, 0 0 0 1px color-mix(in oklch, var(--focus) 30%, transparent));
+    transition: box-shadow 110ms ease, transform 110ms ease;
+  }
+
+  .range.unset::-moz-range-thumb {
+    border: 0;
+    box-shadow: none;
+  }
+
+  @media (forced-colors: active) {
+    input.range {
+      --thumb: Highlight;
+      --track: CanvasText;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .range::-webkit-slider-thumb,
+    .range::-moz-range-thumb {
+      transition: none;
+    }
+  }
 }

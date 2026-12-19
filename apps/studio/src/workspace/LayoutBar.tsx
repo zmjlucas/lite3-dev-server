@@ -1,48 +1,189 @@
-import { useLayoutEffect, useMemo, useState } from "react";
-import { Download, Save, Upload, RotateCcw, Plus, LayoutGrid } from "lucide-react";
-import { presets, titles, type PanelId, type Preset } from "./presets";
-import type { WorkspaceHandle } from "./Workspace";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Download, Ellipsis, Plus, RotateCcw, Save, Upload } from "lucide-react";
+import { presets, titles, workspacePanelIds, type PanelId, type Preset } from "./presets";
+import type { WorkspaceHandle, WorkspaceSummary } from "./Workspace";
 import { layoutCommands, savedLayouts, type LayoutCommands } from "./layoutCommands";
 import type { ViewMenu } from "./viewMenu";
 import Dropdown from "../Dropdown";
+import { useToast } from "../Toast";
 import { panelIcons } from "./panelIcons";
 
-interface Props {
+export interface LayoutHostState {
+  commands?: LayoutCommands;
+  savedNames: string[];
+}
+
+interface LayoutHostProps {
   controller?: WorkspaceHandle;
   current: Preset;
   menu?: ViewMenu;
   report: (text: string) => void;
+  onState?(state: LayoutHostState): void;
 }
 
-export function LayoutControls({ controller, current, menu, report }: Props) {
+function presetShortcut(index: number): string {
+  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+  return mac ? `⌘${index + 1}` : `Ctrl+${index + 1}`;
+}
+
+export function PresetControls({ summary }: { summary?: WorkspaceSummary }) {
+  if (!summary) return null;
+  const { preset, commands, savedNames } = summary;
+  const disabled = !commands;
+  const layoutOptions = [
+    ...savedNames.map(name => ({ value: `load:${name}`, label: name })),
+    { value: "action:save", label: "Save layout…", icon: Save },
+    { value: "action:import", label: "Import layout…", icon: Upload },
+    { value: "action:export", label: "Export layout…", icon: Download },
+    { value: "action:reset", label: "Reset preset", icon: RotateCcw },
+  ];
+
+  function handleLayoutAction(value: string) {
+    if (!commands) return;
+    if (value.startsWith("load:")) commands.load(value.slice(5));
+    else if (value === "action:save") commands.showSave();
+    else if (value === "action:import") void commands.importLayout();
+    else if (value === "action:export") void commands.exportLayout();
+    else if (value === "action:reset") commands.reset();
+  }
+
+  return (
+    <fieldset className="preset-strip" aria-label="Workspace layout">
+      <fieldset className="preset-buttons" aria-label="Workspace presets">
+        {presets.map((name, index) => (
+          <button
+            type="button"
+            key={name}
+            aria-pressed={preset === name}
+            disabled={disabled}
+            title={`${name} (${presetShortcut(index)})`}
+            onClick={() => commands?.select(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </fieldset>
+      <Dropdown
+        className="preset-compact"
+        label="Workspace preset"
+        value={preset}
+        disabled={disabled}
+        options={presets.map((name, index) => ({
+          value: name,
+          label: name,
+          detail: presetShortcut(index),
+        }))}
+        onChange={value => commands?.select(value as Preset)}
+      />
+      <Dropdown
+        className="panel-picker"
+        label="Add panel"
+        icon={Plus}
+        value=""
+        placeholder="Panel"
+        disabled={disabled}
+        onChange={value => commands?.addPanel(value as PanelId)}
+        options={workspacePanelIds.map(value => ({
+          value,
+          label: titles[value],
+          icon: panelIcons[value],
+        }))}
+      />
+      <Dropdown
+        className="layouts-menu"
+        label="Layouts menu"
+        icon={Ellipsis}
+        value=""
+        placeholder="Layouts"
+        disabled={disabled}
+        options={layoutOptions}
+        onChange={handleLayoutAction}
+      />
+    </fieldset>
+  );
+}
+
+export function LayoutHost({ controller, current, menu, report, onState }: LayoutHostProps) {
+  const { notify } = useToast();
   const [editing, setEditing] = useState(false);
   const [names, setNames] = useState(savedLayouts);
-  const commands = useMemo(() => controller && layoutCommands(controller, current, () => setEditing(true), report),
-    [controller, current, report]);
+  const onStateRef = useRef(onState);
+  onStateRef.current = onState;
 
-  useLayoutEffect(() => { menu?.update(commands, names); }, [menu, commands, names]);
+  const commands = useMemo<LayoutCommands | undefined>(() => {
+    if (!controller) return undefined;
+    const base = layoutCommands(controller, current, () => setEditing(true), report);
+    return {
+      ...base,
+      save(name, replace) {
+        const result = base.save(name, replace);
+        if (result === "saved") notify(`Layout “${name.trim()}” saved`, "ok");
+        return result;
+      },
+      async importLayout() {
+        let restored = false;
+        let hadError = false;
+        const scopedController: WorkspaceHandle = {
+          ...controller,
+          restoreLayout(layout) {
+            restored = true;
+            controller.restoreLayout(layout);
+          },
+        };
+        await layoutCommands(scopedController, current, () => setEditing(true), message => {
+          hadError = true;
+          report(message);
+        }).importLayout();
+        if (restored && !hadError) notify("Layout imported", "ok");
+      },
+      async exportLayout() {
+        let savedForExport = false;
+        let hadError = false;
+        const scopedController: WorkspaceHandle = {
+          ...controller,
+          saveLayout() {
+            savedForExport = true;
+            return controller.saveLayout();
+          },
+        };
+        await layoutCommands(scopedController, current, () => setEditing(true), message => {
+          hadError = true;
+          report(message);
+        }).exportLayout();
+        if (savedForExport && !hadError) notify("Layout exported", "ok");
+      },
+      reset() {
+        try {
+          base.reset();
+          notify(`Reset ${current} preset`, "info");
+        } catch (reason) {
+          report(String(reason));
+        }
+      },
+    };
+  }, [controller, current, notify, report]);
+
+  useLayoutEffect(() => {
+    menu?.update(commands, names);
+  }, [menu, commands, names]);
   useLayoutEffect(() => () => menu?.update(), [menu]);
 
-  return <>
-    {!menu && <div className="layout-bar">
-      <LayoutGrid size={14} />
-      {presets.map(name => <button type="button" key={name} aria-pressed={current === name}
-        onClick={() => commands?.select(name)}>{name}</button>)}
-      <Dropdown className="panel-picker" label="Add panel" icon={Plus} value="" placeholder="Panel"
-        onChange={value => commands?.addPanel(value as PanelId)}
-        options={Object.entries(titles).map(([value, label]) => ({ value, label, icon: panelIcons[value as PanelId] }))}/>
-      <div style={{ flex: 1 }} />
-      <Dropdown className="saved-layouts" label="Saved layouts" value="" placeholder="Saved layouts"
-        icon={LayoutGrid} options={names.map(value => ({ value, label: value }))}
-        onChange={name => commands?.load(name)}/>
-      <button type="button" title="Save named layout" onClick={commands?.showSave}><Save size={14}/></button>
-      <button type="button" title="Import layout" onClick={commands?.importLayout}><Upload size={14}/></button>
-      <button type="button" title="Export layout" onClick={commands?.exportLayout}><Download size={14}/></button>
-      <button type="button" title="Reset preset" onClick={commands?.reset}><RotateCcw size={14}/></button>
-    </div>}
-    {editing && commands && <SaveLayout commands={commands} close={() => setEditing(false)}
-      saved={() => setNames(savedLayouts())}/>}
-  </>;
+  useEffect(() => {
+    onStateRef.current?.({ commands, savedNames: names });
+  }, [commands, names]);
+
+  useEffect(() => () => {
+    onStateRef.current?.({ savedNames: [] });
+  }, []);
+
+  if (!editing || !commands) return null;
+  return (
+    <SaveLayout
+      commands={commands}
+      close={() => setEditing(false)}
+      saved={() => setNames(savedLayouts())}
+    />
+  );
 }
 
 function SaveLayout({ commands, close, saved }: { commands: LayoutCommands; close(): void; saved(): void }) {

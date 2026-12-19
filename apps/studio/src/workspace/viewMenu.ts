@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { CheckMenuItem, MenuItem, Submenu, type MenuOptions } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { savedLayouts, type LayoutCommands } from "./layoutCommands";
-import { presets, titles, type PanelId } from "./presets";
+import { presets, titles, workspacePanelIds } from "./presets";
 
 export interface ViewMenu {
   update(commands?: LayoutCommands, names?: string[]): void;
@@ -23,7 +23,7 @@ export async function installViewMenu(failed: (error: unknown) => void): Promise
   })));
 
   const panels: MenuOptions["items"] = [];
-  for (const id of Object.keys(titles) as PanelId[]) {
+  for (const id of workspacePanelIds) {
     if (["dogStatus", "dogControl", "repl", "logs"].includes(id)) panels.push({ item: "Separator" });
     panels.push({ text: titles[id], action: () => active?.addPanel(id) });
   }

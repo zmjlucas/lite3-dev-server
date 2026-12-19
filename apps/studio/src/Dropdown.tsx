@@ -52,11 +52,18 @@ export default function Dropdown({ label, value, options, onChange, placeholder,
     const dismiss = (event: Event) => {
       if (event.target !== list) setActive(-1);
     };
+    const outsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (trigger.contains(target) || list.contains(target))) return;
+      setActive(-1);
+    };
     view.addEventListener("resize", dismiss);
     view.addEventListener("scroll", dismiss, true);
+    view.document.addEventListener("pointerdown", outsidePointer, true);
     return () => {
       view.removeEventListener("resize", dismiss);
       view.removeEventListener("scroll", dismiss, true);
+      view.document.removeEventListener("pointerdown", outsidePointer, true);
       if (list.isConnected) list.hidePopover();
     };
   }, [open]);
@@ -112,9 +119,16 @@ export default function Dropdown({ label, value, options, onChange, placeholder,
       aria-label={label} title={text} aria-expanded={open} aria-controls={id}
       aria-activedescendant={open ? id + "-" + active : undefined}
       disabled={disabled || !options.length} onKeyDown={keyDown} onBlur={() => setActive(-1)}
+      onMouseDown={event => {
+        if (open) event.preventDefault();
+      }}
       onClick={event => {
+        if (open) {
+          setActive(-1);
+          return;
+        }
         event.currentTarget.focus({ preventScroll: true });
-        setActive(open ? -1 : Math.max(0, selected));
+        setActive(Math.max(0, selected));
       }}>
       {Icon && <Icon size={16} aria-hidden="true" className="dropdown-icon"/>}
       <span>{text}</span><ChevronDown size={15} aria-hidden="true" className="dropdown-arrow"/>

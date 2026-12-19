@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { HelpCircle } from "lucide-react";
 import Dropdown from "../Dropdown";
 import { defaultsKey, fields, initialOptions, optionError, readOptions, type ArmOptions } from "./options";
 
@@ -62,14 +63,18 @@ export function ArmDefaults() {
   const edited = draft !== defaults;
   const error = optionError(draft as ArmOptions);
   return <fieldset className="arm-defaults stack">
-    <legend>Arm defaults</legend>
+    <legend className="row">
+      <span>Arm defaults</span>
+      <span className="info-tip" role="img" title="Used for manual moves and new or imported steps unless overridden." aria-label="Arm defaults help">
+        <HelpCircle size={12} aria-hidden="true"/>
+      </span>
+    </legend>
     <Fields values={draft} update={setDraft}/>
     {error && <span className="error">{error}</span>}
-    <span className="muted">Applies to manual commands and new or imported steps. Explicit values take priority.</span>
     <div className="row">
       <button type="button" onClick={() => setDraft(initialOptions)}>Reset</button>
       <button type="button" className="primary" disabled={!edited || !!error} onClick={() => save(draft as ArmOptions)}>
-        {edited ? "Save defaults" : "Saved"}
+        {edited ? "Save" : "Saved"}
       </button>
     </div>
   </fieldset>;
@@ -78,11 +83,14 @@ export function ArmDefaults() {
 export function ManualOptions() {
   const { overrides, change, defaults, effective } = useArmOptions();
   const edited = Object.keys(overrides).length > 0;
-  return <details className="manual-options">
-    <summary>{edited ? "Manual overrides" : "Arm defaults"} · {effective.tolerance}° · {effective.timeout} s ·
-      {" "}{effective.speed}°/s move · {effective.jogSpeed}°/s jog</summary>
-    <div className="stack">
-      <span className="muted">Blank fields use Settings. Overrides apply to Arm Control and the REPL until you release control.</span>
+  return <details className={edited ? "manual-options has-overrides" : "manual-options"}>
+    <summary title="Blank fields inherit from Settings. Overrides clear when control is released.">
+      <span className="manual-options-title">{edited ? "Session overrides" : "Motion settings"}</span>
+      <span className="mono manual-options-summary">
+        {effective.tolerance}° · {effective.timeout} s · {effective.speed}°/s · {effective.jogSpeed}°/s jog
+      </span>
+    </summary>
+    <div className="stack manual-options-body">
       <Fields values={overrides} update={change} fallback={defaults}/>
       {edited && <button type="button" onClick={() => change({})}>Clear overrides</button>}
     </div>
