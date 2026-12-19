@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { setTheme as setNativeTheme } from "@tauri-apps/api/app";
 import { applyTheme, readTheme, themeKey } from "./theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { TriangleAlert, X } from "lucide-react";
 import { call, subscribe, type Profile, type StudioState } from "./bridge/client";
-import { Workspace, type WorkspaceHandle } from "./workspace/Workspace";
+import { Workspace, type WorkspaceHandle, type WorkspaceSummary } from "./workspace/Workspace";
 import { useViewMenu } from "./workspace/viewMenu";
-import type { PanelId } from "./workspace/presets";
+import { presets, type PanelId } from "./workspace/presets";
 import { SessionContext, emptyState, permissions, preferredProfile } from "./session";
+import { ToastProvider } from "./Toast";
+import CommandPalette from "./CommandPalette.tsx";
+import { buildCommands, shouldIgnoreGlobalShortcut } from "./commandPalette";
 import Home from "./Home";
 import { Tutorial, type TutorialStage } from "./Tutorial";
 import ActivityBar from "./ActivityBar";
@@ -57,6 +60,8 @@ export default function App() {
   const [challenge, setChallenge] = useState<Challenge>();
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [exited, setExited] = useState(false);
+  const [workspaceSummary, setWorkspaceSummary] = useState<WorkspaceSummary>();
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const active = useRef(state);
   active.current = state;
 
@@ -148,14 +153,76 @@ export default function App() {
   const profile = state.profile ?? selected ?? preferredProfile(state.profiles);
   const home = !state.connected && !state.reviewing;
   const stage = home ? "welcome" : "workspace";
+  const updateTheme = useCallback((value: typeof theme) => {
+    localStorage.setItem(themeKey, value);
+    setTheme(value);
+  }, []);
+  const canReplay = !state.reviewing && !state.busy && !tool;
+  const replayTutorial = useMemo(
+    () => (canReplay ? () => setTutorial(stage) : undefined),
+    [canReplay, stage],
+  );
   const settings = {
     theme,
-    onChange(value: typeof theme) {
-      localStorage.setItem(themeKey, value);
-      setTheme(value);
-    },
-    replay: state.reviewing || state.busy || tool ? undefined : () => setTutorial(stage),
+    onChange: updateTheme,
+    replay: replayTutorial,
   };
+
+  useEffect(() => {
+    if (home) setWorkspaceSummary(undefined);
+  }, [home]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.altKey || !(event.metaKey || event.ctrlKey)) return;
+      if (shouldIgnoreGlobalShortcut(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (key === "k") {
+        event.preventDefault();
+        setPaletteOpen(open => !open);
+        return;
+      }
+      if (!home && ["1", "2", "3", "4"].includes(key)) {
+        const select = workspaceSummary?.commands?.select;
+        const targetPreset = presets[Number(key) - 1];
+        if (select && targetPreset) {
+          event.preventDefault();
+          select(targetPreset);
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [home, workspaceSummary]);
+
+  const paletteCommands = useMemo(() => buildCommands({
+    home,
+    theme,
+    preset: workspaceSummary?.preset,
+    openPanels: workspaceSummary?.openPanels,
+    savedLayouts: workspaceSummary?.savedNames,
+    openPanel: id => home ? setTool(id) : workspace.current?.openPanel(id),
+    selectPreset: workspaceSummary?.commands?.select,
+    loadLayout: workspaceSummary?.commands?.load,
+    saveLayout: workspaceSummary?.commands?.showSave,
+    importLayout: workspaceSummary?.commands?.importLayout
+      ? () => void workspaceSummary.commands?.importLayout()
+      : undefined,
+    exportLayout: workspaceSummary?.commands?.exportLayout
+      ? () => void workspaceSummary.commands?.exportLayout()
+      : undefined,
+    resetPreset: workspaceSummary?.commands?.reset,
+    toggleTheme: () => updateTheme(theme === "light" ? "dark" : "light"),
+    openSettings: () => {
+      try {
+        (document.getElementById("settings") as HTMLElement | null)?.showPopover?.();
+      } catch {
+        // Ignore if popover is unavailable or already open.
+      }
+    },
+    replayTutorial,
+  }), [home, theme, workspaceSummary, updateTheme, replayTutorial]);
+
   const interrupted = permissions(state).interrupted;
   const message = interrupted ? "Connection interrupted. Robot status is unavailable. " + state.error : error || state.error;
   const alert = message && <div role="alert" className="alert">
@@ -167,7 +234,7 @@ export default function App() {
     return Panel ? <Panel/> : <External id={id} state={state}/>;
   }
 
-  return <SessionContext.Provider value={{
+  return <ToastProvider><SessionContext.Provider value={{
     state, profile, logs, progress, run,
     edit: value => { if (permissions(state).canEdit) setSelected(value); },
     open: id => home ? setTool(id) : workspace.current?.openPanel(id),
@@ -180,18 +247,20 @@ export default function App() {
           <div className="home-editor" hidden={tool === "python"}>{renderPanel("sequence")}</div>}
         {tool && tool !== "sequence" && renderPanel(tool)}
       </Home> : <>
-        <TopBar/>
+        <TopBar workspace={workspaceSummary}/>
         {alert}
         <div className="workbench">
           <ActivityBar {...settings}/>
           <Workspace key={state.reviewing ? "playback" : "live"} playback={state.reviewing}
-            theme={theme} ref={workspace} viewMenu={viewMenu} renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
+            theme={theme} ref={workspace} viewMenu={viewMenu} onSummary={setWorkspaceSummary}
+            renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
         </div>
         <StatusBar/>
       </>}
       {!checkingInstall && !exited && !state.reviewing && !interrupted && !tool &&
         <Tutorial key={stage} stage={stage} viewMenu={!!viewMenu} replay={tutorial === stage} close={() => setTutorial(undefined)}/>}
     </main>
+    <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteCommands}/>
     </ArmSettingsProvider>
     {challenge && <HostKey key={challenge.key.host} request={challenge}/>}
     {confirmQuit && <Confirm title="Quit Lite3 Studio" accept={state.modified ? "Discard and quit" : "Stop and quit"}
@@ -200,5 +269,5 @@ export default function App() {
       {state.recording && <p>Studio will finish the recording before it closes.</p>}
       {state.controlling && <p>Stop Studio work and release control before exit. Verify physical standstill.</p>}
     </Confirm>}
-  </SessionContext.Provider>;
+  </SessionContext.Provider></ToastProvider>;
 }
