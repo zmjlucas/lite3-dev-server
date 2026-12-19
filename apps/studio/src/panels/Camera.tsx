@@ -4,6 +4,7 @@ import Dropdown from "../Dropdown";
 import { save } from "@tauri-apps/plugin-dialog";
 import { call, frame, subscribe, type Message, type StudioState } from "../bridge/client";
 import { useSession } from "../session";
+import { useToast } from "../Toast";
 import { paintDepth, unpack } from "./media";
 import { CameraOptions, PanelZoom } from "../workspace/Workspace";
 import "./camera.css";
@@ -14,6 +15,7 @@ type Stats = { frames: number; latency?: number; age: number; received: number; 
 
 export default function Camera({ id, state }: {id: CameraId; state: StudioState}) {
   const { open, run } = useSession();
+  const { notify } = useToast();
   const options = useContext(CameraOptions);
   const [visible, setVisible] = useState(!options);
   const [full, setFull] = useState(false);
@@ -143,6 +145,8 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
   const distance = point && sample.current?.distance(point.x, point.y);
   const Icon = id === "depth" ? ScanLine : VideoOff;
   const notice = !enabled ? state.connected ? "Camera protocol mismatch" : "Disconnected" : error || "Waiting for frame";
+  const signal = state.reviewing ? "playback" : stale ? "stale" : stats ? "live" : "none";
+  const signalLabel = state.reviewing ? "PLAYBACK" : stale ? "STALE" : stats ? "LIVE" : "NO SIGNAL";
   return <fieldset aria-label="Camera view" className={"camera" + (full ? " camera-full" : "")}
     onKeyDown={e => { if (e.key === "Escape") { expand(false); setFull(false); } }}>
     <div className="camera-bar">
@@ -153,32 +157,42 @@ export default function Camera({ id, state }: {id: CameraId; state: StudioState}
           detail: entry.error || [entry.backend, entry.usb_port ? "USB " + entry.usb_port : entry.device].filter(Boolean).join(" · "),
           icon: entry.kind === "wide_angle" ? Cctv : entry.kind === "depth" ? ScanLine : Video,
         }))}/>
-      <button type="button" title="Zoom out" disabled={zoom <= 1} onClick={() => change({zoom: Math.max(1, zoom - .5)})}><ZoomOut size={14}/></button>
-      <button type="button" title="Zoom in" disabled={zoom >= 5} onClick={() => change({zoom: Math.min(5, zoom + .5)})}><ZoomIn size={14}/></button>
-      <button type="button" title="Save RGB snapshot" disabled={!stats || !!stale} onClick={async () => {
+      <span className="camera-zoom mono" title="Zoom level">{zoom.toFixed(1)}×</span>
+      <button type="button" title="Zoom out" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => change({zoom: Math.max(1, zoom - .5)})}><ZoomOut size={13} strokeWidth={1.9}/></button>
+      <button type="button" title="Zoom in" aria-label="Zoom in" disabled={zoom >= 5} onClick={() => change({zoom: Math.min(5, zoom + .5)})}><ZoomIn size={13} strokeWidth={1.9}/></button>
+      <button type="button" title="Save RGB snapshot" aria-label="Save RGB snapshot" disabled={!stats || !!stale} onClick={async () => {
         const path = await save({ defaultPath: id + ".jpg", filters: [{name: "JPEG", extensions: ["jpg"]}] });
-        if (path) await run("snapshot", { key, path });
-      }}><Snapshot size={14}/></button>
-      <button type="button" title={full ? "Exit full view" : "Full view"} onClick={() => { expand(!full); setFull(!full); }}><Maximize2 size={14}/></button>
+        if (path && (await run("snapshot", { key, path })) !== undefined) {
+          notify("Snapshot saved", "ok");
+        }
+      }}><Snapshot size={13} strokeWidth={1.9}/></button>
+      <button type="button" title={full ? "Exit full view (Esc)" : "Full view"} aria-label={full ? "Exit full view" : "Full view"}
+        aria-pressed={full} onClick={() => { expand(!full); setFull(!full); }}><Maximize2 size={13} strokeWidth={1.9}/></button>
     </div>
-    <div className="camera-view">
+    <div className="camera-view" data-signal={stats ? "on" : "off"}>
       <canvas ref={canvas} hidden={!stats} style={{ width: zoom * 100 + "%", height: zoom * 100 + "%" }}
         onMouseMove={inspect} onMouseLeave={() => setPoint(undefined)}/>
-      {!stats && <div className="empty"><Icon size={25} strokeWidth={1.45}/><span>{notice}</span>
-        {!state.connected && !state.reviewing && id === "wide" &&
-          <button type="button" onClick={() => open("connection")}>Open connection</button>}</div>}
+      {!stats && <>
+        <div className="camera-reticle" aria-hidden="true"/>
+        <div className="empty">
+          <Icon size={24} strokeWidth={1.4}/>
+          <span>{notice}</span>
+          {!state.connected && !state.reviewing && id === "wide" &&
+            <button type="button" onClick={() => open("connection")}>Open connection</button>}
+        </div>
+      </>}
     </div>
     <div className="camera-stats mono">
-      <span className={state.reviewing || stale ? "warn" : stats ? "ok" : ""}>
-        {state.reviewing ? "PLAYBACK" : stale ? "STALE" : stats ? "LIVE" : "NO SIGNAL"}
-      </span>
+      <span className="camera-signal" data-signal={signal}>{signalLabel}</span>
       {stats && <>
-        <span>{age.toFixed(2)} s</span>
-        {point ? <span>{point.x}, {point.y} · {distance ? distance.toFixed(3) + " m" : "No depth"}</span> :
-          <><span>{stale ? "0" : stats.frames.toFixed(1)} fps</span>
-            {stats.latency != null && <span>{Math.round(stats.latency)} ms</span>}</>}
+        <span className="camera-stat">{age.toFixed(2)} s</span>
+        {point ? <span className="camera-stat camera-probe">{point.x}, {point.y} · {distance ? distance.toFixed(3) + " m" : "No depth"}</span> :
+          <>
+            <span className="camera-stat">{stale ? "0" : stats.frames.toFixed(1)} fps</span>
+            {stats.latency != null && <span className="camera-stat">{Math.round(stats.latency)} ms</span>}
+          </>}
       </>}
-      {id === "depth" && stats && <span className="scale">0–5 m</span>}
+      {id === "depth" && stats && <span className="scale"><span>0–5 m</span><i className="scale-bar" aria-hidden="true"/></span>}
     </div>
   </fieldset>;
 }
