@@ -67,10 +67,12 @@ export function openUtilityPopup(
   height: number,
   theme: Theme,
 ): UtilityPopupHandle | null {
-  const left = Math.max(40, Math.round(window.screenX + (window.outerWidth - width) / 2));
-  const top = Math.max(40, Math.round(window.screenY + (window.outerHeight - height) / 2));
-  const url = `/popout.html?kind=utility&title=${encodeURIComponent(title)}`;
-  const features = `top=${top},left=${left},width=${width},height=${height}`;
+  const url = `/popout.html?kind=utility&role=${encodeURIComponent(kind)}&title=${encodeURIComponent(title)}&w=${width}&h=${height}`;
+  // Position is deduced natively in Rust from the main window & monitor work area;
+  // omit top/left here so macOS WKWebView does not override placement with stale screenX/screenY.
+  const features = isTauri()
+    ? `width=${width},height=${height}`
+    : `top=${Math.max(40, Math.round(window.screenY + (window.outerHeight - height) / 2))},left=${Math.max(40, Math.round(window.screenX + (window.outerWidth - width) / 2))},width=${width},height=${height}`;
   const opened = window.open(url, `lite3-utility-${kind}`, features);
   if (!opened) return null;
 
