@@ -157,7 +157,6 @@
     font-weight: 560;
     font-size: 12px;
     background: var(--bg-panel);
-    border-color: var(--border-default);
   }
 
   .joint-row.edited input[type="number"] {
@@ -183,6 +182,9 @@
     height: var(--hit);
     min-height: 0;
     padding: 0;
+  }
+
+  .joint-steps button:not(.danger) {
     background: var(--bg-surface);
   }
 
