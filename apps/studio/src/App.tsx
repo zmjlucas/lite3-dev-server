@@ -244,7 +244,7 @@ export default function App() {
     <ArmSettingsProvider controlling={state.controlling}>
     <main className="studio-app">
       {home ? <Home {...settings} tool={tool} back={() => setTool(tool === "python" ? "sequence" : undefined)}
-        alert={alert} exited={exited} onError={setError}>
+        alert={alert} exited={exited} onError={setError} onOpenPalette={() => setPaletteOpen(true)}>
         {(tool === "sequence" || tool === "python") &&
           <div className="home-editor" hidden={tool === "python"}>{renderPanel("sequence")}</div>}
         {tool && tool !== "sequence" && renderPanel(tool)}
@@ -252,7 +252,8 @@ export default function App() {
         <TopBar workspace={workspaceSummary}/>
         {alert}
         <div className="workbench">
-          <ActivityBar {...settings}/>
+          <ActivityBar {...settings} openPanels={workspaceSummary?.openPanels}
+            activePanel={workspaceSummary?.activePanel} onOpenPalette={() => setPaletteOpen(true)}/>
           <Workspace key={state.reviewing ? "playback" : "live"} playback={state.reviewing}
             theme={theme} ref={workspace} viewMenu={viewMenu} onSummary={setWorkspaceSummary}
             renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
