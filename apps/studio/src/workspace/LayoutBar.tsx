@@ -112,24 +112,7 @@ export function LayoutHost({ controller, current, menu, report, onState }: Layou
 
   const commands = useMemo<LayoutCommands | undefined>(() => {
     if (!controller) return undefined;
-    let restored = false;
-    let savedForExport = false;
-    let hadError = false;
-    const tracked: WorkspaceHandle = {
-      ...controller,
-      restoreLayout(layout) {
-        restored = true;
-        controller.restoreLayout(layout);
-      },
-      saveLayout() {
-        savedForExport = true;
-        return controller.saveLayout();
-      },
-    };
-    const base = layoutCommands(tracked, current, () => setEditing(true), message => {
-      hadError = true;
-      report(message);
-    });
+    const base = layoutCommands(controller, current, () => setEditing(true), report);
     return {
       ...base,
       save(name, replace) {
@@ -138,15 +121,35 @@ export function LayoutHost({ controller, current, menu, report, onState }: Layou
         return result;
       },
       async importLayout() {
-        restored = false;
-        hadError = false;
-        await base.importLayout();
+        let restored = false;
+        let hadError = false;
+        const scopedController: WorkspaceHandle = {
+          ...controller,
+          restoreLayout(layout) {
+            restored = true;
+            controller.restoreLayout(layout);
+          },
+        };
+        await layoutCommands(scopedController, current, () => setEditing(true), message => {
+          hadError = true;
+          report(message);
+        }).importLayout();
         if (restored && !hadError) notify("Layout imported", "ok");
       },
       async exportLayout() {
-        savedForExport = false;
-        hadError = false;
-        await base.exportLayout();
+        let savedForExport = false;
+        let hadError = false;
+        const scopedController: WorkspaceHandle = {
+          ...controller,
+          saveLayout() {
+            savedForExport = true;
+            return controller.saveLayout();
+          },
+        };
+        await layoutCommands(scopedController, current, () => setEditing(true), message => {
+          hadError = true;
+          report(message);
+        }).exportLayout();
         if (savedForExport && !hadError) notify("Layout exported", "ok");
       },
       reset() {

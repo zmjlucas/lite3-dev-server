@@ -174,7 +174,9 @@ export default function App() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.altKey || !(event.metaKey || event.ctrlKey)) return;
+      if (event.defaultPrevented || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+      if (document.querySelector("dialog:modal")) return;
+      if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
       if (shouldIgnoreGlobalShortcut(event.target)) return;
       const key = event.key.toLowerCase();
       if (key === "k") {
