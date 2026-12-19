@@ -12,7 +12,12 @@ import { SessionContext, emptyState, permissions, preferredProfile } from "./ses
 import { ToastProvider } from "./Toast";
 import CommandPalette from "./CommandPalette";
 import { buildCommands, shouldIgnoreGlobalShortcut } from "./paletteCommands";
-import UtilityWindow, { closeUtilityWindowByLabel, type UtilityWindowKind } from "./UtilityWindow";
+import UtilityWindow, {
+  closeUtilityWindowByLabel,
+  openUtilityPopup,
+  type UtilityPopupHandle,
+  type UtilityWindowKind,
+} from "./UtilityWindow";
 import Home from "./Home";
 import { Tutorial, type TutorialStage } from "./Tutorial";
 import ActivityBar from "./ActivityBar";
@@ -43,12 +48,19 @@ const panels = {
   dogControl: DogControl, armControl: ArmControl, speaker: SpeakerControl, repl: Repl,
 };
 
-type UtilityWindowState = Record<UtilityWindowKind, { open: boolean; focusSeq: number }>;
+type UtilityEntry = { open: boolean; focusSeq: number; handle: UtilityPopupHandle | null };
+type UtilityWindowState = Record<UtilityWindowKind, UtilityEntry>;
+
+const utilitySpecs: Record<UtilityWindowKind, { title: string; width: number; height: number }> = {
+  connection: { title: "Connection", width: 520, height: 600 },
+  deployment: { title: "Service Setup & Deployment", width: 560, height: 640 },
+  settings: { title: "Settings", width: 460, height: 560 },
+};
 
 const initialUtilityWindows: UtilityWindowState = {
-  connection: { open: false, focusSeq: 0 },
-  deployment: { open: false, focusSeq: 0 },
-  settings: { open: false, focusSeq: 0 },
+  connection: { open: false, focusSeq: 0, handle: null },
+  deployment: { open: false, focusSeq: 0, handle: null },
+  settings: { open: false, focusSeq: 0, handle: null },
 };
 
 export default function App() {
@@ -73,20 +85,36 @@ export default function App() {
   const [workspaceSummary, setWorkspaceSummary] = useState<WorkspaceSummary>();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [utilityWindows, setUtilityWindows] = useState<UtilityWindowState>(initialUtilityWindows);
+  const utilityRef = useRef(utilityWindows);
+  utilityRef.current = utilityWindows;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const active = useRef(state);
   active.current = state;
 
   const openUtility = useCallback((kind: UtilityWindowKind) => {
+    const existing = utilityRef.current[kind];
+    if (existing.open && (!existing.handle || !existing.handle.popup.closed)) {
+      existing.handle?.focus();
+      setUtilityWindows(prev => ({
+        ...prev,
+        [kind]: { ...prev[kind], focusSeq: prev[kind].focusSeq + 1 },
+      }));
+      return;
+    }
+    const spec = utilitySpecs[kind];
+    // Open synchronously inside the user gesture so macOS WKWebView allows the native window.
+    const handle = openUtilityPopup(kind, spec.title, spec.width, spec.height, themeRef.current);
     setUtilityWindows(prev => ({
       ...prev,
-      [kind]: { open: true, focusSeq: prev[kind].focusSeq + 1 },
+      [kind]: { open: true, focusSeq: prev[kind].focusSeq + 1, handle },
     }));
   }, []);
 
   const closeUtility = useCallback((kind: UtilityWindowKind) => {
     setUtilityWindows(prev => ({
       ...prev,
-      [kind]: { ...prev[kind], open: false },
+      [kind]: { ...prev[kind], open: false, handle: null },
     }));
   }, []);
 
@@ -303,10 +331,8 @@ export default function App() {
     <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteCommands}/>
     {utilityWindows.connection.open && (
       <UtilityWindow
-        kind="connection"
-        title="Connection"
-        width={520}
-        height={600}
+        title={utilitySpecs.connection.title}
+        handle={utilityWindows.connection.handle}
         theme={theme}
         focusSeq={utilityWindows.connection.focusSeq}
         onClose={() => closeUtility("connection")}
@@ -316,10 +342,8 @@ export default function App() {
     )}
     {utilityWindows.deployment.open && (
       <UtilityWindow
-        kind="deployment"
-        title="Service Setup & Deployment"
-        width={560}
-        height={640}
+        title={utilitySpecs.deployment.title}
+        handle={utilityWindows.deployment.handle}
         theme={theme}
         focusSeq={utilityWindows.deployment.focusSeq}
         onClose={() => closeUtility("deployment")}
@@ -329,15 +353,16 @@ export default function App() {
     )}
     {utilityWindows.settings.open && (
       <UtilityWindow
-        kind="settings"
-        title="Settings"
-        width={460}
-        height={560}
+        title={utilitySpecs.settings.title}
+        handle={utilityWindows.settings.handle}
         theme={theme}
         focusSeq={utilityWindows.settings.focusSeq}
         onClose={() => closeUtility("settings")}
       >
-        <SettingsContent {...settings} onClose={() => closeUtility("settings")} />
+        <SettingsContent {...settings} onClose={() => {
+          utilityWindows.settings.handle?.close();
+          closeUtility("settings");
+        }} />
       </UtilityWindow>
     )}
     </ArmSettingsProvider>
