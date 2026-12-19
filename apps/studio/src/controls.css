@@ -1,104 +1,209 @@
-* { scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-corner { background: transparent; }
-::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 8px;
-  background: var(--scrollbar) padding-box;
-}
-::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+@layer controls {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 6px;
+    background: var(--scrollbar) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--border-strong);
+  }
 
-button, input, textarea {
-  font: inherit;
-  line-height: 1.3;
-  color: var(--text);
-  border: 1px solid var(--control-line);
-  background: var(--panel);
-  border-radius: 5px;
-  min-height: 30px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 5px 8px;
-  transition: background-color .12s ease, border-color .12s ease;
-}
-:focus-visible, .drive-pad:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
-:is(button, input, textarea):disabled { opacity: .55; cursor: default; }
-:is(input, textarea)::placeholder { color: var(--muted); font-weight: 400; opacity: 1; }
-:is(input, textarea):enabled:hover { border-color: var(--control-hover-line); }
-:is(input, textarea):enabled:focus { border-color: var(--accent); }
-:is(input, textarea):user-invalid { border-color: var(--danger); }
-summary, button:enabled, label:has(> input[type=checkbox]:enabled) { cursor: pointer; }
-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  background: var(--surface);
-  font-weight: 500;
-  white-space: nowrap;
-}
-button:enabled:hover { background: var(--control-hover); color: var(--text); border-color: var(--control-hover-line); }
-button:enabled:active { transform: translateY(1px); }
-.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); font-weight: 650; }
-.primary:enabled:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--primary-text); }
-.danger, .estop { background: #953a43; color: white; border-color: #bf4d55; }
-.estop { font-size: 12px; font-weight: 750; letter-spacing: .4px; }
-.estop:enabled { background: #c52e39; }
-.estop:enabled:hover, .danger:enabled:hover { background: #a72531; color: white; border-color: #a72531; }
-button.estop:disabled { background: var(--alert-bg); color: var(--danger); opacity: 1; border-color: var(--alert-line); }
+  button,
+  input,
+  textarea {
+    font: inherit;
+    line-height: 1.35;
+    color: var(--text-primary);
+    border: 1px solid var(--border-default);
+    background: var(--bg-panel);
+    border-radius: 4px;
+    min-height: 28px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 4px 8px;
+    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+  }
+  button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 4px 10px;
+    background: var(--bg-surface);
+    font-weight: 520;
+    white-space: nowrap;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  :is(input, textarea)::placeholder {
+    color: var(--text-muted);
+    font-weight: 400;
+    opacity: 1;
+  }
+  :is(button, input, textarea):disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  :is(input, textarea):enabled:hover {
+    border-color: var(--border-strong);
+  }
+  :is(input, textarea):enabled:focus {
+    border-color: var(--focus);
+  }
+  :is(input, textarea):user-invalid {
+    border-color: var(--danger);
+  }
+  summary,
+  button:enabled,
+  label:has(> input[type="checkbox"]:enabled) {
+    cursor: pointer;
+  }
+  dialog form > .end button {
+    min-width: 76px;
+  }
+  button:enabled:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+  button:enabled:active {
+    transform: translateY(1px);
+  }
 
-input:is([type=checkbox], [type=radio]) {
-  appearance: none;
-  display: inline-grid;
-  place-items: center;
-  vertical-align: -3px;
-  margin: 0 6px 0 0;
-  padding: 0;
-  width: 15px;
-  height: 15px;
-  min-height: 0;
-  flex-shrink: 0;
-  cursor: pointer;
-  border-radius: 4px;
-  border-color: var(--control-hover-line);
-}
-input[type=radio] { border-radius: 50%; }
-input:is([type=checkbox], [type=radio]):enabled:hover { border-color: var(--accent); }
-input:is([type=checkbox], [type=radio]):checked { background: var(--primary); border-color: var(--primary); }
-input[type=checkbox]:checked::before {
-  content: "";
-  width: 4px;
-  height: 8px;
-  border: solid var(--primary-text);
-  border-width: 0 2px 2px 0;
-  transform: translateY(-1px) rotate(45deg);
-}
-input[type=radio]:checked::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--primary-text);
-}
+  .drive-pad:focus {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .primary {
+    background: var(--primary-bg);
+    border-color: var(--primary-bg);
+    color: var(--primary-fg);
+    font-weight: 560;
+  }
+  .primary:enabled:hover {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+    color: var(--primary-fg);
+  }
+  .danger,
+  .estop {
+    background: var(--danger-solid);
+    border-color: var(--danger-solid);
+    color: #fff;
+  }
+  .estop {
+    min-height: 30px;
+    padding: 4px 11px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .danger:enabled:hover,
+  .estop:enabled:hover {
+    background: var(--danger-hover);
+    border-color: var(--danger-hover);
+    color: #fff;
+  }
+  button.estop:disabled {
+    background: var(--danger-soft);
+    color: var(--danger);
+    opacity: 1;
+    border-color: color-mix(in oklch, var(--danger) 32%, transparent);
+  }
 
-dialog {
-  width: 380px;
-  max-width: 90vw;
-  padding: 18px;
-  color: var(--text);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow);
-}
-dialog::backdrop { background: var(--backdrop); }
-dialog pre { overflow: auto; max-height: 30vh; }
-dialog form > .end { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 14px; }
-dialog form > .end button { min-width: 78px; }
+  input:is([type="checkbox"], [type="radio"]) {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    vertical-align: -2px;
+    margin: 0 6px 0 0;
+    padding: 0;
+    width: 14px;
+    height: 14px;
+    min-height: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+    border-radius: 3px;
+    border-color: var(--border-strong);
+    background: var(--bg-panel);
+  }
+  input[type="radio"] {
+    border-radius: 50%;
+  }
+  input:is([type="checkbox"], [type="radio"]):checked {
+    background: var(--primary-bg);
+    border-color: var(--primary-bg);
+  }
+  input:is([type="checkbox"], [type="radio"]):enabled:hover {
+    border-color: var(--focus);
+  }
+  input[type="checkbox"]:checked::before {
+    content: "";
+    width: 4px;
+    height: 7px;
+    border: solid var(--primary-fg);
+    border-width: 0 1.75px 1.75px 0;
+    transform: translateY(-0.5px) rotate(45deg);
+  }
+  input[type="radio"]:checked::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--primary-fg);
+  }
 
-@media (forced-colors: active) {
-  input:is([type=checkbox], [type=radio]) { appearance: auto; }
-  input:is([type=checkbox], [type=radio]):checked::before { content: none; }
+  dialog {
+    width: 380px;
+    max-width: 90vw;
+    padding: 18px;
+    color: var(--text-primary);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-default);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+  }
+  dialog::backdrop {
+    background: var(--backdrop);
+  }
+  dialog pre {
+    overflow: auto;
+    max-height: 30vh;
+  }
+  dialog form > .end {
+    border-top: 1px solid var(--border-subtle);
+    margin-top: 4px;
+    padding-top: 12px;
+  }
+
+  @media (forced-colors: active) {
+    input:is([type="checkbox"], [type="radio"]) {
+      appearance: auto;
+    }
+    input:is([type="checkbox"], [type="radio"]):checked::before {
+      content: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button,
+    input,
+    textarea {
+      transition: none;
+    }
+  }
 }

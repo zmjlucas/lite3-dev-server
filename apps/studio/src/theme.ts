@@ -8,7 +8,7 @@ export function readTheme(): Theme {
 }
 
 export function dockviewTheme(theme: Theme): DockviewTheme {
-  return { name: "Studio", className: "dockview-theme-" + theme, gap: 7, colorScheme: theme };
+  return { name: "Studio", className: `dockview-theme-${theme}`, gap: 3, colorScheme: theme };
 }
 
 export function applyTheme(doc: Document, theme: Theme) {
