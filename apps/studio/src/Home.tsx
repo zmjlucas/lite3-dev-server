@@ -109,7 +109,7 @@ export default function Home({
           >
             <ThemeIcon size={15} strokeWidth={1.7} aria-hidden="true" />
           </button>
-          <Settings {...settings} expanded={false} />
+          <Settings onOpen={settings.onOpen} expanded={false} />
         </div>
       </header>
 
@@ -124,7 +124,7 @@ export default function Home({
             <div className="launcher-connect">
               <span className="launcher-eyebrow">Robot connection</span>
               <h1 id="connect-title">Connect to a robot</h1>
-              <p className="launcher-subtitle">Choose a profile to view cameras and robot status.</p>
+              <p className="launcher-subtitle">Select a robot profile to start viewing cameras and telemetry.</p>
 
               <div className="profile-label">
                 <span>Connection profile</span>
@@ -166,7 +166,7 @@ export default function Home({
                 ) : (
                   <>
                     <Cable size={16} aria-hidden="true" />
-                    Connect as viewer
+                    Connect
                   </>
                 )}
               </button>

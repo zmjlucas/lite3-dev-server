@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Keyboard } from "lucide-react";
+import { HelpCircle, Keyboard } from "lucide-react";
 import { DriveInput } from "../input/drive";
 import { bindings } from "../input/bindings";
 import { permissions, useSession } from "../session";
@@ -55,9 +55,11 @@ export default function DogControl() {
       <h2>Dog control</h2>
       <span className="badge">{dog?.feedback?.posture ?? "Unknown"}</span>
     </div>
-    <div className={blocked ? "panel-callout warn" : "panel-status muted"}>
-      {blocked || dog?.feedback?.reason || "Ready for a command"}
-    </div>
+    {(blocked || dog?.feedback?.reason) && (
+      <div className={blocked ? "panel-callout warn" : "panel-status muted"}>
+        {blocked || dog?.feedback?.reason}
+      </div>
+    )}
     <section className="panel-section">
       <h3 className="section-eyebrow">Posture &amp; mode</h3>
       <fieldset className="grid2 dog-actions" disabled={!allowed || keyboard || preparing}>
@@ -83,16 +85,21 @@ export default function DogControl() {
     <section className="panel-section">
       <div className="section-head">
         <h3 className="section-eyebrow">Drive</h3>
-        {keyboard
-          ? <span className="badge lease">LIVE KEYBOARD DRIVE</span>
-          : <span className="section-meta">Timed movement</span>}
+        {keyboard ? (
+          <span className="badge lease">LIVE KEYBOARD</span>
+        ) : (
+          <span className="section-meta">Timed</span>
+        )}
+        <span className="info-tip" role="img" title="In keyboard mode, focus the pad and hold a key to move; release to stop." aria-label="Keyboard drive help">
+          <HelpCircle size={13} aria-hidden="true" />
+        </span>
       </div>
       {keyboard && (speed <= 0 || turn <= 0) &&
-        <span className="panel-callout warn">Enter a positive speed for each direction you want to use.</span>}
+        <span className="panel-callout warn">Speed and turn rate must be positive.</span>}
       <button type="button" className={keyboard ? "dog-kb-toggle armed" : "dog-kb-toggle"}
         disabled={preparing || (!allowed && !keyboard)}
         onClick={() => void toggle()}><Keyboard size={15} strokeWidth={1.8}/>
-        {keyboard ? "Disable keyboard" : preparing ? "Preparing…" : "Enable keyboard"}</button>
+        {keyboard ? "Stop keyboard drive" : preparing ? "Preparing…" : "Keyboard drive"}</button>
       <fieldset aria-label="Dog movement" className={keyboard ? "drive-pad armed grid3" : "drive-pad grid3"} ref={pad}
         tabIndex={keyboard ? 0 : -1}
         onMouseDown={e => { if (keyboard) { e.preventDefault(); pad.current?.focus(); } }}
@@ -107,7 +114,6 @@ export default function DogControl() {
             <button type="button" key={code} disabled={!allowed || preparing} onClick={() =>
               execute(method, { speed: axis === "yaw" ? turn : speed, duration })}>{label}</button>)}
       </fieldset>
-      {keyboard && <span className="panel-note">Focus the pad. Hold one key to drive. Release it to stop.</span>}
     </section>
     <div className="panel-footer-meta">
       <span>Phase</span>

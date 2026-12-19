@@ -57,18 +57,15 @@ function PythonPreview() {
     </label>
     {state.exportSettings && <div className="python-meta">
       <span className={state.exportSettings.strict?"badge ok":"badge warn"}>
-        {state.exportSettings.strict?"Strict":"Relaxed"} verification
+        {state.exportSettings.strict?"Strict":"Relaxed"}
       </span>
-      <span className="badge mono">Tolerance {state.exportSettings.tolerance.value}°</span>
+      <span className="badge mono" title="Session default arm tolerance (per-step tolerances take priority)">±{state.exportSettings.tolerance.value}°</span>
       <span className="badge mono">{state.exportSettings.completion_frequency} Hz</span>
-      <span className="panel-note">Each arm step uses its saved tolerance when specified.</span>
     </div>}
-    {mode==="loader" && <span className="panel-callout"><FileJson size={13}/> Keep the saved sequence beside this script.</span>}
     {error && <span className="panel-callout error">{error}</span>}
     <div className="panel-code-wrap">
       <div className="panel-code-head">
         <span className="section-eyebrow"><Code2 size={12}/> Generated Python</span>
-        <span className="muted">Review parameters before running.</span>
       </div>
       <pre className="mono panel-code">{code}</pre>
     </div>

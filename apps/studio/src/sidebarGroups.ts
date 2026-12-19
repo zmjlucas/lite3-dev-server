@@ -8,8 +8,8 @@ export type SidebarGroup = {
 export const sidebarGroups: readonly SidebarGroup[] = [
   { label: "Cameras", items: ["wide"] },
   { label: "Control", items: ["dogControl", "armControl", "speaker", "repl"] },
-  { label: "Authoring", items: ["sequence", "recording", "timeline"] },
-  { label: "System", items: ["connection", "deployment", "diagnostics", "logs"] },
+  { label: "Workflow", items: ["sequence", "recording", "timeline"] },
+  { label: "Diagnostics", items: ["diagnostics", "logs"] },
 ];
 
 export function panelIndicator(

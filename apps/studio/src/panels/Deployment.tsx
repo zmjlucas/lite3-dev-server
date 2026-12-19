@@ -49,13 +49,12 @@ export default function Deployment({ diagnostics = false }: {diagnostics?: boole
     <label>SSH password · ysc<input type="password" placeholder="Robot default" autoComplete="off" value={password}
       onChange={e => setPassword(e.target.value)}/></label>
     <div className="deploy-actions">
-      <button type="button" className="primary" disabled={!!working} onClick={() => void service("inspect")}>
+      <button type="button" className="primary" disabled={!!working} title="Inspect the robot host over SSH" onClick={() => void service("inspect")}>
         <Search size={13}/>Inspect</button>
       {["status", "doctor", "logs"].map(action =>
         <button type="button" key={action} className="mono" disabled={!!working} onClick={() => void service(action)}>{action}</button>)}
     </div>
     {!diagnostics && <>
-      <span className="panel-note">Inspect the host over SSH. Verify each new fingerprint with the operator.</span>
       {inspected && <div className="panel-card stack deploy-summary">
         <div className="deploy-summary-head">
           <span className={installed ? "badge ok" : "badge warn"}>
@@ -92,9 +91,9 @@ export default function Deployment({ diagnostics = false }: {diagnostics?: boole
       <div>Current version · {inventory?.release ?? state.service ?? "No running version"}</div>
       <div>Build · {build || "—"}</div>
       {(confirm === "Install" || confirm === "Upgrade") && <>
-        <p>Studio will activate Lite3 Service and restart it. Check that the dog is disarmed and all arm operations have finished.</p>
-        {installed && <p>Studio retains the previous build and replaces the previous backup archive. Save any backup you need first. To restore the previous build, inspect the host and select Rollback.</p>}
-        {legacy && <p>Earlier units · {legacy}. Keep their files and boot settings for manual restoration. Rollback applies to versions installed as lite3.service.</p>}
+        <p>Activate and restart Lite3 Service on this host. Ensure the robot is idle first.</p>
+        {installed && <p>The previous build is kept for Rollback.</p>}
+        {legacy && <p>Existing legacy units ({legacy}) remain untouched for manual restoration.</p>}
       </>}
       <pre>{JSON.stringify(inspection.result.data ?? inspection.result.output, null, 2)}</pre>
     </Confirm>}

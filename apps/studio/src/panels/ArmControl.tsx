@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bookmark, Minus, Plus, RefreshCw } from "lucide-react";
+import { Bookmark, HelpCircle, Minus, Plus, RefreshCw } from "lucide-react";
 import { permissions, useSession } from "../session";
 import { useToast } from "../Toast";
 import { joints } from "./ArmStatus";
@@ -60,16 +60,15 @@ export default function ArmControl() {
       </div>
       <div className="row arm-readiness-actions">
         {arm?.reconnect_required ?
-          <button type="button" disabled={!canSample} onClick={() => void run("reconnect_arm")}>Reconnect arm</button> :
-          <button type="button" disabled={!canSample} onClick={() => void run("sample")}>Read fresh sample</button>}
-        <button type="button" onClick={async () => { if ((await run("sync")) !== undefined) setPreview({}); }}
+          <button type="button" disabled={!canSample} title="Reconnect to the arm serial controller (requires idle control)" onClick={() => void run("reconnect_arm")}>Reconnect</button> :
+          <button type="button" disabled={!canSample} title="Read a fresh joint sample (requires idle control; may reset the arm controller)" onClick={() => void run("sample")}>Sample</button>}
+        <button type="button" title="Copy fresh joint readings into targets and clear unsent edits" onClick={async () => { if ((await run("sync")) !== undefined) setPreview({}); }}
           disabled={!state.connected || state.reviewing || !!state.busy || !feedback?.fresh}>
           <RefreshCw size={13} strokeWidth={1.9}/>Sync</button>
+        <span className="info-tip" role="img" title="Sample reads fresh angles while idle. Sync copies fresh readings into targets. Preview uses the last reading; Live jog reads live." aria-label="Sampling help">
+          <HelpCircle size={13} aria-hidden="true"/>
+        </span>
       </div>
-      <span className="arm-readiness-note">{feedback?.fresh ? "Sync copies readings for poses and offsets and clears edits." :
-        "Sync needs fresh readings. Each move requests its own reading."}
-        {state.controlling ? " Stop and release to sample manually." : " Sampling requires idle control and can reset the controller."}</span>
-      {feedback && !feedback.fresh && <span className="panel-callout warn">Preview adjustments use the last reading. Live jog uses a new reading.</span>}
       <ArmHistory/>
     </div>
     <ManualOptions/>
@@ -113,16 +112,16 @@ export default function ArmControl() {
         <Bookmark size={14} strokeWidth={1.8}/>Save pose</button>
     </div>
     <div className={live ? "arm-submit stack armed-live" : "arm-submit stack"}>
-      <label className={live ? "arm-live-toggle error" : "arm-live-toggle"}>
+      <label className={live ? "arm-live-toggle error" : "arm-live-toggle"} title="When enabled, each − or + click immediately moves that joint by one step">
         <input type="checkbox" checked={live} disabled={disabled && !live} onChange={event => setLive(event.target.checked)}/>
-        Live jog · each ± click moves one step
+        Live jog
       </label>
       <div className="row arm-actions">
         <span className={blocked ? "warn" : "muted"}>
-          {blocked || (edited.length ? "Send " + edited.join(", ") : "Edit a joint to enable preview.")}
+          {blocked || (edited.length ? "Move " + edited.join(", ") : "Adjust any joint target")}
         </span>
         <button type="button" className="primary" disabled={disabled || !edited.length}
-          onClick={() => void send("arm.move_to", preview, () => setPreview({}))}>Execute preview</button>
+          onClick={() => void send("arm.move_to", preview, () => setPreview({}))}>Move arm</button>
       </div>
     </div>
     {dialog}

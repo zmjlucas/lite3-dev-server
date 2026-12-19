@@ -37,7 +37,6 @@ interface Props {
   playback?: boolean;
   onSummary?(summary: WorkspaceSummary): void;
   renderPanel(id: PanelId): ReactNode;
-  detachedHeader: ReactNode;
 }
 type ViewOptions = {
   initial?: CameraView;
@@ -57,7 +56,7 @@ type Slot = {
   zoom?: (expand: boolean) => void;
 };
 
-export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, detachedHeader, theme, playback, viewMenu, onSummary }, ref) {
+export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({ renderPanel, theme, playback, viewMenu, onSummary }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const dock = useRef<DockviewApi | null>(null);
   const activeTheme = useRef(theme);
@@ -211,32 +210,14 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
 
     dock.current = api;
     const closePanel = createClosePanelHandler(api);
-    const children = new Map<Window, () => void>();
     api.onDidAddPopoutGroup(({ window: view, group }) => {
       applyTheme(view.document, activeTheme.current);
-      const element = view.document.createElement("div");
-      element.className = "studio-detached-bar";
-      view.document.body.prepend(element);
-      children.set(view, mount({ element }).dispose);
       void windows.bind(view, group.panels[0]?.id).catch(report);
     });
     api.onWillClosePopoutWindow(({ window: view }) => {
-      children.get(view)?.();
-      children.delete(view);
       windows.close(view);
     });
     api.onDidOpenPopoutWindowFail(event => report("Could not open a panel window (" + event.reason + ")"));
-
-    let dropped = false;
-    api.onDidDrop(() => { dropped = true; });
-    api.onWillDragPanel(({ panel, nativeEvent }) => {
-      dropped = false;
-      const source = panel.group.element.ownerDocument;
-      source.addEventListener("dragend", event => {
-        if (dropped || nativeEvent.defaultPrevented) return;
-        void windows.detach(api, panel, event).catch(report);
-      }, { capture: true, once: true });
-    });
 
     function snapshot(): WorkspaceLayout {
       const dock = api.toJSON();
@@ -320,7 +301,16 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
       },
       async detach(id) {
         const panel = api.getPanel(id);
-        if (panel) await windows.detach(api, panel);
+        if (!panel) return;
+        const gridRect = container.current?.getBoundingClientRect();
+        const groupRect = panel.group.element.getBoundingClientRect();
+        const maxW = Math.max(360, (gridRect?.width ?? 900) - 48);
+        const maxH = Math.max(260, (gridRect?.height ?? 600) - 48);
+        const width = Math.min(maxW, Math.max(420, Math.round(groupRect.width || 560)));
+        const height = Math.min(maxH, Math.max(300, Math.round(groupRect.height || 380)));
+        const x = Math.max(16, Math.round(((gridRect?.width ?? width) - width) / 2));
+        const y = Math.max(16, Math.round(((gridRect?.height ?? height) - height) / 2));
+        api.addFloatingGroup(panel, { width, height, x, y });
       },
     };
 
@@ -372,18 +362,21 @@ export const Workspace = forwardRef<WorkspaceHandle, Props>(function Workspace({
     {error && <button type="button" className="workspace-error" onClick={() => setError("")}>{error}</button>}
     <div className="studio-grid" ref={container} />
     {slots.map(({ key, element, panel, group, zoom, options, icon }) => {
-      let content = panel ? renderPanel(panel) : icon ?? detachedHeader;
+      let content = panel ? renderPanel(panel) : icon;
       if (zoom) content = <PanelZoom.Provider value={zoom}>
         <CameraOptions.Provider value={options}>{content}</CameraOptions.Provider>
       </PanelZoom.Provider>;
       if (group) {
-        const detached = group.api.location.type === "popout";
-        const label = detached ? "Dock active tab" : "Detach active tab";
+        const detached = group.api.location.type === "floating" || group.api.location.type === "popout";
+        const label = detached ? "Dock tab back into workspace" : "Float active tab";
         content = <button type="button" title={label} aria-label={label} onClick={() => {
           const active = group.activePanel;
           if (!active) return;
-          if (active.api.location.type === "popout") controller?.dock(active.id);
-          else void controller?.detach(active.id).catch(error => setError(String(error)));
+          if (active.api.location.type === "floating" || active.api.location.type === "popout") {
+            controller?.dock(active.id);
+          } else {
+            void controller?.detach(active.id).catch(error => setError(String(error)));
+          }
         }}>{detached ? <PanelTopOpen size={13}/> : <ArrowUpRight size={14}/>}</button>;
       }
       return createPortal(content, element, key);

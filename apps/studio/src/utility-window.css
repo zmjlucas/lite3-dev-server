@@ -1,0 +1,72 @@
+@layer reset, tokens, base, controls, chrome, workspace, panels, overlays;
+
+@layer overlays {
+  body.utility-window-body {
+    margin: 0;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--bg-panel);
+    color: var(--text-primary);
+  }
+
+  .utility-window-root {
+    height: 100vh;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel);
+  }
+
+  .utility-window-root > .panel {
+    height: auto;
+    min-height: 100%;
+    padding: 16px 18px 20px;
+  }
+
+  .utility-fallback {
+    position: fixed;
+    inset: 56px auto auto 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    padding: 0;
+    width: min(560px, 92vw);
+    max-height: calc(100vh - 84px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-default);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    z-index: 120;
+  }
+
+  .utility-fallback-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-chrome);
+    flex-shrink: 0;
+  }
+
+  .utility-fallback-header button {
+    min-height: 24px;
+    padding: 3px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-muted);
+  }
+
+  .utility-fallback-header button:enabled:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .utility-fallback-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+}

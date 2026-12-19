@@ -24,7 +24,17 @@ pub fn open(app: &App) -> tauri::Result<()> {
             {
                 return NewWindowResponse::Deny;
             }
-            let label = format!("panel-{}", next_id.fetch_add(1, Ordering::Relaxed));
+            let mut kind = String::from("panel");
+            let mut title = String::from("Lite3 Studio");
+            for (k, v) in url.query_pairs() {
+                if k == "kind" && !v.is_empty() {
+                    kind = v.into_owned();
+                } else if k == "title" && !v.is_empty() {
+                    title = v.into_owned();
+                }
+            }
+            let prefix = if kind == "utility" { "utility" } else { "panel" };
+            let label = format!("{prefix}-{}", next_id.fetch_add(1, Ordering::Relaxed));
             // WebView2 and WebKit need the opener's native configuration for DOM access.
             let child = WebviewWindowBuilder::new(
                 &host,
@@ -33,14 +43,14 @@ pub fn open(app: &App) -> tauri::Result<()> {
             )
             .window_features(features)
             .initialization_script(format!("window.studioWindowLabel = '{label}';"))
-            .title("Lite3 Studio")
-            .min_inner_size(420.0, 260.0)
+            .title(&title)
+            .min_inner_size(420.0, 320.0)
             .disable_drag_drop_handler()
             .build();
             match child {
                 Ok(window) => NewWindowResponse::Create { window },
                 Err(error) => {
-                    eprintln!("Cannot detach panel: {error}");
+                    eprintln!("Cannot open window: {error}");
                     NewWindowResponse::Deny
                 }
             }
@@ -50,7 +60,7 @@ pub fn open(app: &App) -> tauri::Result<()> {
     main.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
             for (label, window) in host.webview_windows() {
-                if label.starts_with("panel-") {
+                if label.starts_with("panel-") || label.starts_with("utility-") {
                     let _ = window.destroy();
                 }
             }

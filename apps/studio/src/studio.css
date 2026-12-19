@@ -207,6 +207,17 @@
     color: var(--text-muted);
     font-size: 12px;
   }
+  .info-tip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    cursor: help;
+    flex-shrink: 0;
+  }
+  .info-tip:hover {
+    color: var(--text-primary);
+  }
   .error {
     color: var(--danger);
   }
@@ -529,7 +540,7 @@
     width: 196px;
     padding-inline: 6px;
   }
-  .sidebar button:not(:where(#settings *)) {
+  .sidebar button {
     position: relative;
     width: 100%;
     border-color: transparent;
@@ -543,19 +554,28 @@
     gap: 8px;
     border-radius: 4px;
   }
-  .sidebar.expanded button:not(:where(#settings *)) {
+  .sidebar.expanded button {
     justify-content: flex-start;
     padding-inline: 8px;
   }
-  .sidebar button:not(:where(#settings *)):enabled:hover {
+  .sidebar button:enabled:hover {
     background: var(--bg-hover);
     border-color: transparent;
     color: var(--text-primary);
   }
-  .sidebar button:not(:where(#settings *))[data-state="active"] {
+  .sidebar button[data-state="active"] {
+    background: var(--bg-surface);
     color: var(--text-primary);
+    box-shadow: inset 2px 0 0 var(--focus);
   }
   .sidebar-palette {
+    flex-shrink: 0;
+  }
+  .sidebar-divider {
+    border: 0;
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 0 2px;
     flex-shrink: 0;
   }
   .sidebar.expanded .sidebar-palette {
@@ -609,31 +629,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
-  }
-  .sidebar-dot {
-    position: absolute;
-    right: 4px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 4px;
-    height: 4px;
-    border-radius: 50%;
-    background: transparent;
-    visibility: hidden;
-    flex-shrink: 0;
-  }
-  .sidebar.expanded .sidebar-dot {
-    position: static;
-    transform: none;
-    margin-left: auto;
-  }
-  .sidebar button[data-state="open"] .sidebar-dot {
-    visibility: visible;
-    background: var(--border-strong);
-  }
-  .sidebar button[data-state="active"] .sidebar-dot {
-    visibility: visible;
-    background: var(--focus);
   }
   .sidebar-footer {
     flex-shrink: 0;
@@ -758,7 +753,7 @@
     .sidebar-group-items {
       gap: 1px;
     }
-    .sidebar button:not(:where(#settings *)) {
+    .sidebar button {
       min-height: 26px;
       padding-block: 3px;
     }
@@ -786,7 +781,7 @@
     }
   }
   @media (max-width: 960px) {
-    .topbar:not(.detached) .owner {
+    .topbar .owner {
       display: none;
     }
     .preset-strip .layouts-menu > span {
@@ -797,22 +792,6 @@
     }
     .topbar-left,
     .topbar-right {
-      gap: 6px;
-    }
-  }
-  @media (max-width: 660px) {
-    .detached .profile strong,
-    .detached .profile svg:last-child {
-      display: none;
-    }
-    .detached .profile {
-      padding: 3px;
-      flex-shrink: 0;
-    }
-    .detached .owner {
-      flex: 1;
-    }
-    .topbar.detached {
       gap: 6px;
     }
   }

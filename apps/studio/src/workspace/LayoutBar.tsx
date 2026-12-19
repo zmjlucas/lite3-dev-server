@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Download, Ellipsis, Plus, RotateCcw, Save, Upload } from "lucide-react";
-import { presets, titles, type PanelId, type Preset } from "./presets";
+import { presets, titles, workspacePanelIds, type PanelId, type Preset } from "./presets";
 import type { WorkspaceHandle, WorkspaceSummary } from "./Workspace";
 import { layoutCommands, savedLayouts, type LayoutCommands } from "./layoutCommands";
 import type { ViewMenu } from "./viewMenu";
@@ -83,10 +83,10 @@ export function PresetControls({ summary }: { summary?: WorkspaceSummary }) {
         placeholder="Panel"
         disabled={disabled}
         onChange={value => commands?.addPanel(value as PanelId)}
-        options={Object.entries(titles).map(([value, label]) => ({
+        options={workspacePanelIds.map(value => ({
           value,
-          label,
-          icon: panelIcons[value as PanelId],
+          label: titles[value],
+          icon: panelIcons[value],
         }))}
       />
       <Dropdown

@@ -12,11 +12,13 @@ import { SessionContext, emptyState, permissions, preferredProfile } from "./ses
 import { ToastProvider } from "./Toast";
 import CommandPalette from "./CommandPalette";
 import { buildCommands, shouldIgnoreGlobalShortcut } from "./paletteCommands";
+import UtilityWindow, { closeUtilityWindowByLabel, type UtilityWindowKind } from "./UtilityWindow";
 import Home from "./Home";
 import { Tutorial, type TutorialStage } from "./Tutorial";
 import ActivityBar from "./ActivityBar";
 import TopBar, { Confirm } from "./TopBar";
 import StatusBar from "./StatusBar";
+import { SettingsContent } from "./Settings";
 import Connection from "./panels/Connection";
 import Deployment from "./panels/Deployment";
 import Diagnostics from "./panels/Diagnostics";
@@ -41,6 +43,14 @@ const panels = {
   dogControl: DogControl, armControl: ArmControl, speaker: SpeakerControl, repl: Repl,
 };
 
+type UtilityWindowState = Record<UtilityWindowKind, { open: boolean; focusSeq: number }>;
+
+const initialUtilityWindows: UtilityWindowState = {
+  connection: { open: false, focusSeq: 0 },
+  deployment: { open: false, focusSeq: 0 },
+  settings: { open: false, focusSeq: 0 },
+};
+
 export default function App() {
   const [theme, setTheme] = useState(readTheme);
   useLayoutEffect(() => {
@@ -62,8 +72,23 @@ export default function App() {
   const [exited, setExited] = useState(false);
   const [workspaceSummary, setWorkspaceSummary] = useState<WorkspaceSummary>();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [utilityWindows, setUtilityWindows] = useState<UtilityWindowState>(initialUtilityWindows);
   const active = useRef(state);
   active.current = state;
+
+  const openUtility = useCallback((kind: UtilityWindowKind) => {
+    setUtilityWindows(prev => ({
+      ...prev,
+      [kind]: { open: true, focusSeq: prev[kind].focusSeq + 1 },
+    }));
+  }, []);
+
+  const closeUtility = useCallback((kind: UtilityWindowKind) => {
+    setUtilityWindows(prev => ({
+      ...prev,
+      [kind]: { ...prev[kind], open: false },
+    }));
+  }, []);
 
   const log = useCallback((message: string) => {
     const timestamp = new Date().toLocaleTimeString();
@@ -114,6 +139,7 @@ export default function App() {
     if (!isTauri()) return;
     const main = getCurrentWindow();
     const closePanel = main.listen<string>("studio-close-panel", ({ payload: label }) => {
+      if (closeUtilityWindowByLabel(label)) return;
       if (workspace.current?.handleClosePanel(label)) return;
       if (label === main.label) void main.close();
     });
@@ -137,7 +163,7 @@ export default function App() {
       if (msg.event === "exit") {
         setExited(true);
         setState(emptyState);
-        setError("The SDK process closed. Check the robot and restart Studio.");
+        setError("SDK worker stopped unexpectedly. Restart Studio to reconnect.");
       }
     });
     void call<StudioState>("state").then(initial => {
@@ -162,11 +188,27 @@ export default function App() {
     () => (canReplay ? () => setTutorial(stage) : undefined),
     [canReplay, stage],
   );
+  const openSettings = useCallback(() => openUtility("settings"), [openUtility]);
+  const openDeployment = useCallback(() => openUtility("deployment"), [openUtility]);
   const settings = {
     theme,
     onChange: updateTheme,
     replay: replayTutorial,
+    onOpen: openSettings,
   };
+
+  const openTarget = useCallback((id: PanelId) => {
+    if (id === "connection") {
+      openUtility("connection");
+      return;
+    }
+    if (id === "deployment") {
+      openUtility("deployment");
+      return;
+    }
+    if (home) setTool(id);
+    else workspace.current?.openPanel(id);
+  }, [home, openUtility]);
 
   useEffect(() => {
     if (home) setWorkspaceSummary(undefined);
@@ -203,7 +245,7 @@ export default function App() {
     preset: workspaceSummary?.preset,
     openPanels: workspaceSummary?.openPanels,
     savedLayouts: workspaceSummary?.savedNames,
-    openPanel: id => home ? setTool(id) : workspace.current?.openPanel(id),
+    openPanel: openTarget,
     selectPreset: workspaceSummary?.commands?.select,
     loadLayout: workspaceSummary?.commands?.load,
     saveLayout: workspaceSummary?.commands?.showSave,
@@ -215,18 +257,12 @@ export default function App() {
       : undefined,
     resetPreset: workspaceSummary?.commands?.reset,
     toggleTheme: () => updateTheme(theme === "light" ? "dark" : "light"),
-    openSettings: () => {
-      try {
-        (document.getElementById("settings") as HTMLElement | null)?.showPopover?.();
-      } catch {
-        // Ignore if popover is unavailable or already open.
-      }
-    },
+    openSettings,
     replayTutorial,
-  }), [home, theme, workspaceSummary, updateTheme, replayTutorial]);
+  }), [home, theme, workspaceSummary, openTarget, updateTheme, openSettings, replayTutorial]);
 
   const interrupted = permissions(state).interrupted;
-  const message = interrupted ? "Connection interrupted. Robot status is unavailable. " + state.error : error || state.error;
+  const message = interrupted ? "Connection lost. " + state.error : error || state.error;
   const alert = message && <div role="alert" className="alert">
     <TriangleAlert size={15}/><span>{message}</span>
     {error && !interrupted && <button type="button" aria-label="Dismiss" onClick={() => setError("")}><X size={14}/></button>}
@@ -239,7 +275,7 @@ export default function App() {
   return <ToastProvider><SessionContext.Provider value={{
     state, profile, logs, progress, run,
     edit: value => { if (permissions(state).canEdit) setSelected(value); },
-    open: id => home ? setTool(id) : workspace.current?.openPanel(id),
+    open: openTarget,
   }}>
     <ArmSettingsProvider controlling={state.controlling}>
     <main className="studio-app">
@@ -253,10 +289,11 @@ export default function App() {
         {alert}
         <div className="workbench">
           <ActivityBar {...settings} openPanels={workspaceSummary?.openPanels}
-            activePanel={workspaceSummary?.activePanel} onOpenPalette={() => setPaletteOpen(true)}/>
+            activePanel={workspaceSummary?.activePanel} onOpenPalette={() => setPaletteOpen(true)}
+            onOpenDeployment={openDeployment}/>
           <Workspace key={state.reviewing ? "playback" : "live"} playback={state.reviewing}
             theme={theme} ref={workspace} viewMenu={viewMenu} onSummary={setWorkspaceSummary}
-            renderPanel={renderPanel} detachedHeader={<TopBar detached/>}/>
+            renderPanel={renderPanel}/>
         </div>
         <StatusBar/>
       </>}
@@ -264,13 +301,52 @@ export default function App() {
         <Tutorial key={stage} stage={stage} viewMenu={!!viewMenu} replay={tutorial === stage} close={() => setTutorial(undefined)}/>}
     </main>
     <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteCommands}/>
+    {utilityWindows.connection.open && (
+      <UtilityWindow
+        kind="connection"
+        title="Connection"
+        width={520}
+        height={600}
+        theme={theme}
+        focusSeq={utilityWindows.connection.focusSeq}
+        onClose={() => closeUtility("connection")}
+      >
+        <Connection />
+      </UtilityWindow>
+    )}
+    {utilityWindows.deployment.open && (
+      <UtilityWindow
+        kind="deployment"
+        title="Service Setup & Deployment"
+        width={560}
+        height={640}
+        theme={theme}
+        focusSeq={utilityWindows.deployment.focusSeq}
+        onClose={() => closeUtility("deployment")}
+      >
+        <Deployment />
+      </UtilityWindow>
+    )}
+    {utilityWindows.settings.open && (
+      <UtilityWindow
+        kind="settings"
+        title="Settings"
+        width={460}
+        height={560}
+        theme={theme}
+        focusSeq={utilityWindows.settings.focusSeq}
+        onClose={() => closeUtility("settings")}
+      >
+        <SettingsContent {...settings} onClose={() => closeUtility("settings")} />
+      </UtilityWindow>
+    )}
     </ArmSettingsProvider>
     {challenge && <HostKey key={challenge.key.host} request={challenge}/>}
-    {confirmQuit && <Confirm title="Quit Lite3 Studio" accept={state.modified ? "Discard and quit" : "Stop and quit"}
+    {confirmQuit && <Confirm title="Quit Lite3 Studio" accept={state.modified ? "Discard and quit" : "Quit"}
       close={() => setConfirmQuit(false)} submit={() => void quit()}>
-      {state.modified && <p>Discard unsaved sequence edits? Cancel to save your changes first.</p>}
-      {state.recording && <p>Studio will finish the recording before it closes.</p>}
-      {state.controlling && <p>Stop Studio work and release control before exit. Verify physical standstill.</p>}
+      {state.modified && <p>Unsaved sequence changes will be lost.</p>}
+      {state.recording && <p>The active recording will be saved before exit.</p>}
+      {state.controlling && <p>Control will be stopped and released before exit.</p>}
     </Confirm>}
   </SessionContext.Provider></ToastProvider>;
 }

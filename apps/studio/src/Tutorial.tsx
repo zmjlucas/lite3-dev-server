@@ -22,48 +22,48 @@ const welcome = [
   {
     title: "Welcome to Lite3 Studio",
     icon: Monitor,
-    text: "Watch the cameras, check the dog and arm, and record a session. You can arrange panels to fit your screen.",
+    text: "Monitor cameras and telemetry, control the dog and R5 arm, and record or replay sessions.",
   },
   {
-    title: "Choose a connection profile",
+    title: "Pick a robot profile",
     icon: Network,
-    text: "A profile contains the address and route to your robot. Check the address on the home screen. Use Edit profile to change it.",
+    text: "Choose a saved connection profile on the home screen, or click Edit profile to configure host and route.",
   },
   {
-    title: "Start as a viewer",
+    title: "View first, control when ready",
     icon: Eye,
-    text: "Connect as viewer lets you watch live data. To send motion commands, select Take control and confirm. A short tour starts after your first connection.",
+    text: "Connect opens in read-only viewing mode. Click Take control in the top bar whenever you're ready to move the robot.",
   },
 ];
 
 const tour = [
   {
-    title: "Arrange your workspace",
+    title: "Switch workspaces & float tabs",
     icon: LayoutGrid,
     anchor: ".preset-strip",
     fallback: ".topbar",
     text: "",
   },
   {
-    title: "Choose a camera",
+    title: "Cameras & smooth zoom",
     icon: Camera,
     anchor: ".camera-bar",
     fallback: '.sidebar [data-panel="wide"]',
-    text: "Select a camera tab, then choose a source in its toolbar. Use the camera icon in the side bar to open Wide Angle.",
+    text: "Pick a camera source, scroll over the feed to zoom, drag to pan, and hover to inspect coordinates or depth.",
   },
   {
-    title: "Control and emergency stop",
+    title: "Control & E-STOP",
     icon: ShieldCheck,
     anchor: ".topbar .control-actions",
     fallback: ".topbar",
-    text: "Take control asks for confirmation. Use Stop and release to give up control. E-STOP requests an emergency stop. Check that the robot has stopped.",
+    text: "Click Take control to enable motion, Release when finished, and E-STOP at any time for an immediate stop.",
   },
   {
-    title: "Record and review",
+    title: "Record & replay",
     icon: CircleDot,
     anchor: "footer [data-panel=recording]",
     fallback: "footer",
-    text: "Select Record to choose a format and start a recording. Finish the recording and disconnect. Select Open recording on the home screen for playback.",
+    text: "Start a recording from the status bar, then open it from the home screen to scrub and convert steps into sequences.",
   },
 ];
 
@@ -84,7 +84,7 @@ export function Tutorial({ stage, viewMenu, replay, close }: Props) {
   const visible = replay || !seen;
   const shortcut = paletteShortcut();
   const body = !intro && index === 0
-    ? `Switch between Monitor, Control, Teach, and Review in the top bar, add views with + Panel, or drag any tab to rearrange. Press ${shortcut} to jump quickly${viewMenu ? " or use the View menu" : ""}. Control changes the layout; use Take control for a control lease.`
+    ? `Switch between Monitor, Control, Teach, and Review here, add panels with + Panel, or drag tabs to dock and float. Press ${shortcut} to jump anywhere${viewMenu ? " or use the View menu" : ""}.`
     : text;
 
   function finish() {

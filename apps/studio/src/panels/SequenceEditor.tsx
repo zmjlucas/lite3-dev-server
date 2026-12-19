@@ -136,20 +136,24 @@ export default function SequenceEditor() {
     <div className="seq-composer">
       <Dropdown label="Step method" value={method} onChange={choose}
         options={methods.map(value=>({value,label:value}))}/>
-      <button type="button" disabled={running||(method==="arm.move_to"&&!Object.keys(state.target).length)} onClick={()=>add(makeStep(method,state.target,armDefaults.step))}><Plus size={14}/>Add step</button>
+      <button
+        type="button"
+        disabled={running||(method==="arm.move_to"&&!Object.keys(state.target).length)}
+        title={method==="arm.move_to"&&!Object.keys(state.target).length ? "Sync or set an arm target first" : "Add step"}
+        onClick={()=>add(makeStep(method,state.target,armDefaults.step))}
+      ><Plus size={14}/>Add step</button>
       <fieldset className="seq-reorder" aria-label="Reorder step">
         <button type="button" disabled={!selected||!index||running} title="Move up" aria-label="Move up" onClick={()=>reorder(-1)}><ArrowUp size={13}/></button>
         <button type="button" disabled={!selected||index+1===doc.steps.length||running} title="Move down" aria-label="Move down" onClick={()=>reorder(1)}><ArrowDown size={13}/></button>
         <button type="button" disabled={!selected||running} title="Remove step" aria-label="Remove step" onClick={()=>reorder(0)}><Trash2 size={13}/></button>
       </fieldset>
-      {method==="arm.move_to"&&!Object.keys(state.target).length && <span className="muted">Sync or set an arm target first.</span>}
     </div>
     {Object.keys(doc.poses).length>0 && <div className="seq-poses">
       <span className="section-eyebrow">Saved poses</span>
       {Object.keys(doc.poses).map(p=><button type="button" key={p} onClick={()=>add({method:"arm.move_to",pose:p,args:{}})}>+ {p}</button>)}
     </div>}
     <div className="steps">
-      <div className="step-list">{doc.steps.length===0?<div className="empty">Add a device step, a wait or a checkpoint.</div>:
+      <div className="step-list">{doc.steps.length===0?<div className="empty">No steps yet</div>:
         doc.steps.map((step,i)=>{
           const tracePhase = evidence?.trace[i]?.phase
           return <button type="button" key={i} className={i===index?"chosen":""} onClick={()=>select(i)}>

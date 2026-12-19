@@ -61,14 +61,6 @@
     font-size: 12px;
     padding: 5px 12px;
   }
-  .studio-detached-bar {
-    height: 38px;
-  }
-  /* Layered !important beats Dockview's inline top/height on detached popouts. */
-  body .dv-popout-window {
-    top: 38px !important;
-    height: calc(100% - 38px) !important;
-  }
   .studio-status-icon {
     display: inline-flex;
     margin-right: 6px;
@@ -111,6 +103,17 @@ body .dv-dockview {
   overflow: hidden;
 }
 .dv-dockview .dv-groupview.dv-active-group {
+  border-color: var(--focus);
+}
+.dv-dockview .dv-resize-container {
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+}
+.dv-dockview .dv-resize-container > .dv-groupview {
+  border-radius: 6px;
+  border-color: var(--border-strong);
+}
+.dv-dockview .dv-resize-container > .dv-groupview.dv-active-group {
   border-color: var(--focus);
 }
 .dv-groupview > .dv-tabs-and-actions-container {

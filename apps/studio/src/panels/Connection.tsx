@@ -131,7 +131,7 @@ export default function Connection() {
       <button type="button" className="primary conn-submit-btn" disabled={!canEdit} onClick={() => {
         void run("connect", viewerRequest(profile, password));
         setPassword("");
-      }}><Cable size={15}/>Connect as viewer</button>}
-    {!canEdit && <span className="panel-note">End Studio work and disconnect to edit the profile.</span>}
+      }}><Cable size={15}/>Connect</button>}
+    {!canEdit && <span className="panel-note">Disconnect to edit connection settings.</span>}
   </div>;
 }

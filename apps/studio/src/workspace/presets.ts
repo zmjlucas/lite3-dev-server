@@ -23,6 +23,9 @@ export const titles = {
 };
 
 export type PanelId = keyof typeof titles;
+export const workspacePanelIds = (Object.keys(titles) as PanelId[]).filter(
+  id => id !== "connection" && id !== "deployment",
+);
 export const presets = ["Monitor", "Control", "Teach", "Review"] as const;
 export type Preset = typeof presets[number];
 export const cameras: PanelId[] = ["wide", "armCamera", "rgb", "depth"];

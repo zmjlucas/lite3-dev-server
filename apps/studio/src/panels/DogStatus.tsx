@@ -90,7 +90,7 @@ export default function DogStatus() {
     {dog?.error && <div className="status-callout error">{dog.error}</div>}
     {dog?.stop_reason_code && (
       <div className="status-callout warn">
-        <span className="mono">{dog.stop_reason_code}</span> · Verify physical standstill.
+        Stopped · <span className="mono">{dog.stop_reason_code}</span>
       </div>
     )}
   </div>;
