@@ -37,6 +37,7 @@ function PythonPreview() {
   async function copy() {
     try {
       await navigator.clipboard.writeText(code)
+      setError("")
       notify("Python copied", "ok")
     } catch {
       setError("Could not copy to clipboard.")

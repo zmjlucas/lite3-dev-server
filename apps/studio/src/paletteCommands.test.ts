@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildCommands, filterCommands, shouldIgnoreGlobalShortcut } from "./commandPalette";
+import { buildCommands, filterCommands, shouldIgnoreGlobalShortcut } from "./paletteCommands";
 
-describe("commandPalette", () => {
+describe("paletteCommands", () => {
   const baseCtx = () => ({
     home: false,
     theme: "light" as const,

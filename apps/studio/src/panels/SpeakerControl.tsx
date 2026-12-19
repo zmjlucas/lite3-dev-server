@@ -17,7 +17,7 @@ export default function SpeakerControl() {
       <h2>Speaker</h2>
       {result && <span className={badgeClass}>{result}</span>}
     </div>
-    <fieldset className="segmented-actions speaker-actions" disabled={!!blocked}>
+    <fieldset aria-label="Speaker controls" className="segmented-actions speaker-actions" disabled={!!blocked}>
       <button type="button" onClick={() => void submit()}>Read status</button>
       <button type="button" onClick={() => void submit(true)}><Volume2 size={14}/>Enable</button>
       <button type="button" onClick={() => void submit(false)}><VolumeX size={14}/>Disable</button>

@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Search } from "lucide-react";
-import { filterCommands, type CommandGroup, type PaletteCommand } from "./commandPalette";
+import { filterCommands, type CommandGroup, type PaletteCommand } from "./paletteCommands";
 import "./command-palette.css";
 
 const groupOrder: readonly CommandGroup[] = ["Presets", "Panels", "Layouts", "Appearance", "App"];
@@ -109,7 +109,13 @@ export default function CommandPalette({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === "Escape") {
+    if (
+      event.key === "Escape" ||
+      (event.key.toLowerCase() === "k" &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey)
+    ) {
       event.preventDefault();
       event.stopPropagation();
       closePalette();

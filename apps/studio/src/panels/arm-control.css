@@ -160,9 +160,16 @@
   }
 
   .joint-row.edited input[type="number"] {
-    border-color: var(--focus);
     background: var(--focus-soft);
     color: var(--text-primary);
+  }
+
+  .joint-row.edited input[type="number"]:not(:user-invalid) {
+    border-color: var(--focus);
+  }
+
+  .joint-row.edited input[type="number"]:user-invalid {
+    border-color: var(--danger);
   }
 
   .joint-row input::-webkit-inner-spin-button,

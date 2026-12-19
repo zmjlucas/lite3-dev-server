@@ -802,7 +802,7 @@
   }
   @media (max-width: 660px) {
     .detached .profile strong,
-    .detached .profile svg {
+    .detached .profile svg:last-child {
       display: none;
     }
     .detached .profile {

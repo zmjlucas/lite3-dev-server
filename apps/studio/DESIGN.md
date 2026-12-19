@@ -38,7 +38,7 @@ All structural surfaces use near-zero chroma (`0.001–0.008` around hue `260`) 
 | `--border-strong` | Hover control border, active separators | `oklch(0.750 0.005 260)` (`#adb0b8`) | `oklch(0.430 0.008 260)` (`#4c505c`) |
 | `--text-primary` | Primary copy, values, active tab labels | `oklch(0.180 0.005 260)` (`#111214`) | `oklch(0.945 0.003 260)` (`#ededf0`) |
 | `--text-secondary` | Field labels, subheadings | `oklch(0.400 0.006 260)` (`#494c54`) | `oklch(0.770 0.006 260)` (`#b3b6c0`) |
-| `--text-muted` | Metadata, units, inactive tabs, hints | `oklch(0.530 0.006 260)` (`#6d717c`) | `oklch(0.610 0.007 260)` (`#828694`) |
+| `--text-muted` | Metadata, units, inactive tabs, hints | `oklch(0.530 0.006 260)` (`#6d717c`) | `oklch(0.675 0.007 260)` (`#94979b`) |
 | `--primary-bg` | Primary CTA fill (Swiss monochrome ink / ivory) | `oklch(0.180 0.005 260)` (`#111214`) | `oklch(0.945 0.003 260)` (`#ededf0`) |
 | `--primary-hover` | Primary CTA hover | `oklch(0.280 0.005 260)` (`#282a2f`) | `oklch(1 0 0)` (`#ffffff`) |
 | `--primary-fg` | Primary CTA text | `oklch(0.990 0 0)` (`#fcfcfd`) | `oklch(0.155 0.005 260)` (`#0d0e11`) |
@@ -49,11 +49,11 @@ All structural surfaces use near-zero chroma (`0.001–0.008` around hue `260`) 
 |---|---|---|---|
 | `--focus` | **Signal Cobalt** — focus ring, active Dockview group highlight, selected item/slider, telemetry plot stroke | `oklch(0.530 0.195 258)` (`#1d63dc`) | `oklch(0.680 0.165 255)` (`#5b9bff`) |
 | `--focus-soft` | Subtle cobalt wash (selected step/option/edited target) | `oklch(0.945 0.030 258)` | `oklch(0.265 0.055 255)` |
-| `--ok` | **Emerald** — live feed, balanced posture, healthy connection, compatible protocol | `oklch(0.520 0.145 155)` (`#12805c`) | `oklch(0.720 0.150 155)` (`#3dd68c`) |
+| `--ok` | **Emerald** — live feed, balanced posture, healthy connection, compatible protocol | `oklch(0.460 0.145 155)` (`#006e30`) | `oklch(0.720 0.150 155)` (`#3dd68c`) |
 | `--ok-soft` | Subtle emerald wash | `oklch(0.945 0.035 155)` | `oklch(0.245 0.045 155)` |
-| `--lease` | **Amber-Orange** — active physical control lease (`Controlling`), armed keyboard drive pad | `oklch(0.610 0.175 52)` (`#c95f08`) | `oklch(0.740 0.165 55)` (`#f59b38`) |
+| `--lease` | **Amber-Orange** — active physical control lease (`Controlling`), armed keyboard drive pad | `oklch(0.500 0.170 48)` (`#ab3700`) | `oklch(0.740 0.165 55)` (`#f59b38`) |
 | `--lease-soft` | Subtle lease wash | `oklch(0.950 0.040 55)` | `oklch(0.265 0.055 52)` |
-| `--warn` | **Amber** — stale sample, version diff, unsaved file, caution | `oklch(0.570 0.145 78)` (`#9b6700`) | `oklch(0.790 0.140 82)` (`#e8b84b`) |
+| `--warn` | **Amber** — stale sample, version diff, unsaved file, caution | `oklch(0.480 0.140 76)` (`#894e00`) | `oklch(0.790 0.140 82)` (`#e8b84b`) |
 | `--warn-soft` | Subtle amber wash | `oklch(0.960 0.040 82)` | `oklch(0.265 0.045 78)` |
 | `--danger` | **Signal Red** — E-STOP, latched stop, error, Live Jog, active recording | `oklch(0.520 0.210 24)` (`#c82333`) | `oklch(0.690 0.195 22)` (`#ff6b6b`) |
 | `--danger-solid` | Solid E-STOP / danger button fill | `oklch(0.510 0.215 24)` (`#c72232`) | `oklch(0.540 0.210 24)` (`#d42c3c`) |
